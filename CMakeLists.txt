@@ -750,6 +750,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtCookAndPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
         src/engine/editor/qt/QtProjectWindow.cpp
+        src/engine/editor/qt/QtSceneGizmo.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)
     target_compile_definitions(PhlosionQtEditor PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")

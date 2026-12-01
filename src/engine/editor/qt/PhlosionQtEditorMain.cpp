@@ -10,6 +10,7 @@
 #include "QtCookAndPlay.h"
 #include "QtGamePreview.h"
 #include "QtProjectWindow.h"
+#include "QtSceneGizmo.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -42,6 +43,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -266,6 +268,13 @@ public:
 
     ~SceneViewport() override { game_.stop(); }
 
+    void bindHierarchy(QTreeWidget& hierarchy) {
+        hierarchy_ = &hierarchy;
+        connect(&hierarchy, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+            selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
+        });
+    }
+
     void bindInspector(TransformInspector& inspector) {
         inspector_ = &inspector;
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
@@ -321,6 +330,7 @@ public:
         game_.sceneChanged();
         previewing_ = false;
         selectedId_.clear();
+        hoveredHandle_.reset();
         runtime_.selectLayoutObject(nullptr);
         heading_->setText(QStringLiteral("Scene"));
         back_->hide();
@@ -360,22 +370,22 @@ public:
     void selectObject(QByteArray id) {
         showScene();
         cancelDrag();
+        hoveredHandle_.reset();
         selectedId_ = std::move(id);
         runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
         refreshPlacementControls();
         const auto object = selectedObject();
         showMessage(object.capabilities & EditorProjectLayoutTranslate
-            ? QStringLiteral("Drag the selected object in Scene. Release to save.")
-            : QStringLiteral("Select a movable object in Hierarchy."));
+            ? QStringLiteral("Drag an axis or the center in Scene. Release to save.")
+            : QStringLiteral("Select an object in Scene or Hierarchy."));
     }
 
 private:
     struct PlacementDrag {
         EditorProjectLayoutObject object;
+        qt::MoveGizmo gizmo;
+        qt::MoveHandle handle;
         QPointF start;
-        QPointF pixelsPerX;
-        QPointF pixelsPerY;
-        qreal determinant;
     };
 
     void refreshGameScenarios(std::string_view sceneId) {
@@ -495,6 +505,8 @@ private:
             game_.releaseInput();
             cancelDrag();
             releasePointer();
+        } else if (event->type() == QEvent::Leave) {
+            hoveredHandle_.reset();
         }
         return QWindow::event(event);
     }
@@ -522,9 +534,12 @@ private:
             return;
         }
         if (event->button() == Qt::LeftButton && !pointerCaptured_) {
-            beginDrag(event->position());
+            if (!beginDrag(event->position())) {
+                selectInScene(event->position());
+            }
         } else if (event->button() == Qt::RightButton && !drag_ && !pointerCaptured_
                    && setMouseGrabEnabled(true)) {
+            hoveredHandle_.reset();
             showPointerCapture(true);
         }
     }
@@ -542,8 +557,13 @@ private:
                 previewDrag(event->position());
             }
         } else if (!pointerCaptured_) {
-            setCursor(placementHit(selectedObject(), event->position())
-                ? Qt::OpenHandCursor : Qt::ArrowCursor);
+            const auto gizmo = moveGizmo(selectedObject());
+            hoveredHandle_ = gizmo ? gizmo->hit(event->position()) : std::nullopt;
+            if (hoveredHandle_) {
+                setCursor(Qt::OpenHandCursor);
+            } else {
+                setCursor(pickSceneObject(event->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            }
         }
     }
 
@@ -609,9 +629,20 @@ private:
 
     EditorProjectLayoutObject selectedObject() const {
         if (!selectedId_.isEmpty()) {
-            for (std::size_t index = 0; index < runtime_.layoutObjectCount(); ++index) {
+            const auto matches = [this](const EditorProjectLayoutObject& object) {
+                return object.stableId && selectedId_ == object.stableId;
+            };
+            const auto count = runtime_.layoutObjectCount();
+            if (selectedIndex_ < count) {
+                const auto object = runtime_.layoutObject(selectedIndex_);
+                if (matches(object)) {
+                    return object;
+                }
+            }
+            for (std::size_t index = 0; index < count; ++index) {
                 const auto object = runtime_.layoutObject(index);
-                if (object.stableId && selectedId_ == object.stableId) {
+                if (matches(object)) {
+                    selectedIndex_ = index;
                     return object;
                 }
             }
@@ -619,41 +650,68 @@ private:
         return {.capabilities = 0u};
     }
 
-    bool placementHit(const EditorProjectLayoutObject& object, QPointF position) const {
-        constexpr qreal hitRadius = 24.0;
-        return (object.capabilities & EditorProjectLayoutTranslate)
-            && (object.viewportMask & EditorProjectLayoutViewportScene)
-            && object.viewportVisible && pixelRatio_ > 0.0
-            && std::hypot(position.x() - object.viewportPosition[0] / pixelRatio_,
-                          position.y() - object.viewportPosition[1] / pixelRatio_) <= hitRadius;
+    const char* pickSceneObject(QPointF position) const {
+        const char* picked = nullptr;
+        qreal nearest = qt::kScenePickRadius;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (const auto center = qt::sceneObjectCenter(object, pixelSize_, pixelRatio_)) {
+                const auto offset = position - *center;
+                const qreal distance = std::hypot(offset.x(), offset.y());
+                if (distance < nearest) {
+                    nearest = distance;
+                    picked = object.stableId;
+                }
+            }
+        }
+        return picked;
     }
 
-    void beginDrag(QPointF position) {
-        cancelDrag();
-        const auto object = selectedObject();
-        const auto& units = object.viewportSourceUnitsPerPixel;
-        if (!placementHit(object, position) || units[0] <= 0.0f || units[1] <= 0.0f) {
+    void selectInScene(QPointF position) {
+        if (!hierarchy_) {
             return;
         }
-        const auto& axis = object.viewportAxisDirections;
-        const QPointF x = QPointF(axis[0], axis[1]) / units[0];
-        const QPointF y = QPointF(axis[2], axis[3]) / units[1];
-        const qreal determinant = x.x() * y.y() - x.y() * y.x();
-        if (std::isfinite(determinant) && std::abs(determinant) > 1.0e-5 && setMouseGrabEnabled(true)) {
-            drag_ = PlacementDrag{object, position, x, y, determinant};
+        const auto* stableId = pickSceneObject(position);
+        if (stableId) {
+            const auto id = QString::fromUtf8(stableId);
+            for (QTreeWidgetItemIterator it(hierarchy_.data()); *it; ++it) {
+                if ((*it)->data(0, Qt::UserRole).toString() == id) {
+                    hierarchy_->setCurrentItem(*it);
+                    hierarchy_->scrollToItem(*it);
+                    return;
+                }
+            }
+        }
+        hierarchy_->setCurrentItem(nullptr);
+    }
+
+    std::optional<qt::MoveGizmo> moveGizmo(const EditorProjectLayoutObject& object) const {
+        return qt::MoveGizmo::project(object, pixelSize_, pixelRatio_);
+    }
+
+    bool beginDrag(QPointF position) {
+        cancelDrag();
+        const auto object = selectedObject();
+        const auto gizmo = moveGizmo(object);
+        const auto handle = gizmo ? gizmo->hit(position) : std::nullopt;
+        if (!handle) {
+            return false;
+        }
+        if (setMouseGrabEnabled(true)) {
+            drag_ = PlacementDrag{object, *gizmo, *handle, position};
             setCursor(Qt::ClosedHandCursor);
         }
+        return true;
     }
 
     bool previewDrag(QPointF position) {
         const auto& drag = *drag_;
-        const QPointF delta = (position - drag.start) * pixelRatio_;
-        const auto& center = drag.object.viewportPosition;
-        const qreal dx = std::clamp<qreal>(center[0] + delta.x(), 0, pixelSize_.width() - 1) - center[0];
-        const qreal dy = std::clamp<qreal>(center[1] + delta.y(), 0, pixelSize_.height() - 1) - center[1];
+        const auto delta = drag.gizmo.translationDelta(drag.handle, position - drag.start);
         auto edit = layoutEdit(drag.object);
-        edit.translation[0] += static_cast<float>((dx * drag.pixelsPerY.y() - dy * drag.pixelsPerY.x()) / drag.determinant);
-        edit.translation[1] += static_cast<float>((dy * drag.pixelsPerX.x() - dx * drag.pixelsPerX.y()) / drag.determinant);
+        for (std::size_t axis = 0; axis < delta.size(); ++axis) {
+            edit.translation[axis] += delta[axis];
+        }
         std::string error;
         if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
             cancelDrag();
@@ -691,6 +749,7 @@ private:
 
     void releaseDrag() {
         drag_.reset();
+        hoveredHandle_.reset();
         if (GetCapture() == reinterpret_cast<HWND>(winId())) {
             setMouseGrabEnabled(false);
         }
@@ -857,6 +916,11 @@ private:
                     runtime_.render(context);
                 }
                 renderer_->endWorldSceneColorPass();
+                if (!previewing_) {
+                    if (const auto gizmo = moveGizmo(selectedObject())) {
+                        gizmo->draw(*renderer_, drag_ ? std::optional{drag_->handle} : hoveredHandle_);
+                    }
+                }
             }
             renderer_->endFrame();
             if (game_.active()) {
@@ -890,6 +954,7 @@ private:
     QPointer<qt::ProjectWindow> workspace_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
+    QPointer<QTreeWidget> hierarchy_;
     QPointer<TransformInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
@@ -905,7 +970,9 @@ private:
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
     QByteArray selectedId_;
+    mutable std::size_t selectedIndex_ = 0;
     std::optional<PlacementDrag> drag_;
+    std::optional<qt::MoveHandle> hoveredHandle_;
     qreal pixelRatio_ = 0.0;
     int framesRendered_ = 0;
     bool focused_ = false;
@@ -991,7 +1058,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
-    statusBar->showMessage(QStringLiteral("Select a movable object in Hierarchy."));
+    statusBar->showMessage(QStringLiteral("Select an object in Scene or Hierarchy."));
     auto* central = new QWidget;
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1006,13 +1073,11 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, window, *undo, *redo, frameLimit, showOpenError);
+    sceneWindow->bindHierarchy(*tree);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindPreviewControls(*heading, *back);
     sceneWindow->addGameControls(*headingRow, *central, descriptor.startupSceneId);
     auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
-    QObject::connect(tree, &QTreeWidget::currentItemChanged, sceneWindow, [sceneWindow](QTreeWidgetItem* item) {
-        sceneWindow->selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
-    });
     viewport->setMinimumSize(240, 160);
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);
