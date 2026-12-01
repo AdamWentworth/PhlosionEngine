@@ -94,6 +94,11 @@ keeps generic transform code in Phlosion while policy remains with the game.
 Terrain-following metadata and the optional grid-coordinate translation editor
 are separate declarations: grounding an object never changes its Inspector UI.
 
+Set `EditorProjectLayoutBatchDelete` alongside `EditorProjectLayoutDelete` on
+objects that can participate in an atomic `deleteLayoutObjects` transaction.
+The Qt editor enables deletion for a multi-selection when every selected
+object publishes both capabilities.
+
 `EditorProjectCommand` describes a project-owned action. Phlosion renders its
 name, explanation, fields, confirmation, and button; the plugin interprets the
 command ID and performs the transaction. No command-specific request or result

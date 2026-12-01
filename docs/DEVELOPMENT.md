@@ -143,6 +143,13 @@ folder. For an editable marker or instance, enter a path such as
 Clear the field and press Enter to move the object to the scene root.
 Folder moves use scene undo and redo and preserve the object's transform.
 
+Ctrl-click objects in Scene or Hierarchy to toggle selection. Shift-click
+in Hierarchy selects a range. Filtering keeps the selection, and the
+Inspector shows how many objects are selected. Use **Frame** or **F** in
+Scene to frame the group. With fixture marker copies selected, choose
+**Delete Selected Objects** or press **Delete** in Scene or Hierarchy.
+One undo restores the whole group.
+
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project

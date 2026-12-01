@@ -277,13 +277,18 @@ bool FixtureScenePlacement::addCopy(FixtureMarkerPlacement placement, std::strin
     return true;
 }
 
-bool FixtureScenePlacement::remove(std::string_view id, std::string* error) {
-    auto next = history_[current_];
-    const auto found = std::ranges::find(next.copies, id, &FixtureMarkerCopy::id);
-    if (!editable() || found == next.copies.end()) {
+bool FixtureScenePlacement::remove(std::span<const std::string_view> ids, std::string* error) {
+    if (!editable() || ids.empty()) {
         return fail(error, "Select a fixture marker copy to delete.");
     }
-    next.copies.erase(found);
+    auto next = history_[current_];
+    for (const auto id : ids) {
+        const auto found = std::ranges::find(next.copies, id, &FixtureMarkerCopy::id);
+        if (found == next.copies.end()) {
+            return fail(error, "Only existing fixture marker copies can be deleted.");
+        }
+        next.copies.erase(found);
+    }
     return apply(std::move(next), error);
 }
 

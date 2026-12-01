@@ -156,6 +156,8 @@ enum EditorProjectLayoutCapability : std::uint32_t {
     EditorProjectLayoutDelete = 1u << 6u,
     EditorProjectLayoutSuppress = 1u << 7u,
     EditorProjectLayoutReset = 1u << 8u,
+    // This object may participate in an atomic project-owned deleteLayoutObjects call.
+    EditorProjectLayoutBatchDelete = 1u << 9u,
 };
 
 inline constexpr std::uint32_t kEditorProjectLayoutDefaultCapabilities =

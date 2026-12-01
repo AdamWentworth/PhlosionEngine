@@ -44,6 +44,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -275,7 +276,8 @@ public:
             const auto name = QString::fromLatin1(definition.label);
             const auto title = definition.capability == EditorProjectLayoutRotate
                 ? name + QStringLiteral(" (degrees)") : name;
-            form_->addRow(new QLabel(title, this));
+            headings_[channel] = new QLabel(title, this);
+            form_->addRow(headings_[channel]);
             for (std::size_t axis = 0; axis < axes.size(); ++axis) {
                 auto* field = new QDoubleSpinBox(this);
                 field->setDecimals(6);
@@ -298,8 +300,10 @@ public:
     QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
 
-    void showObject(const EditorProjectLayoutObject& object) {
-        const auto label = object.stableId ? objectDisplayName(object) : QStringLiteral("Select an object");
+    void showObject(const EditorProjectLayoutObject& object, qsizetype selectedCount = 0) {
+        const bool multiple = selectedCount > 1;
+        const auto label = multiple ? QStringLiteral("%1 objects selected").arg(selectedCount)
+            : object.stableId ? objectDisplayName(object) : QStringLiteral("Select an object");
         const bool canRename = (object.capabilities & EditorProjectLayoutRename) != 0;
         object_->setVisible(!canRename);
         object_->setText(label);
@@ -314,10 +318,12 @@ public:
         reset_->setVisible((object.capabilities & EditorProjectLayoutReset) != 0);
         reset_->setEnabled(object.hasOverride);
         for (std::size_t channel = 0; channel < fields_.size(); ++channel) {
+            form_->setRowVisible(headings_[channel], !multiple);
             const auto& definition = kTransformChannels[channel];
             const auto& values = object.*definition.value;
             for (std::size_t axis = 0; axis < values.size(); ++axis) {
                 auto* field = fields_[channel][axis];
+                form_->setRowVisible(field, !multiple);
                 const QSignalBlocker block(field);
                 field->setValue(values[axis]);
                 field->setEnabled((object.capabilities & definition.capability) != 0);
@@ -332,6 +338,7 @@ private:
     QLineEdit* folder_ = nullptr;
     QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
+    std::array<QLabel*, kTransformChannels.size()> headings_{};
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
@@ -354,8 +361,18 @@ public:
 
     void bindHierarchy(qt::SceneHierarchy& hierarchy) {
         hierarchy_ = &hierarchy;
-        connect(&hierarchy.tree(), &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
-            selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
+        auto& tree = hierarchy.tree();
+        connect(&tree, &QTreeWidget::itemSelectionChanged, this, [this] {
+            if (hierarchy_) {
+                selectObjects(hierarchy_->selectedObjectIds());
+            }
+        });
+        auto* deleteKey = new QShortcut(QKeySequence(Qt::Key_Delete), &tree);
+        deleteKey->setContext(Qt::WidgetShortcut);
+        connect(deleteKey, &QShortcut::activated, this, [this] {
+            if (remove_ && remove_->isEnabled()) {
+                remove_->trigger();
+            }
         });
     }
 
@@ -379,8 +396,8 @@ public:
     void bindObjectActions(QAction& duplicate, QAction& remove) {
         duplicate_ = &duplicate;
         remove_ = &remove;
-        connect(&duplicate, &QAction::triggered, this, [this] { changeObjectCount(true); });
-        connect(&remove, &QAction::triggered, this, [this] { changeObjectCount(false); });
+        connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
+        connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
         refreshPlacementControls();
     }
 
@@ -416,7 +433,7 @@ public:
         layout->addWidget(snap_);
         frameSelection_ = new QToolButton(transformControls_);
         frameSelection_->setText(QStringLiteral("Frame"));
-        frameSelection_->setToolTip(QStringLiteral("Frame the selected object (F)"));
+        frameSelection_->setToolTip(QStringLiteral("Frame the selection (F)"));
         layout->addWidget(frameSelection_);
         connect(frameSelection_, &QToolButton::clicked, this, &SceneViewport::frameSelection);
         auto* resetView = new QToolButton(transformControls_);
@@ -470,7 +487,7 @@ public:
         game_.sceneChanged();
         beginSceneView();
         previewing_ = false;
-        selectedId_.clear();
+        selectedIds_.clear();
         hoveredHandle_.reset();
         runtime_.selectLayoutObject(nullptr);
         heading_->setText(QStringLiteral("Scene"));
@@ -523,21 +540,30 @@ public:
             return;
         }
         showScene();
-        refreshHierarchy(createdId.empty() ? selectedId_ : QByteArray::fromStdString(createdId), !createdId.empty());
+        if (createdId.empty()) {
+            refreshHierarchy();
+        } else {
+            refreshHierarchy({QByteArray::fromStdString(createdId)}, true);
+        }
         refreshPlacementControls();
         showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
     }
 
-    void selectObject(QByteArray id) {
+    void selectObjects(QList<QByteArray> ids) {
+        if (ids == selectedIds_) {
+            return;
+        }
         showScene();
         cancelDrag();
         hoveredHandle_.reset();
-        selectedId_ = std::move(id);
-        runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
+        selectedIds_ = std::move(ids);
+        runtime_.selectLayoutObject(singleSelectedId());
         refreshPlacementControls();
         const auto object = selectedObject();
         if (object.capabilities & qt::transformCapability(transformTool_)) {
             showMessage(QString::fromLatin1(kTransformTools[static_cast<std::size_t>(transformTool_)].hint));
+        } else if (selectedIds_.size() > 1) {
+            showMessage(QStringLiteral("%1 objects selected.").arg(selectedIds_.size()));
         } else {
             showMessage(object.stableId ? QString{} : QStringLiteral("Select an object in Scene or Hierarchy."));
         }
@@ -700,8 +726,9 @@ private:
             return;
         }
         if (event->button() == Qt::LeftButton && !cameraDrag_) {
-            if (!beginDrag(event->position())) {
-                selectInScene(event->position());
+            const bool toggle = event->modifiers().testFlag(Qt::ControlModifier);
+            if (toggle || !beginDrag(event->position())) {
+                selectInScene(event->position(), toggle);
             }
         } else if ((event->button() == Qt::RightButton || event->button() == Qt::MiddleButton) && !drag_ && !cameraDrag_
                    && setMouseGrabEnabled(true)) {
@@ -769,6 +796,9 @@ private:
             undo_->trigger();
         } else if (redo_ && redo_->isEnabled() && event->matches(QKeySequence::Redo)) {
             redo_->trigger();
+        } else if (remove_ && remove_->isEnabled() && event->matches(QKeySequence::Delete)) {
+            remove_->trigger();
+            event->accept();
         } else if (editingScene() && !drag_ && !cameraDrag_ && nudgeCamera(*event)) {
             event->accept();
         } else if (editingScene() && !cameraDrag_ && event->modifiers() == Qt::NoModifier) {
@@ -825,9 +855,10 @@ private:
     }
 
     EditorProjectLayoutObject selectedObject() const {
-        if (!selectedId_.isEmpty()) {
-            const auto matches = [this](const EditorProjectLayoutObject& object) {
-                return object.stableId && selectedId_ == object.stableId;
+        if (selectedIds_.size() == 1) {
+            const auto& id = selectedIds_.front();
+            const auto matches = [&id](const EditorProjectLayoutObject& object) {
+                return object.stableId && id == object.stableId;
             };
             const auto count = runtime_.layoutObjectCount();
             if (selectedIndex_ < count) {
@@ -845,6 +876,10 @@ private:
             }
         }
         return {.capabilities = 0u};
+    }
+
+    const char* singleSelectedId() const {
+        return selectedIds_.size() == 1 ? selectedIds_.front().constData() : nullptr;
     }
 
     const char* pickSceneObject(QPointF position) const {
@@ -865,12 +900,12 @@ private:
         return picked;
     }
 
-    void selectInScene(QPointF position) {
+    void selectInScene(QPointF position, bool toggle) {
         if (!hierarchy_) {
             return;
         }
         const auto* stableId = pickSceneObject(position);
-        hierarchy_->selectObject(stableId ? QByteArray(stableId) : QByteArray{});
+        hierarchy_->selectObject(stableId ? QByteArray(stableId) : QByteArray{}, toggle);
     }
 
     bool editingScene() const { return !game_.active() && !previewing_; }
@@ -881,16 +916,34 @@ private:
         }
     }
 
+    std::optional<EditorSceneWorldBounds> selectionBounds() const {
+        std::optional<EditorSceneWorldBounds> combined;
+        for (const auto& id : selectedIds_) {
+            const auto bounds = project_.worldBounds(id.constData());
+            if (!bounds) {
+                continue;
+            }
+            if (!combined) {
+                combined = bounds;
+                continue;
+            }
+            for (std::size_t axis = 0; axis < combined->minimum.size(); ++axis) {
+                combined->minimum[axis] = std::min(combined->minimum[axis], bounds->minimum[axis]);
+                combined->maximum[axis] = std::max(combined->maximum[axis], bounds->maximum[axis]);
+            }
+        }
+        return combined;
+    }
+
     void frameSelection() {
         if (!editingScene()) {
             return;
         }
         cancelDrag();
         releasePointer();
-        const auto object = selectedObject();
-        const auto bounds = project_.worldBounds(object.stableId);
+        const auto bounds = selectionBounds();
         if (!bounds || !camera_.frame(*bounds)) {
-            showMessage(QStringLiteral("The selected object cannot be framed."), 5000);
+            showMessage(QStringLiteral("The selection cannot be framed."), 5000);
             return;
         }
         hoveredHandle_.reset();
@@ -912,7 +965,8 @@ private:
 
     void selectTransformTool(const TransformToolControl& control) {
         const auto object = selectedObject();
-        if (!editingScene() || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
+        if (!editingScene() || selectedIds_.size() > 1
+            || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
             return;
         }
         cancelDrag();
@@ -978,7 +1032,7 @@ private:
             return;
         }
         std::string error;
-        if (!runtime_.commitLayoutObjectOverride(selectedId_.constData(), &error)) {
+        if (!runtime_.commitLayoutObjectOverride(singleSelectedId(), &error)) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return;
@@ -990,7 +1044,7 @@ private:
 
     void cancelDrag() {
         if (drag_) {
-            runtime_.cancelLayoutObjectOverride(selectedId_.constData());
+            runtime_.cancelLayoutObjectOverride(singleSelectedId());
             releaseDrag();
             refreshInspector();
         }
@@ -1010,7 +1064,7 @@ private:
         std::string error;
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
         if (saved) {
-            refreshHierarchy(selectedId_);
+            refreshHierarchy();
         }
         refreshPlacementControls();
         showMessage(saved
@@ -1020,7 +1074,7 @@ private:
 
     EditorProjectLayoutEdit layoutEdit(const EditorProjectLayoutObject& object) const {
         return {
-            .stableId = selectedId_.constData(),
+            .stableId = singleSelectedId(),
             .translation = object.translation,
             .rotationDegrees = object.rotationDegrees,
             .scale = object.scale,
@@ -1050,9 +1104,9 @@ private:
         }
         const auto name = inspector_->nameField()->text().trimmed().toUtf8();
         std::string error;
-        const bool saved = !name.isEmpty() && runtime_.renameLayoutObject({selectedId_.constData(), name.constData()}, &error);
+        const bool saved = !name.isEmpty() && runtime_.renameLayoutObject({singleSelectedId(), name.constData()}, &error);
         if (saved) {
-            refreshHierarchy(selectedId_);
+            refreshHierarchy();
         }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Object name saved.") : name.isEmpty() ? QStringLiteral("Enter an object name.")
@@ -1071,7 +1125,7 @@ private:
         const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
         if (saved) {
             hoveredHandle_.reset();
-            refreshHierarchy(selectedId_);
+            refreshHierarchy();
         }
         refreshPlacementControls();
         const auto message = enabled ? QStringLiteral("Object enabled.") : QStringLiteral("Object disabled.");
@@ -1086,41 +1140,82 @@ private:
         }
         const auto path = inspector_->folderField()->text().trimmed().toUtf8();
         std::string error;
-        const bool saved = runtime_.reparentLayoutObject({selectedId_.constData(), path.constData()}, &error);
+        const bool saved = runtime_.reparentLayoutObject({singleSelectedId(), path.constData()}, &error);
         if (saved) {
-            refreshHierarchy(selectedId_, true);
+            refreshHierarchy(selectedIds_, true);
         }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Object moved and saved.") : QString::fromStdString(error), 5000);
     }
 
-    void changeObjectCount(bool duplicate) {
+    void duplicateSelectedObject() {
         cancelDrag();
-        const auto capability = duplicate ? EditorProjectLayoutDuplicate : EditorProjectLayoutDelete;
-        if (!editingScene() || !(selectedObject().capabilities & capability)) {
+        if (!editingScene() || !(selectedObject().capabilities & EditorProjectLayoutDuplicate)) {
             return;
         }
         std::string createdId;
         std::string error;
-        const bool saved = duplicate
-            ? runtime_.duplicateLayoutObject(selectedId_.constData(), &createdId, &error)
-            : runtime_.deleteLayoutObject(selectedId_.constData(), &error);
+        const bool saved = runtime_.duplicateLayoutObject(singleSelectedId(), &createdId, &error);
         if (saved) {
-            const bool selectCopy = duplicate && !createdId.empty();
-            refreshHierarchy(selectCopy ? QByteArray::fromStdString(createdId) : selectedId_, selectCopy);
+            if (createdId.empty()) {
+                refreshHierarchy();
+            } else {
+                refreshHierarchy({QByteArray::fromStdString(createdId)}, true);
+            }
         }
         refreshPlacementControls();
-        const auto message = duplicate ? QStringLiteral("Object duplicated and saved.") : QStringLiteral("Object deleted and saved.");
+        showMessage(saved ? QStringLiteral("Object duplicated and saved.") : QString::fromStdString(error), 5000);
+    }
+
+    bool canDeleteSelection() const {
+        if (selectedIds_.size() <= 1) {
+            return (selectedObject().capabilities & EditorProjectLayoutDelete) != 0;
+        }
+        constexpr std::uint32_t capabilities = EditorProjectLayoutDelete | EditorProjectLayoutBatchDelete;
+        qsizetype eligible = 0;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (object.stableId && std::ranges::binary_search(selectedIds_, QByteArray(object.stableId))) {
+                if ((object.capabilities & capabilities) != capabilities) {
+                    return false;
+                }
+                ++eligible;
+            }
+        }
+        return eligible == selectedIds_.size();
+    }
+
+    void deleteSelectedObjects() {
+        cancelDrag();
+        if (!editingScene() || !canDeleteSelection()) {
+            return;
+        }
+        const auto count = selectedIds_.size();
+        std::string error;
+        bool saved = false;
+        if (count == 1) {
+            saved = runtime_.deleteLayoutObject(singleSelectedId(), &error);
+        } else {
+            std::vector<const char*> ids;
+            ids.reserve(static_cast<std::size_t>(count));
+            for (const auto& id : selectedIds_) {
+                ids.push_back(id.constData());
+            }
+            saved = runtime_.deleteLayoutObjects(ids.data(), ids.size(), &error);
+        }
+        refreshHierarchy();
+        refreshPlacementControls();
+        const auto message = count == 1 ? QStringLiteral("Object deleted and saved.")
+            : QStringLiteral("%1 objects deleted and saved.").arg(count);
         showMessage(saved ? message : QString::fromStdString(error), 5000);
     }
 
-    void refreshHierarchy(const QByteArray& preferredId, bool reveal = false) {
-        if (!hierarchy_) {
-            return;
-        }
-        auto id = hierarchy_->refresh(preferredId, reveal);
-        if (id != selectedId_) {
-            selectObject(std::move(id));
+    void refreshHierarchy() { refreshHierarchy(selectedIds_); }
+
+    void refreshHierarchy(const QList<QByteArray>& preferredIds, bool reveal = false) {
+        if (hierarchy_) {
+            selectObjects(hierarchy_->refresh(preferredIds, reveal));
         }
     }
 
@@ -1131,9 +1226,9 @@ private:
             return;
         }
         std::string error;
-        const bool saved = runtime_.resetLayoutObjectOverride(selectedId_.constData(), &error);
+        const bool saved = runtime_.resetLayoutObjectOverride(singleSelectedId(), &error);
         if (saved) {
-            refreshHierarchy(selectedId_);
+            refreshHierarchy();
         }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Transform reset.") : QString::fromStdString(error), 5000);
@@ -1144,7 +1239,7 @@ private:
 
     void refreshInspector() {
         if (inspector_) {
-            inspector_->showObject(selectedObject());
+            inspector_->showObject(selectedObject(), selectedIds_.size());
         }
     }
 
@@ -1160,16 +1255,18 @@ private:
         const auto object = selectedObject();
         if (duplicate_ && remove_) {
             duplicate_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDuplicate));
-            remove_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDelete));
+            remove_->setText(selectedIds_.size() > 1 ? QStringLiteral("De&lete %1 Selected Objects").arg(selectedIds_.size())
+                                                    : QStringLiteral("De&lete Object"));
+            remove_->setEnabled(editing && canDeleteSelection());
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
-            inspector_->showObject(object);
+            inspector_->showObject(object, selectedIds_.size());
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
             const auto supports = [&](const TransformToolControl& control) {
-                return !object.stableId || (object.capabilities & qt::transformCapability(control.tool));
+                return selectedIds_.size() <= 1 && (!object.stableId || (object.capabilities & qt::transformCapability(control.tool)));
             };
             const auto first = std::ranges::find_if(kTransformTools, supports);
             if (first != kTransformTools.end() && !supports(kTransformTools[static_cast<std::size_t>(transformTool_)])) {
@@ -1180,7 +1277,7 @@ private:
             }
             toolButtons_[static_cast<std::size_t>(transformTool_)]->setChecked(true);
             snap_->setEnabled(first != kTransformTools.end());
-            frameSelection_->setEnabled(editing && project_.worldBounds(object.stableId).has_value());
+            frameSelection_->setEnabled(editing && selectionBounds().has_value());
         }
     }
 
@@ -1402,7 +1499,7 @@ private:
     qt::SceneCamera camera_;
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
-    QByteArray selectedId_;
+    QList<QByteArray> selectedIds_;
     mutable std::size_t selectedIndex_ = 0;
     std::optional<PlacementDrag> drag_;
     std::optional<CameraDrag> cameraDrag_;

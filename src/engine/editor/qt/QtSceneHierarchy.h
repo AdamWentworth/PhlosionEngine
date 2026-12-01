@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QSet>
 #include <QWidget>
 
@@ -20,8 +21,9 @@ public:
 
     QTreeWidget& tree() const { return *tree_; }
     void setScene(const QString& title);
-    QByteArray refresh(const QByteArray& selectedId, bool reveal = false);
-    void selectObject(const QByteArray& id);
+    QList<QByteArray> refresh(const QList<QByteArray>& selectedIds, bool reveal = false);
+    QList<QByteArray> selectedObjectIds() const;
+    void selectObject(const QByteArray& id, bool toggle = false);
 
 private:
     void rebuildObjects();

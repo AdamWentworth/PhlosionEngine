@@ -39,7 +39,8 @@ public:
     bool reparent(std::string_view id, std::string_view folder, std::string* error);
     bool addMarker(std::string* createdId, std::string* error);
     bool duplicate(std::string_view id, std::string* createdId, std::string* error);
-    bool remove(std::string_view id, std::string* error);
+    bool remove(std::string_view id, std::string* error) { return remove({&id, 1}, error); }
+    bool remove(std::span<const std::string_view> ids, std::string* error);
     bool previewing(std::string_view id) const noexcept { return preview_ && previewId_ == id; }
     void cancel() noexcept { preview_.reset(); }
     bool commit(std::string* error);

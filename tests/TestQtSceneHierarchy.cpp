@@ -82,7 +82,7 @@ bool groupingAndFilter() {
     }
 
     std::swap(runtime.objects[1], runtime.objects[2]);
-    if (hierarchy.refresh("prop-lamp") != "prop-lamp") {
+    if (hierarchy.refresh({"prop-lamp"}) != QList<QByteArray>{"prop-lamp"}) {
         return false;
     }
     lamp = objectRow(tree, QStringLiteral("prop-lamp"));
@@ -94,7 +94,7 @@ bool groupingAndFilter() {
     std::swap(runtime.objects[1], runtime.objects[2]);
     runtime.objects[1].categoryPath = "Props/Outdoor";
     runtime.objects[1].displayName = "Garden Lamp";
-    if (hierarchy.refresh("prop-lamp", true) != "prop-lamp") {
+    if (hierarchy.refresh({"prop-lamp"}, true) != QList<QByteArray>{"prop-lamp"}) {
         return false;
     }
     lamp = objectRow(tree, QStringLiteral("prop-lamp"));
@@ -104,12 +104,12 @@ bool groupingAndFilter() {
     }
     filter->setText(QStringLiteral("prop-lamp"));
     runtime.objects[1].displayName = "Garden Beacon";
-    if (hierarchy.refresh("prop-lamp") != "prop-lamp" || lamp->isHidden()
+    if (hierarchy.refresh({"prop-lamp"}) != QList<QByteArray>{"prop-lamp"} || lamp->isHidden()
         || lamp->text(0) != QStringLiteral("Garden Beacon")) {
         return false;
     }
     runtime.objects.erase(runtime.objects.begin() + 1);
-    if (!hierarchy.refresh("prop-lamp").isEmpty() || tree.currentItem()
+    if (!hierarchy.refresh({"prop-lamp"}).isEmpty() || tree.currentItem()
         || objectRow(tree, QStringLiteral("prop-lamp"))) {
         return false;
     }
@@ -118,12 +118,72 @@ bool groupingAndFilter() {
         && tree.topLevelItem(0)->text(0) == QStringLiteral("Alternate scene");
 }
 
+bool multiSelection() {
+    SceneRuntime runtime;
+    qt::SceneHierarchy hierarchy(runtime);
+    hierarchy.setScene(QStringLiteral("Selection test"));
+    hierarchy.selectObject("prop-lamp");
+    hierarchy.selectObject("prop-torch", true);
+    const QList<QByteArray> both{"prop-lamp", "prop-torch"};
+    if (hierarchy.selectedObjectIds() != both) {
+        std::cerr << "Toggling a second object must extend the selection.\n";
+        return false;
+    }
+    auto* filter = hierarchy.findChild<QLineEdit*>();
+    if (!filter) {
+        return false;
+    }
+    filter->setText(QStringLiteral("lamp"));
+    runtime.objects[2].categoryPath = "Props/Outdoor";
+    if (hierarchy.refresh(both) != both || hierarchy.selectedObjectIds() != both) {
+        std::cerr << "Refreshing a filtered hierarchy must preserve both selected IDs.\n";
+        return false;
+    }
+    auto* torch = objectRow(hierarchy.tree(), QStringLiteral("prop-torch"));
+    if (!torch || !torch->isHidden() || !torch->isSelected()) {
+        std::cerr << "The filtered object must stay selected while hidden.\n";
+        return false;
+    }
+    hierarchy.selectObject("prop-torch", true);
+    if (!filter->text().isEmpty() || hierarchy.selectedObjectIds() != QList<QByteArray>{"prop-lamp"}) {
+        std::cerr << "Toggling a hidden object must reveal and deselect it. Filter is "
+                  << filter->text().toStdString() << ", selected:";
+        for (const auto& id : hierarchy.selectedObjectIds()) {
+            std::cerr << ' ' << id.constData();
+        }
+        std::cerr << '\n';
+        return false;
+    }
+    hierarchy.selectObject("prop-torch", true);
+    runtime.objects.erase(runtime.objects.begin() + 1);
+    const QList<QByteArray> survivor{"prop-torch"};
+    if (hierarchy.refresh(both) != survivor || hierarchy.selectedObjectIds() != survivor) {
+        std::cerr << "Refreshing must keep only the surviving selected object.\n";
+        return false;
+    }
+    hierarchy.selectObject({}, true);
+    if (hierarchy.selectedObjectIds() != survivor) {
+        std::cerr << "A Ctrl-click on empty space must leave selection intact.\n";
+        return false;
+    }
+    hierarchy.selectObject({});
+    if (!hierarchy.selectedObjectIds().isEmpty() || hierarchy.tree().currentItem()) {
+        std::cerr << "Clicking empty space must clear selection and the current item.\n";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     if (!groupingAndFilter()) {
         std::cerr << "Qt scene hierarchy grouping, filtering, expansion, or selection failed.\n";
+        return 1;
+    }
+    if (!multiSelection()) {
+        std::cerr << "Qt scene hierarchy lost a multi-selection across filtering or refresh.\n";
         return 1;
     }
     return 0;

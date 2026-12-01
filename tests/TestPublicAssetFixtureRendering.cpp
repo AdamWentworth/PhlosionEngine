@@ -1647,6 +1647,23 @@ bool caseAuthoredPlacement(std::string& outFail) {
         outFail = "fixture folders must be organizational metadata and allow moving back to the scene root: " + error;
         return false;
     }
+    std::string secondGroupedInstance;
+    if (!grouped.addMarker(&secondGroupedInstance, &error)) {
+        outFail = "could not add the second instance for batch deletion: " + error;
+        return false;
+    }
+    const auto beforeDelete = grouped.copies();
+    const std::array protectedBatch{std::string_view(groupedInstance), sourceId};
+    const std::array copiesBatch{std::string_view(groupedInstance), std::string_view(secondGroupedInstance)};
+    if (grouped.remove(protectedBatch, &error) || grouped.copies() != beforeDelete
+        || !openGrouped(reopened) || reopened.copies() != beforeDelete
+        || !grouped.remove(copiesBatch, &error) || !openGrouped(reopened) || !reopened.copies().empty()
+        || reopened.state().categoryPath != firstFolder
+        || !grouped.undo(&error) || !openGrouped(reopened) || reopened.copies() != beforeDelete
+        || !grouped.redo(&error) || !openGrouped(reopened) || !reopened.copies().empty()) {
+        outFail = "fixture batch deletion must reject protected objects and save all copies in one undo step: " + error;
+        return false;
+    }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);
     FixtureSession incomplete(FixtureCase::AFrame0);
     if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()

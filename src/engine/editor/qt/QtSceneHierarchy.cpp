@@ -7,6 +7,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace engine::editor::qt {
 namespace {
 
@@ -41,6 +43,7 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     tree_ = new QTreeWidget(this);
     tree_->setAccessibleName(QStringLiteral("Scene objects"));
     tree_->setHeaderHidden(true);
+    tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setUniformRowHeights(true);
     tree_->setMinimumWidth(200);
     layout->addWidget(tree_, 1);
@@ -54,15 +57,18 @@ void SceneHierarchy::setScene(const QString& title) {
     tree_->clear();
     collapsedFolders_.clear();
     root_ = new QTreeWidgetItem(tree_, {title});
+    root_->setFlags(root_->flags() & ~Qt::ItemIsSelectable);
     rebuildObjects();
     applyFilter();
 }
 
-QByteArray SceneHierarchy::refresh(const QByteArray& selectedId, bool reveal) {
+QList<QByteArray> SceneHierarchy::refresh(const QList<QByteArray>& selectedIds, bool reveal) {
     if (!root_) {
         return {};
     }
     const QSignalBlocker block(tree_);
+    const auto* current = tree_->currentItem();
+    const auto currentId = current ? current->data(0, Qt::UserRole).toByteArray() : QByteArray{};
     const auto count = runtime_.layoutObjectCount();
     bool unchanged = static_cast<std::size_t>(objects_.size()) == count;
     for (std::size_t index = 0; unchanged && index < count; ++index) {
@@ -79,28 +85,63 @@ QByteArray SceneHierarchy::refresh(const QByteArray& selectedId, bool reveal) {
         rebuildObjects();
     }
     applyFilter();
-    auto* item = objects_.value(selectedId);
-    if (item && reveal) {
-        revealItem(*item);
+    QList<QByteArray> remaining;
+    QItemSelection selection;
+    QTreeWidgetItem* active = nullptr;
+    for (const auto& id : selectedIds) {
+        if (auto* item = objects_.value(id)) {
+            const auto index = tree_->indexFromItem(item);
+            selection.select(index, index);
+            remaining.push_back(id);
+            if (!active || id == currentId) {
+                active = item;
+            }
+        }
     }
-    if (tree_->currentItem() != item) {
-        tree_->setCurrentItem(item);
+    if (active && reveal) {
+        revealItem(*active);
     }
-    if (item && reveal) {
-        tree_->scrollToItem(item);
+    tree_->setCurrentItem(active, 0, QItemSelectionModel::NoUpdate);
+    tree_->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    if (active && reveal) {
+        tree_->scrollToItem(active);
     }
-    return item ? selectedId : QByteArray{};
+    return remaining;
 }
 
-void SceneHierarchy::selectObject(const QByteArray& id) {
+QList<QByteArray> SceneHierarchy::selectedObjectIds() const {
+    QList<QByteArray> ids;
+    for (const auto& index : tree_->selectionModel()->selectedRows(0)) {
+        const auto id = index.data(Qt::UserRole).toByteArray();
+        if (!id.isEmpty()) {
+            ids.push_back(id);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
+void SceneHierarchy::selectObject(const QByteArray& id, bool toggle) {
     auto* item = objects_.value(id);
-    if (item) {
-        revealItem(*item);
+    if (!item) {
+        if (!toggle) {
+            tree_->clearSelection();
+            tree_->setCurrentItem(nullptr, 0, QItemSelectionModel::NoUpdate);
+        }
+        return;
     }
-    tree_->setCurrentItem(item);
-    if (item) {
-        tree_->scrollToItem(item);
+    const auto index = tree_->indexFromItem(item);
+    auto* model = tree_->selectionModel();
+    QItemSelection selection(index, index);
+    if (toggle) {
+        auto updated = model->selection();
+        updated.merge(selection, QItemSelectionModel::Toggle);
+        selection = std::move(updated);
     }
+    revealItem(*item);
+    tree_->setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);
+    model->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    tree_->scrollToItem(item);
 }
 
 void SceneHierarchy::rebuildObjects() {
@@ -130,6 +171,7 @@ QTreeWidgetItem* SceneHierarchy::folder(const QString& path) {
     const auto slash = path.lastIndexOf(u'/');
     const auto parent = slash < 0 ? QString{} : path.left(slash);
     auto* item = new QTreeWidgetItem(folder(parent), {path.mid(slash + 1)});
+    item->setFlags(item->flags() & ~Qt::ItemIsSelectable);
     item->setData(0, kFolderPathRole, path);
     item->setData(0, kSearchTextRole, path);
     folders_.insert(path, item);
@@ -144,7 +186,7 @@ void SceneHierarchy::applyFilter() {
     auto* selected = tree_->currentItem();
     filterBranch(*root_, filter_->text().trimmed(), false);
     if (tree_->currentItem() != selected) {
-        tree_->setCurrentItem(selected);
+        tree_->setCurrentItem(selected, 0, QItemSelectionModel::NoUpdate);
     }
 }
 

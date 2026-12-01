@@ -472,7 +472,7 @@ public:
                 EditorProjectLayoutScale | EditorProjectLayoutReset | EditorProjectLayoutRename |
                 EditorProjectLayoutSuppress | EditorProjectLayoutDuplicate | EditorProjectLayoutReparent;
             if (isCopy) {
-                layout.capabilities |= EditorProjectLayoutDelete;
+                layout.capabilities |= EditorProjectLayoutDelete | EditorProjectLayoutBatchDelete;
             }
             layout.resetLabel = isCopy ? "Reset to Creation" : "Reset to Source";
             layout.displayName = marker.displayName.c_str();
@@ -547,6 +547,18 @@ public:
 
     bool deleteLayoutObject(const char* stableId, std::string* error) override {
         return placement_.remove(stableId ? stableId : "", error);
+    }
+
+    bool deleteLayoutObjects(const char* const* stableIds, std::size_t count, std::string* error) override {
+        if (!stableIds) {
+            return IEditorProjectRuntime::deleteLayoutObjects(stableIds, count, error);
+        }
+        std::vector<std::string_view> ids;
+        ids.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            ids.emplace_back(stableIds[index] ? stableIds[index] : "");
+        }
+        return placement_.remove(ids, error);
     }
 
     bool canUndoSceneEdit() const noexcept override { return placement_.canUndo(); }
