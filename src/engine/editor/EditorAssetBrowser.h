@@ -12,6 +12,7 @@
 namespace engine::editor {
 
 class IEditorProjectRuntime;
+struct ProjectDescriptor;
 
 struct WorkspaceProperty {
     std::string name;
@@ -31,6 +32,8 @@ struct WorkspaceAsset {
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
+std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,
+                                                 const ProjectDescriptor& descriptor);
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
 
 struct AssetBrowserCategory {

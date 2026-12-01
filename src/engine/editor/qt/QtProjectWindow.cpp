@@ -81,6 +81,9 @@ void ProjectWindow::recordProjectOpened() {
 
 void ProjectWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
+    if (event->isAccepted() && beforeClose_) {
+        beforeClose_();
+    }
     if (event->isAccepted() && projectOpened_) {
         QSettings settings(settingsPath_, QSettings::IniFormat);
         settings.beginGroup(projectKey_);
@@ -88,6 +91,10 @@ void ProjectWindow::closeEvent(QCloseEvent* event) {
         settings.setValue(QStringLiteral("layout"), saveState(1));
         settings.sync();
     }
+}
+
+void ProjectWindow::setBeforeClose(std::function<void()> callback) {
+    beforeClose_ = std::move(callback);
 }
 
 void ProjectWindow::openProjectDialog() {

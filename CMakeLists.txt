@@ -648,6 +648,7 @@ phlosion_apply_settings(engine_runtime)
 
 add_library(engine_editor_core STATIC
     src/engine/editor/EditorAssetBrowser.cpp
+    src/engine/editor/EditorDynamicLibrary.cpp
     src/engine/editor/EditorGameplayReload.cpp
     src/engine/editor/EditorGamePreviewRouting.cpp
     src/engine/editor/EditorRendererPreference.cpp
@@ -659,6 +660,9 @@ target_link_libraries(engine_editor_core
         engine_core
         nlohmann_json::nlohmann_json
 )
+if (CMAKE_DL_LIBS)
+    target_link_libraries(engine_editor_core PRIVATE ${CMAKE_DL_LIBS})
+endif()
 phlosion_apply_settings(engine_editor_core)
 
 if (PHLOSION_BUILD_EDITOR)
@@ -747,8 +751,10 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     add_executable(PhlosionQtEditor
         src/engine/editor/qt/PhlosionQtEditorMain.cpp
         src/engine/editor/qt/QtAssetBrowser.cpp
+        src/engine/editor/qt/QtAssetPreview.cpp
         src/engine/editor/qt/QtCookAndPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
+        src/engine/editor/qt/QtProjectCommands.cpp
         src/engine/editor/qt/QtProjectWindow.cpp
         src/engine/editor/qt/QtSceneCamera.cpp
         src/engine/editor/qt/QtSceneGizmo.cpp
@@ -1773,6 +1779,22 @@ if (PHLOSION_BUILD_TESTS)
         set_tests_properties(PhlosionQtSceneHierarchyContracts PROPERTIES
             TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
+
+        add_executable(PhlosionQtProjectToolsTests
+            tests/TestQtProjectTools.cpp
+            src/engine/editor/qt/QtAssetPreview.cpp
+            src/engine/editor/qt/QtProjectCommands.cpp)
+        target_link_libraries(PhlosionQtProjectToolsTests PRIVATE Qt6::Widgets engine_editor_core)
+        phlosion_apply_settings(PhlosionQtProjectToolsTests)
+        add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests)
+        set(_phlosion_qt_test_platform windows)
+        if (TARGET Qt6::QOffscreenIntegrationPlugin)
+            set(_phlosion_qt_test_platform offscreen)
+        endif()
+        set_tests_properties(PhlosionQtProjectToolsContracts PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
     endif()
 

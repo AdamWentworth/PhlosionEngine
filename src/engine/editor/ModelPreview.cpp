@@ -1,6 +1,7 @@
 #include "ModelPreview.h"
 #include "engine/models/PhlosionModelObject.h"
 #include "engine/render/Camera3D.h"
+#include "engine/render/IWorldDeformationPreparation.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -666,6 +667,18 @@ void ModelPreview::render(const EditorProjectRenderContext& context) {
     const ScopedWorldMaterialDebugView debug(renderer,
         impl_->options.showMaterials && impl_->options.showTextures ? impl_->options.materialDebugView : 0);
     renderer.beginWorldSceneColorPass(width,height);
+    std::vector<render::WorldSkinPalette> deformations;
+    for (const auto& batch : batches) {
+        if (batch.deformation) {
+            deformations.emplace_back(batch.deformation);
+        }
+        for (const auto& drawInstance : batch.instances) {
+            if (drawInstance.deformation) {
+                deformations.emplace_back(drawInstance.deformation);
+            }
+        }
+    }
+    render::prepareWorldDeformations(renderer, deformations);
     if (!grid.lines.empty()) renderer.drawDebugLines(grid.lines.data(),grid.lines.size(),width,height);
     const auto viewProjection=projection*view;
     const auto forward=camera.getDirection()*(impl_->lighting.forwardScale ? impl_->lighting.forwardScale(impl_->options.lightingProfile) : 1.0f);

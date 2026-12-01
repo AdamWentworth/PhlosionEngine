@@ -22,9 +22,11 @@ namespace {
 
 class AssetBrowser final : public QWidget {
 public:
-    AssetBrowser(const IEditorProjectRuntime& runtime, std::function<void(const WorkspaceAsset&)> preview,
+    AssetBrowser(const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
+                 std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
                  std::function<void(const WorkspaceAsset&)> place, QWidget* parent)
-        : QWidget(parent), runtime_(runtime), preview_(std::move(preview)), place_(std::move(place)) {
+        : QWidget(parent), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
+          preview_(std::move(preview)), place_(std::move(place)) {
         auto* layout = new QVBoxLayout(this);
         auto* filters = new QHBoxLayout;
         search_ = new QLineEdit(this);
@@ -68,7 +70,7 @@ public:
         matches_ = new QLabel(this);
         layout->addWidget(matches_);
 
-        connect(refresh, &QPushButton::clicked, this, &AssetBrowser::reload);
+        connect(refresh, &QPushButton::clicked, this, [this] { reload(true); });
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
         connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
@@ -79,17 +81,21 @@ public:
                 place_(*asset);
             }
         });
-        reload();
+        reload(true);
     }
 
-    void reload() {
+    void reload(bool rescanMounted) {
         const auto currentCategory = category_->currentData();
         const QSignalBlocker block(category_);
         {
             const QSignalBlocker blockResults(results_);
             results_->clear();
         }
-        assets_.clear();
+        if (rescanMounted) {
+            assets_ = discoverCookedAssets(projectRoot_, descriptor_);
+        } else {
+            std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
+        }
         appendProjectAssets(runtime_, assets_);
         addButton_->setVisible(std::ranges::any_of(assets_, &WorkspaceAsset::sceneInstantiable));
         category_->clear();
@@ -162,6 +168,8 @@ private:
     }
 
     const IEditorProjectRuntime& runtime_;
+    const ProjectDescriptor& descriptor_;
+    std::filesystem::path projectRoot_;
     std::function<void(const WorkspaceAsset&)> preview_;
     std::function<void(const WorkspaceAsset&)> place_;
     std::vector<WorkspaceAsset> assets_;
@@ -178,17 +186,18 @@ private:
 } // namespace
 
 QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
+                             const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place) {
     auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
-    dock->setWidget(new AssetBrowser(runtime, std::move(preview), std::move(place), dock));
+    dock->setWidget(new AssetBrowser(runtime, descriptor, projectRoot, std::move(preview), std::move(place), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
 
-void reloadAssetBrowser(QDockWidget& dock) {
-    static_cast<AssetBrowser*>(dock.widget())->reload();
+void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted) {
+    static_cast<AssetBrowser*>(dock.widget())->reload(rescanMounted);
 }
 
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {

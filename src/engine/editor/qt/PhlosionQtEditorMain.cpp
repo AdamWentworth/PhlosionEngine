@@ -1,5 +1,6 @@
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorBuildProfile.h"
+#include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorGamePreviewRouting.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneView.h"
@@ -7,9 +8,12 @@
 #include "engine/render/D3D12RenderBackend.h"
 #include "engine/render/RendererPolicy.h"
 #include "engine/render/VulkanRenderBackend.h"
+#include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
+#include "QtAssetPreview.h"
 #include "QtCookAndPlay.h"
 #include "QtGamePreview.h"
+#include "QtProjectCommands.h"
 #include "QtProjectWindow.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
@@ -33,7 +37,6 @@
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QLibrary>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -47,6 +50,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
@@ -58,7 +62,6 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -108,25 +111,13 @@ public:
         }
         renderer = chooseRenderer(projectJson, requestedRenderer);
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
-        library_.setFileName(QString::fromStdWString(pluginPath.wstring()));
-        if (!library_.load()) {
-            throw std::runtime_error(library_.errorString().toStdString());
-        }
-        const auto getContract = std::bit_cast<EditorProjectPluginContractFn>(
-            library_.resolve(kEditorProjectPluginContractSymbol));
-        const auto* contract = getContract ? getContract() : nullptr;
-        if (!validateEditorProjectPluginContract(contract, PHLOSION_EDITOR_BUILD_CONFIGURATION, error)) {
-            throw std::runtime_error(error);
-        }
-        if (const auto getSceneView = std::bit_cast<EditorSceneViewFn>(library_.resolve(kEditorSceneViewSymbol))) {
+        worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
+        runtime_ = loadRuntime(library_, pluginPath);
+        if (const auto getSceneView = library_.function<EditorSceneViewFn>(kEditorSceneViewSymbol)) {
             sceneView_ = getSceneView();
             if (!validEditorSceneView(sceneView_)) {
                 throw std::runtime_error("The editor plugin's optional scene view contract is incompatible.");
             }
-        }
-        runtime_ = Runtime(contract->createRuntime(), contract->destroyRuntime);
-        if (!runtime_) {
-            throw std::runtime_error("The editor plugin failed to create a runtime.");
         }
         descriptorPath_ = path.generic_string();
         projectRoot_ = path.parent_path().generic_string();
@@ -140,14 +131,34 @@ public:
         if (!runtime_->open(context, &error)) {
             throw std::runtime_error(error);
         }
+        if (!descriptor.assetPreviewPlugin.library.empty()) {
+            auto previewDescriptor = descriptor;
+            previewDescriptor.editorPlugin = descriptor.assetPreviewPlugin;
+            std::filesystem::path previewPath;
+            if (!resolveEditorPluginPath(path, previewDescriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, previewPath, &error)) {
+                throw std::runtime_error(error);
+            }
+            assetRuntime_ = loadRuntime(assetLibrary_, previewPath);
+            if (!assetRuntime_->open(context, &error)) {
+                throw std::runtime_error(error.empty() ? "The asset-preview plugin could not open the project." : error);
+            }
+        }
     }
 
-    ~Project() {
+    ~Project() { close(); }
+
+    void close() {
+        sceneView_ = nullptr;
+        assetRuntime_.reset();
+        assetLibrary_.close();
         runtime_.reset();
-        library_.unload();
+        library_.close();
     }
 
     IEditorProjectRuntime& runtime() { return *runtime_; }
+    IEditorProjectRuntime& assetPreviewProvider(const WorkspaceAsset& asset) {
+        return asset.projectRuntimeAsset || !assetRuntime_ ? *runtime_ : *assetRuntime_;
+    }
 
     EditorSceneCameraPose beginSceneView() {
         EditorSceneCameraPose pose;
@@ -196,16 +207,36 @@ public:
     ProjectDescriptor descriptor;
     std::filesystem::path path;
     std::string renderer;
+    engine::render::WorldMaterialProfile worldMaterialProfile;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
 
 private:
     using Runtime = std::unique_ptr<IEditorProjectRuntime, DestroyEditorProjectRuntimeFn>;
-    QLibrary library_;
+
+    static Runtime loadRuntime(DynamicLibrary& library, const std::filesystem::path& pluginPath) {
+        std::string error;
+        if (!library.open(pluginPath, error)) {
+            throw std::runtime_error(error);
+        }
+        const auto getContract = library.function<EditorProjectPluginContractFn>(kEditorProjectPluginContractSymbol);
+        const auto* contract = getContract ? getContract() : nullptr;
+        if (!validateEditorProjectPluginContract(contract, PHLOSION_EDITOR_BUILD_CONFIGURATION, error)) {
+            throw std::runtime_error(error + "\nPlugin: " + pluginPath.generic_string());
+        }
+        Runtime runtime(contract->createRuntime(), contract->destroyRuntime);
+        if (!runtime) {
+            throw std::runtime_error("The editor plugin failed to create a runtime: " + pluginPath.generic_string());
+        }
+        return runtime;
+    }
+    DynamicLibrary library_;
+    DynamicLibrary assetLibrary_;
     const EditorSceneViewExtension* sceneView_ = nullptr;
     std::string descriptorPath_;
     std::string projectRoot_;
     std::string scenePath_;
     Runtime runtime_{nullptr, nullptr};
+    Runtime assetRuntime_{nullptr, nullptr};
 };
 
 struct TransformChannel {
@@ -357,7 +388,21 @@ public:
         refreshPlacementControls();
     }
 
-    ~SceneViewport() override { game_.stop(); }
+    ~SceneViewport() override { closeProject(); }
+
+    void closeProject() {
+        if (closed_) {
+            return;
+        }
+        closed_ = true;
+        timer_.stop();
+        cancelDrag();
+        releasePointer();
+        game_.stop();
+        closeAssetPreview();
+        project_.close();
+        renderer_.reset();
+    }
 
     void bindHierarchy(qt::SceneHierarchy& hierarchy) {
         hierarchy_ = &hierarchy;
@@ -404,6 +449,15 @@ public:
     void bindAssetBrowser(QDockWidget& browser) {
         assets_ = &browser;
         qt::setAssetPlacementEnabled(browser, !game_.active());
+    }
+
+    void bindAssetPreview(QStackedWidget& stack, qt::AssetPreview& panel) {
+        inspectorStack_ = &stack;
+        assetPreviewPanel_ = &panel;
+    }
+
+    void bindProjectCommands(QDockWidget& dock) {
+        commands_ = &dock;
     }
 
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
@@ -486,7 +540,7 @@ public:
         }
         game_.sceneChanged();
         beginSceneView();
-        previewing_ = false;
+        closeAssetPreview();
         selectedIds_.clear();
         hoveredHandle_.reset();
         runtime_.selectLayoutObject(nullptr);
@@ -500,26 +554,31 @@ public:
         return true;
     }
 
-    void previewAsset(const WorkspaceAsset& asset, const std::filesystem::path& projectRoot) {
+    void previewAsset(const WorkspaceAsset& asset) {
         if (game_.active()) {
             showScene();
         }
         cancelDrag();
         releasePointer();
         std::string error;
-        const auto path = resolveAssetPreviewPath(projectRoot, asset);
-        if (!runtime_.selectAssetPreview(asset.id.c_str(), path.c_str(), &error)) {
+        const auto path = resolveAssetPreviewPath(project_.path.parent_path(), asset);
+        auto& preview = project_.assetPreviewProvider(asset);
+        if (!preview.selectAssetPreview(asset.id.c_str(), path.c_str(), &error)) {
             showScene();
             showMessage(error.empty() ? QStringLiteral("The asset preview could not be opened.")
                                       : QString::fromStdString(error), 8000);
             return;
         }
-        previewing_ = true;
+        previewRuntime_ = &preview;
+        if (assetPreviewPanel_ && inspectorStack_) {
+            assetPreviewPanel_->open(preview, QString::fromStdString(asset.displayName));
+            inspectorStack_->setCurrentWidget(assetPreviewPanel_);
+        }
         refreshPlacementControls();
         previewClock_.start();
         heading_->setText(QStringLiteral("Asset Preview — %1").arg(QString::fromStdString(asset.displayName)));
         back_->show();
-        const auto info = runtime_.assetPreviewInfo();
+        const auto info = preview.assetPreviewInfo();
         showMessage(info.ready && info.vertexCount != 0
             ? QStringLiteral("%1 vertices · %2 triangles").arg(info.vertexCount).arg(info.triangleCount)
             : QStringLiteral("Previewing %1.").arg(QString::fromStdString(asset.displayName)));
@@ -549,11 +608,41 @@ public:
         showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
     }
 
-    void selectObjects(QList<QByteArray> ids) {
-        if (ids == selectedIds_) {
+    void runProjectCommand(const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
+        if (previewRuntime_) {
             return;
         }
-        showScene();
+        cancelDrag();
+        releasePointer();
+        EditorProjectCommandResult result;
+        std::string error;
+        if (!runtime_.executeProjectCommand(id.constData(), values.data(), values.size(), result, &error)) {
+            showMessage(error.empty() ? QStringLiteral("The project command failed.") : QString::fromStdString(error), 8000);
+            return;
+        }
+        const auto status = result.status && *result.status ? QString::fromUtf8(result.status)
+                                                          : QStringLiteral("Project command completed.");
+        if (result.sceneChanged) {
+            sceneNeedsPrewarm_ = true;
+            refreshHierarchy();
+        }
+        if (result.assetsChanged && assets_) {
+            qt::reloadAssetBrowser(*assets_, true);
+        }
+        if ((result.sceneChanged || result.assetsChanged) && commands_) {
+            qt::reloadProjectCommands(*commands_);
+        }
+        refreshPlacementControls();
+        showMessage(status, 8000);
+    }
+
+    void selectObjects(QList<QByteArray> ids, bool returnToScene = true) {
+        if (closed_ || ids == selectedIds_) {
+            return;
+        }
+        if (returnToScene) {
+            showScene();
+        }
         cancelDrag();
         hoveredHandle_.reset();
         selectedIds_ = std::move(ids);
@@ -610,10 +699,22 @@ private:
         updateGameControls();
     }
 
+    void closeAssetPreview() {
+        previewRuntime_ = nullptr;
+        if (assetPreviewPanel_ && inspectorStack_) {
+            assetPreviewPanel_->closePreview();
+            inspectorStack_->setCurrentWidget(inspector_);
+        }
+    }
+
     void showScene() {
-        if (previewing_ || game_.active()) {
+        const bool wasPlaying = game_.active();
+        if (previewRuntime_ || wasPlaying) {
             game_.stop();
-            previewing_ = false;
+            closeAssetPreview();
+            if (wasPlaying && commands_) {
+                qt::reloadProjectCommands(*commands_);
+            }
             heading_->setText(QStringLiteral("Scene"));
             back_->hide();
             showMessage(QStringLiteral("Scene viewport restored."), 3000);
@@ -638,7 +739,10 @@ private:
                                           : QString::fromStdString(error), 8000);
                 return;
             }
-            previewing_ = false;
+            closeAssetPreview();
+            if (commands_) {
+                qt::reloadProjectCommands(*commands_);
+            }
             back_->hide();
             unsetCursor();
             heading_->setText(QStringLiteral("Game — %1").arg(scenario_->currentText()));
@@ -682,6 +786,9 @@ private:
     }
 
     bool event(QEvent* event) override {
+        if (closed_) {
+            return QWindow::event(event);
+        }
         if (event->type() == QEvent::PlatformSurface
             && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
                 == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
@@ -722,7 +829,7 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseDown, devicePixelRatio());
             return;
         }
-        if (previewing_) {
+        if (previewRuntime_) {
             return;
         }
         if (event->button() == Qt::LeftButton && !cameraDrag_) {
@@ -745,7 +852,7 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseMove, devicePixelRatio());
             return;
         }
-        if (previewing_) {
+        if (previewRuntime_) {
             return;
         }
         if (drag_) {
@@ -783,7 +890,7 @@ private:
     void keyPressEvent(QKeyEvent* event) override {
         if (workspace_ && event->matches(QKeySequence::Open)) {
             workspace_->openProjectDialog();
-        } else if (event->key() == Qt::Key_Escape && (previewing_ || game_.active())) {
+        } else if (event->key() == Qt::Key_Escape && (previewRuntime_ || game_.active())) {
             showScene();
         } else if (game_.key(*event, true)) {
             event->accept();
@@ -908,7 +1015,7 @@ private:
         hierarchy_->selectObject(stableId ? QByteArray(stableId) : QByteArray{}, toggle);
     }
 
-    bool editingScene() const { return !game_.active() && !previewing_; }
+    bool editingScene() const { return !game_.active() && !previewRuntime_; }
 
     void beginSceneView() {
         if (!camera_.setHome(project_.beginSceneView())) {
@@ -1065,6 +1172,9 @@ private:
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
         if (saved) {
             refreshHierarchy();
+            if (commands_) {
+                qt::reloadProjectCommands(*commands_);
+            }
         }
         refreshPlacementControls();
         showMessage(saved
@@ -1215,7 +1325,7 @@ private:
 
     void refreshHierarchy(const QList<QByteArray>& preferredIds, bool reveal = false) {
         if (hierarchy_) {
-            selectObjects(hierarchy_->refresh(preferredIds, reveal));
+            selectObjects(hierarchy_->refresh(preferredIds, reveal), false);
         }
     }
 
@@ -1247,6 +1357,9 @@ private:
         const bool editing = editingScene();
         if (assets_) {
             qt::setAssetPlacementEnabled(*assets_, !game_.active());
+        }
+        if (commands_) {
+            commands_->widget()->setEnabled(!previewRuntime_);
         }
         if (undo_ && redo_) {
             undo_->setEnabled(editing && runtime_.canUndoSceneEdit());
@@ -1345,7 +1458,7 @@ private:
             return;
         }
         const auto input = game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
-            : previewing_ ? QStringLiteral("Asset preview")
+            : previewRuntime_ ? QStringLiteral("Asset preview")
             : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning Scene") : QStringLiteral("Orbiting Scene"))
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
@@ -1355,6 +1468,9 @@ private:
     }
 
     void renderFrame() {
+        if (closed_) {
+            return;
+        }
         try {
             const auto hwnd = reinterpret_cast<HWND>(winId());
             RECT client{};
@@ -1366,9 +1482,11 @@ private:
             if (!renderer_) {
                 const engine::render::Win32RenderWindow window{hwnd};
                 if (useVulkan_) {
-                    renderer_ = std::make_unique<VulkanRenderBackend>(window, size.width(), size.height(), true);
+                    renderer_ = std::make_unique<VulkanRenderBackend>(
+                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
                 } else {
-                    renderer_ = std::make_unique<D3D12RenderBackend>(window, size.width(), size.height(), true);
+                    renderer_ = std::make_unique<D3D12RenderBackend>(
+                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
                 }
                 sceneNeedsPrewarm_ = true;
                 updateGameControls();
@@ -1395,16 +1513,20 @@ private:
                 sceneNeedsPrewarm_ = false;
             }
             Camera3D activeCamera = camera_.view();
+            bool assetReady = false;
             if (game_.active()) {
                 game_.camera().setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
                 game_.update();
-                runtime_.prepareFrame(*renderer_);
                 activeCamera = game_.camera();
                 gameStep_->setEnabled(game_.canStep());
-            } else if (previewing_) {
+            } else if (previewRuntime_) {
                 const auto elapsed = static_cast<float>(previewClock_.restart()) * 0.001f;
-                runtime_.updateAssetPreview(std::min(elapsed, 0.1f));
-                const auto info = runtime_.assetPreviewInfo();
+                previewRuntime_->updateAssetPreview(std::min(elapsed, 0.1f));
+                const auto info = previewRuntime_->assetPreviewInfo();
+                assetReady = info.ready;
+                if (assetPreviewPanel_) {
+                    assetPreviewPanel_->updatePreview(info);
+                }
                 const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
                 const auto target = glm::vec3(0.0f, info.boundsCenterY, 0.0f);
                 const auto distance = 3.5f * std::max(0.1f, info.boundsRadius) / std::min(aspect, 1.0f);
@@ -1413,6 +1535,7 @@ private:
             } else {
                 runtime_.update(0.0f);
             }
+            runtime_.prepareFrame(*renderer_);
             const auto viewProjection = activeCamera.getProjectionMatrix() * activeCamera.getViewMatrix();
             const auto activePosition = activeCamera.getPosition();
             const auto activeDirection = activeCamera.getDirection();
@@ -1432,13 +1555,15 @@ private:
                 runtime_.renderGamePreview(context);
             } else {
                 renderer_->beginWorldSceneColorPass(size.width(), size.height());
-                if (previewing_) {
-                    runtime_.renderAssetPreview(context);
+                if (previewRuntime_) {
+                    if (assetReady) {
+                        previewRuntime_->renderAssetPreview(context);
+                    }
                 } else {
                     runtime_.render(context);
                 }
                 renderer_->endWorldSceneColorPass();
-                if (!previewing_) {
+                if (!previewRuntime_) {
                     if (const auto gizmo = transformGizmo(selectedObject())) {
                         gizmo->draw(*renderer_, drag_ ? std::optional{drag_->gesture.handle} : hoveredHandle_);
                     }
@@ -1480,8 +1605,11 @@ private:
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
     QPointer<QDockWidget> assets_;
+    QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
     QPointer<SceneObjectInspector> inspector_;
+    QPointer<QStackedWidget> inspectorStack_;
+    QPointer<qt::AssetPreview> assetPreviewPanel_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
     QPointer<QWidget> transformControls_;
@@ -1508,7 +1636,8 @@ private:
     qreal pixelRatio_ = 0.0;
     int framesRendered_ = 0;
     bool focused_ = false;
-    bool previewing_ = false;
+    bool closed_ = false;
+    IEditorProjectRuntime* previewRuntime_ = nullptr;
     bool presented_ = false;
     bool sceneNeedsPrewarm_ = true;
 };
@@ -1556,8 +1685,12 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* inspectorScroll = new QScrollArea(inspectorDock);
     inspectorScroll->setWidgetResizable(true);
     inspectorScroll->setFrameShape(QFrame::NoFrame);
-    auto* inspector = new SceneObjectInspector(inspectorScroll);
-    inspectorScroll->setWidget(inspector);
+    auto* inspectorStack = new QStackedWidget(inspectorScroll);
+    auto* inspector = new SceneObjectInspector(inspectorStack);
+    auto* assetPreview = new qt::AssetPreview(inspectorStack);
+    inspectorStack->addWidget(inspector);
+    inspectorStack->addWidget(assetPreview);
+    inspectorScroll->setWidget(inspectorStack);
     inspectorDock->setWidget(inspectorScroll);
     window.addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
     window.resizeDocks({hierarchy, inspectorDock}, {220, 220}, Qt::Horizontal);
@@ -1589,8 +1722,11 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(project, useVulkan, *status, window, *undo, *redo, frameLimit, showOpenError);
+    window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] { if (viewport) viewport->closeProject(); });
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, sceneWindow, &SceneViewport::closeProject);
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
+    sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
     sceneWindow->bindObjectActions(*duplicate, *remove);
     sceneWindow->bindPreviewControls(*heading, *back);
     sceneWindow->addTransformControls(*headingRow, *central);
@@ -1600,19 +1736,26 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);
     window.setCentralWidget(central);
-    auto* assets = qt::addAssetBrowser(window, runtime,
-        [sceneWindow, root = project.path.parent_path()](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset, root); },
+    auto* assets = qt::addAssetBrowser(window, runtime, descriptor, project.path.parent_path(),
+        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); });
     sceneWindow->bindAssetBrowser(*assets);
     view->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {235}, Qt::Vertical);
+    auto* commands = qt::addProjectCommands(window, runtime,
+        [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
+            sceneWindow->runProjectCommand(id, values);
+        });
+    sceneWindow->bindProjectCommands(*commands);
+    view->addAction(commands->toggleViewAction());
     std::function<void(std::string_view)> setCookScene;
     if (project.cookAndPlay) {
         setCookScene = qt::addCookAndPlayControls(window, *view, *project.cookAndPlay,
                                                  project.path, useVulkan, descriptor.startupSceneId);
     }
     QObject::connect(scenePicker, &QComboBox::activated, sceneWindow,
-        [&, scenePicker, sceneWindow, sceneHierarchy, assets, activeIndex = startupIndex, setCookScene = std::move(setCookScene)](int index) mutable {
+        [&, scenePicker, sceneWindow, sceneHierarchy, assets, commands, activeIndex = startupIndex,
+            setCookScene = std::move(setCookScene)](int index) mutable {
             if (index == activeIndex) {
                 return;
             }
@@ -1624,6 +1767,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
             activeIndex = index;
             sceneHierarchy->setScene(QString::fromStdString(scene.displayName));
             qt::reloadAssetBrowser(*assets);
+            qt::reloadProjectCommands(*commands);
             if (setCookScene) {
                 setCookScene(scene.sceneId);
             }

@@ -1,6 +1,9 @@
 #include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/ProjectDescriptor.h"
 
 #include <array>
+#include <chrono>
+#include <fstream>
 
 bool test_editor_asset_browser_contract(std::string& outFail) {
     using namespace engine::editor;
@@ -39,5 +42,31 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     if (std::filesystem::path(resolveAssetPreviewPath(root, assets.front())) != root / "one.phlo" ||
         resolveAssetPreviewPath(root, WorkspaceAsset{.path = "fixture://mesh/one"}) != "fixture://mesh/one")
         return fail("Preview paths must resolve against the project root and preserve virtual paths.");
+    const auto temp = std::filesystem::canonical(std::filesystem::temp_directory_path()) /
+        ("phlosion-asset-catalog-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!std::filesystem::create_directory(temp)) {
+        return fail("Could not create a scratch asset catalog.");
+    }
+    struct Cleanup {
+        const std::filesystem::path& path;
+        ~Cleanup() {
+            std::error_code error;
+            if (const auto resolved = std::filesystem::weakly_canonical(path, error); !error && resolved == path) {
+                std::filesystem::remove_all(resolved, error);
+            }
+        }
+    } cleanup{temp};
+    std::filesystem::create_directory(temp / "cooked");
+    for (const auto* path : {"cooked/saved.phscene", "cooked/prop_model.phlo", "cooked/hidden.phlo", "cooked/loose.phmesh"}) {
+        std::ofstream(temp / path) << "catalog artifact";
+    }
+    ProjectDescriptor descriptor;
+    descriptor.contentMounts.push_back({.id = "example", .root = "cooked", .assetBrowserExcludePatterns = {"hidden.*"}});
+    const auto mounted = discoverCookedAssets(temp, descriptor);
+    if (mounted.size() != 2 || mounted[0].id != "cooked/saved.phscene" || mounted[0].previewable3d
+        || mounted[1].id != "cooked/prop_model.phlo" || !mounted[1].previewable3d
+        || mounted[1].displayName != "prop model" || mounted[1].projectRuntimeAsset) {
+        return fail("The shared mounted catalog must honor exclusions and expose project-relative cooked assets.");
+    }
     return true;
 }

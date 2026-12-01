@@ -2,6 +2,8 @@
 
 #include <QMainWindow>
 
+#include <functional>
+
 class QMenu;
 
 namespace engine::editor::qt {
@@ -14,6 +16,7 @@ public:
     void recordProjectOpened();
     void openProjectDialog();
     void reportOpenError(const QString& error);
+    void setBeforeClose(std::function<void()> callback);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -28,6 +31,7 @@ private:
     QString settingsPath_;
     QString projectKey_;
     QMenu* recentProjects_ = nullptr;
+    std::function<void()> beforeClose_;
     bool rememberWorkspace_;
     bool projectOpened_ = false;
 };

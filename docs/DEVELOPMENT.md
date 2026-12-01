@@ -162,16 +162,30 @@ fixture descriptor when
 `PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
 
 The **Asset Browser** lists the assets published by the project's editor plugin.
+It also indexes cooked scenes and prefabs from the project's content mounts
+and applies the descriptor's asset-browser exclusions.
 Filter by category or search by name, ID, type, or path. Select a row to read and
 copy its metadata. **Preview** or double-click opens a supported asset in the same
 native viewport. Use **Back to Scene** to resume editing and **Refresh** to reload
 the catalog. The public fixture publishes its active scene archive and the typed
 meshes used by that archive.
 
+When a descriptor names an `asset_preview_plugin`, it provides previews for
+mounted prefabs. The main project plugin provides previews for its own catalog.
+In Asset Preview, the Inspector shows asset statistics and the controls exposed
+by the preview kind. Animated previews can select a clip, pause, scrub, and
+change playback speed. Model previews also expose quality, lighting, and
+material views.
+
 Select the **Marker** mesh and click **Add to Scene** from Scene or Asset
 Preview. The editor saves and selects a new enabled instance using the asset's
 default transform and an open placement position. **Undo Scene Edit** removes
 the new instance and **Redo Scene Edit** restores it.
+
+Open **View > Project Tools** for commands published by the active project.
+Each command supplies its options and any required confirmation. Results appear
+in the status bar. Commands can refresh the scene or asset catalog after they
+run.
 
 **Play Game** starts a project-provided scenario in the native viewport. The
 fixture starts from the authored marker placement and advances at 60 Hz. Click
