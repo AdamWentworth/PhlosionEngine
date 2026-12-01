@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
                 static_cast<std::uint32_t>(marker - bundle.meshes.begin()), &error)) {
             throw std::runtime_error(error);
         }
-        if (placement.state() != FixtureMarkerPlacement{}) {
+        if (placement.hasCookedOverrides()) {
             bundle = buildFixtureBundle(*variant, placement.state(), placement.copies());
         }
         const auto overlapsInput = [&](const std::string& resource) {

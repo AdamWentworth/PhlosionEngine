@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -15,12 +16,47 @@ using namespace engine::assets::phlosion;
 constexpr char kCoordinateSystem[] = "fixture_world";
 constexpr char kTargetKind[] = "fixture_mesh";
 constexpr AuthoredSceneTransform kSourceTransform{};
+constexpr std::string_view kFolderIdPrefix = "folder/";
 
 bool fail(std::string* error, std::string message) {
     if (error) {
         *error = std::move(message);
     }
     return false;
+}
+
+bool validFolderPath(std::string_view path) {
+    if (path.ends_with('/')) {
+        return false;
+    }
+    while (!path.empty()) {
+        const auto slash = path.find('/');
+        const auto part = path.substr(0, slash);
+        if (part.empty() || part == "." || part == ".." || part.front() == ' ' || part.back() == ' '
+            || std::ranges::any_of(part, [](unsigned char ch) { return ch < 32 || ch == 127; })) {
+            return false;
+        }
+        path.remove_prefix(slash == std::string_view::npos ? path.size() : slash + 1);
+    }
+    return true;
+}
+
+std::string folderId(std::string_view path) {
+    return path.empty() ? std::string{} : std::string(kFolderIdPrefix) + std::string(path);
+}
+
+std::string_view folderPath(std::string_view id) {
+    return id.starts_with(kFolderIdPrefix) ? id.substr(kFolderIdPrefix.size()) : std::string_view{};
+}
+
+std::string_view parentFolder(std::string_view path) {
+    const auto separator = path.rfind('/');
+    return separator == std::string_view::npos ? std::string_view{} : path.substr(0, separator);
+}
+
+std::string_view folderName(std::string_view path) {
+    const auto separator = path.rfind('/');
+    return separator == std::string_view::npos ? path : path.substr(separator + 1);
 }
 
 } // namespace
@@ -62,7 +98,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 return fail(error, "The authored scene does not contain the fixture marker placement.");
             }
             const auto& node = *source;
-            if (!node.parentId.empty() || !node.transform
+            if (!node.transform
                 || !node.importedSource
                 || node.importedSource->targetKind != kTargetKind
                 || node.importedSource->logicalName != kFixtureMarkerId
@@ -70,20 +106,28 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 || node.importedSource->expectedSourceTransform != kSourceTransform) {
                 return fail(error, "The authored scene does not contain the fixture marker placement.");
             }
-            initial.marker = {*node.transform, node.displayName, node.enabled};
+            initial.marker = {*node.transform, node.displayName, node.enabled, std::string(folderPath(node.parentId))};
             const auto markerMeshId = fixtureMeshId(kFixtureMarkerId);
             std::ranges::sort(document.nodes, {}, &AuthoredSceneNode::siblingOrder);
-            for (const auto& copy : document.nodes) {
-                if (copy.id == kFixtureMarkerId) {
+            for (const auto& entry : document.nodes) {
+                if (entry.id == kFixtureMarkerId) {
                     continue;
                 }
-                if (!isFixtureMarkerCopyId(copy.id) || !copy.parentId.empty() || !copy.transform
-                    || !copy.prefabInstance || copy.prefabInstance->prototypeNodeId != kFixtureMarkerId
-                    || copy.prefabInstance->prefabAssetId != markerMeshId) {
-                    return fail(error, "Invalid fixture marker copy: " + copy.id);
+                if (entry.folder()) {
+                    const auto category = folderPath(entry.id);
+                    if (category.empty() || !validFolderPath(category) || entry.parentId != folderId(parentFolder(category))
+                        || entry.displayName != folderName(category)) {
+                        return fail(error, "Invalid fixture hierarchy folder: " + entry.id);
+                    }
+                    continue;
                 }
-                initial.copies.push_back({copy.id, {*copy.transform, copy.displayName, copy.enabled},
-                                          copy.prefabInstance->creationTransform});
+                if (!isFixtureMarkerCopyId(entry.id) || !entry.transform
+                    || !entry.prefabInstance || entry.prefabInstance->prototypeNodeId != kFixtureMarkerId
+                    || entry.prefabInstance->prefabAssetId != markerMeshId) {
+                    return fail(error, "Invalid fixture marker copy: " + entry.id);
+                }
+                initial.copies.push_back({entry.id, {*entry.transform, entry.displayName, entry.enabled,
+                                          std::string(folderPath(entry.parentId))}, entry.prefabInstance->creationTransform});
             }
         } else {
             AuthoredSceneNode marker;
@@ -168,6 +212,19 @@ bool FixtureScenePlacement::rename(std::string_view id, std::string_view name, s
         return fail(error, "Enter a non-empty marker name on one line.");
     }
     marker->displayName = name;
+    return apply(std::move(next), error);
+}
+
+bool FixtureScenePlacement::reparent(std::string_view id, std::string_view folder, std::string* error) {
+    auto next = history_[current_];
+    auto* marker = find(next, id);
+    if (!editable() || !marker) {
+        return fail(error, "Select an editable fixture marker.");
+    }
+    if (!validFolderPath(folder)) {
+        return fail(error, "Enter folder names separated by /, or clear the path to move to the scene root.");
+    }
+    marker->categoryPath = folder;
     return apply(std::move(next), error);
 }
 
@@ -271,26 +328,49 @@ bool FixtureScenePlacement::redo(std::string* error) {
 bool FixtureScenePlacement::save(const Edits& next, std::string* error) const {
     auto document = document_;
     document.nodes.assign(1, *std::ranges::find(document_.nodes, kFixtureMarkerId, &AuthoredSceneNode::id));
+    std::set<std::string> folders;
+    const auto collectFolders = [&](std::string_view folder) {
+        while (!folder.empty() && folders.emplace(folder).second) {
+            folder = parentFolder(folder);
+        }
+    };
     auto& node = document.nodes.front();
     node.transform = next.marker.transform;
     node.displayName = next.marker.displayName;
     node.enabled = next.marker.enabled;
+    node.parentId = folderId(next.marker.categoryPath);
+    collectFolders(next.marker.categoryPath);
     const auto markerOrder = node.siblingOrder;
     const auto markerMeshId = fixtureMeshId(kFixtureMarkerId);
     std::uint32_t siblingOrder = 0u;
-    for (const auto& copy : next.copies) {
+    const auto nextOrder = [&] {
         if (siblingOrder == markerOrder) {
             ++siblingOrder;
         }
+        return siblingOrder++;
+    };
+    for (const auto& copy : next.copies) {
         const auto original = std::ranges::find(document_.nodes, copy.id, &AuthoredSceneNode::id);
         auto instance = original == document_.nodes.end() ? AuthoredSceneNode{} : *original;
         instance.id = copy.id;
         instance.displayName = copy.placement.displayName;
         instance.enabled = copy.placement.enabled;
         instance.transform = copy.placement.transform;
-        instance.siblingOrder = siblingOrder++;
+        instance.parentId = folderId(copy.placement.categoryPath);
+        instance.siblingOrder = nextOrder();
         instance.prefabInstance = PrefabInstanceBinding{kFixtureMarkerId, markerMeshId, copy.creationTransform};
         document.nodes.push_back(std::move(instance));
+        collectFolders(copy.placement.categoryPath);
+    }
+    for (const std::string_view path : folders) {
+        const auto id = folderId(path);
+        const auto original = std::ranges::find(document_.nodes, id, &AuthoredSceneNode::id);
+        auto folder = original == document_.nodes.end() ? AuthoredSceneNode{} : *original;
+        folder.id = id;
+        folder.displayName = folderName(path);
+        folder.parentId = folderId(parentFolder(path));
+        folder.siblingOrder = nextOrder();
+        document.nodes.push_back(std::move(folder));
     }
     std::string contents;
     try {

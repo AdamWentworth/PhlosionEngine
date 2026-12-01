@@ -1610,6 +1610,43 @@ bool caseAuthoredPlacement(std::string& outFail) {
         outFail = "adding a fixture asset must place independent enabled instances and persist their undo history: " + error;
         return false;
     }
+    FixtureScenePlacement grouped;
+    const auto groupedPath = root / "grouped.scene.json";
+    const auto openGrouped = [&](FixtureScenePlacement& target) {
+        return target.open(groupedPath, engine::fixture::kFixtureSceneId, environment, markerIndex, &error);
+    };
+    const std::string_view sourceId = engine::fixture::kFixtureMarkerId;
+    constexpr std::string_view firstFolder = "Set Dressing/Lights";
+    constexpr std::string_view secondFolder = "Set Dressing/Lights/Markers";
+    std::string groupedInstance;
+    if (!openGrouped(grouped) || grouped.hasCookedOverrides()
+        || !grouped.reparent(sourceId, firstFolder, &error) || grouped.hasCookedOverrides()
+        || !grouped.undo(&error) || !grouped.addMarker(&groupedInstance, &error)
+        || !grouped.hasCookedOverrides() || grouped.state() != FixtureMarkerPlacement{}) {
+        outFail = "folder-only edits must leave the base cook intact, while an instance alone must trigger a cook: " + error;
+        return false;
+    }
+    const auto beforeGrouping = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, grouped.state(), grouped.copies());
+    if (grouped.reparent(groupedInstance, "Set Dressing//Lights", &error)
+        || grouped.reparent(groupedInstance, "Set Dressing/../Lights", &error)
+        || grouped.reparent(groupedInstance, "Set Dressing/ ", &error)
+        || !grouped.find(groupedInstance)->categoryPath.empty()
+        || !grouped.reparent(sourceId, firstFolder, &error)
+        || !grouped.reparent(groupedInstance, secondFolder, &error)
+        || !openGrouped(reopened) || reopened.state().categoryPath != firstFolder
+        || reopened.copies() != grouped.copies() || reopened.find(groupedInstance)->categoryPath != secondFolder
+        || !grouped.undo(&error) || !openGrouped(reopened) || !reopened.find(groupedInstance)->categoryPath.empty()
+        || !grouped.redo(&error) || !openGrouped(reopened) || reopened.copies() != grouped.copies()) {
+        outFail = "nested fixture folders must validate, reload, and participate in scene undo: " + error;
+        return false;
+    }
+    const auto afterGrouping = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.state(), reopened.copies());
+    if (afterGrouping.archiveBytes != beforeGrouping.archiveBytes
+        || !grouped.reparent(groupedInstance, "", &error) || !openGrouped(reopened)
+        || !reopened.find(groupedInstance)->categoryPath.empty() || reopened.state().categoryPath != firstFolder) {
+        outFail = "fixture folders must be organizational metadata and allow moving back to the scene root: " + error;
+        return false;
+    }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);
     FixtureSession incomplete(FixtureCase::AFrame0);
     if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()

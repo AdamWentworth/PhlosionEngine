@@ -25,6 +25,10 @@ public:
     const Transform* resetTarget(std::string_view id) const noexcept;
     const Transform& transform() const noexcept { return state().transform; }
     bool hasOverride() const noexcept { return transform() != Transform{}; }
+    bool hasCookedOverrides() const noexcept {
+        return !copies().empty() || hasOverride() || !state().enabled
+            || state().displayName != kFixtureMarkerDisplayName;
+    }
     bool preview(const Transform& transform, std::string* error) { return preview(transform, state().enabled, error); }
     bool preview(const Transform& transform, bool enabled, std::string* error) {
         return preview(kFixtureMarkerId, transform, enabled, error);
@@ -32,6 +36,7 @@ public:
     bool preview(std::string_view id, const Transform& transform, bool enabled, std::string* error);
     bool rename(std::string_view name, std::string* error) { return rename(kFixtureMarkerId, name, error); }
     bool rename(std::string_view id, std::string_view name, std::string* error);
+    bool reparent(std::string_view id, std::string_view folder, std::string* error);
     bool addMarker(std::string* createdId, std::string* error);
     bool duplicate(std::string_view id, std::string* createdId, std::string* error);
     bool remove(std::string_view id, std::string* error);

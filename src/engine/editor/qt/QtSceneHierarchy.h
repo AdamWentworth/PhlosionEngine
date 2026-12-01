@@ -1,0 +1,44 @@
+#pragma once
+
+#include <QHash>
+#include <QSet>
+#include <QWidget>
+
+class QLineEdit;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace engine::editor {
+
+class IEditorProjectRuntime;
+
+namespace qt {
+
+class SceneHierarchy final : public QWidget {
+public:
+    explicit SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* parent = nullptr);
+
+    QTreeWidget& tree() const { return *tree_; }
+    void setScene(const QString& title);
+    QByteArray refresh(const QByteArray& selectedId, bool reveal = false);
+    void selectObject(const QByteArray& id);
+
+private:
+    void rebuildObjects();
+    QTreeWidgetItem* folder(const QString& path);
+    void applyFilter();
+    bool filterBranch(QTreeWidgetItem& item, const QString& query, bool ancestorMatches);
+    void revealItem(QTreeWidgetItem& item);
+    void rememberExpansion(QTreeWidgetItem& item, bool expanded);
+
+    const IEditorProjectRuntime& runtime_;
+    QLineEdit* filter_ = nullptr;
+    QTreeWidget* tree_ = nullptr;
+    QTreeWidgetItem* root_ = nullptr;
+    QHash<QByteArray, QTreeWidgetItem*> objects_;
+    QHash<QString, QTreeWidgetItem*> folders_;
+    QSet<QString> collapsedFolders_;
+};
+
+} // namespace qt
+} // namespace engine::editor

@@ -136,6 +136,13 @@ Delete Object** to remove it. The imported marker stays available as the
 source for copies. Duplication and deletion use the same scene undo history,
 and saved copies appear in Game Preview and Cook & Play.
 
+The Hierarchy groups objects by the folder paths supplied by the project.
+Use **Filter scene objects** to find an object by name, stable ID, type, or
+folder. For an editable marker or instance, enter a path such as
+`Set Dressing/Lights` in the Inspector's **Folder** field and press Enter.
+Clear the field and press Enter to move the object to the scene root.
+Folder moves use scene undo and redo and preserve the object's transform.
+
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project

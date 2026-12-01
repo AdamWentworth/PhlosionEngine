@@ -752,6 +752,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtProjectWindow.cpp
         src/engine/editor/qt/QtSceneCamera.cpp
         src/engine/editor/qt/QtSceneGizmo.cpp
+        src/engine/editor/qt/QtSceneHierarchy.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)
     target_compile_definitions(PhlosionQtEditor PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
@@ -1762,6 +1763,17 @@ if (PHLOSION_BUILD_TESTS)
         set_tests_properties(PhlosionQtSceneGizmoContracts PROPERTIES
             TIMEOUT 120
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+        add_executable(PhlosionQtSceneHierarchyTests
+            tests/TestQtSceneHierarchy.cpp
+            src/engine/editor/qt/QtSceneHierarchy.cpp)
+        target_link_libraries(PhlosionQtSceneHierarchyTests PRIVATE Qt6::Widgets engine_editor_core)
+        phlosion_apply_settings(PhlosionQtSceneHierarchyTests)
+        add_test(NAME PhlosionQtSceneHierarchyContracts COMMAND PhlosionQtSceneHierarchyTests)
+        set_tests_properties(PhlosionQtSceneHierarchyContracts PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
     endif()
 
     add_executable(PhlosionInputTests tests/TestInputActions.cpp)

@@ -77,6 +77,7 @@ struct FixtureMarkerPlacement {
     AuthoredSceneTransform transform;
     std::string displayName = kFixtureMarkerDisplayName;
     bool enabled = true;
+    std::string categoryPath;
 
     bool operator==(const FixtureMarkerPlacement&) const = default;
 };

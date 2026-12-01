@@ -470,12 +470,13 @@ public:
             const auto& transform = marker.transform;
             layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate |
                 EditorProjectLayoutScale | EditorProjectLayoutReset | EditorProjectLayoutRename |
-                EditorProjectLayoutSuppress | EditorProjectLayoutDuplicate;
+                EditorProjectLayoutSuppress | EditorProjectLayoutDuplicate | EditorProjectLayoutReparent;
             if (isCopy) {
                 layout.capabilities |= EditorProjectLayoutDelete;
             }
             layout.resetLabel = isCopy ? "Reset to Creation" : "Reset to Source";
             layout.displayName = marker.displayName.c_str();
+            layout.categoryPath = marker.categoryPath.c_str();
             layout.translation = transform.translation;
             layout.rotationDegrees = transform.rotationDegrees;
             layout.scale = transform.scale;
@@ -528,6 +529,13 @@ public:
 
     bool renameLayoutObject(const EditorProjectLayoutObjectCommand& command, std::string* error) override {
         return placement_.rename(command.stableId ? command.stableId : "", command.value ? command.value : "", error);
+    }
+
+    bool reparentLayoutObject(const EditorProjectLayoutObjectCommand& command, std::string* error) override {
+        if (!command.stableId || !command.value) {
+            return IEditorProjectRuntime::reparentLayoutObject(command, error);
+        }
+        return placement_.reparent(command.stableId, command.value, error);
     }
 
     bool duplicateLayoutObject(const char* stableId, std::string* createdId, std::string* error) override {

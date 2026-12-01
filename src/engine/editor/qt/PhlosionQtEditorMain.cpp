@@ -13,6 +13,7 @@
 #include "QtProjectWindow.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
+#include "QtSceneHierarchy.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -49,7 +50,6 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
-#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -247,11 +247,6 @@ QString objectDisplayName(const EditorProjectLayoutObject& object) {
     return QString::fromUtf8(object.displayName ? object.displayName : object.stableId);
 }
 
-void updateHierarchyItem(QTreeWidgetItem& item, const EditorProjectLayoutObject& object) {
-    const auto label = objectDisplayName(object);
-    item.setText(0, object.suppressed ? QStringLiteral("%1 (disabled)").arg(label) : label);
-}
-
 class SceneObjectInspector final : public QWidget {
 public:
     explicit SceneObjectInspector(QWidget* parent) : QWidget(parent) {
@@ -265,6 +260,11 @@ public:
         name_->setAccessibleName(QStringLiteral("Object name"));
         name_->setToolTip(QStringLiteral("Press Enter to save the object name."));
         form_->addRow(QStringLiteral("Name"), name_);
+        folder_ = new QLineEdit(this);
+        folder_->setAccessibleName(QStringLiteral("Hierarchy folder"));
+        folder_->setPlaceholderText(QStringLiteral("Scene root"));
+        folder_->setToolTip(QStringLiteral("Separate folder names with / and press Enter to move the object."));
+        form_->addRow(QStringLiteral("Folder"), folder_);
         enabled_ = new QCheckBox(QStringLiteral("Enabled in Scene"), this);
         form_->addRow(enabled_);
         reset_ = new QPushButton(this);
@@ -295,6 +295,7 @@ public:
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
     QPushButton* resetButton() const { return reset_; }
     QLineEdit* nameField() const { return name_; }
+    QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
 
     void showObject(const EditorProjectLayoutObject& object) {
@@ -304,6 +305,9 @@ public:
         object_->setText(label);
         form_->setRowVisible(name_, canRename);
         name_->setText(canRename ? label : QString{});
+        const bool canReparent = (object.capabilities & EditorProjectLayoutReparent) != 0;
+        form_->setRowVisible(folder_, canReparent);
+        folder_->setText(canReparent ? QString::fromUtf8(object.categoryPath) : QString{});
         enabled_->setVisible((object.capabilities & EditorProjectLayoutSuppress) != 0);
         enabled_->setChecked(!object.suppressed);
         reset_->setText(QString::fromUtf8(object.resetLabel ? object.resetLabel : "Reset Transform"));
@@ -325,27 +329,11 @@ private:
     QFormLayout* form_ = nullptr;
     QLabel* object_ = nullptr;
     QLineEdit* name_ = nullptr;
+    QLineEdit* folder_ = nullptr;
     QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
-
-QTreeWidgetItem* appendHierarchyObjects(QTreeWidgetItem& root, const IEditorProjectRuntime& runtime,
-                                       const QByteArray& selectedId = {}) {
-    QTreeWidgetItem* selection = nullptr;
-    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
-        const auto object = runtime.layoutObject(index);
-        if (object.stableId && *object.stableId) {
-            auto* item = new QTreeWidgetItem(&root);
-            updateHierarchyItem(*item, object);
-            item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
-            if (selectedId == object.stableId) {
-                selection = item;
-            }
-        }
-    }
-    return selection;
-}
 
 class SceneViewport final : public QWindow {
 public:
@@ -364,9 +352,9 @@ public:
 
     ~SceneViewport() override { game_.stop(); }
 
-    void bindHierarchy(QTreeWidget& hierarchy) {
+    void bindHierarchy(qt::SceneHierarchy& hierarchy) {
         hierarchy_ = &hierarchy;
-        connect(&hierarchy, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        connect(&hierarchy.tree(), &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
             selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
         });
     }
@@ -375,6 +363,7 @@ public:
         inspector_ = &inspector;
         connect(inspector.resetButton(), &QPushButton::clicked, this, &SceneViewport::resetTransform);
         connect(inspector.nameField(), &QLineEdit::returnPressed, this, &SceneViewport::renameSelectedObject);
+        connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -534,7 +523,7 @@ public:
             return;
         }
         showScene();
-        refreshHierarchy(createdId.empty() ? selectedId_ : QByteArray::fromStdString(createdId));
+        refreshHierarchy(createdId.empty() ? selectedId_ : QByteArray::fromStdString(createdId), !createdId.empty());
         refreshPlacementControls();
         showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
     }
@@ -881,17 +870,7 @@ private:
             return;
         }
         const auto* stableId = pickSceneObject(position);
-        if (stableId) {
-            const auto id = QString::fromUtf8(stableId);
-            for (QTreeWidgetItemIterator it(hierarchy_.data()); *it; ++it) {
-                if ((*it)->data(0, Qt::UserRole).toString() == id) {
-                    hierarchy_->setCurrentItem(*it);
-                    hierarchy_->scrollToItem(*it);
-                    return;
-                }
-            }
-        }
-        hierarchy_->setCurrentItem(nullptr);
+        hierarchy_->selectObject(stableId ? QByteArray(stableId) : QByteArray{});
     }
 
     bool editingScene() const { return !game_.active() && !previewing_; }
@@ -1099,6 +1078,22 @@ private:
         showMessage(saved ? message : QString::fromStdString(error), 5000);
     }
 
+    void reparentSelectedObject() {
+        cancelDrag();
+        const auto object = selectedObject();
+        if (!editingScene() || !inspector_ || !(object.capabilities & EditorProjectLayoutReparent)) {
+            return;
+        }
+        const auto path = inspector_->folderField()->text().trimmed().toUtf8();
+        std::string error;
+        const bool saved = runtime_.reparentLayoutObject({selectedId_.constData(), path.constData()}, &error);
+        if (saved) {
+            refreshHierarchy(selectedId_, true);
+        }
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Object moved and saved.") : QString::fromStdString(error), 5000);
+    }
+
     void changeObjectCount(bool duplicate) {
         cancelDrag();
         const auto capability = duplicate ? EditorProjectLayoutDuplicate : EditorProjectLayoutDelete;
@@ -1111,44 +1106,21 @@ private:
             ? runtime_.duplicateLayoutObject(selectedId_.constData(), &createdId, &error)
             : runtime_.deleteLayoutObject(selectedId_.constData(), &error);
         if (saved) {
-            refreshHierarchy(duplicate && !createdId.empty() ? QByteArray::fromStdString(createdId) : selectedId_);
+            const bool selectCopy = duplicate && !createdId.empty();
+            refreshHierarchy(selectCopy ? QByteArray::fromStdString(createdId) : selectedId_, selectCopy);
         }
         refreshPlacementControls();
         const auto message = duplicate ? QStringLiteral("Object duplicated and saved.") : QStringLiteral("Object deleted and saved.");
         showMessage(saved ? message : QString::fromStdString(error), 5000);
     }
 
-    void refreshHierarchy(const QByteArray& preferredId) {
-        auto* root = hierarchy_ ? hierarchy_->topLevelItem(0) : nullptr;
-        if (!root) {
+    void refreshHierarchy(const QByteArray& preferredId, bool reveal = false) {
+        if (!hierarchy_) {
             return;
         }
-        const auto count = runtime_.layoutObjectCount();
-        bool matches = static_cast<std::size_t>(root->childCount()) == count;
-        for (std::size_t index = 0; matches && index < count; ++index) {
-            const auto object = runtime_.layoutObject(index);
-            auto* item = root->child(static_cast<int>(index));
-            matches = object.stableId && item->data(0, Qt::UserRole).toString() == QString::fromUtf8(object.stableId);
-            if (matches) {
-                updateHierarchyItem(*item, object);
-            }
-        }
-        if (matches) {
-            return;
-        }
-        QTreeWidgetItem* selection = nullptr;
-        {
-            const QSignalBlocker block(hierarchy_.data());
-            qDeleteAll(root->takeChildren());
-            selection = appendHierarchyObjects(*root, runtime_, preferredId);
-            hierarchy_->setCurrentItem(selection);
-        }
-        auto id = selection ? selection->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{};
+        auto id = hierarchy_->refresh(preferredId, reveal);
         if (id != selectedId_) {
             selectObject(std::move(id));
-        }
-        if (selection) {
-            hierarchy_->scrollToItem(selection);
         }
     }
 
@@ -1411,7 +1383,7 @@ private:
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
     QPointer<QDockWidget> assets_;
-    QPointer<QTreeWidget> hierarchy_;
+    QPointer<qt::SceneHierarchy> hierarchy_;
     QPointer<SceneObjectInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
@@ -1444,14 +1416,6 @@ private:
     bool sceneNeedsPrewarm_ = true;
 };
 
-void rebuildHierarchy(QTreeWidget& tree, const ProjectScene& scene, const IEditorProjectRuntime& runtime) {
-    const QSignalBlocker block(&tree);
-    tree.clear();
-    auto* root = new QTreeWidgetItem(&tree, {QString::fromStdString(scene.displayName)});
-    appendHierarchyObjects(*root, runtime);
-    root->setExpanded(true);
-}
-
 void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit, bool showOpenError) {
     const bool useVulkan = project.renderer == "vulkan";
     window.setWindowTitle(QStringLiteral("Phlosion Editor — %1")
@@ -1483,12 +1447,10 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     scenePicker->setCurrentIndex(startupIndex);
     scenePicker->setVisible(descriptor.scenes.size() > 1);
     hierarchyLayout->addWidget(scenePicker);
-    auto* tree = new QTreeWidget(hierarchyPanel);
-    tree->setHeaderHidden(true);
-    tree->setMinimumWidth(200);
     auto& runtime = project.runtime();
-    rebuildHierarchy(*tree, *startup, runtime);
-    hierarchyLayout->addWidget(tree, 1);
+    auto* sceneHierarchy = new qt::SceneHierarchy(runtime, hierarchyPanel);
+    sceneHierarchy->setScene(QString::fromStdString(startup->displayName));
+    hierarchyLayout->addWidget(sceneHierarchy, 1);
     hierarchy->setWidget(hierarchyPanel);
     window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
@@ -1530,7 +1492,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(project, useVulkan, *status, window, *undo, *redo, frameLimit, showOpenError);
-    sceneWindow->bindHierarchy(*tree);
+    sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindObjectActions(*duplicate, *remove);
     sceneWindow->bindPreviewControls(*heading, *back);
@@ -1553,7 +1515,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
                                                  project.path, useVulkan, descriptor.startupSceneId);
     }
     QObject::connect(scenePicker, &QComboBox::activated, sceneWindow,
-        [&, scenePicker, sceneWindow, tree, assets, activeIndex = startupIndex, setCookScene = std::move(setCookScene)](int index) mutable {
+        [&, scenePicker, sceneWindow, sceneHierarchy, assets, activeIndex = startupIndex, setCookScene = std::move(setCookScene)](int index) mutable {
             if (index == activeIndex) {
                 return;
             }
@@ -1563,7 +1525,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
                 return;
             }
             activeIndex = index;
-            rebuildHierarchy(*tree, scene, project.runtime());
+            sceneHierarchy->setScene(QString::fromStdString(scene.displayName));
             qt::reloadAssetBrowser(*assets);
             if (setCookScene) {
                 setCookScene(scene.sceneId);
