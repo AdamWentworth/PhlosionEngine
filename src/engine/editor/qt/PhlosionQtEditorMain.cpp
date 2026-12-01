@@ -3,6 +3,7 @@
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
 #include "engine/render/VulkanRenderBackend.h"
+#include "QtCookAndPlay.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -10,7 +11,9 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLibrary>
@@ -20,6 +23,8 @@
 #include <QPalette>
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
+#include <QScreen>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
@@ -32,9 +37,12 @@
 #include <bit>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 
 namespace {
@@ -43,15 +51,23 @@ using namespace engine::editor;
 
 class Project {
 public:
-    explicit Project(const std::filesystem::path& path) {
+    explicit Project(const std::filesystem::path& descriptorPath) : path(descriptorPath) {
         std::string error;
         std::filesystem::path scenePath;
         std::filesystem::path pluginPath;
-        if (!loadProjectDescriptor(path, descriptor, &error)
+        std::ifstream file(path, std::ios::binary);
+        if (!file) {
+            throw std::runtime_error("Could not open project descriptor " + path.generic_string());
+        }
+        std::ostringstream contents;
+        contents << file.rdbuf();
+        const auto projectJson = contents.str();
+        if (!parseProjectDescriptor(projectJson, descriptor, &error)
             || !resolveStartupScenePath(path, descriptor, scenePath, &error)
             || !resolveEditorPluginPath(path, descriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, pluginPath, &error)) {
             throw std::runtime_error(error);
         }
+        cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
         library_.setFileName(QString::fromStdWString(pluginPath.wstring()));
         if (!library_.load()) {
             throw std::runtime_error(library_.errorString().toStdString());
@@ -88,6 +104,8 @@ public:
     IEditorProjectRuntime& runtime() { return *runtime_; }
 
     ProjectDescriptor descriptor;
+    std::filesystem::path path;
+    std::optional<qt::CookAndPlayPrograms> cookAndPlay;
 
 private:
     using Runtime = std::unique_ptr<IEditorProjectRuntime, DestroyEditorProjectRuntimeFn>;
@@ -96,6 +114,52 @@ private:
     std::string projectRoot_;
     std::string scenePath_;
     Runtime runtime_{nullptr, nullptr};
+};
+
+class TranslationInspector final : public QWidget {
+public:
+    explicit TranslationInspector(QWidget* parent) : QWidget(parent) {
+        auto* layout = new QFormLayout(this);
+        layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        object_ = new QLabel(this);
+        object_->setWordWrap(true);
+        layout->addRow(object_);
+        auto* title = new QLabel(QStringLiteral("Translation"), this);
+        layout->addRow(title);
+        const std::array axes{QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")};
+        for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+            auto* field = new QDoubleSpinBox(this);
+            constexpr auto limit = static_cast<double>(std::numeric_limits<float>::max());
+            field->setRange(-limit, limit);
+            field->setDecimals(6);
+            field->setSingleStep(0.1);
+            field->setKeyboardTracking(false);
+            field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            field->setMinimumWidth(95);
+            field->setAccessibleName(QStringLiteral("Translation %1").arg(axes[axis]));
+            layout->addRow(axes[axis], field);
+            fields_[axis] = field;
+        }
+        showObject({.capabilities = 0u});
+    }
+
+    const std::array<QDoubleSpinBox*, 3>& fields() const { return fields_; }
+
+    void showObject(const EditorProjectLayoutObject& object) {
+        object_->setText(object.stableId ? QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
+                                        : QStringLiteral("Select an object"));
+        const bool movable = (object.capabilities & EditorProjectLayoutTranslate) != 0;
+        for (std::size_t axis = 0; axis < fields_.size(); ++axis) {
+            auto* field = fields_[axis];
+            const QSignalBlocker block(field);
+            field->setValue(object.translation[axis]);
+            field->setEnabled(movable);
+        }
+    }
+
+private:
+    QLabel* object_ = nullptr;
+    std::array<QDoubleSpinBox*, 3> fields_{};
 };
 
 class SceneViewport final : public QWindow {
@@ -111,13 +175,24 @@ public:
         connect(&timer_, &QTimer::timeout, this, &SceneViewport::renderFrame);
         connect(&undo, &QAction::triggered, this, [this] { changeHistory(false); });
         connect(&redo, &QAction::triggered, this, [this] { changeHistory(true); });
-        updateEditActions();
+        refreshPlacementControls();
+    }
+
+    void bindInspector(TranslationInspector& inspector) {
+        inspector_ = &inspector;
+        const auto& fields = inspector.fields();
+        for (std::size_t axis = 0; axis < fields.size(); ++axis) {
+            connect(fields[axis], &QDoubleSpinBox::valueChanged, this,
+                [this, axis](double value) { setTranslationAxis(axis, static_cast<float>(value)); });
+        }
+        refreshPlacementControls();
     }
 
     void selectObject(QByteArray id) {
         cancelDrag();
         selectedId_ = std::move(id);
         runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
+        refreshPlacementControls();
         const auto object = selectedObject();
         showMessage(object.capabilities & EditorProjectLayoutTranslate
             ? QStringLiteral("Drag the selected object in Scene. Release to save.")
@@ -276,15 +351,8 @@ private:
         auto translation = drag.object.translation;
         translation[0] += static_cast<float>((dx * drag.pixelsPerY.y() - dy * drag.pixelsPerY.x()) / drag.determinant);
         translation[1] += static_cast<float>((dy * drag.pixelsPerX.x() - dx * drag.pixelsPerX.y()) / drag.determinant);
-        const EditorProjectLayoutEdit edit{
-            .stableId = selectedId_.constData(),
-            .translation = translation,
-            .rotationDegrees = drag.object.rotationDegrees,
-            .scale = drag.object.scale,
-            .suppressed = drag.object.suppressed
-        };
         std::string error;
-        if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
+        if (!runtime_.previewLayoutObjectOverride(translationEdit(drag.object, translation), &error)) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return false;
@@ -307,7 +375,7 @@ private:
             return;
         }
         releaseDrag();
-        updateEditActions();
+        refreshPlacementControls();
         showMessage(QStringLiteral("Scene placement saved."), 5000);
     }
 
@@ -330,16 +398,44 @@ private:
         cancelDrag();
         std::string error;
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
-        updateEditActions();
+        refreshPlacementControls();
         showMessage(saved
             ? (redo ? QStringLiteral("Move redone and saved.") : QStringLiteral("Move undone and saved."))
             : QString::fromStdString(error), 5000);
     }
 
-    void updateEditActions() {
+    EditorProjectLayoutEdit translationEdit(const EditorProjectLayoutObject& object,
+                                            const std::array<float, 3>& translation) const {
+        return {
+            .stableId = selectedId_.constData(),
+            .translation = translation,
+            .rotationDegrees = object.rotationDegrees,
+            .scale = object.scale,
+            .suppressed = object.suppressed
+        };
+    }
+
+    void setTranslationAxis(std::size_t axis, float value) {
+        cancelDrag();
+        const auto object = selectedObject();
+        if (!(object.capabilities & EditorProjectLayoutTranslate) || value == object.translation[axis]) {
+            return;
+        }
+        auto translation = object.translation;
+        translation[axis] = value;
+        std::string error;
+        const bool saved = runtime_.setLayoutObjectOverride(translationEdit(object, translation), &error);
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Scene placement saved.") : QString::fromStdString(error), 5000);
+    }
+
+    void refreshPlacementControls() {
         if (undo_ && redo_) {
             undo_->setEnabled(runtime_.canUndoSceneEdit());
             redo_->setEnabled(runtime_.canRedoSceneEdit());
+        }
+        if (inspector_) {
+            inspector_->showObject(selectedObject());
         }
     }
 
@@ -440,6 +536,7 @@ private:
     QPointer<QStatusBar> statusBar_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
+    QPointer<TranslationInspector> inspector_;
     const int frameLimit_;
     QTimer timer_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
@@ -456,7 +553,10 @@ private:
 void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int frameLimit) {
     window.setWindowTitle(QStringLiteral("Phlosion Editor — %1")
         .arg(QString::fromStdString(project.descriptor.displayName)));
-    window.resize(1100, 720);
+    const auto available = window.screen()->availableGeometry().adjusted(16, 44, -16, -16);
+    const auto size = QSize(1240, 750).boundedTo(available.size());
+    window.resize(size);
+    window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
 
     auto* hierarchy = new QDockWidget(QStringLiteral("Hierarchy"), &window);
     hierarchy->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
@@ -484,7 +584,12 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     tree->expandAll();
     hierarchy->setWidget(tree);
     window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
-    window.resizeDocks({hierarchy}, {240}, Qt::Horizontal);
+    auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
+    inspectorDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    auto* inspector = new TranslationInspector(inspectorDock);
+    inspectorDock->setWidget(inspector);
+    window.addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
+    window.resizeDocks({hierarchy, inspectorDock}, {220, 220}, Qt::Horizontal);
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* undo = edit->addAction(QStringLiteral("&Undo Move"));
@@ -503,6 +608,7 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     heading->setContentsMargins(12, 7, 12, 7);
     layout->addWidget(heading);
     auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, *statusBar, *undo, *redo, frameLimit);
+    sceneWindow->bindInspector(*inspector);
     auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
     QObject::connect(tree, &QTreeWidget::currentItemChanged, sceneWindow, [sceneWindow](QTreeWidgetItem* item) {
         sceneWindow->selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
@@ -511,6 +617,9 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);
     window.setCentralWidget(central);
+    if (project.cookAndPlay) {
+        qt::addCookAndPlayControls(window, *project.cookAndPlay, project.path, useVulkan);
+    }
 }
 
 } // namespace

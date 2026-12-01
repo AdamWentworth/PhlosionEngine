@@ -1,6 +1,6 @@
 #include "engine/render/RendererPolicy.h"
 #include "engine/render/LegacyOpenGL.h"
-// Standalone public fixture host: creates a hidden native window, activates the
+// Standalone public fixture host: creates a native window, activates the
 // synthetic archive through PhlosionArchiveSession and presents the decoded
 // snapshot through the selected native renderer.
 
@@ -18,6 +18,8 @@
 #include <glad/glad.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -41,6 +43,7 @@ struct Arguments {
     std::optional<int> logicalFrame;
     int screenshotFrame = 6;
     bool hidden = true;
+    bool play = false;
 };
 
 std::string envOrEmpty(const char* name) {
@@ -106,6 +109,9 @@ Arguments parseArguments(int argc, char** argv) {
         } else if (const auto screenshotValue = valueAfter("--screenshot-frame=")) {
             arguments.screenshotFrame =
                 parseInt(*screenshotValue, "--screenshot-frame");
+        } else if (argument == "--play") {
+            arguments.play = true;
+            arguments.hidden = false;
         } else if (argument == "--visible") {
             arguments.hidden = false;
         } else if (!argument.empty()) {
@@ -132,7 +138,7 @@ Graphics createGraphics(const Arguments& arguments) {
             arguments.width,
             arguments.height,
             Window::GraphicsApi::Native,
-            false,
+            arguments.play,
             !arguments.hidden);
         int width = 0;
         int height = 0;
@@ -141,7 +147,7 @@ Graphics createGraphics(const Arguments& arguments) {
             graphics.window->getSDLWindow(),
             std::max(1, width),
             std::max(1, height),
-            false);
+            arguments.play);
         return graphics;
 #else
         throw std::runtime_error("D3D12 is only available on Windows.");
@@ -153,7 +159,7 @@ Graphics createGraphics(const Arguments& arguments) {
             arguments.width,
             arguments.height,
             Window::GraphicsApi::Vulkan,
-            false,
+            arguments.play,
             !arguments.hidden);
         int width = 0;
         int height = 0;
@@ -162,7 +168,7 @@ Graphics createGraphics(const Arguments& arguments) {
             graphics.window->getSDLWindow(),
             std::max(1, width),
             std::max(1, height),
-            false);
+            arguments.play);
         return graphics;
     }
     if (arguments.api != "opengl") {
@@ -174,13 +180,82 @@ Graphics createGraphics(const Arguments& arguments) {
         arguments.width,
         arguments.height,
         Window::GraphicsApi::OpenGL,
-        false,
+        arguments.play,
         !arguments.hidden);
     if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(SDL_GL_GetProcAddress))) {
         throw std::runtime_error("Failed to initialize GLAD for the fixture runtime.");
     }
     graphics.renderer = engine::render::createLegacyOpenGLBackend();
     return graphics;
+}
+
+void drawFrame(Graphics& graphics, const engine::fixture::FixtureContent& content,
+               int logicalFrame, int width, int height) {
+    auto& renderer = *graphics.renderer;
+    renderer.beginFrame(0.02f, 0.02f, 0.02f, 1.0f);
+    renderer.beginWorldSceneColorPass(width, height);
+    std::string error;
+    if (!engine::fixture::renderFixture(content, renderer, logicalFrame, width, height, nullptr, &error)) {
+        throw std::runtime_error("fixture render failed: " + error);
+    }
+    renderer.endWorldSceneColorPass();
+    renderer.endFrame();
+    if (!renderer.handlesPresentation()) {
+        graphics.window->swapBuffers();
+    }
+}
+
+void playFixture(Graphics& graphics, const engine::fixture::FixtureContent& content,
+                 int& logicalFrame, int& width, int& height) {
+    using Clock = std::chrono::steady_clock;
+    const auto& motion = content.findRole(engine::fixture::kFixtureMarkerId)->motion;
+    const auto span = static_cast<double>(motion.toFrame - motion.fromFrame);
+    constexpr double ticksPerSecond = 60.0;
+    double tick = std::clamp(static_cast<double>(logicalFrame) - motion.fromFrame, 0.0, span);
+    bool paused = false;
+    auto lastFrame = Clock::now();
+    auto& window = *graphics.window;
+    constexpr auto playingTitle = "Phlosion Fixture Play | Click or Space to Pause | Esc Closes";
+    constexpr auto pausedTitle = "Phlosion Fixture Paused | Click or Space to Resume | Esc Closes";
+    window.setTitle(playingTitle);
+    std::cout << "[PublicAssetFixture][Runtime] play ready api=" << graphics.renderer->backendId() << std::endl;
+
+    for (;;) {
+        const auto now = Clock::now();
+        if (!paused && (SDL_GetWindowFlags(window.getSDLWindow()) & SDL_WINDOW_MINIMIZED) == 0) {
+            const double elapsed = std::chrono::duration<double>(now - lastFrame).count();
+            tick = std::fmod(tick + elapsed * ticksPerSecond, 2.0 * span);
+        }
+        lastFrame = now;
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT
+                || (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)
+                || (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) {
+                return;
+            }
+            if ((event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_SPACE && !event.key.repeat)
+                || (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT)) {
+                paused = !paused;
+                window.setTitle(paused ? pausedTitle : playingTitle);
+            }
+        }
+        int newWidth = 0;
+        int newHeight = 0;
+        window.getDrawableSize(newWidth, newHeight);
+        if (newWidth <= 0 || newHeight <= 0
+            || (SDL_GetWindowFlags(window.getSDLWindow()) & SDL_WINDOW_MINIMIZED) != 0) {
+            SDL_Delay(16);
+            continue;
+        }
+        if (newWidth != width || newHeight != height) {
+            width = newWidth;
+            height = newHeight;
+            graphics.renderer->onResize(width, height);
+        }
+        logicalFrame = motion.fromFrame + static_cast<int>(std::min(tick, 2.0 * span - tick));
+        drawFrame(graphics, content, logicalFrame, width, height);
+    }
 }
 
 } // namespace
@@ -195,10 +270,13 @@ int main(int argc, char** argv) {
             throw std::runtime_error(
                 "unknown fixture case: " + arguments.fixtureCaseName);
         }
-        const int logicalFrame = arguments.logicalFrame.value_or(
+        int logicalFrame = arguments.logicalFrame.value_or(
             engine::fixture::fixtureCaseLogicalFrame(*fixtureCase));
         if (logicalFrame < 0) {
             throw std::runtime_error("fixture logical frame must be non-negative.");
+        }
+        if (arguments.play && engine::fixture::fixtureCaseReplaces(*fixtureCase)) {
+            throw std::runtime_error("Interactive fixture playback requires a scene A case.");
         }
 
         FixtureSession session(*fixtureCase);
@@ -226,44 +304,17 @@ int main(int argc, char** argv) {
                 " resolved to " + actualBackend);
         }
 
-        const int replacementFrame = 2;
-        const int totalFrames = arguments.screenshotFrame + 2;
-        bool replacementAttempted = false;
-        for (int frame = 1; frame <= totalFrames; ++frame) {
-            graphics.renderer->beginFrame(0.02f, 0.02f, 0.02f, 1.0f);
-            graphics.renderer->beginWorldSceneColorPass(width, height);
-            if (!replacementAttempted &&
-                engine::fixture::fixtureCaseReplaces(*fixtureCase) &&
-                frame >= replacementFrame) {
-                replacementAttempted = true;
-                std::string replacementError;
-                if (!session.attemptReplacement(&replacementError)) {
-                    throw std::runtime_error(
-                        "fixture replacement failed: " + replacementError);
+        if (arguments.play) {
+            playFixture(graphics, session.activeContent(), logicalFrame, width, height);
+        } else {
+            const bool replaces = engine::fixture::fixtureCaseReplaces(*fixtureCase);
+            const int totalFrames = arguments.screenshotFrame + 2;
+            for (int frame = 1; frame <= totalFrames; ++frame) {
+                if (replaces && frame == 2 && !session.attemptReplacement(&error)) {
+                    throw std::runtime_error("fixture replacement failed: " + error);
                 }
+                drawFrame(graphics, session.activeContent(), logicalFrame, width, height);
             }
-            std::string renderError;
-            engine::fixture::FixtureDrawStats stats;
-            if (!engine::fixture::renderFixture(
-                    session.activeContent(),
-                    *graphics.renderer,
-                    logicalFrame,
-                    width,
-                    height,
-                    &stats,
-                    &renderError)) {
-                throw std::runtime_error("fixture render failed: " + renderError);
-            }
-            graphics.renderer->endWorldSceneColorPass();
-            graphics.renderer->endFrame();
-            if (!graphics.renderer->handlesPresentation()) {
-                graphics.window->swapBuffers();
-            }
-        }
-
-        if (engine::fixture::fixtureCaseReplaces(*fixtureCase) &&
-            !session.transition().attempted) {
-            throw std::runtime_error("fixture replacement case never attempted its replacement.");
         }
 
         const engine::fixture::FixtureHandshake handshake =

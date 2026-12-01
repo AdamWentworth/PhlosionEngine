@@ -743,7 +743,10 @@ if (PHLOSION_BUILD_EDITOR)
 endif()
 
 if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
-    add_executable(PhlosionQtEditor src/engine/editor/qt/PhlosionQtEditorMain.cpp)
+    add_executable(PhlosionQtEditor
+        src/engine/editor/qt/PhlosionQtEditorMain.cpp
+        src/engine/editor/qt/QtCookAndPlay.cpp
+    )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)
     target_compile_definitions(PhlosionQtEditor PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
     set_target_properties(PhlosionQtEditor PROPERTIES
@@ -1452,7 +1455,8 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
         )
         phlosion_apply_settings(PublicAssetFixtureEditorPlugin)
         if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
-            add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin)
+            add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin
+                PublicAssetFixtureCook PublicAssetFixtureRuntime)
             file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
                 INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
         endif()

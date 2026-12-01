@@ -107,8 +107,10 @@ cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. With the fixture open, select **Marker** in Hierarchy and
 left-drag it from its center in Scene. Release to save the placement, or press
-Escape during the drag to cancel it. **Edit > Undo Move** and **Redo Move**
-also save the resulting placement. Reopening loads it from
+Escape during the drag to cancel it. For an exact value, edit an axis under
+**Inspector > Translation** and press Enter. Both editing paths share
+**Edit > Undo Move** and **Redo Move**, which save the resulting placement.
+Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 
 Hold the right mouse button in Scene to capture the pointer. Release the button
@@ -118,13 +120,24 @@ launch uses the generated fixture descriptor when
 
 ### Cook and run the fixture
 
+In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory
+and opens it in the standalone runtime on the editor's selected renderer.
+Click the scene or press Space in the runtime to pause or resume. Press Escape
+to close the runtime or use **Stop** in the editor. **View > Play Output** shows
+the cook and runtime logs.
+
+The optional `cook_and_play` entry declares portable project-relative
+`cooker` and `runtime` executable paths. The cooker receives the project
+descriptor and an output directory. The runtime receives `--cooked-root`,
+`--api`, and `--play`.
+
 After moving the Marker, cook the saved project and launch it with the standalone
-fixture runtime.
+fixture runtime from PowerShell as well.
 
 ```powershell
 cmake --build build --config RelWithDebInfo --target PublicAssetFixtureCook PublicAssetFixtureRuntime
 .\build\RelWithDebInfo\PublicAssetFixtureCook.exe .\build\RelWithDebInfo\PublicAssetFixture.phlosion.project.json .\build\cooked-fixture
-.\build\RelWithDebInfo\PublicAssetFixtureRuntime.exe --cooked-root=.\build\cooked-fixture --api=d3d12 --visible
+.\build\RelWithDebInfo\PublicAssetFixtureRuntime.exe --cooked-root=.\build\cooked-fixture --api=d3d12 --play
 ```
 
 The output contains `fixture/scene-a.phscene` and the loose resources it

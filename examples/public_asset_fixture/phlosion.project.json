@@ -25,5 +25,9 @@
       "status": "implemented"
     }
   ],
-  "editor_plugin": { "library": "PublicAssetFixtureEditorPlugin", "directory": "." }
+  "editor_plugin": { "library": "PublicAssetFixtureEditorPlugin", "directory": "." },
+  "cook_and_play": {
+    "cooker": "PublicAssetFixtureCook.exe",
+    "runtime": "PublicAssetFixtureRuntime.exe"
+  }
 }
