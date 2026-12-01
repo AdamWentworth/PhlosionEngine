@@ -36,7 +36,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
         .coordinateSystem = kCoordinateSystem,
         .nodes = {}
     };
-    FixtureMarkerPlacement initial;
+    Edits initial;
     if (!path.empty()) {
         std::error_code statusError;
         const bool exists = std::filesystem::exists(path, statusError);
@@ -54,11 +54,15 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 return false;
             }
             if (document.sceneId != sceneId || document.baseEnvironmentAssetId != environmentId
-                || document.coordinateSystem != kCoordinateSystem || document.nodes.size() != 1) {
+                || document.coordinateSystem != kCoordinateSystem) {
                 return fail(error, "The authored scene does not match this fixture.");
             }
-            const auto& node = document.nodes.front();
-            if (node.id != kFixtureMarkerId || !node.transform
+            const auto source = std::ranges::find(document.nodes, kFixtureMarkerId, &AuthoredSceneNode::id);
+            if (source == document.nodes.end()) {
+                return fail(error, "The authored scene does not contain the fixture marker placement.");
+            }
+            const auto& node = *source;
+            if (!node.parentId.empty() || !node.transform
                 || !node.importedSource
                 || node.importedSource->targetKind != kTargetKind
                 || node.importedSource->logicalName != kFixtureMarkerId
@@ -66,7 +70,21 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 || node.importedSource->expectedSourceTransform != kSourceTransform) {
                 return fail(error, "The authored scene does not contain the fixture marker placement.");
             }
-            initial = {*node.transform, node.displayName, node.enabled};
+            initial.marker = {*node.transform, node.displayName, node.enabled};
+            const auto markerMeshId = fixtureMeshId(kFixtureMarkerId);
+            std::ranges::sort(document.nodes, {}, &AuthoredSceneNode::siblingOrder);
+            for (const auto& copy : document.nodes) {
+                if (copy.id == kFixtureMarkerId) {
+                    continue;
+                }
+                if (!isFixtureMarkerCopyId(copy.id) || !copy.parentId.empty() || !copy.transform
+                    || !copy.prefabInstance || copy.prefabInstance->prototypeNodeId != kFixtureMarkerId
+                    || copy.prefabInstance->prefabAssetId != markerMeshId) {
+                    return fail(error, "Invalid fixture marker copy: " + copy.id);
+                }
+                initial.copies.push_back({copy.id, {*copy.transform, copy.displayName, copy.enabled},
+                                          copy.prefabInstance->creationTransform});
+            }
         } else {
             AuthoredSceneNode marker;
             marker.id = kFixtureMarkerId;
@@ -85,18 +103,50 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
     document_ = std::move(document);
     history_.assign(1, initial);
     current_ = 0;
+    nextCopyNumber_ = 1;
     cancel();
     return true;
 }
 
-bool FixtureScenePlacement::preview(const Transform& transform, bool enabled, std::string* error) {
-    if (!editable()) {
-        return fail(error, "The fixture marker requires an editable scene.");
+const FixtureMarkerPlacement* FixtureScenePlacement::find(std::string_view id) const noexcept {
+    if (id == kFixtureMarkerId) {
+        return &state();
+    }
+    const auto& items = copies();
+    const auto found = std::ranges::find(items, id, &FixtureMarkerCopy::id);
+    return found == items.end() ? nullptr : &found->placement;
+}
+
+FixtureMarkerPlacement* FixtureScenePlacement::find(Edits& edits, std::string_view id) noexcept {
+    if (id == kFixtureMarkerId) {
+        return &edits.marker;
+    }
+    const auto found = std::ranges::find(edits.copies, id, &FixtureMarkerCopy::id);
+    return found == edits.copies.end() ? nullptr : &found->placement;
+}
+
+const FixtureScenePlacement::Transform* FixtureScenePlacement::resetTarget(std::string_view id) const noexcept {
+    if (id == kFixtureMarkerId) {
+        return &kSourceTransform;
+    }
+    const auto& items = copies();
+    const auto found = std::ranges::find(items, id, &FixtureMarkerCopy::id);
+    return found == items.end() ? nullptr : &found->creationTransform;
+}
+
+bool FixtureScenePlacement::preview(std::string_view id, const Transform& transform, bool enabled, std::string* error) {
+    auto next = history_[current_];
+    auto* marker = find(next, id);
+    if (!editable() || !marker) {
+        return fail(error, "Select an editable fixture marker.");
     }
     if (!validAuthoredSceneTransform(transform)) {
         return fail(error, "The marker requires finite transform values and positive scale on every axis.");
     }
-    preview_ = FixtureMarkerPlacement{transform, history_[current_].displayName, enabled};
+    marker->transform = transform;
+    marker->enabled = enabled;
+    previewId_ = id;
+    preview_ = std::move(next);
     return true;
 }
 
@@ -107,20 +157,57 @@ bool FixtureScenePlacement::commit(std::string* error) {
     return apply(*preview_, error);
 }
 
-bool FixtureScenePlacement::rename(std::string_view name, std::string* error) {
-    if (!editable()) {
-        return fail(error, "The fixture marker requires an editable scene.");
+bool FixtureScenePlacement::rename(std::string_view id, std::string_view name, std::string* error) {
+    auto next = history_[current_];
+    auto* marker = find(next, id);
+    if (!editable() || !marker) {
+        return fail(error, "Select an editable fixture marker.");
     }
     if (name.find_first_not_of(' ') == std::string_view::npos
         || std::ranges::any_of(name, [](unsigned char character) { return character < 32 || character == 127; })) {
         return fail(error, "Enter a non-empty marker name on one line.");
     }
-    auto next = history_[current_];
-    next.displayName = name;
+    marker->displayName = name;
     return apply(std::move(next), error);
 }
 
-bool FixtureScenePlacement::apply(FixtureMarkerPlacement next, std::string* error) {
+bool FixtureScenePlacement::duplicate(std::string_view id, std::string* createdId, std::string* error) {
+    auto next = history_[current_];
+    const auto* source = find(next, id);
+    if (!editable() || !source) {
+        return fail(error, "Select an editable fixture marker to duplicate.");
+    }
+    std::string copyId;
+    auto number = nextCopyNumber_;
+    do {
+        copyId = kFixtureMarkerCopyPrefix + std::to_string(number++);
+    } while (find(next, copyId));
+    auto placement = *source;
+    placement.displayName += " Copy";
+    placement.transform.translation[0] += 0.5f;
+    const auto creation = placement.transform;
+    next.copies.push_back({copyId, std::move(placement), creation});
+    if (!apply(std::move(next), error)) {
+        return false;
+    }
+    nextCopyNumber_ = number;
+    if (createdId) {
+        *createdId = std::move(copyId);
+    }
+    return true;
+}
+
+bool FixtureScenePlacement::remove(std::string_view id, std::string* error) {
+    auto next = history_[current_];
+    const auto found = std::ranges::find(next.copies, id, &FixtureMarkerCopy::id);
+    if (!editable() || found == next.copies.end()) {
+        return fail(error, "Select a fixture marker copy to delete.");
+    }
+    next.copies.erase(found);
+    return apply(std::move(next), error);
+}
+
+bool FixtureScenePlacement::apply(Edits next, std::string* error) {
     if (next != history_[current_]) {
         history_.reserve(current_ + 2);
         if (!save(next, error)) {
@@ -158,12 +245,30 @@ bool FixtureScenePlacement::redo(std::string* error) {
     return true;
 }
 
-bool FixtureScenePlacement::save(const FixtureMarkerPlacement& marker, std::string* error) const {
+bool FixtureScenePlacement::save(const Edits& next, std::string* error) const {
     auto document = document_;
+    document.nodes.assign(1, *std::ranges::find(document_.nodes, kFixtureMarkerId, &AuthoredSceneNode::id));
     auto& node = document.nodes.front();
-    node.transform = marker.transform;
-    node.displayName = marker.displayName;
-    node.enabled = marker.enabled;
+    node.transform = next.marker.transform;
+    node.displayName = next.marker.displayName;
+    node.enabled = next.marker.enabled;
+    const auto markerOrder = node.siblingOrder;
+    const auto markerMeshId = fixtureMeshId(kFixtureMarkerId);
+    std::uint32_t siblingOrder = 0u;
+    for (const auto& copy : next.copies) {
+        if (siblingOrder == markerOrder) {
+            ++siblingOrder;
+        }
+        const auto original = std::ranges::find(document_.nodes, copy.id, &AuthoredSceneNode::id);
+        auto instance = original == document_.nodes.end() ? AuthoredSceneNode{} : *original;
+        instance.id = copy.id;
+        instance.displayName = copy.placement.displayName;
+        instance.enabled = copy.placement.enabled;
+        instance.transform = copy.placement.transform;
+        instance.siblingOrder = siblingOrder++;
+        instance.prefabInstance = PrefabInstanceBinding{kFixtureMarkerId, markerMeshId, copy.creationTransform};
+        document.nodes.push_back(std::move(instance));
+    }
     std::string contents;
     try {
         contents = serializeAuthoredSceneDocument(document);

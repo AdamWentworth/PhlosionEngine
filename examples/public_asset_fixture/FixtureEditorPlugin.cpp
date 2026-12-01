@@ -28,6 +28,7 @@ namespace {
 using namespace engine::editor;
 using engine::fixture::AuthoredSceneTransform;
 using engine::fixture::FixtureMarkerPlacement;
+using engine::fixture::FixtureObject;
 using engine::fixture::FixtureView;
 using engine::fixture::kFixtureMarkerDisplayName;
 using engine::fixture::kFixtureMarkerId;
@@ -181,13 +182,14 @@ public:
         if (!session_ || !stableId) {
             return false;
         }
+        const auto* marker = placement_.editable() ? placement_.find(stableId) : nullptr;
         const auto& objects = session_->activeContent().objects;
-        const auto object = std::ranges::find(objects, stableId, &engine::fixture::FixtureObject::id);
+        const auto object = std::ranges::find(objects, marker ? kFixtureMarkerId : stableId, &FixtureObject::id);
         if (object == objects.end() || object->mesh.vertices.empty() || !object->enabled
-            || (isMarker(stableId) && !placement_.state().enabled)) {
+            || (marker && !marker->enabled)) {
             return false;
         }
-        const auto* transform = placement_.editable() ? &placement_.transform() : nullptr;
+        const auto* transform = marker ? &marker->transform : nullptr;
         const auto model = glm::make_mat4(engine::fixture::fixtureModelMatrix(*object, logicalFrame_, transform).data());
         glm::vec3 minimum(std::numeric_limits<float>::max());
         glm::vec3 maximum(std::numeric_limits<float>::lowest());
@@ -231,6 +233,7 @@ public:
         }
         sceneProjection_ = view.viewProjection;
         const auto* marker = placement_.editable() ? &placement_.state() : nullptr;
+        const auto copies = markerCopies();
         std::string renderError;
         if (!engine::fixture::renderFixture(
                 content,
@@ -241,7 +244,8 @@ public:
                 &drawStats_,
                 &renderError,
                 marker,
-                &view)) {
+                &view,
+                copies)) {
             throw std::runtime_error(
                 "public fixture render failed: " + renderError);
         }
@@ -257,7 +261,8 @@ public:
                     context.surfaceWidth,
                     context.surfaceHeight,
                     marker,
-                    &view);
+                    &view,
+                    copies);
             std::string handshakeError;
             if (!engine::fixture::writeFixtureHandshake(
                     handshakePath_,
@@ -275,8 +280,7 @@ public:
             return result;
         }
         result.sceneCount = 1u;
-        result.drawClassCount = static_cast<std::uint32_t>(
-            session_->activeContent().objects.size());
+        result.drawClassCount = static_cast<std::uint32_t>(layoutObjectCount());
         result.visibleTriangleCount =
             static_cast<std::uint64_t>(drawStats_.triangles);
         result.shadowTriangleCount = 0u;
@@ -322,6 +326,7 @@ public:
     void resetGamePreview() override {
         gameTick_ = 0;
         gameMarkerPlacement_ = placement_.state();
+        gameMarkerCopies_ = markerCopies();
         gameMarkerStartX_ = gameMarkerPlacement_.transform.translation[0];
         gameMarkerNudge_ = 0.0f;
     }
@@ -350,7 +355,7 @@ public:
         renderer.beginWorldSceneColorPass(context.surfaceWidth, context.surfaceHeight);
         std::string error;
         const bool drawn = engine::fixture::renderFixture(content, renderer, frame,
-            context.surfaceWidth, context.surfaceHeight, nullptr, &error, &gameMarkerPlacement_);
+            context.surfaceWidth, context.surfaceHeight, nullptr, &error, &gameMarkerPlacement_, nullptr, gameMarkerCopies_);
         renderer.endWorldSceneColorPass();
         if (!drawn) {
             throw std::runtime_error("public fixture game preview failed: " + error);
@@ -429,7 +434,7 @@ public:
     }
 
     std::size_t layoutObjectCount() const noexcept override {
-        return session_ ? session_->activeContent().objects.size() : 0u;
+        return session_ ? session_->activeContent().objects.size() + placement_.copies().size() : 0u;
     }
 
     engine::editor::EditorProjectLayoutObject layoutObject(
@@ -437,26 +442,32 @@ public:
         if (index >= layoutObjectCount()) {
             return {};
         }
-        const auto& object = session_->activeContent().objects[index];
+        const auto& content = session_->activeContent();
+        const bool isCopy = index >= content.objects.size();
+        const auto* copy = isCopy ? &placement_.copies()[index - content.objects.size()] : nullptr;
+        const auto& object = isCopy ? *content.findRole(kFixtureMarkerId) : content.objects[index];
         EditorProjectLayoutObject layout{
-            .stableId = object.id.c_str(),
+            .stableId = isCopy ? copy->id.c_str() : object.id.c_str(),
             .displayName = object.displayName.c_str(),
             .typeName = "Mesh",
             .capabilities = 0u
         };
-        if (placement_.editable() && isMarker(layout.stableId)) {
-            const auto& marker = placement_.state();
+        if (placement_.editable() && (isCopy || isMarker(layout.stableId))) {
+            const auto& marker = isCopy ? copy->placement : placement_.state();
             const auto& transform = marker.transform;
             layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate |
                 EditorProjectLayoutScale | EditorProjectLayoutReset | EditorProjectLayoutRename |
-                EditorProjectLayoutSuppress;
-            layout.resetLabel = "Reset to Source";
+                EditorProjectLayoutSuppress | EditorProjectLayoutDuplicate;
+            if (isCopy) {
+                layout.capabilities |= EditorProjectLayoutDelete;
+            }
+            layout.resetLabel = isCopy ? "Reset to Creation" : "Reset to Source";
             layout.displayName = marker.displayName.c_str();
             layout.translation = transform.translation;
             layout.rotationDegrees = transform.rotationDegrees;
             layout.scale = transform.scale;
             layout.suppressed = !marker.enabled;
-            layout.hasOverride = placement_.hasOverride();
+            layout.hasOverride = transform != *placement_.resetTarget(layout.stableId);
             if (marker.enabled) {
                 projectMarker(layout, object, transform, sceneProjection_,
                               logicalFrame_, surfaceWidth_, surfaceHeight_);
@@ -466,22 +477,17 @@ public:
     }
 
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
-        if (!isMarker(edit.stableId)) {
-            if (error) {
-                *error = "Only the marker is editable in this fixture.";
-            }
-            return false;
-        }
-        return placement_.preview({edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed, error);
+        return placement_.preview(edit.stableId ? edit.stableId : "",
+            {edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed, error);
     }
 
     bool commitLayoutObjectOverride(const char* stableId, std::string* error) override {
-        return isMarker(stableId) ? placement_.commit(error)
+        return stableId && placement_.previewing(stableId) ? placement_.commit(error)
             : IEditorProjectRuntime::commitLayoutObjectOverride(stableId, error);
     }
 
     void cancelLayoutObjectOverride(const char* stableId) override {
-        if (isMarker(stableId)) {
+        if (!stableId || placement_.previewing(stableId)) {
             placement_.cancel();
         }
     }
@@ -498,13 +504,28 @@ public:
     }
 
     bool resetLayoutObjectOverride(const char* stableId, std::string* error) override {
-        return isMarker(stableId) ? setLayoutObjectOverride({.stableId = stableId, .suppressed = !placement_.state().enabled}, error)
-            : IEditorProjectRuntime::resetLayoutObjectOverride(stableId, error);
+        const auto* marker = stableId ? placement_.find(stableId) : nullptr;
+        if (!marker) {
+            return IEditorProjectRuntime::resetLayoutObjectOverride(stableId, error);
+        }
+        const auto& transform = *placement_.resetTarget(stableId);
+        return setLayoutObjectOverride({stableId, transform.translation, transform.rotationDegrees,
+                                        transform.scale, !marker->enabled}, error);
     }
 
     bool renameLayoutObject(const EditorProjectLayoutObjectCommand& command, std::string* error) override {
-        return isMarker(command.stableId) ? placement_.rename(command.value ? command.value : "", error)
-            : IEditorProjectRuntime::renameLayoutObject(command, error);
+        return placement_.rename(command.stableId ? command.stableId : "", command.value ? command.value : "", error);
+    }
+
+    bool duplicateLayoutObject(const char* stableId, std::string* createdId, std::string* error) override {
+        if (createdId) {
+            createdId->clear();
+        }
+        return placement_.duplicate(stableId ? stableId : "", createdId, error);
+    }
+
+    bool deleteLayoutObject(const char* stableId, std::string* error) override {
+        return placement_.remove(stableId ? stableId : "", error);
     }
 
     bool canUndoSceneEdit() const noexcept override { return placement_.canUndo(); }
@@ -517,6 +538,18 @@ public:
     }
 
 private:
+    std::vector<FixtureObject> markerCopies() const {
+        std::vector<FixtureObject> copies;
+        if (!placement_.copies().empty()) {
+            const auto& marker = *session_->activeContent().findRole(kFixtureMarkerId);
+            copies.reserve(placement_.copies().size());
+            for (const auto& copy : placement_.copies()) {
+                copies.push_back(engine::fixture::makeFixtureMarkerCopy(marker, copy));
+            }
+        }
+        return copies;
+    }
+
     bool activateScene(std::filesystem::path authoredPath, std::string_view sceneId, std::string_view environmentId,
                        engine::fixture::FixtureCase fixtureCase, int logicalFrame, std::string* error) {
         const auto variant = engine::fixture::fixtureSceneVariant(sceneId);
@@ -569,6 +602,7 @@ private:
     std::string sceneArchivePath_;
     std::string previewMeshId_;
     FixtureMarkerPlacement gameMarkerPlacement_;
+    std::vector<FixtureObject> gameMarkerCopies_;
     std::uint64_t gameTick_ = 0;
     float gameMarkerNudge_ = 0.0f;
     float gameMarkerStartX_ = 0.0f;

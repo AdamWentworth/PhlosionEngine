@@ -129,6 +129,13 @@ the active scene and share **Edit > Undo Scene Edit** and **Redo Scene Edit**.
 Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 
+Choose **Edit > Duplicate Object** with the fixture marker selected to create
+and select a copy. Copies have their own names, transforms, and enabled state.
+Use **Reset to Creation** to restore a copy's initial transform and **Edit >
+Delete Object** to remove it. The imported marker stays available as the
+source for copies. Duplication and deletion use the same scene undo history,
+and saved copies appear in Game Preview and Cook & Play.
+
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project

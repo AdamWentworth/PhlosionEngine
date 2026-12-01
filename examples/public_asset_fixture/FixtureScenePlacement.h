@@ -19,12 +19,22 @@ public:
               std::string* error);
 
     bool editable() const noexcept { return !path_.empty(); }
-    const FixtureMarkerPlacement& state() const noexcept { return preview_ ? *preview_ : history_[current_]; }
+    const FixtureMarkerPlacement& state() const noexcept { return edits().marker; }
+    const std::vector<FixtureMarkerCopy>& copies() const noexcept { return edits().copies; }
+    const FixtureMarkerPlacement* find(std::string_view id) const noexcept;
+    const Transform* resetTarget(std::string_view id) const noexcept;
     const Transform& transform() const noexcept { return state().transform; }
     bool hasOverride() const noexcept { return transform() != Transform{}; }
     bool preview(const Transform& transform, std::string* error) { return preview(transform, state().enabled, error); }
-    bool preview(const Transform& transform, bool enabled, std::string* error);
-    bool rename(std::string_view name, std::string* error);
+    bool preview(const Transform& transform, bool enabled, std::string* error) {
+        return preview(kFixtureMarkerId, transform, enabled, error);
+    }
+    bool preview(std::string_view id, const Transform& transform, bool enabled, std::string* error);
+    bool rename(std::string_view name, std::string* error) { return rename(kFixtureMarkerId, name, error); }
+    bool rename(std::string_view id, std::string_view name, std::string* error);
+    bool duplicate(std::string_view id, std::string* createdId, std::string* error);
+    bool remove(std::string_view id, std::string* error);
+    bool previewing(std::string_view id) const noexcept { return preview_ && previewId_ == id; }
     void cancel() noexcept { preview_.reset(); }
     bool commit(std::string* error);
     bool canUndo() const noexcept { return current_ > 0; }
@@ -33,14 +43,25 @@ public:
     bool redo(std::string* error);
 
 private:
-    bool apply(FixtureMarkerPlacement next, std::string* error);
-    bool save(const FixtureMarkerPlacement& marker, std::string* error) const;
+    struct Edits {
+        FixtureMarkerPlacement marker;
+        std::vector<FixtureMarkerCopy> copies;
+
+        bool operator==(const Edits&) const = default;
+    };
+
+    const Edits& edits() const noexcept { return preview_ ? *preview_ : history_[current_]; }
+    static FixtureMarkerPlacement* find(Edits& edits, std::string_view id) noexcept;
+    bool apply(Edits next, std::string* error);
+    bool save(const Edits& next, std::string* error) const;
 
     std::filesystem::path path_;
     engine::assets::phlosion::AuthoredSceneDocument document_;
-    std::vector<FixtureMarkerPlacement> history_{FixtureMarkerPlacement{}};
+    std::vector<Edits> history_{Edits{}};
     std::size_t current_ = 0;
-    std::optional<FixtureMarkerPlacement> preview_;
+    std::size_t nextCopyNumber_ = 1;
+    std::optional<Edits> preview_;
+    std::string previewId_;
 };
 
 } // namespace engine::fixture

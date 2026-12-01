@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,7 @@ inline constexpr std::uint32_t kFixtureSceneSchemaVersion = 2u;
 inline constexpr char kFixtureSceneId[] = "fixture/scene";
 inline constexpr char kFixtureAlternateSceneId[] = "fixture/alternate";
 inline constexpr char kFixtureMarkerId[] = "marker";
+inline constexpr char kFixtureMarkerCopyPrefix[] = "marker-copy-";
 inline constexpr char kFixtureMarkerDisplayName[] = "Marker";
 inline constexpr char kFixtureRootA[] = "fixture/scene-a";
 inline constexpr char kFixtureRootB[] = "fixture/scene-b";
@@ -79,6 +81,14 @@ struct FixtureMarkerPlacement {
     bool operator==(const FixtureMarkerPlacement&) const = default;
 };
 
+struct FixtureMarkerCopy {
+    std::string id;
+    FixtureMarkerPlacement placement;
+    AuthoredSceneTransform creationTransform;
+
+    bool operator==(const FixtureMarkerCopy&) const = default;
+};
+
 struct FixtureObject {
     std::string id;
     std::string role;
@@ -100,6 +110,9 @@ struct FixtureObject {
     const FixtureMaterialBinding* findMaterialBinding(
         std::string_view slotLabel) const noexcept;
 };
+
+bool isFixtureMarkerCopyId(std::string_view id);
+FixtureObject makeFixtureMarkerCopy(const FixtureObject& marker, const FixtureMarkerCopy& copy);
 
 struct FixtureCamera {
     std::array<float, 3> position{0.0f, 0.0f, 6.0f};
@@ -208,7 +221,8 @@ std::uint64_t fixtureDependencyHash();
 // but declares a required edge whose target is not present in the store.
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const FixtureMarkerPlacement& marker = {});
+    const FixtureMarkerPlacement& marker = {},
+    std::span<const FixtureMarkerCopy> copies = {});
 
 // Adds the present required leaf to the store. Missing-dependency bundles
 // deliberately leave it absent.

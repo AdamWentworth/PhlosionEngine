@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -152,11 +153,13 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int surfaceWidth,
     int surfaceHeight,
     const FixtureMarkerPlacement* marker,
-    const FixtureView* view) {
+    const FixtureView* view,
+    std::span<const FixtureObject> copies) {
     const auto matrix = view ? view->viewProjection : fixtureViewProjection(content.camera, surfaceWidth, surfaceHeight);
     const glm::mat4 viewProjection = glm::make_mat4(matrix.data());
     std::map<std::string, FixtureRoleRect> rects;
-    for (const FixtureObject& object : content.objects) {
+    const std::array batches{std::span<const FixtureObject>(content.objects), copies};
+    for (const FixtureObject& object : batches | std::views::join) {
         if (!fixtureObjectEnabled(object, marker) || object.mesh.vertices.empty()) {
             continue;
         }
@@ -198,7 +201,7 @@ FixtureView fixtureView(const FixtureCamera& camera, int width, int height) {
 }
 
 bool renderFixtureObjects(
-    std::span<const FixtureObject> objects,
+    std::array<std::span<const FixtureObject>, 2> batches,
     const FixtureView& view,
     IRenderBackend& renderer,
     int logicalFrame,
@@ -218,7 +221,7 @@ bool renderFixtureObjects(
         std::size_t submeshIndex = 0u;
     };
     std::vector<FixtureDrawItem> items;
-    for (const FixtureObject& object : objects) {
+    for (const FixtureObject& object : batches | std::views::join) {
         if (!showDisabled && !fixtureObjectEnabled(object, marker)) {
             continue;
         }
@@ -365,7 +368,7 @@ bool renderFixtureObjects(
 bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int logicalFrame,
                    int surfaceWidth, int surfaceHeight, FixtureDrawStats* outStats,
                    std::string* outError, const FixtureMarkerPlacement* marker,
-                   const FixtureView* view) {
+                   const FixtureView* view, std::span<const FixtureObject> copies) {
     if (surfaceWidth <= 0 || surfaceHeight <= 0) {
         return fail(outError, "fixture render requires a positive surface size");
     }
@@ -378,7 +381,7 @@ bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int 
         return fail(outError, "fixture content is missing a required object role");
     }
     const auto camera = view ? *view : fixtureView(content.camera, surfaceWidth, surfaceHeight);
-    return renderFixtureObjects(content.objects, camera, renderer, logicalFrame,
+    return renderFixtureObjects({content.objects, copies}, camera, renderer, logicalFrame,
                                 surfaceWidth, surfaceHeight, outStats, outError, marker);
 }
 
@@ -400,7 +403,7 @@ bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& rende
     camera.position = {center.x, center.y, center.z + distance};
     camera.farPlane = std::max(camera.farPlane, distance + 2.0f * radius);
     const auto view = fixtureView(camera, surfaceWidth, surfaceHeight);
-    return renderFixtureObjects(std::span(&object, 1), view, renderer, 0,
+    return renderFixtureObjects({std::span(&object, 1), {}}, view, renderer, 0,
                                 surfaceWidth, surfaceHeight, nullptr, outError, nullptr, true);
 }
 
@@ -418,7 +421,8 @@ FixtureHandshake buildFixtureHandshake(
     int surfaceWidth,
     int surfaceHeight,
     const FixtureMarkerPlacement* marker,
-    const FixtureView* view) {
+    const FixtureView* view,
+    std::span<const FixtureObject> copies) {
     const FixtureContent& content = session.activeContent();
     FixtureHandshake handshake;
     handshake.host = std::move(host);
@@ -435,7 +439,8 @@ FixtureHandshake buildFixtureHandshake(
     handshake.activeContentHash = content.contentHash;
     handshake.archiveFileCount = content.archiveFileCount;
     handshake.activationCount = session.activationCount();
-    for (const auto& object : content.objects) {
+    const std::array batches{std::span<const FixtureObject>(content.objects), copies};
+    for (const auto& object : batches | std::views::join) {
         if (fixtureObjectEnabled(object, marker)) {
             handshake.triangleCount += object.triangleCount();
         }
@@ -448,7 +453,8 @@ FixtureHandshake buildFixtureHandshake(
         surfaceWidth,
         surfaceHeight,
         marker,
-        view);
+        view,
+        copies);
     return handshake;
 }
 

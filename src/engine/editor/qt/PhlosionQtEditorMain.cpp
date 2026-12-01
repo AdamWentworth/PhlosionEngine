@@ -29,7 +29,6 @@
 #include <QEvent>
 #include <QFileInfo>
 #include <QFormLayout>
-#include <QHash>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
@@ -331,6 +330,23 @@ private:
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
+QTreeWidgetItem* appendHierarchyObjects(QTreeWidgetItem& root, const IEditorProjectRuntime& runtime,
+                                       const QByteArray& selectedId = {}) {
+    QTreeWidgetItem* selection = nullptr;
+    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
+        const auto object = runtime.layoutObject(index);
+        if (object.stableId && *object.stableId) {
+            auto* item = new QTreeWidgetItem(&root);
+            updateHierarchyItem(*item, object);
+            item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
+            if (selectedId == object.stableId) {
+                selection = item;
+            }
+        }
+    }
+    return selection;
+}
+
 class SceneViewport final : public QWindow {
 public:
     SceneViewport(Project& project, bool useVulkan, QLabel& status,
@@ -368,6 +384,14 @@ public:
                     });
             }
         }
+        refreshPlacementControls();
+    }
+
+    void bindObjectActions(QAction& duplicate, QAction& remove) {
+        duplicate_ = &duplicate;
+        remove_ = &remove;
+        connect(&duplicate, &QAction::triggered, this, [this] { changeObjectCount(true); });
+        connect(&remove, &QAction::triggered, this, [this] { changeObjectCount(false); });
         refreshPlacementControls();
     }
 
@@ -983,7 +1007,7 @@ private:
         std::string error;
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
         if (saved) {
-            refreshHierarchyLabels();
+            refreshHierarchy(selectedId_);
         }
         refreshPlacementControls();
         showMessage(saved
@@ -1025,7 +1049,7 @@ private:
         std::string error;
         const bool saved = !name.isEmpty() && runtime_.renameLayoutObject({selectedId_.constData(), name.constData()}, &error);
         if (saved) {
-            refreshHierarchyLabels();
+            refreshHierarchy(selectedId_);
         }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Object name saved.") : name.isEmpty() ? QStringLiteral("Enter an object name.")
@@ -1044,33 +1068,63 @@ private:
         const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
         if (saved) {
             hoveredHandle_.reset();
-            refreshHierarchyLabels();
+            refreshHierarchy(selectedId_);
         }
         refreshPlacementControls();
         const auto message = enabled ? QStringLiteral("Object enabled.") : QStringLiteral("Object disabled.");
         showMessage(saved ? message : QString::fromStdString(error), 5000);
     }
 
-    void refreshHierarchyLabels() {
-        if (!hierarchy_) {
+    void changeObjectCount(bool duplicate) {
+        cancelDrag();
+        const auto capability = duplicate ? EditorProjectLayoutDuplicate : EditorProjectLayoutDelete;
+        if (!editingScene() || !(selectedObject().capabilities & capability)) {
             return;
         }
-        QHash<QString, QTreeWidgetItem*> items;
-        for (QTreeWidgetItemIterator iterator(hierarchy_.data()); *iterator; ++iterator) {
-            auto* item = *iterator;
-            const auto id = item->data(0, Qt::UserRole).toString();
-            if (!id.isEmpty()) {
-                items.insert(id, item);
-            }
+        std::string createdId;
+        std::string error;
+        const bool saved = duplicate
+            ? runtime_.duplicateLayoutObject(selectedId_.constData(), &createdId, &error)
+            : runtime_.deleteLayoutObject(selectedId_.constData(), &error);
+        if (saved) {
+            refreshHierarchy(duplicate && !createdId.empty() ? QByteArray::fromStdString(createdId) : selectedId_);
+        }
+        refreshPlacementControls();
+        const auto message = duplicate ? QStringLiteral("Object duplicated and saved.") : QStringLiteral("Object deleted and saved.");
+        showMessage(saved ? message : QString::fromStdString(error), 5000);
+    }
+
+    void refreshHierarchy(const QByteArray& preferredId) {
+        auto* root = hierarchy_ ? hierarchy_->topLevelItem(0) : nullptr;
+        if (!root) {
+            return;
         }
         const auto count = runtime_.layoutObjectCount();
-        for (std::size_t index = 0; index < count; ++index) {
+        bool matches = static_cast<std::size_t>(root->childCount()) == count;
+        for (std::size_t index = 0; matches && index < count; ++index) {
             const auto object = runtime_.layoutObject(index);
-            if (object.stableId) {
-                if (auto* item = items.value(QString::fromUtf8(object.stableId))) {
-                    updateHierarchyItem(*item, object);
-                }
+            auto* item = root->child(static_cast<int>(index));
+            matches = object.stableId && item->data(0, Qt::UserRole).toString() == QString::fromUtf8(object.stableId);
+            if (matches) {
+                updateHierarchyItem(*item, object);
             }
+        }
+        if (matches) {
+            return;
+        }
+        QTreeWidgetItem* selection = nullptr;
+        {
+            const QSignalBlocker block(hierarchy_.data());
+            qDeleteAll(root->takeChildren());
+            selection = appendHierarchyObjects(*root, runtime_, preferredId);
+            hierarchy_->setCurrentItem(selection);
+        }
+        auto id = selection ? selection->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{};
+        if (id != selectedId_) {
+            selectObject(std::move(id));
+        }
+        if (selection) {
+            hierarchy_->scrollToItem(selection);
         }
     }
 
@@ -1083,10 +1137,10 @@ private:
         std::string error;
         const bool saved = runtime_.resetLayoutObjectOverride(selectedId_.constData(), &error);
         if (saved) {
-            refreshHierarchyLabels();
+            refreshHierarchy(selectedId_);
         }
         refreshPlacementControls();
-        showMessage(saved ? QStringLiteral("Source transform restored.") : QString::fromStdString(error), 5000);
+        showMessage(saved ? QStringLiteral("Transform reset.") : QString::fromStdString(error), 5000);
         if (saved) {
             requestActivate();
         }
@@ -1105,6 +1159,10 @@ private:
             redo_->setEnabled(editing && runtime_.canRedoSceneEdit());
         }
         const auto object = selectedObject();
+        if (duplicate_ && remove_) {
+            duplicate_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDuplicate));
+            remove_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDelete));
+        }
         if (inspector_) {
             inspector_->setEnabled(editing);
             inspector_->showObject(object);
@@ -1323,6 +1381,8 @@ private:
     QPointer<qt::ProjectWindow> workspace_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
+    QPointer<QAction> duplicate_;
+    QPointer<QAction> remove_;
     QPointer<QTreeWidget> hierarchy_;
     QPointer<SceneObjectInspector> inspector_;
     QPointer<QLabel> heading_;
@@ -1360,14 +1420,7 @@ void rebuildHierarchy(QTreeWidget& tree, const ProjectScene& scene, const IEdito
     const QSignalBlocker block(&tree);
     tree.clear();
     auto* root = new QTreeWidgetItem(&tree, {QString::fromStdString(scene.displayName)});
-    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
-        const auto object = runtime.layoutObject(index);
-        if (object.stableId && *object.stableId) {
-            auto* item = new QTreeWidgetItem(root);
-            updateHierarchyItem(*item, object);
-            item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
-        }
-    }
+    appendHierarchyObjects(*root, runtime);
     root->setExpanded(true);
 }
 
@@ -1428,6 +1481,9 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* redo = edit->addAction(QStringLiteral("&Redo Scene Edit"));
     undo->setShortcuts(QKeySequence::Undo);
     redo->setShortcuts(QKeySequence::Redo);
+    edit->addSeparator();
+    auto* duplicate = edit->addAction(QStringLiteral("&Duplicate Object"));
+    auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
@@ -1448,6 +1504,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* sceneWindow = new SceneViewport(project, useVulkan, *status, window, *undo, *redo, frameLimit, showOpenError);
     sceneWindow->bindHierarchy(*tree);
     sceneWindow->bindInspector(*inspector);
+    sceneWindow->bindObjectActions(*duplicate, *remove);
     sceneWindow->bindPreviewControls(*heading, *back);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, descriptor.startupSceneId);

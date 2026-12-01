@@ -497,14 +497,17 @@ std::uint64_t contentHashOfObjects(
     return hash;
 }
 
+constexpr std::uint32_t kFixtureSceneMarkerCopiesVersion = 3u;
+
 std::string buildSceneJson(
     std::string_view contentId,
     const std::vector<FixtureObject>& objects,
     const std::vector<FixtureMeshResource>& meshes,
-    std::uint64_t contentHash) {
+    std::uint64_t contentHash,
+    std::span<const FixtureMarkerCopy> copies) {
     nlohmann::json root;
     root["schema"] = kFixtureSceneSchema;
-    root["schema_version"] = kFixtureSceneSchemaVersion;
+    root["schema_version"] = copies.empty() ? kFixtureSceneSchemaVersion : kFixtureSceneMarkerCopiesVersion;
     root["scene_id"] = kFixtureSceneId;
     root["content_id"] = std::string(contentId);
     root["content_hash"] = hashHex(contentHash);
@@ -571,6 +574,20 @@ std::string buildSceneJson(
         objectArray.push_back(std::move(entry));
     }
     root["objects"] = std::move(objectArray);
+    if (!copies.empty()) {
+        auto& instances = root["marker_copies"] = nlohmann::json::array();
+        for (const auto& copy : copies) {
+            const auto& placement = copy.placement;
+            instances.push_back({
+                {"id", copy.id},
+                {"display_name", placement.displayName},
+                {"enabled", placement.enabled},
+                {"translation", placement.transform.translation},
+                {"rotation_degrees", placement.transform.rotationDegrees},
+                {"scale", placement.transform.scale}
+            });
+        }
+    }
     return root.dump(2);
 }
 
@@ -702,6 +719,25 @@ bool readArchiveFile(
 }
 
 } // namespace
+
+bool isFixtureMarkerCopyId(std::string_view id) {
+    if (!id.starts_with(kFixtureMarkerCopyPrefix)) {
+        return false;
+    }
+    id.remove_prefix(std::string_view(kFixtureMarkerCopyPrefix).size());
+    return !id.empty() && id.front() != '0'
+        && std::ranges::all_of(id, [](char ch) { return ch >= '0' && ch <= '9'; });
+}
+
+FixtureObject makeFixtureMarkerCopy(const FixtureObject& marker, const FixtureMarkerCopy& copy) {
+    auto object = marker;
+    object.id = copy.id;
+    object.role = copy.id;
+    object.displayName = copy.placement.displayName;
+    object.transform = copy.placement.transform;
+    object.enabled = copy.placement.enabled;
+    return object;
+}
 
 const FixtureObject* FixtureContent::findRole(std::string_view role) const noexcept {
     const auto found = std::find_if(
@@ -845,7 +881,8 @@ std::uint64_t fixtureDependencyHash() {
 
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const FixtureMarkerPlacement& marker) {
+    const FixtureMarkerPlacement& marker,
+    std::span<const FixtureMarkerCopy> copies) {
     FixtureBundle bundle;
     bundle.variant = variant;
     const bool missing = variant == FixtureContentVariant::MissingDependency;
@@ -890,7 +927,7 @@ FixtureBundle buildFixtureBundle(
     }
     const std::uint64_t contentHash = contentHashOfObjects(objects, meshes);
     const std::string sceneJson =
-        buildSceneJson(contentId, objects, meshes, contentHash);
+        buildSceneJson(contentId, objects, meshes, contentHash, copies);
 
     std::vector<engine::assets::phlosion::SceneArchiveFile> files;
     files.push_back(engine::assets::phlosion::SceneArchiveFile{
@@ -1005,8 +1042,8 @@ bool validateFixtureSnapshot(
         if (root.at("schema").get<std::string>() != kFixtureSceneSchema) {
             return fail(outError, "fixture scene schema is unknown");
         }
-        if (root.at("schema_version").get<std::uint32_t>() !=
-            kFixtureSceneSchemaVersion) {
+        const auto version = root.at("schema_version").get<std::uint32_t>();
+        if (version != kFixtureSceneSchemaVersion && version != kFixtureSceneMarkerCopiesVersion) {
             return fail(outError, "fixture scene schema version is unsupported");
         }
         if (root.at("scene_id").get<std::string>() != kFixtureSceneId) {
@@ -1430,6 +1467,30 @@ bool validateFixtureSnapshot(
         if (marker == nullptr || !marker->motion.enabled ||
             marker->motion.toFrame <= marker->motion.fromFrame) {
             return fail(outError, "fixture marker motion metadata is invalid");
+        }
+        if (version == kFixtureSceneMarkerCopiesVersion) {
+            const auto& copies = root.at("marker_copies");
+            if (!copies.is_array()) {
+                return fail(outError, "fixture marker copies must be an array");
+            }
+            const auto prototype = *marker;
+            for (const auto& entry : copies) {
+                FixtureMarkerCopy copy;
+                auto& placement = copy.placement;
+                if (!readRequired(entry, "id", copy.id, outError)
+                    || !readRequired(entry, "display_name", placement.displayName, outError)
+                    || !readVec3(entry.at("translation"), placement.transform.translation, outError)
+                    || !readVec3(entry.at("rotation_degrees"), placement.transform.rotationDegrees, outError)
+                    || !readVec3(entry.at("scale"), placement.transform.scale, outError)) {
+                    return false;
+                }
+                if (!isFixtureMarkerCopyId(copy.id) || content.findRole(copy.id)
+                    || placement.displayName.empty() || !validAuthoredSceneTransform(placement.transform)) {
+                    return fail(outError, "invalid fixture marker copy: " + copy.id);
+                }
+                placement.enabled = entry.at("enabled").get<bool>();
+                content.objects.push_back(makeFixtureMarkerCopy(prototype, copy));
+            }
         }
         outContent = std::move(content);
     } catch (const nlohmann::json::exception& exception) {

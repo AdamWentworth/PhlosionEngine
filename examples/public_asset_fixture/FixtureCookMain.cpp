@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error(error);
         }
         if (placement.state() != FixtureMarkerPlacement{}) {
-            bundle = buildFixtureBundle(*variant, placement.state());
+            bundle = buildFixtureBundle(*variant, placement.state(), placement.copies());
         }
         const auto overlapsInput = [&](const std::string& resource) {
             const auto destination = output / resource;

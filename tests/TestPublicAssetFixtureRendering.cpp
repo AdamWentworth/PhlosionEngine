@@ -1536,6 +1536,63 @@ bool caseAuthoredPlacement(std::string& outFail) {
         outFail = "the fixture preview and cooked scene must hide only the disabled marker and retain its data";
         return false;
     }
+    std::string firstCopy;
+    std::string secondCopy;
+    if (placement.remove(engine::fixture::kFixtureMarkerId, &error)
+        || !placement.duplicate(engine::fixture::kFixtureMarkerId, &firstCopy, &error)
+        || !placement.duplicate(firstCopy, &secondCopy, &error)
+        || firstCopy == secondCopy || !open(reopened) || reopened.copies() != placement.copies()
+        || !placement.find(firstCopy) || !placement.find(secondCopy)) {
+        outFail = "fixture copies must have distinct, durable IDs while the imported marker remains: " + error;
+        return false;
+    }
+    const auto first = *placement.find(firstCopy);
+    auto creation = transformed;
+    creation.translation[0] += 0.5f;
+    if (first.enabled || first.displayName != "Scene Beacon Copy" || first.transform != creation
+        || *placement.resetTarget(firstCopy) != creation
+        || !placement.preview(firstCopy, rotated, true, &error) || !placement.commit(&error)
+        || !placement.rename(firstCopy, "Active Beacon", &error) || placement.state() != disabled
+        || !placement.remove(secondCopy, &error) || placement.find(secondCopy)
+        || !placement.undo(&error) || !placement.find(secondCopy)
+        || !placement.redo(&error) || !open(reopened) || reopened.find(secondCopy)
+        || !placement.undo(&error) || !open(reopened) || reopened.copies() != placement.copies()) {
+        outFail = "fixture copies must support independent edits and undoable deletion: " + error;
+        return false;
+    }
+    const auto copiesCook = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.state(), reopened.copies());
+    FixtureSession copiesPlayback(FixtureCase::AFrame0);
+    if (!engine::fixture::writeCookedFixture(copiesCook, output, &error) || !copiesPlayback.prepareCooked(output, &error)) {
+        outFail = "could not activate the cooked marker copies: " + error;
+        return false;
+    }
+    const auto& copiesContent = copiesPlayback.activeContent();
+    const auto* cookedFirst = copiesContent.findRole(firstCopy);
+    const auto* cookedSecond = copiesContent.findRole(secondCopy);
+    const auto* prototype = copiesContent.findRole(engine::fixture::kFixtureMarkerId);
+    if (!cookedFirst || !cookedSecond || !prototype || !cookedFirst->enabled || cookedSecond->enabled
+        || cookedFirst->displayName != "Active Beacon" || cookedFirst->transform != rotated
+        || cookedFirst->geometryCacheKey != prototype->geometryCacheKey
+        || cookedFirst->meshAssetId != prototype->meshAssetId
+        || !std::ranges::equal(copiesCook.meshes, cooked.meshes, {},
+            &engine::fixture::FixtureMeshResource::bytes, &engine::fixture::FixtureMeshResource::bytes)) {
+        outFail = "cooked marker copies must retain independent edits and share the original mesh resource";
+        return false;
+    }
+    std::vector<engine::fixture::FixtureObject> liveCopies;
+    for (const auto& copy : reopened.copies()) {
+        liveCopies.push_back(engine::fixture::makeFixtureMarkerCopy(
+            *session.activeContent().findRole(engine::fixture::kFixtureMarkerId), copy));
+    }
+    for (int frame : {0, 15, 30}) {
+        const auto projected = engine::fixture::computeFixtureRoleRects(copiesContent, frame, 640, 360);
+        if (!projected.contains(firstCopy) || projected.contains(secondCopy)
+            || projected != engine::fixture::computeFixtureRoleRects(
+                session.activeContent(), frame, 640, 360, &reopened.state(), nullptr, liveCopies)) {
+            outFail = "marker copies must project identically in the editor and cooked playback";
+            return false;
+        }
+    }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);
     FixtureSession incomplete(FixtureCase::AFrame0);
     if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()

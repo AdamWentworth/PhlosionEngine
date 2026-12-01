@@ -72,7 +72,8 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int surfaceWidth,
     int surfaceHeight,
     const FixtureMarkerPlacement* marker = nullptr,
-    const FixtureView* view = nullptr);
+    const FixtureView* view = nullptr,
+    std::span<const FixtureObject> copies = {});
 
 bool renderFixture(
     const FixtureContent& content,
@@ -83,7 +84,8 @@ bool renderFixture(
     FixtureDrawStats* outStats = nullptr,
     std::string* outError = nullptr,
     const FixtureMarkerPlacement* marker = nullptr,
-    const FixtureView* view = nullptr);
+    const FixtureView* view = nullptr,
+    std::span<const FixtureObject> copies = {});
 
 bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
                               int surfaceWidth, int surfaceHeight, std::string* outError = nullptr);
@@ -97,7 +99,8 @@ FixtureHandshake buildFixtureHandshake(
     int surfaceWidth,
     int surfaceHeight,
     const FixtureMarkerPlacement* marker = nullptr,
-    const FixtureView* view = nullptr);
+    const FixtureView* view = nullptr,
+    std::span<const FixtureObject> copies = {});
 
 bool writeFixtureHandshake(
     const std::string& path,
