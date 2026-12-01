@@ -1,8 +1,8 @@
 #include "FixtureScenePlacement.h"
 
-#include "FixtureData.h"
 #include "engine/core/AtomicFile.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -36,7 +36,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
         .coordinateSystem = kCoordinateSystem,
         .nodes = {}
     };
-    Transform initial{};
+    FixtureMarkerPlacement initial;
     if (!path.empty()) {
         std::error_code statusError;
         const bool exists = std::filesystem::exists(path, statusError);
@@ -58,7 +58,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 return fail(error, "The authored scene does not match this fixture.");
             }
             const auto& node = document.nodes.front();
-            if (node.id != kFixtureMarkerId || !node.enabled || !node.transform
+            if (node.id != kFixtureMarkerId || !node.transform
                 || !node.importedSource
                 || node.importedSource->targetKind != kTargetKind
                 || node.importedSource->logicalName != kFixtureMarkerId
@@ -66,11 +66,11 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
                 || node.importedSource->expectedSourceTransform != kSourceTransform) {
                 return fail(error, "The authored scene does not contain the fixture marker placement.");
             }
-            initial = *node.transform;
+            initial = {*node.transform, node.displayName, node.enabled};
         } else {
             AuthoredSceneNode marker;
             marker.id = kFixtureMarkerId;
-            marker.displayName = "Marker";
+            marker.displayName = kFixtureMarkerDisplayName;
             marker.transform = kSourceTransform;
             marker.importedSource = ImportedSourceBinding{
                 .targetKind = kTargetKind,
@@ -89,14 +89,14 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
     return true;
 }
 
-bool FixtureScenePlacement::preview(const Transform& transform, std::string* error) {
+bool FixtureScenePlacement::preview(const Transform& transform, bool enabled, std::string* error) {
     if (!editable()) {
         return fail(error, "The fixture marker requires an editable scene.");
     }
     if (!validAuthoredSceneTransform(transform)) {
         return fail(error, "The marker requires finite transform values and positive scale on every axis.");
     }
-    preview_ = transform;
+    preview_ = FixtureMarkerPlacement{transform, history_[current_].displayName, enabled};
     return true;
 }
 
@@ -104,14 +104,30 @@ bool FixtureScenePlacement::commit(std::string* error) {
     if (!preview_) {
         return fail(error, "There is no fixture placement to commit.");
     }
-    const auto next = *preview_;
+    return apply(*preview_, error);
+}
+
+bool FixtureScenePlacement::rename(std::string_view name, std::string* error) {
+    if (!editable()) {
+        return fail(error, "The fixture marker requires an editable scene.");
+    }
+    if (name.find_first_not_of(' ') == std::string_view::npos
+        || std::ranges::any_of(name, [](unsigned char character) { return character < 32 || character == 127; })) {
+        return fail(error, "Enter a non-empty marker name on one line.");
+    }
+    auto next = history_[current_];
+    next.displayName = name;
+    return apply(std::move(next), error);
+}
+
+bool FixtureScenePlacement::apply(FixtureMarkerPlacement next, std::string* error) {
     if (next != history_[current_]) {
         history_.reserve(current_ + 2);
         if (!save(next, error)) {
             return false;
         }
         history_.resize(current_ + 1);
-        history_.push_back(next);
+        history_.push_back(std::move(next));
         ++current_;
     }
     cancel();
@@ -142,10 +158,18 @@ bool FixtureScenePlacement::redo(std::string* error) {
     return true;
 }
 
-bool FixtureScenePlacement::save(const Transform& transform, std::string* error) const {
+bool FixtureScenePlacement::save(const FixtureMarkerPlacement& marker, std::string* error) const {
     auto document = document_;
-    document.nodes.front().transform = transform;
-    const std::string contents = serializeAuthoredSceneDocument(document);
+    auto& node = document.nodes.front();
+    node.transform = marker.transform;
+    node.displayName = marker.displayName;
+    node.enabled = marker.enabled;
+    std::string contents;
+    try {
+        contents = serializeAuthoredSceneDocument(document);
+    } catch (const std::exception& exception) {
+        return fail(error, "Could not serialize the fixture scene: " + std::string(exception.what()));
+    }
     if (!engine::files::atomicWrite(path_, {
             reinterpret_cast<const std::uint8_t*>(contents.data()), contents.size()})) {
         return fail(error, "Could not save fixture placement to " + path_.generic_string());

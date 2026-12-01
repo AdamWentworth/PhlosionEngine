@@ -525,6 +525,12 @@ std::string buildSceneJson(
         entry["mesh_hash"] = hashHex(meshes[index].contentHash);
         entry["mesh_submeshes"] = object.mesh.submeshes.size();
         entry["mesh_material_slots"] = object.mesh.materialSlots.size();
+        if (!object.displayName.empty() && object.displayName != kFixtureMarkerDisplayName) {
+            entry["display_name"] = object.displayName;
+        }
+        if (!object.enabled) {
+            entry["enabled"] = false;
+        }
         constexpr AuthoredSceneTransform identity{};
         if (object.transform.translation != identity.translation) {
             entry["translation"] = object.transform.translation;
@@ -839,7 +845,7 @@ std::uint64_t fixtureDependencyHash() {
 
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const AuthoredSceneTransform& markerTransform) {
+    const FixtureMarkerPlacement& marker) {
     FixtureBundle bundle;
     bundle.variant = variant;
     const bool missing = variant == FixtureContentVariant::MissingDependency;
@@ -861,7 +867,9 @@ FixtureBundle buildFixtureBundle(
     meshes.reserve(objects.size());
     for (FixtureObject& object : objects) {
         if (object.id == kFixtureMarkerId) {
-            object.transform = markerTransform;
+            object.transform = marker.transform;
+            object.displayName = marker.displayName;
+            object.enabled = marker.enabled;
         }
         FixtureMeshResource resource;
         resource.assetId = object.meshAssetId;
@@ -1086,6 +1094,12 @@ bool validateFixtureSnapshot(
                 return fail(
                     outError,
                     "fixture objects require a non-empty id and role");
+            }
+            object.displayName = entry.value("display_name", object.id == kFixtureMarkerId
+                ? std::string(kFixtureMarkerDisplayName) : object.id);
+            object.enabled = entry.value("enabled", true);
+            if (object.displayName.empty()) {
+                return fail(outError, "fixture object display names must be non-empty");
             }
             const auto duplicateId = std::find_if(
                 content.objects.begin(),

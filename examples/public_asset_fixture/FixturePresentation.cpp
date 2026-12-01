@@ -33,6 +33,10 @@ std::array<float, 16> toArray(const glm::mat4& matrix) {
     return out;
 }
 
+bool fixtureObjectEnabled(const FixtureObject& object, const FixtureMarkerPlacement* marker) {
+    return marker && object.id == kFixtureMarkerId ? marker->enabled : object.enabled;
+}
+
 float motionProgress(const FixtureObject& object, int logicalFrame) {
     const int fromFrame = object.motion.fromFrame;
     const int toFrame = object.motion.toFrame;
@@ -147,17 +151,17 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const AuthoredSceneTransform* markerTransform,
+    const FixtureMarkerPlacement* marker,
     const FixtureView* view) {
     const auto matrix = view ? view->viewProjection : fixtureViewProjection(content.camera, surfaceWidth, surfaceHeight);
     const glm::mat4 viewProjection = glm::make_mat4(matrix.data());
     std::map<std::string, FixtureRoleRect> rects;
     for (const FixtureObject& object : content.objects) {
-        if (object.mesh.vertices.empty()) {
+        if (!fixtureObjectEnabled(object, marker) || object.mesh.vertices.empty()) {
             continue;
         }
         const glm::mat4 model = glm::make_mat4(
-            fixtureModelMatrix(object, logicalFrame, markerTransform).data());
+            fixtureModelMatrix(object, logicalFrame, marker ? &marker->transform : nullptr).data());
         float minimumX = 1.0f;
         float minimumY = 1.0f;
         float maximumX = 0.0f;
@@ -202,7 +206,8 @@ bool renderFixtureObjects(
     int surfaceHeight,
     FixtureDrawStats* outStats,
     std::string* outError,
-    const AuthoredSceneTransform* markerTransform) {
+    const FixtureMarkerPlacement* marker,
+    bool showDisabled = false) {
     // Each typed mesh is consumed through its submesh ranges and material slot
     // labels; the binding for a slot supplies that range's texture and material
     // parameters.
@@ -214,6 +219,9 @@ bool renderFixtureObjects(
     };
     std::vector<FixtureDrawItem> items;
     for (const FixtureObject& object : objects) {
+        if (!showDisabled && !fixtureObjectEnabled(object, marker)) {
+            continue;
+        }
         for (std::size_t index = 0u; index < object.mesh.submeshes.size();
              ++index) {
             const engine::assets::phlosion::MeshSubmesh& submesh =
@@ -306,7 +314,7 @@ bool renderFixtureObjects(
         texture.depthTestEnabled = binding.material.depthTest;
         texture.materialMode = binding.material.materialMode;
         texture.alphaCutoff = binding.material.alphaCutoff;
-        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, markerTransform);
+        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, marker ? &marker->transform : nullptr);
         texture.materialTimeSec =
             static_cast<float>(logicalFrame) / 60.0f;
         texture.cameraPosX = view.position[0];
@@ -356,7 +364,7 @@ bool renderFixtureObjects(
 
 bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int logicalFrame,
                    int surfaceWidth, int surfaceHeight, FixtureDrawStats* outStats,
-                   std::string* outError, const AuthoredSceneTransform* markerTransform,
+                   std::string* outError, const FixtureMarkerPlacement* marker,
                    const FixtureView* view) {
     if (surfaceWidth <= 0 || surfaceHeight <= 0) {
         return fail(outError, "fixture render requires a positive surface size");
@@ -371,7 +379,7 @@ bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int 
     }
     const auto camera = view ? *view : fixtureView(content.camera, surfaceWidth, surfaceHeight);
     return renderFixtureObjects(content.objects, camera, renderer, logicalFrame,
-                                surfaceWidth, surfaceHeight, outStats, outError, markerTransform);
+                                surfaceWidth, surfaceHeight, outStats, outError, marker);
 }
 
 bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
@@ -393,7 +401,7 @@ bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& rende
     camera.farPlane = std::max(camera.farPlane, distance + 2.0f * radius);
     const auto view = fixtureView(camera, surfaceWidth, surfaceHeight);
     return renderFixtureObjects(std::span(&object, 1), view, renderer, 0,
-                                surfaceWidth, surfaceHeight, nullptr, outError, {});
+                                surfaceWidth, surfaceHeight, nullptr, outError, nullptr, true);
 }
 
 const char* fixtureBackendName(const IRenderBackend& renderer) noexcept {
@@ -409,7 +417,7 @@ FixtureHandshake buildFixtureHandshake(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const AuthoredSceneTransform* markerTransform,
+    const FixtureMarkerPlacement* marker,
     const FixtureView* view) {
     const FixtureContent& content = session.activeContent();
     FixtureHandshake handshake;
@@ -427,7 +435,11 @@ FixtureHandshake buildFixtureHandshake(
     handshake.activeContentHash = content.contentHash;
     handshake.archiveFileCount = content.archiveFileCount;
     handshake.activationCount = session.activationCount();
-    handshake.triangleCount = content.triangleCount();
+    for (const auto& object : content.objects) {
+        if (fixtureObjectEnabled(object, marker)) {
+            handshake.triangleCount += object.triangleCount();
+        }
+    }
     handshake.preparationComplete = session.preparationComplete();
     handshake.transition = session.transition();
     handshake.roleRects = computeFixtureRoleRects(
@@ -435,7 +447,7 @@ FixtureHandshake buildFixtureHandshake(
         logicalFrame,
         surfaceWidth,
         surfaceHeight,
-        markerTransform,
+        marker,
         view);
     return handshake;
 }

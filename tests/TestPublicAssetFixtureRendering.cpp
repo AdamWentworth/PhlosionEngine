@@ -1336,6 +1336,7 @@ bool caseViewportAndComparisons(std::string& outFail) {
 }
 
 bool caseAuthoredPlacement(std::string& outFail) {
+    using engine::fixture::FixtureMarkerPlacement;
     using engine::fixture::FixtureScenePlacement;
     constexpr FixtureScenePlacement::Transform origin{};
     constexpr FixtureScenePlacement::Transform offset{.translation = {0.5f, 0.25f, 0.0f}};
@@ -1434,9 +1435,11 @@ bool caseAuthoredPlacement(std::string& outFail) {
         return false;
     }
     auto rects = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360);
-    auto moved = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &offset);
-    auto turned = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &rotated);
-    auto scaled = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &transformed);
+    const FixtureMarkerPlacement movePlacement{.transform = offset};
+    const FixtureMarkerPlacement rotatePlacement{.transform = rotated};
+    auto moved = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &movePlacement);
+    auto turned = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &rotatePlacement);
+    auto scaled = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &reopened.state());
     const auto marker = rects.extract(engine::fixture::kFixtureMarkerId);
     const auto movedMarker = moved.extract(engine::fixture::kFixtureMarkerId);
     const auto turnedMarker = turned.extract(engine::fixture::kFixtureMarkerId);
@@ -1462,8 +1465,8 @@ bool caseAuthoredPlacement(std::string& outFail) {
     }
 
     const auto original = engine::fixture::buildFixtureBundle(FixtureContentVariant::A);
-    const auto cooked = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.transform());
-    const auto repeated = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.transform());
+    const auto cooked = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.state());
+    const auto repeated = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.state());
     if (cooked.archiveBytes == original.archiveBytes || cooked.archiveBytes != repeated.archiveBytes
         || !std::ranges::equal(original.meshes, cooked.meshes, {},
             &engine::fixture::FixtureMeshResource::bytes, &engine::fixture::FixtureMeshResource::bytes)) {
@@ -1481,12 +1484,12 @@ bool caseAuthoredPlacement(std::string& outFail) {
     for (int frame : {0, 15, 30}) {
         if (engine::fixture::computeFixtureRoleRects(playback.activeContent(), frame, 640, 360)
             != engine::fixture::computeFixtureRoleRects(
-                session.activeContent(), frame, 640, 360, &reopened.transform())) {
+                session.activeContent(), frame, 640, 360, &reopened.state())) {
             outFail = "cooked marker projection differs from the authored preview";
             return false;
         }
     }
-    const auto alternate = engine::fixture::buildFixtureBundle(FixtureContentVariant::B, reopened.transform());
+    const auto alternate = engine::fixture::buildFixtureBundle(FixtureContentVariant::B, reopened.state());
     FixtureSession alternateSource(FixtureCase::AFrame0);
     FixtureSession alternatePlayback(FixtureCase::AFrame0);
     if (!alternateSource.prepare(&error, FixtureContentVariant::B)
@@ -1495,8 +1498,42 @@ bool caseAuthoredPlacement(std::string& outFail) {
         || alternatePlayback.activeContent().rootAssetId != engine::fixture::kFixtureRootB
         || alternatePlayback.activationCount() != 1
         || engine::fixture::computeFixtureRoleRects(alternatePlayback.activeContent(), 30, 640, 360)
-            != engine::fixture::computeFixtureRoleRects(alternateSource.activeContent(), 30, 640, 360, &reopened.transform())) {
+            != engine::fixture::computeFixtureRoleRects(alternateSource.activeContent(), 30, 640, 360, &reopened.state())) {
         outFail = "the alternate cook must load its own archive and placement when both cooked scenes exist: " + error;
+        return false;
+    }
+
+    const auto beforeRename = placement.state();
+    const FixtureMarkerPlacement renamed{.transform = transformed, .displayName = "Scene Beacon"};
+    if (placement.rename("   ", &error) || placement.rename("\xff", &error) || placement.state() != beforeRename
+        || !placement.rename(renamed.displayName, &error) || !open(reopened) || reopened.state() != renamed) {
+        outFail = "fixture rename must validate the name and save the same placement on the same marker: " + error;
+        return false;
+    }
+    auto disabled = renamed;
+    disabled.enabled = false;
+    if (!placement.preview(transformed, false, &error) || placement.state() != disabled || !open(reopened)
+        || reopened.state() != renamed || !placement.commit(&error) || !open(reopened) || reopened.state() != disabled) {
+        outFail = "fixture disabled state must preview in memory and then survive saving: " + error;
+        return false;
+    }
+    if (!placement.undo(&error) || !open(reopened) || reopened.state() != renamed
+        || !placement.undo(&error) || !open(reopened) || reopened.state() != beforeRename
+        || !placement.redo(&error) || !placement.redo(&error) || !open(reopened) || reopened.state() != disabled) {
+        outFail = "fixture rename and visibility must be separate entries in scene history: " + error;
+        return false;
+    }
+    const auto disabledCook = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.state());
+    FixtureSession disabledPlayback(FixtureCase::AFrame0);
+    if (!engine::fixture::writeCookedFixture(disabledCook, output, &error) || !disabledPlayback.prepareCooked(output, &error)) {
+        outFail = "could not open the cooked disabled marker scene: " + error;
+        return false;
+    }
+    const auto& cookedMarker = *disabledPlayback.activeContent().findRole(engine::fixture::kFixtureMarkerId);
+    if (cookedMarker.enabled || cookedMarker.displayName != renamed.displayName || cookedMarker.transform != transformed
+        || engine::fixture::computeFixtureRoleRects(disabledPlayback.activeContent(), 0, 640, 360) != rects
+        || engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &disabled) != rects) {
+        outFail = "the fixture preview and cooked scene must hide only the disabled marker and retain its data";
         return false;
     }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);

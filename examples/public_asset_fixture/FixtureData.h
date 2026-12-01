@@ -30,6 +30,7 @@ inline constexpr std::uint32_t kFixtureSceneSchemaVersion = 2u;
 inline constexpr char kFixtureSceneId[] = "fixture/scene";
 inline constexpr char kFixtureAlternateSceneId[] = "fixture/alternate";
 inline constexpr char kFixtureMarkerId[] = "marker";
+inline constexpr char kFixtureMarkerDisplayName[] = "Marker";
 inline constexpr char kFixtureRootA[] = "fixture/scene-a";
 inline constexpr char kFixtureRootB[] = "fixture/scene-b";
 inline constexpr char kFixtureRootMissing[] = "fixture/scene-missing";
@@ -70,15 +71,25 @@ struct FixtureMotion {
     std::array<float, 3> to{};
 };
 
+struct FixtureMarkerPlacement {
+    AuthoredSceneTransform transform;
+    std::string displayName = kFixtureMarkerDisplayName;
+    bool enabled = true;
+
+    bool operator==(const FixtureMarkerPlacement&) const = default;
+};
+
 struct FixtureObject {
     std::string id;
     std::string role;
+    std::string displayName;
     engine::assets::phlosion::MeshAsset mesh;
     std::string meshAssetId;
     std::string meshVirtualPath;
     std::uint64_t meshDocumentHash = 0u;
     std::vector<FixtureMaterialBinding> materialBindings;
     AuthoredSceneTransform transform;
+    bool enabled = true;
     FixtureMotion motion;
     std::string geometryCacheKey;
 
@@ -197,7 +208,7 @@ std::uint64_t fixtureDependencyHash();
 // but declares a required edge whose target is not present in the store.
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const AuthoredSceneTransform& markerTransform = {});
+    const FixtureMarkerPlacement& marker = {});
 
 // Adds the present required leaf to the store. Missing-dependency bundles
 // deliberately leave it absent.

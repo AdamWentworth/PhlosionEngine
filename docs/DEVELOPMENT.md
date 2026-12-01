@@ -120,8 +120,12 @@ The Inspector shows live values during a drag. Release to save or press Escape
 to cancel. Click empty space in Scene to clear selection. Edit an Inspector
 value and press Enter to save, or use **Reset to Source** to restore the marker's
 original transform. Rotation and scale use the marker's center as the pivot.
-Viewport edits, Inspector edits, and resets share **Edit > Undo Transform** and
-**Redo Transform**.
+
+Use the Inspector's **Name** field and press Enter to rename the selected
+object. Clear **Enabled in Scene** to hide the fixture marker in Scene, Game
+Preview, and Cook & Play. The disabled marker stays in Hierarchy so you can
+select it and turn it back on. The name, enabled state, and transform save to
+the active scene and share **Edit > Undo Scene Edit** and **Redo Scene Edit**.
 Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 

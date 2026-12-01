@@ -27,7 +27,9 @@ namespace {
 
 using namespace engine::editor;
 using engine::fixture::AuthoredSceneTransform;
+using engine::fixture::FixtureMarkerPlacement;
 using engine::fixture::FixtureView;
+using engine::fixture::kFixtureMarkerDisplayName;
 using engine::fixture::kFixtureMarkerId;
 constexpr auto kFixtureGamePreviewId = "fixture/marker-playback";
 
@@ -181,7 +183,8 @@ public:
         }
         const auto& objects = session_->activeContent().objects;
         const auto object = std::ranges::find(objects, stableId, &engine::fixture::FixtureObject::id);
-        if (object == objects.end() || object->mesh.vertices.empty()) {
+        if (object == objects.end() || object->mesh.vertices.empty() || !object->enabled
+            || (isMarker(stableId) && !placement_.state().enabled)) {
             return false;
         }
         const auto* transform = placement_.editable() ? &placement_.transform() : nullptr;
@@ -227,7 +230,7 @@ public:
             view = {engine::fixture::fixtureViewProjection(camera, surfaceWidth_, surfaceHeight_), camera.position, camera.target};
         }
         sceneProjection_ = view.viewProjection;
-        const auto* markerTransform = placement_.editable() ? &placement_.transform() : nullptr;
+        const auto* marker = placement_.editable() ? &placement_.state() : nullptr;
         std::string renderError;
         if (!engine::fixture::renderFixture(
                 content,
@@ -237,7 +240,7 @@ public:
                 context.surfaceHeight,
                 &drawStats_,
                 &renderError,
-                markerTransform,
+                marker,
                 &view)) {
             throw std::runtime_error(
                 "public fixture render failed: " + renderError);
@@ -253,7 +256,7 @@ public:
                     logicalFrame_,
                     context.surfaceWidth,
                     context.surfaceHeight,
-                    markerTransform,
+                    marker,
                     &view);
             std::string handshakeError;
             if (!engine::fixture::writeFixtureHandshake(
@@ -318,7 +321,8 @@ public:
 
     void resetGamePreview() override {
         gameTick_ = 0;
-        gameMarkerTransform_ = placement_.transform();
+        gameMarkerPlacement_ = placement_.state();
+        gameMarkerStartX_ = gameMarkerPlacement_.transform.translation[0];
         gameMarkerNudge_ = 0.0f;
     }
 
@@ -331,6 +335,7 @@ public:
             } else if (event.keyId == InputEvent::Key::Right || event.keyId == InputEvent::Key::D) {
                 gameMarkerNudge_ = std::min(2.0f, gameMarkerNudge_ + 0.25f);
             }
+            gameMarkerPlacement_.transform.translation[0] = gameMarkerStartX_ + gameMarkerNudge_;
         }
     }
 
@@ -341,13 +346,11 @@ public:
         const auto& content = session_->activeContent();
         const auto& motion = content.findRole(kFixtureMarkerId)->motion;
         const auto frame = engine::fixture::fixturePlaybackFrame(motion, static_cast<double>(gameTick_));
-        auto transform = gameMarkerTransform_;
-        transform.translation[0] += gameMarkerNudge_;
         auto& renderer = *context.renderer;
         renderer.beginWorldSceneColorPass(context.surfaceWidth, context.surfaceHeight);
         std::string error;
         const bool drawn = engine::fixture::renderFixture(content, renderer, frame,
-            context.surfaceWidth, context.surfaceHeight, nullptr, &error, &transform);
+            context.surfaceWidth, context.surfaceHeight, nullptr, &error, &gameMarkerPlacement_);
         renderer.endWorldSceneColorPass();
         if (!drawn) {
             throw std::runtime_error("public fixture game preview failed: " + error);
@@ -376,7 +379,7 @@ public:
         const auto& object = content.objects[index];
         return {
             .id = object.meshAssetId.c_str(),
-            .displayName = isMarker(object.id.c_str()) ? "Marker" : object.id.c_str(),
+            .displayName = isMarker(object.id.c_str()) ? kFixtureMarkerDisplayName : object.id.c_str(),
             .typeName = "Static Mesh",
             .category = "Fixture/Meshes",
             .path = object.meshVirtualPath.c_str(),
@@ -437,33 +440,39 @@ public:
         const auto& object = session_->activeContent().objects[index];
         EditorProjectLayoutObject layout{
             .stableId = object.id.c_str(),
-            .displayName = isMarker(object.id.c_str()) ? "Marker" : object.id.c_str(),
+            .displayName = object.displayName.c_str(),
             .typeName = "Mesh",
             .capabilities = 0u
         };
         if (placement_.editable() && isMarker(layout.stableId)) {
-            const auto& transform = placement_.transform();
+            const auto& marker = placement_.state();
+            const auto& transform = marker.transform;
             layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate |
-                EditorProjectLayoutScale | EditorProjectLayoutReset;
+                EditorProjectLayoutScale | EditorProjectLayoutReset | EditorProjectLayoutRename |
+                EditorProjectLayoutSuppress;
             layout.resetLabel = "Reset to Source";
+            layout.displayName = marker.displayName.c_str();
             layout.translation = transform.translation;
             layout.rotationDegrees = transform.rotationDegrees;
             layout.scale = transform.scale;
+            layout.suppressed = !marker.enabled;
             layout.hasOverride = placement_.hasOverride();
-            projectMarker(layout, object, transform, sceneProjection_,
-                          logicalFrame_, surfaceWidth_, surfaceHeight_);
+            if (marker.enabled) {
+                projectMarker(layout, object, transform, sceneProjection_,
+                              logicalFrame_, surfaceWidth_, surfaceHeight_);
+            }
         }
         return layout;
     }
 
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
-        if (!isMarker(edit.stableId) || edit.suppressed) {
+        if (!isMarker(edit.stableId)) {
             if (error) {
-                *error = "Only the marker transform is editable in this fixture.";
+                *error = "Only the marker is editable in this fixture.";
             }
             return false;
         }
-        return placement_.preview({edit.translation, edit.rotationDegrees, edit.scale}, error);
+        return placement_.preview({edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed, error);
     }
 
     bool commitLayoutObjectOverride(const char* stableId, std::string* error) override {
@@ -489,8 +498,13 @@ public:
     }
 
     bool resetLayoutObjectOverride(const char* stableId, std::string* error) override {
-        return isMarker(stableId) ? setLayoutObjectOverride({.stableId = stableId}, error)
+        return isMarker(stableId) ? setLayoutObjectOverride({.stableId = stableId, .suppressed = !placement_.state().enabled}, error)
             : IEditorProjectRuntime::resetLayoutObjectOverride(stableId, error);
+    }
+
+    bool renameLayoutObject(const EditorProjectLayoutObjectCommand& command, std::string* error) override {
+        return isMarker(command.stableId) ? placement_.rename(command.value ? command.value : "", error)
+            : IEditorProjectRuntime::renameLayoutObject(command, error);
     }
 
     bool canUndoSceneEdit() const noexcept override { return placement_.canUndo(); }
@@ -554,9 +568,10 @@ private:
     std::string activeSceneId_;
     std::string sceneArchivePath_;
     std::string previewMeshId_;
-    AuthoredSceneTransform gameMarkerTransform_;
+    FixtureMarkerPlacement gameMarkerPlacement_;
     std::uint64_t gameTick_ = 0;
     float gameMarkerNudge_ = 0.0f;
+    float gameMarkerStartX_ = 0.0f;
     bool gamePreviewReady_ = false;
     engine::fixture::FixtureCase fixtureCase_ =
         engine::fixture::FixtureCase::AFrame0;

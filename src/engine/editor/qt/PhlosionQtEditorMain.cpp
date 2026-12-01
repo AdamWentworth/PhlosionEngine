@@ -19,6 +19,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QCommandLineParser>
 #include <QComboBox>
 #include <QDir>
@@ -28,10 +29,12 @@
 #include <QEvent>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLibrary>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -241,23 +244,39 @@ bool sameTransform(const EditorProjectLayoutEdit& left, const EditorProjectLayou
     return left.translation == right.translation && left.rotationDegrees == right.rotationDegrees && left.scale == right.scale;
 }
 
-class TransformInspector final : public QWidget {
+QString objectDisplayName(const EditorProjectLayoutObject& object) {
+    return QString::fromUtf8(object.displayName ? object.displayName : object.stableId);
+}
+
+void updateHierarchyItem(QTreeWidgetItem& item, const EditorProjectLayoutObject& object) {
+    const auto label = objectDisplayName(object);
+    item.setText(0, object.suppressed ? QStringLiteral("%1 (disabled)").arg(label) : label);
+}
+
+class SceneObjectInspector final : public QWidget {
 public:
-    explicit TransformInspector(QWidget* parent) : QWidget(parent) {
-        auto* layout = new QFormLayout(this);
-        layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    explicit SceneObjectInspector(QWidget* parent) : QWidget(parent) {
+        form_ = new QFormLayout(this);
+        form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         object_ = new QLabel(this);
+        object_->setTextFormat(Qt::PlainText);
         object_->setWordWrap(true);
-        layout->addRow(object_);
+        form_->addRow(object_);
+        name_ = new QLineEdit(this);
+        name_->setAccessibleName(QStringLiteral("Object name"));
+        name_->setToolTip(QStringLiteral("Press Enter to save the object name."));
+        form_->addRow(QStringLiteral("Name"), name_);
+        enabled_ = new QCheckBox(QStringLiteral("Enabled in Scene"), this);
+        form_->addRow(enabled_);
         reset_ = new QPushButton(this);
-        layout->addRow(reset_);
+        form_->addRow(reset_);
         const std::array axes{QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")};
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             const auto& definition = kTransformChannels[channel];
             const auto name = QString::fromLatin1(definition.label);
             const auto title = definition.capability == EditorProjectLayoutRotate
                 ? name + QStringLiteral(" (degrees)") : name;
-            layout->addRow(new QLabel(title, this));
+            form_->addRow(new QLabel(title, this));
             for (std::size_t axis = 0; axis < axes.size(); ++axis) {
                 auto* field = new QDoubleSpinBox(this);
                 field->setDecimals(6);
@@ -267,7 +286,7 @@ public:
                 field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
                 field->setMinimumWidth(95);
                 field->setAccessibleName(QStringLiteral("%1 %2").arg(name, axes[axis]));
-                layout->addRow(axes[axis], field);
+                form_->addRow(axes[axis], field);
                 fields_[channel][axis] = field;
             }
         }
@@ -276,10 +295,18 @@ public:
 
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
     QPushButton* resetButton() const { return reset_; }
+    QLineEdit* nameField() const { return name_; }
+    QCheckBox* enabledField() const { return enabled_; }
 
     void showObject(const EditorProjectLayoutObject& object) {
-        object_->setText(object.stableId ? QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
-                                        : QStringLiteral("Select an object"));
+        const auto label = object.stableId ? objectDisplayName(object) : QStringLiteral("Select an object");
+        const bool canRename = (object.capabilities & EditorProjectLayoutRename) != 0;
+        object_->setVisible(!canRename);
+        object_->setText(label);
+        form_->setRowVisible(name_, canRename);
+        name_->setText(canRename ? label : QString{});
+        enabled_->setVisible((object.capabilities & EditorProjectLayoutSuppress) != 0);
+        enabled_->setChecked(!object.suppressed);
         reset_->setText(QString::fromUtf8(object.resetLabel ? object.resetLabel : "Reset Transform"));
         reset_->setVisible((object.capabilities & EditorProjectLayoutReset) != 0);
         reset_->setEnabled(object.hasOverride);
@@ -296,7 +323,10 @@ public:
     }
 
 private:
+    QFormLayout* form_ = nullptr;
     QLabel* object_ = nullptr;
+    QLineEdit* name_ = nullptr;
+    QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
@@ -325,9 +355,11 @@ public:
         });
     }
 
-    void bindInspector(TransformInspector& inspector) {
+    void bindInspector(SceneObjectInspector& inspector) {
         inspector_ = &inspector;
         connect(inspector.resetButton(), &QPushButton::clicked, this, &SceneViewport::resetTransform);
+        connect(inspector.nameField(), &QLineEdit::returnPressed, this, &SceneViewport::renameSelectedObject);
+        connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 connect(inspector.field(channel, axis), &QDoubleSpinBox::valueChanged, this,
@@ -950,9 +982,12 @@ private:
         cancelDrag();
         std::string error;
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
+        if (saved) {
+            refreshHierarchyLabels();
+        }
         refreshPlacementControls();
         showMessage(saved
-            ? (redo ? QStringLiteral("Transform redone and saved.") : QStringLiteral("Transform undone and saved."))
+            ? (redo ? QStringLiteral("Scene edit redone and saved.") : QStringLiteral("Scene edit undone and saved."))
             : QString::fromStdString(error), 5000);
     }
 
@@ -980,6 +1015,65 @@ private:
         showMessage(saved ? QStringLiteral("Transform saved.") : QString::fromStdString(error), 5000);
     }
 
+    void renameSelectedObject() {
+        cancelDrag();
+        const auto object = selectedObject();
+        if (!editingScene() || !inspector_ || !(object.capabilities & EditorProjectLayoutRename)) {
+            return;
+        }
+        const auto name = inspector_->nameField()->text().trimmed().toUtf8();
+        std::string error;
+        const bool saved = !name.isEmpty() && runtime_.renameLayoutObject({selectedId_.constData(), name.constData()}, &error);
+        if (saved) {
+            refreshHierarchyLabels();
+        }
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Object name saved.") : name.isEmpty() ? QStringLiteral("Enter an object name.")
+            : QString::fromStdString(error), 5000);
+    }
+
+    void setSelectedObjectEnabled(bool enabled) {
+        cancelDrag();
+        const auto object = selectedObject();
+        if (!editingScene() || !(object.capabilities & EditorProjectLayoutSuppress) || enabled == !object.suppressed) {
+            return;
+        }
+        auto edit = layoutEdit(object);
+        edit.suppressed = !enabled;
+        std::string error;
+        const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
+        if (saved) {
+            hoveredHandle_.reset();
+            refreshHierarchyLabels();
+        }
+        refreshPlacementControls();
+        const auto message = enabled ? QStringLiteral("Object enabled.") : QStringLiteral("Object disabled.");
+        showMessage(saved ? message : QString::fromStdString(error), 5000);
+    }
+
+    void refreshHierarchyLabels() {
+        if (!hierarchy_) {
+            return;
+        }
+        QHash<QString, QTreeWidgetItem*> items;
+        for (QTreeWidgetItemIterator iterator(hierarchy_.data()); *iterator; ++iterator) {
+            auto* item = *iterator;
+            const auto id = item->data(0, Qt::UserRole).toString();
+            if (!id.isEmpty()) {
+                items.insert(id, item);
+            }
+        }
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (object.stableId) {
+                if (auto* item = items.value(QString::fromUtf8(object.stableId))) {
+                    updateHierarchyItem(*item, object);
+                }
+            }
+        }
+    }
+
     void resetTransform() {
         cancelDrag();
         const auto object = selectedObject();
@@ -988,6 +1082,9 @@ private:
         }
         std::string error;
         const bool saved = runtime_.resetLayoutObjectOverride(selectedId_.constData(), &error);
+        if (saved) {
+            refreshHierarchyLabels();
+        }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Source transform restored.") : QString::fromStdString(error), 5000);
         if (saved) {
@@ -1227,7 +1324,7 @@ private:
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
     QPointer<QTreeWidget> hierarchy_;
-    QPointer<TransformInspector> inspector_;
+    QPointer<SceneObjectInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
     QPointer<QWidget> transformControls_;
@@ -1266,9 +1363,8 @@ void rebuildHierarchy(QTreeWidget& tree, const ProjectScene& scene, const IEdito
     for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
         const auto object = runtime.layoutObject(index);
         if (object.stableId && *object.stableId) {
-            auto* item = new QTreeWidgetItem(root, {
-                QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
-            });
+            auto* item = new QTreeWidgetItem(root);
+            updateHierarchyItem(*item, object);
             item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
         }
     }
@@ -1320,7 +1416,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* inspectorScroll = new QScrollArea(inspectorDock);
     inspectorScroll->setWidgetResizable(true);
     inspectorScroll->setFrameShape(QFrame::NoFrame);
-    auto* inspector = new TransformInspector(inspectorScroll);
+    auto* inspector = new SceneObjectInspector(inspectorScroll);
     inspectorScroll->setWidget(inspector);
     inspectorDock->setWidget(inspectorScroll);
     window.addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
@@ -1328,8 +1424,8 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
-    auto* undo = edit->addAction(QStringLiteral("&Undo Transform"));
-    auto* redo = edit->addAction(QStringLiteral("&Redo Transform"));
+    auto* undo = edit->addAction(QStringLiteral("&Undo Scene Edit"));
+    auto* redo = edit->addAction(QStringLiteral("&Redo Scene Edit"));
     undo->setShortcuts(QKeySequence::Undo);
     redo->setShortcuts(QKeySequence::Redo);
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
