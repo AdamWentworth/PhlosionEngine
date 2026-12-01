@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorPackagePlugin.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorRendererPreference.h"
@@ -34,11 +35,6 @@ enum class LayoutGizmoOperation {
     Translate,
     Rotate,
     Scale,
-};
-
-struct WorkspaceProperty {
-    std::string name;
-    std::string value;
 };
 
 struct WorkspaceHierarchyItem {
@@ -177,18 +173,6 @@ struct WorkspaceProjectCommand {
     std::string confirmationText;
     std::vector<WorkspaceProjectCommandField> fields;
     bool confirmationRequired = false;
-};
-
-struct WorkspaceAsset {
-    std::string id;
-    std::string displayName;
-    std::string typeName;
-    std::string category;
-    std::string path;
-    bool previewable3d = false;
-    bool sceneInstantiable = false;
-    std::vector<WorkspaceProperty> properties;
-    bool projectRuntimeAsset = false;
 };
 
 struct WorkspaceAssetAnimation {

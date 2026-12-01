@@ -118,6 +118,13 @@ or press Escape to release it. For a bounded run, pass `--frames=10`. The defaul
 launch uses the generated fixture descriptor when
 `PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
 
+The **Asset Browser** lists the assets published by the project's editor plugin.
+Filter by category or search by name, ID, type, or path. Select a row to read and
+copy its metadata. **Preview** or double-click opens a supported asset in the same
+native viewport. Use **Back to Scene** to resume editing and **Refresh** to reload
+the catalog. The public fixture publishes its active scene archive and the typed
+meshes used by that archive.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory

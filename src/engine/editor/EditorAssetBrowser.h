@@ -1,14 +1,37 @@
 #pragma once
 
-#include "EditorShell.h"
-
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <map>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::editor {
+
+class IEditorProjectRuntime;
+
+struct WorkspaceProperty {
+    std::string name;
+    std::string value;
+};
+
+struct WorkspaceAsset {
+    std::string id;
+    std::string displayName;
+    std::string typeName;
+    std::string category;
+    std::string path;
+    bool previewable3d = false;
+    bool sceneInstantiable = false;
+    std::vector<WorkspaceProperty> properties;
+    bool projectRuntimeAsset = false;
+};
+
+void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
+std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
 
 struct AssetBrowserCategory {
     std::string path;
@@ -64,7 +87,7 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
     for (std::size_t i = 0; i < assets.size(); ++i) {
         const auto& asset = assets[i];
         if (!assetInCategory(asset, category) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
-        if (query.empty() || assetSearchContains(asset.displayName, query) ||
+        if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
             assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||
             assetSearchContains(asset.path, query)) indices.push_back(i);
     }

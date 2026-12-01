@@ -647,6 +647,7 @@ target_link_libraries(engine_runtime PUBLIC Engine)
 phlosion_apply_settings(engine_runtime)
 
 add_library(engine_editor_core STATIC
+    src/engine/editor/EditorAssetBrowser.cpp
     src/engine/editor/EditorGameplayReload.cpp
     src/engine/editor/EditorGamePreviewRouting.cpp
     src/engine/editor/EditorRendererPreference.cpp
@@ -745,6 +746,7 @@ endif()
 if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     add_executable(PhlosionQtEditor
         src/engine/editor/qt/PhlosionQtEditorMain.cpp
+        src/engine/editor/qt/QtAssetBrowser.cpp
         src/engine/editor/qt/QtCookAndPlay.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)

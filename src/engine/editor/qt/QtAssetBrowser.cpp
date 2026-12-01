@@ -1,0 +1,164 @@
+#include "QtAssetBrowser.h"
+
+#include "engine/editor/EditorAssetBrowser.h"
+
+#include <QComboBox>
+#include <QDockWidget>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <utility>
+
+namespace engine::editor::qt {
+namespace {
+
+class AssetBrowser final : public QWidget {
+public:
+    AssetBrowser(const IEditorProjectRuntime& runtime, std::function<void(const WorkspaceAsset&)> preview,
+                 QWidget* parent)
+        : QWidget(parent), runtime_(runtime), preview_(std::move(preview)) {
+        auto* layout = new QVBoxLayout(this);
+        auto* filters = new QHBoxLayout;
+        search_ = new QLineEdit(this);
+        search_->setPlaceholderText(QStringLiteral("Search assets"));
+        search_->setAccessibleName(QStringLiteral("Search assets"));
+        search_->setClearButtonEnabled(true);
+        filters->addWidget(search_, 1);
+        category_ = new QComboBox(this);
+        category_->setAccessibleName(QStringLiteral("Asset category"));
+        filters->addWidget(category_);
+        auto* refresh = new QPushButton(QStringLiteral("Refresh"), this);
+        filters->addWidget(refresh);
+        layout->addLayout(filters);
+
+        auto* body = new QHBoxLayout;
+        results_ = new QTreeWidget(this);
+        results_->setHeaderLabels({QStringLiteral("Asset"), QStringLiteral("Type")});
+        results_->setAccessibleName(QStringLiteral("Assets"));
+        results_->setRootIsDecorated(false);
+        results_->setUniformRowHeights(true);
+        results_->header()->setStretchLastSection(false);
+        results_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        results_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        body->addWidget(results_, 3);
+
+        auto* details = new QVBoxLayout;
+        details_ = new QPlainTextEdit(this);
+        details_->setAccessibleName(QStringLiteral("Asset details"));
+        details_->setReadOnly(true);
+        details->addWidget(details_, 1);
+        previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
+        details->addWidget(previewButton_, 0, Qt::AlignLeft);
+        body->addLayout(details, 2);
+        layout->addLayout(body, 1);
+
+        matches_ = new QLabel(this);
+        layout->addWidget(matches_);
+
+        connect(refresh, &QPushButton::clicked, this, &AssetBrowser::reload);
+        connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
+        connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
+        connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
+        connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(results_->currentItem()); });
+        reload();
+    }
+
+private:
+    const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
+        return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
+    }
+
+    void reload() {
+        const auto currentCategory = category_->currentData();
+        const QSignalBlocker block(category_);
+        {
+            const QSignalBlocker blockResults(results_);
+            results_->clear();
+        }
+        assets_.clear();
+        appendProjectAssets(runtime_, assets_);
+        category_->clear();
+        category_->addItem(QStringLiteral("All categories"), QString{});
+        for (const auto& category : assetBrowserCategories(assets_)) {
+            const auto path = QString::fromStdString(category.path);
+            category_->addItem(path, path);
+        }
+        category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
+        filter();
+    }
+
+    void filter() {
+        const auto* selected = assetFor(results_->currentItem());
+        const auto selectedId = selected ? selected->id : std::string{};
+        const QSignalBlocker block(results_);
+        results_->clear();
+        const auto indices = filterAssetBrowser(assets_, category_->currentData().toString().toStdString(),
+                                                search_->text().trimmed().toStdString());
+        for (const auto index : indices) {
+            const auto& asset = assets_[index];
+            auto* item = new QTreeWidgetItem(results_, {
+                QString::fromStdString(asset.displayName), QString::fromStdString(asset.typeName)
+            });
+            item->setData(0, Qt::UserRole, static_cast<qulonglong>(index));
+            if (asset.id == selectedId && !selectedId.empty()) {
+                results_->setCurrentItem(item);
+            }
+        }
+        matches_->setText(assets_.empty() ? QStringLiteral("No project assets") : indices.empty()
+            ? QStringLiteral("No assets match") : QStringLiteral("%1 of %2 assets").arg(indices.size()).arg(assets_.size()));
+        showDetails();
+    }
+
+    void showDetails() {
+        const auto* asset = assetFor(results_->currentItem());
+        previewButton_->setEnabled(asset && asset->previewable3d);
+        if (!asset) {
+            details_->setPlainText(QStringLiteral("Select an asset to see its details."));
+            return;
+        }
+        auto text = QStringLiteral("%1\nAsset ID  %2\nCategory  %3")
+            .arg(QString::fromStdString(asset->displayName), QString::fromStdString(asset->id),
+                 QString::fromStdString(asset->category));
+        for (const auto& property : asset->properties) {
+            text += QStringLiteral("\n%1  %2").arg(QString::fromStdString(property.name), QString::fromStdString(property.value));
+        }
+        details_->setPlainText(text);
+    }
+
+    void previewItem(const QTreeWidgetItem* item) {
+        if (const auto* asset = assetFor(item); asset && asset->previewable3d) {
+            preview_(*asset);
+        }
+    }
+
+    const IEditorProjectRuntime& runtime_;
+    std::function<void(const WorkspaceAsset&)> preview_;
+    std::vector<WorkspaceAsset> assets_;
+    QLineEdit* search_ = nullptr;
+    QComboBox* category_ = nullptr;
+    QTreeWidget* results_ = nullptr;
+    QPlainTextEdit* details_ = nullptr;
+    QPushButton* previewButton_ = nullptr;
+    QLabel* matches_ = nullptr;
+};
+
+} // namespace
+
+QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
+                             std::function<void(const WorkspaceAsset&)> preview) {
+    auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
+    dock->setWidget(new AssetBrowser(runtime, std::move(preview), dock));
+    window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+    return dock;
+}
+
+} // namespace engine::editor::qt

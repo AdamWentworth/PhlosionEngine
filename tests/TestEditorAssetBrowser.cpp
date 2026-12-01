@@ -19,6 +19,7 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         return fail("Category descendants and filtered indices must retain exact source asset identities.");
     if (filterAssetBrowser(assets, "", "PREFAB", 'U') != std::vector<std::size_t>{0} ||
         filterAssetBrowser(assets, "", "FOUR") != std::vector<std::size_t>{3} ||
+        filterAssetBrowser(assets, "", "SIX") != std::vector<std::size_t>{5} ||
         filterAssetBrowser(assets, "Other", "", '#') != std::vector<std::size_t>{5})
         return fail("Search must be case insensitive and alphabet browsing must skip numeric prefixes.");
     if (!filterAssetBrowser(assets, "missing", "").empty() ||
@@ -34,5 +35,9 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         return fail("Category tree must contain ancestors, readable labels and descendant counts.");
     if (filterAssetBrowser(assets, "", "").size() != assets.size())
         return fail("Clearing filters must restore the complete catalog.");
+    const std::filesystem::path root("project");
+    if (std::filesystem::path(resolveAssetPreviewPath(root, assets.front())) != root / "one.phlo" ||
+        resolveAssetPreviewPath(root, WorkspaceAsset{.path = "fixture://mesh/one"}) != "fixture://mesh/one")
+        return fail("Preview paths must resolve against the project root and preserve virtual paths.");
     return true;
 }

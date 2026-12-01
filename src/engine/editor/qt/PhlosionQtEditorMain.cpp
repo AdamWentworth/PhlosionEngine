@@ -1,8 +1,10 @@
+#include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
 #include "engine/render/VulkanRenderBackend.h"
+#include "QtAssetBrowser.h"
 #include "QtCookAndPlay.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -12,8 +14,10 @@
 #include <QCommandLineParser>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLibrary>
@@ -23,6 +27,7 @@
 #include <QPalette>
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
+#include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -188,7 +193,37 @@ public:
         refreshPlacementControls();
     }
 
+    void bindPreviewControls(QLabel& heading, QPushButton& back) {
+        heading_ = &heading;
+        back_ = &back;
+        back.hide();
+        connect(&back, &QPushButton::clicked, this, &SceneViewport::showScene);
+    }
+
+    void previewAsset(const WorkspaceAsset& asset, const std::filesystem::path& projectRoot) {
+        cancelDrag();
+        releasePointer();
+        std::string error;
+        const auto path = resolveAssetPreviewPath(projectRoot, asset);
+        if (!runtime_.selectAssetPreview(asset.id.c_str(), path.c_str(), &error)) {
+            showScene();
+            showMessage(error.empty() ? QStringLiteral("The asset preview could not be opened.")
+                                      : QString::fromStdString(error), 8000);
+            return;
+        }
+        previewing_ = true;
+        previewClock_.start();
+        heading_->setText(QStringLiteral("Asset Preview — %1").arg(QString::fromStdString(asset.displayName)));
+        back_->show();
+        const auto info = runtime_.assetPreviewInfo();
+        showMessage(info.ready && info.vertexCount != 0
+            ? QStringLiteral("%1 vertices · %2 triangles").arg(info.vertexCount).arg(info.triangleCount)
+            : QStringLiteral("Previewing %1.").arg(QString::fromStdString(asset.displayName)));
+        updateStatus();
+    }
+
     void selectObject(QByteArray id) {
+        showScene();
         cancelDrag();
         selectedId_ = std::move(id);
         runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
@@ -208,9 +243,20 @@ private:
         qreal determinant;
     };
 
+    void showScene() {
+        if (previewing_) {
+            previewing_ = false;
+            heading_->setText(QStringLiteral("Scene"));
+            back_->hide();
+            showMessage(QStringLiteral("Scene viewport restored."), 3000);
+            updateStatus();
+        }
+    }
+
     void exposeEvent(QExposeEvent*) override {
         if (isExposed()) {
             if (!timer_.isActive()) {
+                previewClock_.start();
                 timer_.start();
             }
         } else {
@@ -249,6 +295,9 @@ private:
 
     void mousePressEvent(QMouseEvent* event) override {
         requestActivate();
+        if (previewing_) {
+            return;
+        }
         if (event->button() == Qt::LeftButton && !pointerCaptured_) {
             beginDrag(event->position());
         } else if (event->button() == Qt::RightButton && !drag_ && !pointerCaptured_
@@ -258,6 +307,9 @@ private:
     }
 
     void mouseMoveEvent(QMouseEvent* event) override {
+        if (previewing_) {
+            return;
+        }
         if (drag_) {
             if (event->buttons() & Qt::LeftButton) {
                 previewDrag(event->position());
@@ -277,7 +329,9 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_Escape && drag_) {
+        if (event->key() == Qt::Key_Escape && previewing_) {
+            showScene();
+        } else if (event->key() == Qt::Key_Escape && drag_) {
             cancelDrag();
             showMessage(QStringLiteral("Move cancelled."), 4000);
         } else if (event->key() == Qt::Key_Escape && pointerCaptured_) {
@@ -463,7 +517,7 @@ private:
         if (!status_) {
             return;
         }
-        const auto input = pointerCaptured_ ? QStringLiteral("Mouse captured")
+        const auto input = previewing_ ? QStringLiteral("Asset preview") : pointerCaptured_ ? QStringLiteral("Mouse captured")
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
             .arg(useVulkan_ ? QStringLiteral("Vulkan") : QStringLiteral("D3D12"))
@@ -479,9 +533,6 @@ private:
                 return;
             }
             const QSize size(static_cast<int>(client.right), static_cast<int>(client.bottom));
-            const auto position = camera_.getPosition();
-            const auto direction = camera_.getDirection();
-            const auto target = camera_.getTarget();
             if (!renderer_) {
                 const engine::render::Win32RenderWindow window{hwnd};
                 if (useVulkan_) {
@@ -489,6 +540,9 @@ private:
                 } else {
                     renderer_ = std::make_unique<D3D12RenderBackend>(window, size.width(), size.height(), true);
                 }
+                const auto position = camera_.getPosition();
+                const auto direction = camera_.getDirection();
+                const auto target = camera_.getTarget();
                 runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
             } else if (size != pixelSize_) {
                 cancelDrag();
@@ -504,19 +558,39 @@ private:
                           << " pixels=" << size.width() << 'x' << size.height()
                           << " scale=" << pixelRatio_ << '\n' << std::flush;
             }
-            const glm::mat4 viewProjection = camera_.getProjectionMatrix() * camera_.getViewMatrix();
-            runtime_.update(0.0f);
+            Camera3D activeCamera = camera_;
+            if (previewing_) {
+                const auto elapsed = static_cast<float>(previewClock_.restart()) * 0.001f;
+                runtime_.updateAssetPreview(std::min(elapsed, 0.1f));
+                const auto info = runtime_.assetPreviewInfo();
+                const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
+                const auto target = glm::vec3(0.0f, info.boundsCenterY, 0.0f);
+                const auto distance = 3.5f * std::max(0.1f, info.boundsRadius) / std::min(aspect, 1.0f);
+                activeCamera.setPosition(target + glm::vec3(0.0f, 0.0f, distance));
+                activeCamera.lookAt(target);
+            } else {
+                runtime_.update(0.0f);
+            }
+            const auto viewProjection = activeCamera.getProjectionMatrix() * activeCamera.getViewMatrix();
+            const auto activePosition = activeCamera.getPosition();
+            const auto activeDirection = activeCamera.getDirection();
+            const auto activeTarget = activeCamera.getTarget();
             renderer_->beginFrame(0.02f, 0.02f, 0.02f, 1.0f);
             renderer_->beginWorldSceneColorPass(size.width(), size.height());
-            runtime_.render({
+            const EditorProjectRenderContext context{
                 .renderer = renderer_.get(),
                 .viewProjectionMatrix4x4 = glm::value_ptr(viewProjection),
                 .surfaceWidth = size.width(),
                 .surfaceHeight = size.height(),
-                .cameraWorldPosition3 = glm::value_ptr(position),
-                .cameraForward3 = glm::value_ptr(direction),
-                .cameraTarget3 = glm::value_ptr(target)
-            });
+                .cameraWorldPosition3 = glm::value_ptr(activePosition),
+                .cameraForward3 = glm::value_ptr(activeDirection),
+                .cameraTarget3 = glm::value_ptr(activeTarget)
+            };
+            if (previewing_) {
+                runtime_.renderAssetPreview(context);
+            } else {
+                runtime_.render(context);
+            }
             renderer_->endWorldSceneColorPass();
             renderer_->endFrame();
             if (frameLimit_ > 0 && ++framesRendered_ >= frameLimit_) {
@@ -537,8 +611,11 @@ private:
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
     QPointer<TranslationInspector> inspector_;
+    QPointer<QLabel> heading_;
+    QPointer<QPushButton> back_;
     const int frameLimit_;
     QTimer timer_;
+    QElapsedTimer previewClock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
@@ -548,6 +625,7 @@ private:
     int framesRendered_ = 0;
     bool focused_ = false;
     bool pointerCaptured_ = false;
+    bool previewing_ = false;
 };
 
 void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int frameLimit) {
@@ -592,6 +670,7 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     window.resizeDocks({hierarchy, inspectorDock}, {220, 220}, Qt::Horizontal);
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
+    auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
     auto* undo = edit->addAction(QStringLiteral("&Undo Move"));
     auto* redo = edit->addAction(QStringLiteral("&Redo Move"));
     undo->setShortcuts(QKeySequence::Undo);
@@ -604,11 +683,18 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+    auto* headingRow = new QHBoxLayout;
+    headingRow->setContentsMargins(12, 5, 12, 5);
     auto* heading = new QLabel(QStringLiteral("Scene"), central);
-    heading->setContentsMargins(12, 7, 12, 7);
-    layout->addWidget(heading);
+    heading->setMinimumHeight(22);
+    heading->setTextFormat(Qt::PlainText);
+    headingRow->addWidget(heading, 1);
+    auto* back = new QPushButton(QStringLiteral("Back to Scene"), central);
+    headingRow->addWidget(back);
+    layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, *statusBar, *undo, *redo, frameLimit);
     sceneWindow->bindInspector(*inspector);
+    sceneWindow->bindPreviewControls(*heading, *back);
     auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
     QObject::connect(tree, &QTreeWidget::currentItemChanged, sceneWindow, [sceneWindow](QTreeWidgetItem* item) {
         sceneWindow->selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
@@ -617,8 +703,13 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);
     window.setCentralWidget(central);
+    auto* assets = qt::addAssetBrowser(window, runtime, [sceneWindow, root = project.path.parent_path()](const WorkspaceAsset& asset) {
+        sceneWindow->previewAsset(asset, root);
+    });
+    view->addAction(assets->toggleViewAction());
+    window.resizeDocks({assets}, {235}, Qt::Vertical);
     if (project.cookAndPlay) {
-        qt::addCookAndPlayControls(window, *project.cookAndPlay, project.path, useVulkan);
+        qt::addCookAndPlayControls(window, *view, *project.cookAndPlay, project.path, useVulkan);
     }
 }
 

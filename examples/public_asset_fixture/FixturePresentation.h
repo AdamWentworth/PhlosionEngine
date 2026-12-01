@@ -75,6 +75,9 @@ bool renderFixture(
     std::string* outError = nullptr,
     const std::array<float, 3>& markerOffset = {});
 
+bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
+                              int surfaceWidth, int surfaceHeight, std::string* outError = nullptr);
+
 FixtureHandshake buildFixtureHandshake(
     std::string host,
     std::string requestedBackend,

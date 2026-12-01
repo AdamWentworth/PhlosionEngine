@@ -7,9 +7,11 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -164,8 +166,11 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     return rects;
 }
 
-bool renderFixture(
-    const FixtureContent& content,
+namespace {
+
+bool renderFixtureObjects(
+    std::span<const FixtureObject> objects,
+    const FixtureCamera& camera,
     IRenderBackend& renderer,
     int logicalFrame,
     int surfaceWidth,
@@ -173,22 +178,7 @@ bool renderFixture(
     FixtureDrawStats* outStats,
     std::string* outError,
     const std::array<float, 3>& markerOffset) {
-    if (surfaceWidth <= 0 || surfaceHeight <= 0) {
-        return fail(outError, "fixture render requires a positive surface size");
-    }
-    if (content.findRole("background") == nullptr ||
-        content.findRole("board") == nullptr ||
-        content.findRole("occluder") == nullptr ||
-        content.findRole("hidden") == nullptr ||
-        content.findRole("blend") == nullptr ||
-        content.findRole("marker") == nullptr) {
-        return fail(outError, "fixture content is missing a required object role");
-    }
-
-    const int width = std::max(1, surfaceWidth);
-    const int height = std::max(1, surfaceHeight);
-    const std::array<float, 16> viewProjection =
-        fixtureViewProjection(content.camera, width, height);
+    const auto viewProjection = fixtureViewProjection(camera, surfaceWidth, surfaceHeight);
 
     // Each typed mesh is consumed through its submesh ranges and material slot
     // labels; the binding for a slot supplies that range's texture and material
@@ -200,7 +190,7 @@ bool renderFixture(
         std::size_t submeshIndex = 0u;
     };
     std::vector<FixtureDrawItem> items;
-    for (const FixtureObject& object : content.objects) {
+    for (const FixtureObject& object : objects) {
         for (std::size_t index = 0u; index < object.mesh.submeshes.size();
              ++index) {
             const engine::assets::phlosion::MeshSubmesh& submesh =
@@ -296,17 +286,14 @@ bool renderFixture(
         texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, markerOffset);
         texture.materialTimeSec =
             static_cast<float>(logicalFrame) / 60.0f;
-        texture.cameraPosX = content.camera.position[0];
-        texture.cameraPosY = content.camera.position[1];
-        texture.cameraPosZ = content.camera.position[2];
-        texture.cameraTargetX = content.camera.target[0];
-        texture.cameraTargetY = content.camera.target[1];
-        texture.cameraTargetZ = content.camera.target[2];
+        texture.cameraPosX = camera.position[0];
+        texture.cameraPosY = camera.position[1];
+        texture.cameraPosZ = camera.position[2];
+        texture.cameraTargetX = camera.target[0];
+        texture.cameraTargetY = camera.target[1];
+        texture.cameraTargetZ = camera.target[2];
         const glm::vec3 forward = glm::normalize(
-            glm::vec3(
-                content.camera.target[0] - content.camera.position[0],
-                content.camera.target[1] - content.camera.position[1],
-                content.camera.target[2] - content.camera.position[2]));
+            glm::make_vec3(camera.target.data()) - glm::make_vec3(camera.position.data()));
         texture.cameraForwardX = forward.x;
         texture.cameraForwardY = forward.y;
         texture.cameraForwardZ = forward.z;
@@ -324,8 +311,8 @@ bool renderFixture(
             range.size(),
             &texture,
             viewProjection.data(),
-            width,
-            height);
+            surfaceWidth,
+            surfaceHeight);
         ++stats.drawCalls;
         if (binding.material.alphaMode == 2u) {
             ++stats.blendDraws;
@@ -340,6 +327,47 @@ bool renderFixture(
         outError->clear();
     }
     return true;
+}
+
+} // namespace
+
+bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int logicalFrame,
+                   int surfaceWidth, int surfaceHeight, FixtureDrawStats* outStats,
+                   std::string* outError, const std::array<float, 3>& markerOffset) {
+    if (surfaceWidth <= 0 || surfaceHeight <= 0) {
+        return fail(outError, "fixture render requires a positive surface size");
+    }
+    if (content.findRole("background") == nullptr ||
+        content.findRole("board") == nullptr ||
+        content.findRole("occluder") == nullptr ||
+        content.findRole("hidden") == nullptr ||
+        content.findRole("blend") == nullptr ||
+        content.findRole("marker") == nullptr) {
+        return fail(outError, "fixture content is missing a required object role");
+    }
+    return renderFixtureObjects(content.objects, content.camera, renderer, logicalFrame,
+                                surfaceWidth, surfaceHeight, outStats, outError, markerOffset);
+}
+
+bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
+                              int surfaceWidth, int surfaceHeight, std::string* outError) {
+    if (surfaceWidth <= 0 || surfaceHeight <= 0) {
+        return fail(outError, "fixture mesh preview requires a positive surface size");
+    }
+    const auto min = glm::make_vec3(object.mesh.bounds.min.data());
+    const auto max = glm::make_vec3(object.mesh.bounds.max.data());
+    const auto model = glm::make_mat4(fixtureModelMatrix(object, 0).data());
+    const glm::vec3 center(model * glm::vec4((min + max) * 0.5f, 1.0f));
+    const auto radius = std::max(0.1f, glm::length(max - min) * 0.5f);
+    const auto aspect = static_cast<float>(surfaceWidth) / static_cast<float>(surfaceHeight);
+    FixtureCamera camera;
+    const auto verticalFov = std::tan(glm::radians(camera.fovDegrees * 0.5f));
+    const auto distance = 1.2f * radius / (verticalFov * std::min(aspect, 1.0f));
+    camera.target = {center.x, center.y, center.z};
+    camera.position = {center.x, center.y, center.z + distance};
+    camera.farPlane = std::max(camera.farPlane, distance + 2.0f * radius);
+    return renderFixtureObjects(std::span(&object, 1), camera, renderer, 0,
+                                surfaceWidth, surfaceHeight, nullptr, outError, {});
 }
 
 const char* fixtureBackendName(const IRenderBackend& renderer) noexcept {

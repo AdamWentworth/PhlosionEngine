@@ -8,7 +8,7 @@
 #include <QDockWidget>
 #include <QFileInfo>
 #include <QMainWindow>
-#include <QMenuBar>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QStatusBar>
@@ -25,7 +25,7 @@ namespace {
 
 class CookAndPlay final : public QObject {
 public:
-    CookAndPlay(QMainWindow& window, const CookAndPlayPrograms& programs,
+    CookAndPlay(QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
                 const std::filesystem::path& descriptor, bool useVulkan)
         : QObject(&window), programs_(programs), descriptor_(QString::fromStdWString(descriptor.wstring())),
           api_(useVulkan ? QStringLiteral("vulkan") : QStringLiteral("d3d12")),
@@ -44,7 +44,7 @@ public:
         outputDock_->setWidget(output_);
         window.addDockWidget(Qt::BottomDockWidgetArea, outputDock_);
         outputDock_->hide();
-        window.menuBar()->addMenu(QStringLiteral("&View"))->addAction(outputDock_->toggleViewAction());
+        view.addAction(outputDock_->toggleViewAction());
 
         process_.setProcessChannelMode(QProcess::MergedChannels);
         stopTimer_.setSingleShot(true);
@@ -200,9 +200,9 @@ std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     return CookAndPlayPrograms{resolve("cooker"), resolve("runtime")};
 }
 
-void addCookAndPlayControls(QMainWindow& window, const CookAndPlayPrograms& programs,
+void addCookAndPlayControls(QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
                             const std::filesystem::path& descriptor, bool useVulkan) {
-    new CookAndPlay(window, programs, descriptor, useVulkan);
+    new CookAndPlay(window, view, programs, descriptor, useVulkan);
 }
 
 } // namespace engine::editor::qt

@@ -154,6 +154,8 @@ public:
         surfaceWidth_ = 0;
         surfaceHeight_ = 0;
         replacementAttempted_ = false;
+        previewMeshId_.clear();
+        sceneArchivePath_ = session_->activeContent().rootAssetId + ".phscene";
         status_ = "Public asset fixture active: ";
         status_ += session_->activeContent().contentId;
         if (outError) {
@@ -187,6 +189,7 @@ public:
                 throw std::runtime_error(
                     "public fixture replacement failed: " + replacementError);
             }
+            sceneArchivePath_ = session_->activeContent().rootAssetId + ".phscene";
         }
 
         surfaceWidth_ = context.surfaceWidth;
@@ -241,6 +244,77 @@ public:
         result.shadowTriangleCount = 0u;
         result.archiveFileCount = session_->archiveFileCount();
         return result;
+    }
+
+    std::size_t assetCount() const noexcept override {
+        return session_ ? session_->activeContent().objects.size() + 1 : 0;
+    }
+
+    EditorProjectAsset asset(std::size_t index) const noexcept override {
+        if (index >= assetCount()) {
+            return {};
+        }
+        const auto& content = session_->activeContent();
+        if (index == content.objects.size()) {
+            return {
+                .id = content.rootAssetId.c_str(),
+                .displayName = "Fixture Scene Archive",
+                .typeName = "World Scene",
+                .category = "Fixture/Scenes",
+                .path = sceneArchivePath_.c_str(),
+                .description = "Scene archive with typed mesh dependencies."
+            };
+        }
+        const auto& object = content.objects[index];
+        return {
+            .id = object.meshAssetId.c_str(),
+            .displayName = isMarker(object.id.c_str()) ? "Marker" : object.id.c_str(),
+            .typeName = "Static Mesh",
+            .category = "Fixture/Meshes",
+            .path = object.meshVirtualPath.c_str(),
+            .description = "Typed Phlosion mesh with fixture material bindings.",
+            .previewable = true
+        };
+    }
+
+    bool selectAssetPreview(const char* assetId, const char*, std::string* error) override {
+        previewMeshId_ = assetId ? assetId : "";
+        if (previewMesh()) {
+            if (error) {
+                error->clear();
+            }
+            return true;
+        }
+        previewMeshId_.clear();
+        if (error) {
+            *error = "The mesh is unavailable in the active fixture archive. Refresh the Asset Browser.";
+        }
+        return false;
+    }
+
+    EditorProjectAssetPreviewInfo assetPreviewInfo() const noexcept override {
+        const auto* object = previewMesh();
+        if (!object) {
+            return {};
+        }
+        return {
+            .assetId = object->meshAssetId.c_str(),
+            .vertexCount = static_cast<std::uint32_t>(object->mesh.vertices.size()),
+            .triangleCount = static_cast<std::uint32_t>(object->triangleCount()),
+            .materialCount = static_cast<std::uint32_t>(object->materialBindings.size()),
+            .textureCount = static_cast<std::uint32_t>(object->materialBindings.size()),
+            .ready = true
+        };
+    }
+
+    void renderAssetPreview(const EditorProjectRenderContext& context) override {
+        if (const auto* object = previewMesh(); object && context.renderer) {
+            std::string error;
+            if (!engine::fixture::renderFixtureMeshPreview(*object, *context.renderer,
+                    context.surfaceWidth, context.surfaceHeight, &error)) {
+                throw std::runtime_error(error);
+            }
+        }
     }
 
     std::size_t layoutObjectCount() const noexcept override {
@@ -312,8 +386,19 @@ public:
     }
 
 private:
+    const engine::fixture::FixtureObject* previewMesh() const noexcept {
+        if (!session_ || previewMeshId_.empty()) {
+            return nullptr;
+        }
+        const auto& objects = session_->activeContent().objects;
+        const auto found = std::ranges::find(objects, previewMeshId_, &engine::fixture::FixtureObject::meshAssetId);
+        return found == objects.end() ? nullptr : &*found;
+    }
+
     std::unique_ptr<engine::fixture::FixtureSession> session_;
     engine::fixture::FixtureScenePlacement placement_;
+    std::string sceneArchivePath_;
+    std::string previewMeshId_;
     engine::fixture::FixtureCase fixtureCase_ =
         engine::fixture::FixtureCase::AFrame0;
     engine::fixture::FixtureDrawStats drawStats_{};

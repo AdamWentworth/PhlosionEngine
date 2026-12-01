@@ -7,6 +7,7 @@
 #include <string>
 
 class QMainWindow;
+class QMenu;
 
 namespace engine::editor::qt {
 
@@ -18,7 +19,7 @@ struct CookAndPlayPrograms {
 std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     const std::string& projectJson, const std::filesystem::path& descriptor);
 
-void addCookAndPlayControls(QMainWindow& window, const CookAndPlayPrograms& programs,
+void addCookAndPlayControls(QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
                             const std::filesystem::path& descriptor, bool useVulkan);
 
 } // namespace engine::editor::qt

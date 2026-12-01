@@ -1408,61 +1408,6 @@ discoverCookedAssets(
     return assets;
 }
 
-void appendProjectAssets(
-    engine::editor::IEditorProjectRuntime& runtime,
-    std::vector<engine::editor::WorkspaceAsset>& assets) {
-    const std::size_t projectAssetCount =
-        runtime.assetCount();
-    assets.reserve(assets.size() + projectAssetCount);
-    for (std::size_t index = 0u;
-         index < projectAssetCount;
-         ++index) {
-        const auto asset = runtime.asset(index);
-        if (!asset.id || !asset.displayName ||
-            !asset.typeName || !asset.path) {
-            continue;
-        }
-        const std::string description =
-            asset.description ? asset.description : "";
-        assets.push_back(
-            engine::editor::WorkspaceAsset{
-                .id = asset.id,
-                .displayName = asset.displayName,
-                .typeName = asset.typeName,
-                .category =
-                    asset.category
-                        ? asset.category
-                        : "Project Assets",
-                .path = asset.path,
-                .previewable3d = asset.previewable,
-                .sceneInstantiable =
-                    asset.sceneInstantiable,
-                .properties = {
-                    {"Asset type", asset.typeName},
-                    {"Contains",
-                     description.empty()
-                         ? "Project-defined runtime asset"
-                         : description},
-                    {"Format", "Project runtime"},
-                    {"Project path", asset.path},
-                },
-                .projectRuntimeAsset = true});
-    }
-    std::stable_sort(
-        assets.begin(),
-        assets.end(),
-        [](const engine::editor::WorkspaceAsset& left,
-           const engine::editor::WorkspaceAsset& right) {
-            if (left.category != right.category) {
-                return left.category < right.category;
-            }
-            if (left.displayName != right.displayName) {
-                return left.displayName < right.displayName;
-            }
-            return left.path < right.path;
-        });
-}
-
 std::vector<engine::editor::WorkspaceHierarchyItem>
 buildReadOnlyHierarchy(
     const engine::editor::WorkspaceScene& scene,
@@ -2659,14 +2604,7 @@ bool selectAssetPreview(
             asset.displayName;
         return false;
     }
-    const bool virtualPath =
-        asset.path.find("://") != std::string::npos;
-    const std::string resolvedAssetPath =
-        virtualPath
-            ? asset.path
-            : (project.root / asset.path)
-                  .lexically_normal()
-                  .string();
+    const auto resolvedAssetPath = engine::editor::resolveAssetPreviewPath(project.root, asset);
     auto* provider = project.previewProviderForAsset(
         static_cast<std::size_t>(assetIndex));
     if (!provider || !provider->selectAssetPreview(
