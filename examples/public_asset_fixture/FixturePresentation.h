@@ -52,6 +52,8 @@ std::array<float, 16> fixtureModelMatrix(
     int logicalFrame,
     const std::array<float, 3>& markerOffset = {});
 
+int fixturePlaybackFrame(const FixtureMotion& motion, double elapsedTicks);
+
 // Maps one typed static mesh vertex into the renderer's world vertex layout.
 // Exposed so CPU contracts can assert the adapter itself without a renderer
 // mock; production presentation uses it for every drawn vertex.

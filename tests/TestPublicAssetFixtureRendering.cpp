@@ -1400,6 +1400,16 @@ bool caseAuthoredPlacement(std::string& outFail) {
         outFail = "could not prepare the fixture for placement projection: " + error;
         return false;
     }
+    const auto& motion = session.activeContent().findRole(engine::fixture::kFixtureMarkerId)->motion;
+    const auto span = motion.toFrame - motion.fromFrame;
+    if (engine::fixture::fixturePlaybackFrame(motion, 0.0) != motion.fromFrame ||
+        engine::fixture::fixturePlaybackFrame(motion, 1.0) != motion.fromFrame + 1 ||
+        engine::fixture::fixturePlaybackFrame(motion, span) != motion.toFrame ||
+        engine::fixture::fixturePlaybackFrame(motion, span + 1.0) != motion.toFrame - 1 ||
+        engine::fixture::fixturePlaybackFrame(motion, span * 2.0) != motion.fromFrame) {
+        outFail = "The fixture preview must advance one frame per tick and reverse at each end of the motion track.";
+        return false;
+    }
     auto rects = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360);
     auto moved = engine::fixture::computeFixtureRoleRects(
         session.activeContent(), 0, 640, 360, reopened.translation());

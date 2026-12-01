@@ -122,6 +122,16 @@ std::array<float, 16> fixtureModelMatrix(
     return toArray(glm::translate(glm::mat4(1.0f), position));
 }
 
+int fixturePlaybackFrame(const FixtureMotion& motion, double elapsedTicks) {
+    const auto span = static_cast<double>(motion.toFrame - motion.fromFrame);
+    if (!motion.enabled || span <= 0.0) {
+        return motion.fromFrame;
+    }
+    const double period = 2.0 * span;
+    const double tick = std::fmod(elapsedTicks, period);
+    return motion.fromFrame + static_cast<int>(std::min(tick, period - tick));
+}
+
 std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     const FixtureContent& content,
     int logicalFrame,

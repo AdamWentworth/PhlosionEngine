@@ -1,21 +1,28 @@
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorBuildProfile.h"
+#include "engine/editor/EditorGamePreviewRouting.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
+#include "engine/render/RendererPolicy.h"
 #include "engine/render/VulkanRenderBackend.h"
 #include "QtAssetBrowser.h"
 #include "QtCookAndPlay.h"
+#include "QtGamePreview.h"
+#include "QtProjectWindow.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QComboBox>
+#include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -30,10 +37,12 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QWindow>
 
 #include <windows.h>
@@ -54,9 +63,24 @@ namespace {
 
 using namespace engine::editor;
 
+std::string chooseRenderer(std::string_view projectJson, std::string_view requested) {
+    const auto policy = engine::render::parseRendererPolicy(projectJson);
+    if (requested != "auto" && requested != "d3d12" && requested != "vulkan") {
+        throw std::runtime_error("Choose --renderer=auto, --renderer=d3d12, or --renderer=vulkan.");
+    }
+    const auto renderers = engine::render::rendererCandidates(policy, requested);
+    const auto selected = std::ranges::find_if(renderers, [](const std::string& name) {
+        return name == "d3d12" || name == "vulkan";
+    });
+    if (selected == renderers.end()) {
+        throw std::runtime_error("The Qt editor requires a project that enrolls D3D12 or Vulkan.");
+    }
+    return *selected;
+}
+
 class Project {
 public:
-    explicit Project(const std::filesystem::path& descriptorPath) : path(descriptorPath) {
+    Project(const std::filesystem::path& descriptorPath, std::string_view requestedRenderer) : path(descriptorPath) {
         std::string error;
         std::filesystem::path scenePath;
         std::filesystem::path pluginPath;
@@ -72,6 +96,7 @@ public:
             || !resolveEditorPluginPath(path, descriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, pluginPath, &error)) {
             throw std::runtime_error(error);
         }
+        renderer = chooseRenderer(projectJson, requestedRenderer);
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
         library_.setFileName(QString::fromStdWString(pluginPath.wstring()));
         if (!library_.load()) {
@@ -110,6 +135,7 @@ public:
 
     ProjectDescriptor descriptor;
     std::filesystem::path path;
+    std::string renderer;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
 
 private:
@@ -170,9 +196,9 @@ private:
 class SceneViewport final : public QWindow {
 public:
     SceneViewport(IEditorProjectRuntime& runtime, bool useVulkan, QLabel& status,
-                  QStatusBar& statusBar, QAction& undo, QAction& redo, int frameLimit)
-        : runtime_(runtime), useVulkan_(useVulkan), status_(&status), statusBar_(&statusBar),
-          undo_(&undo), redo_(&redo), frameLimit_(frameLimit) {
+                  qt::ProjectWindow& workspace, QAction& undo, QAction& redo, int frameLimit, bool showOpenError)
+        : runtime_(runtime), game_(runtime), useVulkan_(useVulkan), status_(&status), statusBar_(workspace.statusBar()),
+          workspace_(&workspace), undo_(&undo), redo_(&redo), frameLimit_(frameLimit), showOpenError_(showOpenError) {
         setTitle(QStringLiteral("Scene"));
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
@@ -182,6 +208,8 @@ public:
         connect(&redo, &QAction::triggered, this, [this] { changeHistory(true); });
         refreshPlacementControls();
     }
+
+    ~SceneViewport() override { game_.stop(); }
 
     void bindInspector(TranslationInspector& inspector) {
         inspector_ = &inspector;
@@ -200,7 +228,57 @@ public:
         connect(&back, &QPushButton::clicked, this, &SceneViewport::showScene);
     }
 
+    void addGameControls(QHBoxLayout& row, QWidget& parent, std::string_view sceneId) {
+        std::vector<std::pair<std::string, std::string>> scenarios;
+        scenario_ = new QComboBox(&parent);
+        scenario_->setAccessibleName(QStringLiteral("Game scenario"));
+        scenario_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        scenario_->setMinimumContentsLength(14);
+        for (std::size_t index = 0; index < runtime_.gamePreviewCount(); ++index) {
+            const auto preview = runtime_.gamePreview(index);
+            if (preview.id && *preview.id) {
+                scenarios.emplace_back(preview.id, preview.sceneId ? preview.sceneId : "");
+                scenario_->addItem(QString::fromUtf8(preview.displayName ? preview.displayName : preview.id),
+                                   QString::fromUtf8(preview.id));
+                if (preview.description) {
+                    scenario_->setItemData(scenario_->count() - 1, QString::fromUtf8(preview.description), Qt::ToolTipRole);
+                }
+            }
+        }
+        if (scenarios.empty()) {
+            delete scenario_;
+            return;
+        }
+        std::vector<GamePreviewRoute> routes;
+        routes.reserve(scenarios.size());
+        for (const auto& [id, scene] : scenarios) {
+            routes.push_back({id, scene});
+        }
+        if (const auto preferred = preferredGamePreviewRoute(routes, sceneId, {})) {
+            scenario_->setCurrentIndex(static_cast<int>(*preferred));
+        }
+
+        gameToggle_ = new QPushButton(QStringLiteral("Play Game"), &parent);
+        gameStep_ = new QPushButton(QStringLiteral("Step"), &parent);
+        gameStop_ = new QPushButton(QStringLiteral("Stop Game"), &parent);
+        row.addWidget(scenario_);
+        row.addWidget(gameToggle_);
+        row.addWidget(gameStep_);
+        row.addWidget(gameStop_);
+        connect(gameToggle_, &QPushButton::clicked, this, &SceneViewport::startOrPauseGame);
+        connect(gameStep_, &QPushButton::clicked, this, [this] {
+            if (game_.step()) {
+                showMessage(QStringLiteral("Advanced one 60 Hz tick."), 4000);
+            }
+        });
+        connect(gameStop_, &QPushButton::clicked, this, &SceneViewport::showScene);
+        updateGameControls();
+    }
+
     void previewAsset(const WorkspaceAsset& asset, const std::filesystem::path& projectRoot) {
+        if (game_.active()) {
+            showScene();
+        }
         cancelDrag();
         releasePointer();
         std::string error;
@@ -244,13 +322,61 @@ private:
     };
 
     void showScene() {
-        if (previewing_) {
+        if (previewing_ || game_.active()) {
+            game_.stop();
             previewing_ = false;
             heading_->setText(QStringLiteral("Scene"));
             back_->hide();
             showMessage(QStringLiteral("Scene viewport restored."), 3000);
             updateStatus();
+            updateGameControls();
         }
+    }
+
+    void startOrPauseGame() {
+        if (game_.active()) {
+            game_.togglePause();
+        } else {
+            if (!renderer_) {
+                return;
+            }
+            cancelDrag();
+            releasePointer();
+            std::string error;
+            const auto id = scenario_->currentData().toString().toUtf8();
+            if (!game_.start(id.constData(), *renderer_, pixelSize_.width(), pixelSize_.height(), error)) {
+                showMessage(error.empty() ? QStringLiteral("The game preview could not be opened.")
+                                          : QString::fromStdString(error), 8000);
+                return;
+            }
+            previewing_ = false;
+            back_->hide();
+            unsetCursor();
+            heading_->setText(QStringLiteral("Game — %1").arg(scenario_->currentText()));
+        }
+        updateGameControls();
+        updateStatus();
+        showMessage(game_.playing() ? QStringLiteral("Game preview running.") : QStringLiteral("Game preview paused."));
+        requestActivate();
+    }
+
+    void updateGameControls() {
+        if (!gameToggle_) {
+            return;
+        }
+        const bool active = game_.active();
+        scenario_->setVisible(scenario_->count() > 1);
+        scenario_->setEnabled(!active);
+        gameToggle_->setEnabled(renderer_ != nullptr);
+        gameToggle_->setText(active ? (game_.playing() ? QStringLiteral("Pause") : QStringLiteral("Resume"))
+                                    : QStringLiteral("Play Game"));
+        gameStep_->setVisible(active);
+        gameStep_->setEnabled(game_.canStep());
+        gameStop_->setVisible(active);
+        if (inspector_) {
+            inspector_->setEnabled(!active);
+        }
+        refreshPlacementControls();
     }
 
     void exposeEvent(QExposeEvent*) override {
@@ -261,6 +387,7 @@ private:
             }
         } else {
             timer_.stop();
+            game_.suspend();
             cancelDrag();
             releasePointer();
         }
@@ -273,8 +400,13 @@ private:
             timer_.stop();
             cancelDrag();
             releasePointer();
+            if (game_.active() && heading_ && back_) {
+                showScene();
+            }
+            game_.rendererReleased();
             renderer_.reset();
         } else if (event->type() == QEvent::WindowDeactivate) {
+            game_.releaseInput();
             cancelDrag();
             releasePointer();
         }
@@ -288,6 +420,7 @@ private:
 
     void focusOutEvent(QFocusEvent*) override {
         focused_ = false;
+        game_.releaseInput();
         cancelDrag();
         releasePointer();
         updateStatus();
@@ -295,6 +428,10 @@ private:
 
     void mousePressEvent(QMouseEvent* event) override {
         requestActivate();
+        if (game_.active()) {
+            game_.pointer(*event, InputEvent::Type::MouseDown, devicePixelRatio());
+            return;
+        }
         if (previewing_) {
             return;
         }
@@ -307,6 +444,10 @@ private:
     }
 
     void mouseMoveEvent(QMouseEvent* event) override {
+        if (game_.active()) {
+            game_.pointer(*event, InputEvent::Type::MouseMove, devicePixelRatio());
+            return;
+        }
         if (previewing_) {
             return;
         }
@@ -321,7 +462,9 @@ private:
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override {
-        if (event->button() == Qt::LeftButton && drag_) {
+        if (game_.active()) {
+            game_.pointer(*event, InputEvent::Type::MouseUp, devicePixelRatio());
+        } else if (event->button() == Qt::LeftButton && drag_) {
             finishDrag(event->position());
         } else if (event->button() == Qt::RightButton) {
             releasePointer();
@@ -329,8 +472,12 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_Escape && previewing_) {
+        if (workspace_ && event->matches(QKeySequence::Open)) {
+            workspace_->openProjectDialog();
+        } else if (event->key() == Qt::Key_Escape && (previewing_ || game_.active())) {
             showScene();
+        } else if (game_.key(*event, true)) {
+            event->accept();
         } else if (event->key() == Qt::Key_Escape && drag_) {
             cancelDrag();
             showMessage(QStringLiteral("Move cancelled."), 4000);
@@ -342,6 +489,22 @@ private:
             redo_->trigger();
         } else {
             QWindow::keyPressEvent(event);
+        }
+    }
+
+    void keyReleaseEvent(QKeyEvent* event) override {
+        if (game_.key(*event, false)) {
+            event->accept();
+        } else {
+            QWindow::keyReleaseEvent(event);
+        }
+    }
+
+    void wheelEvent(QWheelEvent* event) override {
+        if (game_.active()) {
+            game_.wheel(*event);
+        } else {
+            QWindow::wheelEvent(event);
         }
     }
 
@@ -485,8 +648,8 @@ private:
 
     void refreshPlacementControls() {
         if (undo_ && redo_) {
-            undo_->setEnabled(runtime_.canUndoSceneEdit());
-            redo_->setEnabled(runtime_.canRedoSceneEdit());
+            undo_->setEnabled(!game_.active() && runtime_.canUndoSceneEdit());
+            redo_->setEnabled(!game_.active() && runtime_.canRedoSceneEdit());
         }
         if (inspector_) {
             inspector_->showObject(selectedObject());
@@ -517,7 +680,8 @@ private:
         if (!status_) {
             return;
         }
-        const auto input = previewing_ ? QStringLiteral("Asset preview") : pointerCaptured_ ? QStringLiteral("Mouse captured")
+        const auto input = game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
+            : previewing_ ? QStringLiteral("Asset preview") : pointerCaptured_ ? QStringLiteral("Mouse captured")
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
             .arg(useVulkan_ ? QStringLiteral("Vulkan") : QStringLiteral("D3D12"))
@@ -530,6 +694,7 @@ private:
             const auto hwnd = reinterpret_cast<HWND>(winId());
             RECT client{};
             if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0) {
+                game_.suspend();
                 return;
             }
             const QSize size(static_cast<int>(client.right), static_cast<int>(client.bottom));
@@ -544,6 +709,7 @@ private:
                 const auto direction = camera_.getDirection();
                 const auto target = camera_.getTarget();
                 runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
+                updateGameControls();
             } else if (size != pixelSize_) {
                 cancelDrag();
                 renderer_->onResize(size.width(), size.height());
@@ -559,7 +725,13 @@ private:
                           << " scale=" << pixelRatio_ << '\n' << std::flush;
             }
             Camera3D activeCamera = camera_;
-            if (previewing_) {
+            if (game_.active()) {
+                game_.camera().setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
+                game_.update();
+                runtime_.prepareFrame(*renderer_);
+                activeCamera = game_.camera();
+                gameStep_->setEnabled(game_.canStep());
+            } else if (previewing_) {
                 const auto elapsed = static_cast<float>(previewClock_.restart()) * 0.001f;
                 runtime_.updateAssetPreview(std::min(elapsed, 0.1f));
                 const auto info = runtime_.assetPreviewInfo();
@@ -576,7 +748,6 @@ private:
             const auto activeDirection = activeCamera.getDirection();
             const auto activeTarget = activeCamera.getTarget();
             renderer_->beginFrame(0.02f, 0.02f, 0.02f, 1.0f);
-            renderer_->beginWorldSceneColorPass(size.width(), size.height());
             const EditorProjectRenderContext context{
                 .renderer = renderer_.get(),
                 .viewProjectionMatrix4x4 = glm::value_ptr(viewProjection),
@@ -584,15 +755,30 @@ private:
                 .surfaceHeight = size.height(),
                 .cameraWorldPosition3 = glm::value_ptr(activePosition),
                 .cameraForward3 = glm::value_ptr(activeDirection),
-                .cameraTarget3 = glm::value_ptr(activeTarget)
+                .cameraTarget3 = glm::value_ptr(activeTarget),
+                .fixedUpdateRemainderSeconds = game_.active() ? game_.remainder() : 0.0
             };
-            if (previewing_) {
-                runtime_.renderAssetPreview(context);
+            if (game_.active()) {
+                runtime_.renderGamePreview(context);
             } else {
-                runtime_.render(context);
+                renderer_->beginWorldSceneColorPass(size.width(), size.height());
+                if (previewing_) {
+                    runtime_.renderAssetPreview(context);
+                } else {
+                    runtime_.render(context);
+                }
+                renderer_->endWorldSceneColorPass();
             }
-            renderer_->endWorldSceneColorPass();
             renderer_->endFrame();
+            if (game_.active()) {
+                game_.presented();
+            }
+            if (!presented_) {
+                presented_ = true;
+                if (workspace_) {
+                    workspace_->recordProjectOpened();
+                }
+            }
             if (frameLimit_ > 0 && ++framesRendered_ >= frameLimit_) {
                 timer_.stop();
                 QCoreApplication::quit();
@@ -600,20 +786,30 @@ private:
         } catch (const std::exception& error) {
             timer_.stop();
             std::cerr << "[Qt Scene] " << error.what() << '\n';
+            if (showOpenError_ && !presented_ && workspace_) {
+                workspace_->reportOpenError(QString::fromUtf8(error.what()));
+            }
             QCoreApplication::exit(1);
         }
     }
 
     IEditorProjectRuntime& runtime_;
+    qt::GamePreview game_;
     bool useVulkan_;
     QPointer<QLabel> status_;
     QPointer<QStatusBar> statusBar_;
+    QPointer<qt::ProjectWindow> workspace_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
     QPointer<TranslationInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
+    QPointer<QComboBox> scenario_;
+    QPointer<QPushButton> gameToggle_;
+    QPointer<QPushButton> gameStep_;
+    QPointer<QPushButton> gameStop_;
     const int frameLimit_;
+    const bool showOpenError_;
     QTimer timer_;
     QElapsedTimer previewClock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
@@ -626,9 +822,11 @@ private:
     bool focused_ = false;
     bool pointerCaptured_ = false;
     bool previewing_ = false;
+    bool presented_ = false;
 };
 
-void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int frameLimit) {
+void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit, bool showOpenError) {
+    const bool useVulkan = project.renderer == "vulkan";
     window.setWindowTitle(QStringLiteral("Phlosion Editor — %1")
         .arg(QString::fromStdString(project.descriptor.displayName)));
     const auto available = window.screen()->availableGeometry().adjusted(16, 44, -16, -16);
@@ -637,6 +835,7 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
 
     auto* hierarchy = new QDockWidget(QStringLiteral("Hierarchy"), &window);
+    hierarchy->setObjectName(QStringLiteral("HierarchyDock"));
     hierarchy->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* tree = new QTreeWidget(hierarchy);
     tree->setHeaderHidden(true);
@@ -663,6 +862,7 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     hierarchy->setWidget(tree);
     window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
+    inspectorDock->setObjectName(QStringLiteral("InspectorDock"));
     inspectorDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* inspector = new TranslationInspector(inspectorDock);
     inspectorDock->setWidget(inspector);
@@ -692,9 +892,10 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     auto* back = new QPushButton(QStringLiteral("Back to Scene"), central);
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
-    auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, *statusBar, *undo, *redo, frameLimit);
+    auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, window, *undo, *redo, frameLimit, showOpenError);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindPreviewControls(*heading, *back);
+    sceneWindow->addGameControls(*headingRow, *central, descriptor.startupSceneId);
     auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
     QObject::connect(tree, &QTreeWidget::currentItemChanged, sceneWindow, [sceneWindow](QTreeWidgetItem* item) {
         sceneWindow->selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
@@ -717,21 +918,23 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("Phlosion"));
     QCoreApplication::setApplicationName(QStringLiteral("Phlosion Qt Editor"));
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Phlosion native Scene viewport prototype"));
+    parser.setApplicationDescription(QStringLiteral("Phlosion Qt Widgets editor prototype"));
     parser.addHelpOption();
     const QCommandLineOption projectOption(QStringLiteral("project"), QStringLiteral("Project descriptor"), QStringLiteral("path"));
-    const QCommandLineOption rendererOption(QStringLiteral("renderer"), QStringLiteral("D3D12 or Vulkan renderer"), QStringLiteral("name"), QStringLiteral("d3d12"));
+    const QCommandLineOption rendererOption(QStringLiteral("renderer"), QStringLiteral("Use the project renderer order, D3D12, or Vulkan"), QStringLiteral("name"), QStringLiteral("auto"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
-    parser.addOptions({projectOption, rendererOption, framesOption});
+    const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
+    QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
+    showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOptions({projectOption, rendererOption, framesOption, stateOption, showOpenErrorOption});
     parser.process(application);
 
+    auto descriptorPath = parser.value(projectOption);
+    bool showOpenError = parser.isSet(showOpenErrorOption);
     try {
-        const auto renderer = parser.value(rendererOption);
-        if (renderer != QStringLiteral("d3d12") && renderer != QStringLiteral("vulkan")) {
-            throw std::runtime_error("Choose --renderer=d3d12 or --renderer=vulkan.");
-        }
         int frameLimit = 0;
         if (parser.isSet(framesOption)) {
             bool parsed = false;
@@ -740,11 +943,27 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--frames must be a positive integer.");
             }
         }
-        const auto path = parser.isSet(projectOption)
-            ? std::filesystem::path(parser.value(projectOption).toStdWString())
-            : std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString())
-                / ".." / "PublicAssetFixture.phlosion.project.json";
-        Project project(std::filesystem::absolute(path).lexically_normal());
+        if (!parser.isSet(projectOption)) {
+            const QDir applicationDirectory(QCoreApplication::applicationDirPath());
+            descriptorPath = applicationDirectory.filePath(QStringLiteral("../PublicAssetFixture.phlosion.project.json"));
+            if (frameLimit == 0 && !QFileInfo(descriptorPath).isFile()) {
+                descriptorPath = qt::chooseProjectFile(nullptr, QDir::homePath());
+                if (descriptorPath.isEmpty()) {
+                    return 0;
+                }
+                showOpenError = true;
+            }
+        }
+        if (descriptorPath.isEmpty()) {
+            throw std::runtime_error("--project requires a project descriptor path.");
+        }
+        descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());
+        const auto stateDirectory = parser.isSet(stateOption)
+            ? QDir(parser.value(stateOption)).absolutePath() : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (stateDirectory.isEmpty() || (parser.isSet(stateOption) && parser.value(stateOption).isEmpty())) {
+            throw std::runtime_error("The editor needs a workspace state directory.");
+        }
+        Project project(std::filesystem::path(descriptorPath.toStdWString()), parser.value(rendererOption).toStdString());
         application.setStyle(QStringLiteral("Fusion"));
         auto palette = application.palette();
         palette.setColor(QPalette::Window, QColor(QStringLiteral("#22252b")));
@@ -755,12 +974,16 @@ int main(int argc, char** argv) {
         palette.setColor(QPalette::HighlightedText, Qt::white);
         application.setPalette(palette);
 
-        QMainWindow window;
-        configureWindow(window, project, renderer == QStringLiteral("vulkan"), frameLimit);
+        qt::ProjectWindow window(descriptorPath, QString::fromStdString(project.descriptor.displayName), stateDirectory, frameLimit == 0);
+        configureWindow(window, project, frameLimit, showOpenError);
+        window.restoreWorkspace();
         window.show();
         return application.exec();
     } catch (const std::exception& error) {
         std::cerr << "[Phlosion Qt Editor] " << error.what() << '\n';
+        if (showOpenError) {
+            qt::showProjectOpenError(nullptr, descriptorPath, QString::fromUtf8(error.what()));
+        }
         return 1;
     }
 }

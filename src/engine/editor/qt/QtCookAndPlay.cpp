@@ -31,6 +31,7 @@ public:
           api_(useVulkan ? QStringLiteral("vulkan") : QStringLiteral("d3d12")),
           status_(window.statusBar()) {
         auto* toolbar = window.addToolBar(QStringLiteral("Play"));
+        toolbar->setObjectName(QStringLiteral("CookAndPlayToolbar"));
         toolbar->setMovable(false);
         play_ = toolbar->addAction(QStringLiteral("Cook && Play"));
         toolbar->widgetForAction(play_)->setFocusPolicy(Qt::StrongFocus);
@@ -38,6 +39,7 @@ public:
         stop_->setEnabled(false);
 
         outputDock_ = new QDockWidget(QStringLiteral("Play Output"), &window);
+        outputDock_->setObjectName(QStringLiteral("PlayOutputDock"));
         output_ = new QPlainTextEdit(outputDock_);
         output_->setReadOnly(true);
         output_->setMaximumBlockCount(300);

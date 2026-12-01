@@ -156,6 +156,7 @@ private:
 QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
                              std::function<void(const WorkspaceAsset&)> preview) {
     auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
+    dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(runtime, std::move(preview), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;

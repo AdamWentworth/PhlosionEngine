@@ -125,6 +125,22 @@ native viewport. Use **Back to Scene** to resume editing and **Refresh** to relo
 the catalog. The public fixture publishes its active scene archive and the typed
 meshes used by that archive.
 
+**Play Game** starts a project-provided scenario in the native viewport. The
+fixture starts from the authored marker placement and advances at 60 Hz. Click
+the Game viewport and use Left/Right or A/D to move the marker during playback.
+**Pause** freezes the scenario, **Step** advances one tick, and **Resume**
+continues from that tick. **Stop Game** or Escape with the viewport focused
+returns to Scene and discards preview movement.
+
+**File > Open Project** or **Ctrl+O** opens a project descriptor in its own
+editor window. Each new window uses the project's first supported renderer
+unless launched with an explicit `--renderer`. **File > Open Recent** lists
+projects that successfully opened. Closing a project window saves its dock
+layout and window placement for the next time that project opens. This state
+lives in the Qt editor's local application-data directory. Use
+`--state-directory=<path>` for an isolated profile. Bounded `--frames` runs
+use the default layout and leave the profile untouched.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory

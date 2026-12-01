@@ -7,6 +7,7 @@
 
 #include "engine/core/Environment.h"
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/input/InputEvent.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -24,6 +25,7 @@ namespace {
 
 using namespace engine::editor;
 using engine::fixture::kFixtureMarkerId;
+constexpr auto kFixtureGamePreviewId = "fixture/marker-playback";
 
 std::string envOrEmpty(const char* name) {
     const std::optional<std::string> value = engine::env::get(name);
@@ -156,6 +158,7 @@ public:
         replacementAttempted_ = false;
         previewMeshId_.clear();
         sceneArchivePath_ = session_->activeContent().rootAssetId + ".phscene";
+        gamePreviewReady_ = false;
         status_ = "Public asset fixture active: ";
         status_ += session_->activeContent().contentId;
         if (outError) {
@@ -244,6 +247,79 @@ public:
         result.shadowTriangleCount = 0u;
         result.archiveFileCount = session_->archiveFileCount();
         return result;
+    }
+
+    std::size_t gamePreviewCount() const noexcept override {
+        return session_ ? 1u : 0u;
+    }
+
+    EditorProjectGamePreview gamePreview(std::size_t index) const noexcept override {
+        return index < gamePreviewCount() ? EditorProjectGamePreview{
+            kFixtureGamePreviewId, "Marker Playback", "Fixture",
+            "Use Left and Right to move the marker during playback.", engine::fixture::kFixtureSceneId
+        } : EditorProjectGamePreview{};
+    }
+
+    bool initializeGamePreview(const EditorProjectGamePreviewContext&, std::string* error) override {
+        gamePreviewReady_ = session_ != nullptr;
+        if (error) {
+            *error = gamePreviewReady_ ? "" : "The public fixture scene has not opened.";
+        }
+        return gamePreviewReady_;
+    }
+
+    bool selectGamePreview(const char* id, std::string* error) override {
+        if (!gamePreviewReady_ || !id || std::string_view(id) != kFixtureGamePreviewId) {
+            if (error) {
+                *error = "The fixture game scenario is unavailable.";
+            }
+            return false;
+        }
+        resetGamePreview();
+        if (error) {
+            error->clear();
+        }
+        return true;
+    }
+
+    bool gamePreviewReady() const noexcept override { return gamePreviewReady_; }
+
+    void resetGamePreview() override {
+        gameTick_ = 0;
+        gameMarkerOffset_ = placement_.translation();
+        gameMarkerNudge_ = 0.0f;
+    }
+
+    void fixedUpdateGamePreview(float) override { ++gameTick_; }
+
+    void handleGamePreviewInput(const InputEvent& event) override {
+        if (event.type == InputEvent::Type::KeyDown) {
+            if (event.keyId == InputEvent::Key::Left || event.keyId == InputEvent::Key::A) {
+                gameMarkerNudge_ = std::max(-2.0f, gameMarkerNudge_ - 0.25f);
+            } else if (event.keyId == InputEvent::Key::Right || event.keyId == InputEvent::Key::D) {
+                gameMarkerNudge_ = std::min(2.0f, gameMarkerNudge_ + 0.25f);
+            }
+        }
+    }
+
+    void renderGamePreview(const EditorProjectRenderContext& context) override {
+        if (!gamePreviewReady_ || !context.renderer || context.surfaceWidth <= 0 || context.surfaceHeight <= 0) {
+            return;
+        }
+        const auto& content = session_->activeContent();
+        const auto& motion = content.findRole(kFixtureMarkerId)->motion;
+        const auto frame = engine::fixture::fixturePlaybackFrame(motion, static_cast<double>(gameTick_));
+        auto offset = gameMarkerOffset_;
+        offset[0] += gameMarkerNudge_;
+        auto& renderer = *context.renderer;
+        renderer.beginWorldSceneColorPass(context.surfaceWidth, context.surfaceHeight);
+        std::string error;
+        const bool drawn = engine::fixture::renderFixture(content, renderer, frame,
+            context.surfaceWidth, context.surfaceHeight, nullptr, &error, offset);
+        renderer.endWorldSceneColorPass();
+        if (!drawn) {
+            throw std::runtime_error("public fixture game preview failed: " + error);
+        }
     }
 
     std::size_t assetCount() const noexcept override {
@@ -399,6 +475,10 @@ private:
     engine::fixture::FixtureScenePlacement placement_;
     std::string sceneArchivePath_;
     std::string previewMeshId_;
+    std::array<float, 3> gameMarkerOffset_{};
+    std::uint64_t gameTick_ = 0;
+    float gameMarkerNudge_ = 0.0f;
+    bool gamePreviewReady_ = false;
     engine::fixture::FixtureCase fixtureCase_ =
         engine::fixture::FixtureCase::AFrame0;
     engine::fixture::FixtureDrawStats drawStats_{};

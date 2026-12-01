@@ -253,7 +253,7 @@ void playFixture(Graphics& graphics, const engine::fixture::FixtureContent& cont
             height = newHeight;
             graphics.renderer->onResize(width, height);
         }
-        logicalFrame = motion.fromFrame + static_cast<int>(std::min(tick, 2.0 * span - tick));
+        logicalFrame = engine::fixture::fixturePlaybackFrame(motion, tick);
         drawFrame(graphics, content, logicalFrame, width, height);
     }
 }
