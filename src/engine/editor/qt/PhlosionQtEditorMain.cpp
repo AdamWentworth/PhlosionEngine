@@ -36,6 +36,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -175,50 +176,76 @@ private:
     Runtime runtime_{nullptr, nullptr};
 };
 
-class TranslationInspector final : public QWidget {
+struct TransformChannel {
+    const char* label;
+    std::uint32_t capability;
+    std::array<float, 3> EditorProjectLayoutObject::*value;
+    std::array<float, 3> EditorProjectLayoutEdit::*edit;
+    double minimum;
+    double step;
+};
+
+constexpr auto kTransformLimit = static_cast<double>(std::numeric_limits<float>::max());
+constexpr std::array kTransformChannels{
+    TransformChannel{"Translation", EditorProjectLayoutTranslate, &EditorProjectLayoutObject::translation,
+                     &EditorProjectLayoutEdit::translation, -kTransformLimit, 0.1},
+    TransformChannel{"Rotation", EditorProjectLayoutRotate, &EditorProjectLayoutObject::rotationDegrees,
+                     &EditorProjectLayoutEdit::rotationDegrees, -kTransformLimit, 1.0},
+    TransformChannel{"Scale", EditorProjectLayoutScale, &EditorProjectLayoutObject::scale,
+                     &EditorProjectLayoutEdit::scale, 0.000001, 0.1},
+};
+
+class TransformInspector final : public QWidget {
 public:
-    explicit TranslationInspector(QWidget* parent) : QWidget(parent) {
+    explicit TransformInspector(QWidget* parent) : QWidget(parent) {
         auto* layout = new QFormLayout(this);
         layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         object_ = new QLabel(this);
         object_->setWordWrap(true);
         layout->addRow(object_);
-        auto* title = new QLabel(QStringLiteral("Translation"), this);
-        layout->addRow(title);
         const std::array axes{QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")};
-        for (std::size_t axis = 0; axis < axes.size(); ++axis) {
-            auto* field = new QDoubleSpinBox(this);
-            constexpr auto limit = static_cast<double>(std::numeric_limits<float>::max());
-            field->setRange(-limit, limit);
-            field->setDecimals(6);
-            field->setSingleStep(0.1);
-            field->setKeyboardTracking(false);
-            field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            field->setMinimumWidth(95);
-            field->setAccessibleName(QStringLiteral("Translation %1").arg(axes[axis]));
-            layout->addRow(axes[axis], field);
-            fields_[axis] = field;
+        for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
+            const auto& definition = kTransformChannels[channel];
+            const auto name = QString::fromLatin1(definition.label);
+            const auto title = definition.capability == EditorProjectLayoutRotate
+                ? name + QStringLiteral(" (degrees)") : name;
+            layout->addRow(new QLabel(title, this));
+            for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+                auto* field = new QDoubleSpinBox(this);
+                field->setDecimals(6);
+                field->setRange(definition.minimum, kTransformLimit);
+                field->setSingleStep(definition.step);
+                field->setKeyboardTracking(false);
+                field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                field->setMinimumWidth(95);
+                field->setAccessibleName(QStringLiteral("%1 %2").arg(name, axes[axis]));
+                layout->addRow(axes[axis], field);
+                fields_[channel][axis] = field;
+            }
         }
         showObject({.capabilities = 0u});
     }
 
-    const std::array<QDoubleSpinBox*, 3>& fields() const { return fields_; }
+    QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
 
     void showObject(const EditorProjectLayoutObject& object) {
         object_->setText(object.stableId ? QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
                                         : QStringLiteral("Select an object"));
-        const bool movable = (object.capabilities & EditorProjectLayoutTranslate) != 0;
-        for (std::size_t axis = 0; axis < fields_.size(); ++axis) {
-            auto* field = fields_[axis];
-            const QSignalBlocker block(field);
-            field->setValue(object.translation[axis]);
-            field->setEnabled(movable);
+        for (std::size_t channel = 0; channel < fields_.size(); ++channel) {
+            const auto& definition = kTransformChannels[channel];
+            const auto& values = object.*definition.value;
+            for (std::size_t axis = 0; axis < values.size(); ++axis) {
+                auto* field = fields_[channel][axis];
+                const QSignalBlocker block(field);
+                field->setValue(values[axis]);
+                field->setEnabled((object.capabilities & definition.capability) != 0);
+            }
         }
     }
 
 private:
     QLabel* object_ = nullptr;
-    std::array<QDoubleSpinBox*, 3> fields_{};
+    std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
 class SceneViewport final : public QWindow {
@@ -239,12 +266,15 @@ public:
 
     ~SceneViewport() override { game_.stop(); }
 
-    void bindInspector(TranslationInspector& inspector) {
+    void bindInspector(TransformInspector& inspector) {
         inspector_ = &inspector;
-        const auto& fields = inspector.fields();
-        for (std::size_t axis = 0; axis < fields.size(); ++axis) {
-            connect(fields[axis], &QDoubleSpinBox::valueChanged, this,
-                [this, axis](double value) { setTranslationAxis(axis, static_cast<float>(value)); });
+        for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                connect(inspector.field(channel, axis), &QDoubleSpinBox::valueChanged, this,
+                    [this, channel, axis](double value) {
+                        setTransformAxis(kTransformChannels[channel], axis, static_cast<float>(value));
+                    });
+            }
         }
         refreshPlacementControls();
     }
@@ -621,11 +651,11 @@ private:
         const auto& center = drag.object.viewportPosition;
         const qreal dx = std::clamp<qreal>(center[0] + delta.x(), 0, pixelSize_.width() - 1) - center[0];
         const qreal dy = std::clamp<qreal>(center[1] + delta.y(), 0, pixelSize_.height() - 1) - center[1];
-        auto translation = drag.object.translation;
-        translation[0] += static_cast<float>((dx * drag.pixelsPerY.y() - dy * drag.pixelsPerY.x()) / drag.determinant);
-        translation[1] += static_cast<float>((dy * drag.pixelsPerX.x() - dx * drag.pixelsPerX.y()) / drag.determinant);
+        auto edit = layoutEdit(drag.object);
+        edit.translation[0] += static_cast<float>((dx * drag.pixelsPerY.y() - dy * drag.pixelsPerY.x()) / drag.determinant);
+        edit.translation[1] += static_cast<float>((dy * drag.pixelsPerX.x() - dx * drag.pixelsPerX.y()) / drag.determinant);
         std::string error;
-        if (!runtime_.previewLayoutObjectOverride(translationEdit(drag.object, translation), &error)) {
+        if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return false;
@@ -673,31 +703,30 @@ private:
         const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
         refreshPlacementControls();
         showMessage(saved
-            ? (redo ? QStringLiteral("Move redone and saved.") : QStringLiteral("Move undone and saved."))
+            ? (redo ? QStringLiteral("Transform redone and saved.") : QStringLiteral("Transform undone and saved."))
             : QString::fromStdString(error), 5000);
     }
 
-    EditorProjectLayoutEdit translationEdit(const EditorProjectLayoutObject& object,
-                                            const std::array<float, 3>& translation) const {
+    EditorProjectLayoutEdit layoutEdit(const EditorProjectLayoutObject& object) const {
         return {
             .stableId = selectedId_.constData(),
-            .translation = translation,
+            .translation = object.translation,
             .rotationDegrees = object.rotationDegrees,
             .scale = object.scale,
             .suppressed = object.suppressed
         };
     }
 
-    void setTranslationAxis(std::size_t axis, float value) {
+    void setTransformAxis(const TransformChannel& channel, std::size_t axis, float value) {
         cancelDrag();
         const auto object = selectedObject();
-        if (!(object.capabilities & EditorProjectLayoutTranslate) || value == object.translation[axis]) {
+        if (!(object.capabilities & channel.capability) || value == (object.*channel.value)[axis]) {
             return;
         }
-        auto translation = object.translation;
-        translation[axis] = value;
+        auto edit = layoutEdit(object);
+        (edit.*channel.edit)[axis] = value;
         std::string error;
-        const bool saved = runtime_.setLayoutObjectOverride(translationEdit(object, translation), &error);
+        const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Scene placement saved.") : QString::fromStdString(error), 5000);
     }
@@ -861,7 +890,7 @@ private:
     QPointer<qt::ProjectWindow> workspace_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
-    QPointer<TranslationInspector> inspector_;
+    QPointer<TransformInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
     QPointer<QComboBox> scenario_;
@@ -944,15 +973,19 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
     inspectorDock->setObjectName(QStringLiteral("InspectorDock"));
     inspectorDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    auto* inspector = new TranslationInspector(inspectorDock);
-    inspectorDock->setWidget(inspector);
+    auto* inspectorScroll = new QScrollArea(inspectorDock);
+    inspectorScroll->setWidgetResizable(true);
+    inspectorScroll->setFrameShape(QFrame::NoFrame);
+    auto* inspector = new TransformInspector(inspectorScroll);
+    inspectorScroll->setWidget(inspector);
+    inspectorDock->setWidget(inspectorScroll);
     window.addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
     window.resizeDocks({hierarchy, inspectorDock}, {220, 220}, Qt::Horizontal);
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
-    auto* undo = edit->addAction(QStringLiteral("&Undo Move"));
-    auto* redo = edit->addAction(QStringLiteral("&Redo Move"));
+    auto* undo = edit->addAction(QStringLiteral("&Undo Transform"));
+    auto* redo = edit->addAction(QStringLiteral("&Redo Transform"));
     undo->setShortcuts(QKeySequence::Undo);
     redo->setShortcuts(QKeySequence::Redo);
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));

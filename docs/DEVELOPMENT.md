@@ -107,9 +107,10 @@ cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. With the fixture open, select **Marker** in Hierarchy and
 left-drag it from its center in Scene. Release to save the placement, or press
-Escape during the drag to cancel it. For an exact value, edit an axis under
-**Inspector > Translation** and press Enter. Both editing paths share
-**Edit > Undo Move** and **Redo Move**, which save the resulting placement.
+Escape during the drag to cancel it. Edit any axis under **Translation**,
+**Rotation (degrees)**, or **Scale** in the Inspector and press Enter to save.
+Rotation and scale use the marker's center as the pivot. Viewport moves and
+Inspector edits share **Edit > Undo Transform** and **Redo Transform**.
 Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 

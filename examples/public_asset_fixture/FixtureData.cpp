@@ -525,8 +525,15 @@ std::string buildSceneJson(
         entry["mesh_hash"] = hashHex(meshes[index].contentHash);
         entry["mesh_submeshes"] = object.mesh.submeshes.size();
         entry["mesh_material_slots"] = object.mesh.materialSlots.size();
-        if (object.translation != std::array<float, 3>{}) {
-            entry["translation"] = object.translation;
+        constexpr AuthoredSceneTransform identity{};
+        if (object.transform.translation != identity.translation) {
+            entry["translation"] = object.transform.translation;
+        }
+        if (object.transform.rotationDegrees != identity.rotationDegrees) {
+            entry["rotation_degrees"] = object.transform.rotationDegrees;
+        }
+        if (object.transform.scale != identity.scale) {
+            entry["scale"] = object.transform.scale;
         }
         nlohmann::json slots = nlohmann::json::array();
         for (const FixtureMaterialBinding& binding :
@@ -832,7 +839,7 @@ std::uint64_t fixtureDependencyHash() {
 
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const std::array<float, 3>& markerTranslation) {
+    const AuthoredSceneTransform& markerTransform) {
     FixtureBundle bundle;
     bundle.variant = variant;
     const bool missing = variant == FixtureContentVariant::MissingDependency;
@@ -854,7 +861,7 @@ FixtureBundle buildFixtureBundle(
     meshes.reserve(objects.size());
     for (FixtureObject& object : objects) {
         if (object.id == kFixtureMarkerId) {
-            object.translation = markerTranslation;
+            object.transform = markerTransform;
         }
         FixtureMeshResource resource;
         resource.assetId = object.meshAssetId;
@@ -1344,13 +1351,17 @@ bool validateFixtureSnapshot(
                 }
             }
 
-            if (const auto translation = entry.find("translation"); translation != entry.end()) {
-                if (!readVec3(*translation, object.translation, outError)) {
-                    return false;
-                }
-                if (!finiteVec3(object.translation)) {
-                    return fail(outError, "fixture translation must be finite for object '" + object.id + "'");
-                }
+            const auto readOptionalVec3 = [&](const char* key, std::array<float, 3>& out) {
+                const auto value = entry.find(key);
+                return value == entry.end() || readVec3(*value, out, outError);
+            };
+            if (!readOptionalVec3("translation", object.transform.translation) ||
+                !readOptionalVec3("rotation_degrees", object.transform.rotationDegrees) ||
+                !readOptionalVec3("scale", object.transform.scale)) {
+                return false;
+            }
+            if (!validAuthoredSceneTransform(object.transform)) {
+                return fail(outError, "fixture transform must be finite with positive scale for object '" + object.id + "'");
             }
 
             const auto& motion = entry.at("motion");

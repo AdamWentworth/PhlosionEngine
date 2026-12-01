@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/assets/phlosion/PhlosionArchiveSession.h"
+#include "engine/assets/phlosion/PhlosionAuthoredScene.h"
 #include "engine/assets/phlosion/PhlosionMeshAsset.h"
 #include "engine/core/IAssetStore.h"
 
@@ -13,6 +14,8 @@
 #include <vector>
 
 namespace engine::fixture {
+
+using engine::assets::phlosion::AuthoredSceneTransform;
 
 inline constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
 inline constexpr std::uint64_t kFnvPrime = 1099511628211ull;
@@ -75,7 +78,7 @@ struct FixtureObject {
     std::string meshVirtualPath;
     std::uint64_t meshDocumentHash = 0u;
     std::vector<FixtureMaterialBinding> materialBindings;
-    std::array<float, 3> translation{};
+    AuthoredSceneTransform transform;
     FixtureMotion motion;
     std::string geometryCacheKey;
 
@@ -194,7 +197,7 @@ std::uint64_t fixtureDependencyHash();
 // but declares a required edge whose target is not present in the store.
 FixtureBundle buildFixtureBundle(
     FixtureContentVariant variant,
-    const std::array<float, 3>& markerTranslation = {});
+    const AuthoredSceneTransform& markerTransform = {});
 
 // Adds the present required leaf to the store. Missing-dependency bundles
 // deliberately leave it absent.

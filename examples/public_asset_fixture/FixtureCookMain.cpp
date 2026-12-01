@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error(error);
         }
         if (placement.hasOverride()) {
-            bundle = buildFixtureBundle(*variant, placement.translation());
+            bundle = buildFixtureBundle(*variant, placement.transform());
         }
         const auto overlapsInput = [&](const std::string& resource) {
             const auto destination = output / resource;

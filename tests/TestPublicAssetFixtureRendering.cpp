@@ -1337,8 +1337,17 @@ bool caseViewportAndComparisons(std::string& outFail) {
 
 bool caseAuthoredPlacement(std::string& outFail) {
     using engine::fixture::FixtureScenePlacement;
-    constexpr FixtureScenePlacement::Translation origin{};
-    constexpr FixtureScenePlacement::Translation offset{0.5f, 0.25f, 0.0f};
+    constexpr FixtureScenePlacement::Transform origin{};
+    constexpr FixtureScenePlacement::Transform offset{.translation = {0.5f, 0.25f, 0.0f}};
+    constexpr FixtureScenePlacement::Transform rotated{
+        .translation = offset.translation,
+        .rotationDegrees = {0.0f, 0.0f, 35.0f}
+    };
+    constexpr FixtureScenePlacement::Transform transformed{
+        .translation = rotated.translation,
+        .rotationDegrees = rotated.rotationDegrees,
+        .scale = {1.5f, 0.8f, 1.0f}
+    };
     constexpr char environment[] = "fixture/environment";
     constexpr std::uint32_t markerIndex = 5u;
     const auto temp = std::filesystem::canonical(std::filesystem::temp_directory_path());
@@ -1366,13 +1375,13 @@ bool caseAuthoredPlacement(std::string& outFail) {
         return target.open(path, engine::fixture::kFixtureSceneId, environment, markerIndex, &error);
     };
     if (!open(placement) || !placement.preview(offset, &error)
-        || placement.translation() != offset || placement.canUndo()
+        || placement.transform() != offset || placement.canUndo()
         || std::filesystem::exists(path)) {
         outFail = "fixture preview persisted or changed its undo history: " + error;
         return false;
     }
     placement.cancel();
-    if (placement.translation() != origin || !placement.preview(offset, &error)) {
+    if (placement.transform() != origin || !placement.preview(offset, &error)) {
         outFail = "fixture cancel did not restore the previous placement: " + error;
         return false;
     }
@@ -1384,13 +1393,27 @@ bool caseAuthoredPlacement(std::string& outFail) {
     std::filesystem::remove(path);
     FixtureScenePlacement reopened;
     if (!placement.commit(&error) || !placement.canUndo() || !open(reopened)
-        || reopened.translation() != offset || reopened.canUndo()) {
+        || reopened.transform() != offset || reopened.canUndo()) {
         outFail = "fixture commit did not survive reopening: " + error;
         return false;
     }
+    auto invalid = transformed;
+    invalid.scale[1] = 0.0f;
+    if (placement.preview(invalid, &error) || placement.transform() != offset) {
+        outFail = "fixture preview accepted zero scale or changed its transform on rejection";
+        return false;
+    }
+    if (!placement.preview(rotated, &error) || !placement.commit(&error)
+        || !placement.preview(transformed, &error) || !placement.commit(&error)
+        || !open(reopened) || reopened.transform() != transformed) {
+        outFail = "fixture rotation and scale did not survive reopening: " + error;
+        return false;
+    }
     if (!placement.undo(&error) || !placement.canRedo() || !open(reopened)
-        || reopened.translation() != origin || !placement.redo(&error)
-        || !open(reopened) || reopened.translation() != offset) {
+        || reopened.transform() != rotated || !placement.undo(&error)
+        || !open(reopened) || reopened.transform() != offset
+        || !placement.redo(&error) || !placement.redo(&error)
+        || !open(reopened) || reopened.transform() != transformed) {
         outFail = "fixture undo or redo did not update the saved placement: " + error;
         return false;
     }
@@ -1411,19 +1434,36 @@ bool caseAuthoredPlacement(std::string& outFail) {
         return false;
     }
     auto rects = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360);
-    auto moved = engine::fixture::computeFixtureRoleRects(
-        session.activeContent(), 0, 640, 360, reopened.translation());
+    auto moved = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &offset);
+    auto turned = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &rotated);
+    auto scaled = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360, &transformed);
     const auto marker = rects.extract(engine::fixture::kFixtureMarkerId);
     const auto movedMarker = moved.extract(engine::fixture::kFixtureMarkerId);
+    const auto turnedMarker = turned.extract(engine::fixture::kFixtureMarkerId);
+    const auto scaledMarker = scaled.extract(engine::fixture::kFixtureMarkerId);
     if (marker.empty() || movedMarker.empty() || movedMarker.mapped()[0] <= marker.mapped()[0]
-        || movedMarker.mapped()[1] >= marker.mapped()[1] || rects != moved) {
+        || movedMarker.mapped()[1] >= marker.mapped()[1] || rects != moved || rects != turned || rects != scaled) {
         outFail = "authored placement did not move just the fixture marker";
+        return false;
+    }
+    const auto center = [](const engine::fixture::FixtureRoleRect& rect) {
+        return std::array{rect[0] + rect[2] * 0.5f, rect[1] + rect[3] * 0.5f};
+    };
+    const auto pivot = center(movedMarker.mapped());
+    const auto centered = [&](const engine::fixture::FixtureRoleRect& rect) {
+        const auto projected = center(rect);
+        return std::abs(projected[0] - pivot[0]) < 1.0e-6f && std::abs(projected[1] - pivot[1]) < 1.0e-6f;
+    };
+    if (turnedMarker.empty() || scaledMarker.empty() || turnedMarker.mapped()[2] <= movedMarker.mapped()[2]
+        || scaledMarker.mapped()[2] <= turnedMarker.mapped()[2]
+        || !centered(turnedMarker.mapped()) || !centered(scaledMarker.mapped())) {
+        outFail = "fixture rotation and scale must change the marker bounds around the same center";
         return false;
     }
 
     const auto original = engine::fixture::buildFixtureBundle(FixtureContentVariant::A);
-    const auto cooked = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.translation());
-    const auto repeated = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.translation());
+    const auto cooked = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.transform());
+    const auto repeated = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.transform());
     if (cooked.archiveBytes == original.archiveBytes || cooked.archiveBytes != repeated.archiveBytes
         || !std::ranges::equal(original.meshes, cooked.meshes, {},
             &engine::fixture::FixtureMeshResource::bytes, &engine::fixture::FixtureMeshResource::bytes)) {
@@ -1433,19 +1473,20 @@ bool caseAuthoredPlacement(std::string& outFail) {
     const auto output = root / "cooked";
     FixtureSession playback(FixtureCase::AFrame0);
     if (!engine::fixture::writeCookedFixture(cooked, output, &error)
-        || !playback.prepareCooked(output, &error)) {
+        || !playback.prepareCooked(output, &error)
+        || playback.activeContent().findRole(engine::fixture::kFixtureMarkerId)->transform != transformed) {
         outFail = "cooked fixture could not activate from disk: " + error;
         return false;
     }
     for (int frame : {0, 15, 30}) {
         if (engine::fixture::computeFixtureRoleRects(playback.activeContent(), frame, 640, 360)
             != engine::fixture::computeFixtureRoleRects(
-                session.activeContent(), frame, 640, 360, reopened.translation())) {
+                session.activeContent(), frame, 640, 360, &reopened.transform())) {
             outFail = "cooked marker projection differs from the authored preview";
             return false;
         }
     }
-    const auto alternate = engine::fixture::buildFixtureBundle(FixtureContentVariant::B, reopened.translation());
+    const auto alternate = engine::fixture::buildFixtureBundle(FixtureContentVariant::B, reopened.transform());
     FixtureSession alternateSource(FixtureCase::AFrame0);
     FixtureSession alternatePlayback(FixtureCase::AFrame0);
     if (!alternateSource.prepare(&error, FixtureContentVariant::B)
@@ -1454,7 +1495,7 @@ bool caseAuthoredPlacement(std::string& outFail) {
         || alternatePlayback.activeContent().rootAssetId != engine::fixture::kFixtureRootB
         || alternatePlayback.activationCount() != 1
         || engine::fixture::computeFixtureRoleRects(alternatePlayback.activeContent(), 30, 640, 360)
-            != engine::fixture::computeFixtureRoleRects(alternateSource.activeContent(), 30, 640, 360, reopened.translation())) {
+            != engine::fixture::computeFixtureRoleRects(alternateSource.activeContent(), 30, 640, 360, &reopened.transform())) {
         outFail = "the alternate cook must load its own archive and placement when both cooked scenes exist: " + error;
         return false;
     }

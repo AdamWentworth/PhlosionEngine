@@ -59,7 +59,9 @@ nlohmann::json transformJson(
         {"scale", transform.scale}};
 }
 
-bool validTransform(
+} // namespace
+
+bool validAuthoredSceneTransform(
     const AuthoredSceneTransform& transform) {
     const auto finite = [](const auto& values) {
         return std::all_of(
@@ -79,8 +81,6 @@ bool validTransform(
                 return value > 0.0f;
             });
 }
-
-} // namespace
 
 bool validateAuthoredSceneDocument(
     const AuthoredSceneDocument& document,
@@ -117,7 +117,7 @@ bool validateAuthoredSceneDocument(
                 "Each authored scene node must be a folder, a transformed object binding, or one tile-set-derived terrain tile: " +
                     node.id);
         }
-        if (node.transform && !validTransform(*node.transform)) {
+        if (node.transform && !validAuthoredSceneTransform(*node.transform)) {
             return fail(
                 outError,
                 "Authored scene node has an invalid transform: " +
@@ -127,7 +127,7 @@ bool validateAuthoredSceneDocument(
             const auto& binding = *node.importedSource;
             if (binding.targetKind.empty() ||
                 binding.logicalName.empty() ||
-                !validTransform(binding.expectedSourceTransform)) {
+                !validAuthoredSceneTransform(binding.expectedSourceTransform)) {
                 return fail(
                     outError,
                     "Authored scene imported-source binding is invalid: " +
@@ -138,7 +138,7 @@ bool validateAuthoredSceneDocument(
             const auto& binding = *node.prefabInstance;
             if (binding.prototypeNodeId.empty() ||
                 binding.prefabAssetId.empty() ||
-                !validTransform(binding.creationTransform)) {
+                !validAuthoredSceneTransform(binding.creationTransform)) {
                 return fail(
                     outError,
                     "Authored scene prefab-instance binding is invalid: " +

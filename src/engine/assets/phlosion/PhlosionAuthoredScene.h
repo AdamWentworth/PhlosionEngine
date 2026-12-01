@@ -19,7 +19,11 @@ struct AuthoredSceneTransform {
     std::array<float, 3> translation{};
     std::array<float, 3> rotationDegrees{};
     std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+
+    bool operator==(const AuthoredSceneTransform&) const = default;
 };
+
+bool validAuthoredSceneTransform(const AuthoredSceneTransform& transform);
 
 struct ImportedSourceBinding {
     std::string targetKind;

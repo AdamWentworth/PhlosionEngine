@@ -4,6 +4,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -105,7 +106,7 @@ std::array<float, 16> fixtureViewProjection(
 std::array<float, 16> fixtureModelMatrix(
     const FixtureObject& object,
     int logicalFrame,
-    const std::array<float, 3>& markerOffset) {
+    const AuthoredSceneTransform* markerTransform) {
     const float progress = motionProgress(object, logicalFrame);
     const glm::vec3 translation{
         object.motion.from[0] +
@@ -114,12 +115,21 @@ std::array<float, 16> fixtureModelMatrix(
             (object.motion.to[1] - object.motion.from[1]) * progress,
         object.motion.from[2] +
             (object.motion.to[2] - object.motion.from[2]) * progress};
-    glm::vec3 placement = glm::make_vec3(object.translation.data());
-    if (object.id == kFixtureMarkerId) {
-        placement += glm::make_vec3(markerOffset.data());
-    }
+    const auto& transform = markerTransform && object.id == kFixtureMarkerId ? *markerTransform : object.transform;
+    const auto placement = glm::make_vec3(transform.translation.data());
     const glm::vec3 position = (object.motion.enabled ? translation : glm::vec3(0.0f)) + placement;
-    return toArray(glm::translate(glm::mat4(1.0f), position));
+    auto model = glm::translate(glm::mat4(1.0f), position);
+    constexpr AuthoredSceneTransform identity{};
+    if (transform.rotationDegrees != identity.rotationDegrees || transform.scale != identity.scale) {
+        // Fixture meshes store vertices in scene coordinates. Transform about the mesh center.
+        const auto pivot = (glm::make_vec3(object.mesh.bounds.min.data()) +
+                            glm::make_vec3(object.mesh.bounds.max.data())) * 0.5f;
+        const auto rotation = glm::radians(glm::make_vec3(transform.rotationDegrees.data()));
+        model = glm::translate(model, pivot) * glm::mat4_cast(glm::quat(rotation));
+        model = glm::scale(model, glm::make_vec3(transform.scale.data()));
+        model = glm::translate(model, -pivot);
+    }
+    return toArray(model);
 }
 
 int fixturePlaybackFrame(const FixtureMotion& motion, double elapsedTicks) {
@@ -137,7 +147,7 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const std::array<float, 3>& markerOffset) {
+    const AuthoredSceneTransform* markerTransform) {
     const glm::mat4 viewProjection = glm::make_mat4(
         fixtureViewProjection(content.camera, surfaceWidth, surfaceHeight).data());
     std::map<std::string, FixtureRoleRect> rects;
@@ -146,7 +156,7 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
             continue;
         }
         const glm::mat4 model = glm::make_mat4(
-            fixtureModelMatrix(object, logicalFrame, markerOffset).data());
+            fixtureModelMatrix(object, logicalFrame, markerTransform).data());
         float minimumX = 1.0f;
         float minimumY = 1.0f;
         float maximumX = 0.0f;
@@ -187,7 +197,7 @@ bool renderFixtureObjects(
     int surfaceHeight,
     FixtureDrawStats* outStats,
     std::string* outError,
-    const std::array<float, 3>& markerOffset) {
+    const AuthoredSceneTransform* markerTransform) {
     const auto viewProjection = fixtureViewProjection(camera, surfaceWidth, surfaceHeight);
 
     // Each typed mesh is consumed through its submesh ranges and material slot
@@ -293,7 +303,7 @@ bool renderFixtureObjects(
         texture.depthTestEnabled = binding.material.depthTest;
         texture.materialMode = binding.material.materialMode;
         texture.alphaCutoff = binding.material.alphaCutoff;
-        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, markerOffset);
+        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, markerTransform);
         texture.materialTimeSec =
             static_cast<float>(logicalFrame) / 60.0f;
         texture.cameraPosX = camera.position[0];
@@ -343,7 +353,7 @@ bool renderFixtureObjects(
 
 bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int logicalFrame,
                    int surfaceWidth, int surfaceHeight, FixtureDrawStats* outStats,
-                   std::string* outError, const std::array<float, 3>& markerOffset) {
+                   std::string* outError, const AuthoredSceneTransform* markerTransform) {
     if (surfaceWidth <= 0 || surfaceHeight <= 0) {
         return fail(outError, "fixture render requires a positive surface size");
     }
@@ -356,7 +366,7 @@ bool renderFixture(const FixtureContent& content, IRenderBackend& renderer, int 
         return fail(outError, "fixture content is missing a required object role");
     }
     return renderFixtureObjects(content.objects, content.camera, renderer, logicalFrame,
-                                surfaceWidth, surfaceHeight, outStats, outError, markerOffset);
+                                surfaceWidth, surfaceHeight, outStats, outError, markerTransform);
 }
 
 bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
@@ -393,7 +403,7 @@ FixtureHandshake buildFixtureHandshake(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const std::array<float, 3>& markerOffset) {
+    const AuthoredSceneTransform* markerTransform) {
     const FixtureContent& content = session.activeContent();
     FixtureHandshake handshake;
     handshake.host = std::move(host);
@@ -418,7 +428,7 @@ FixtureHandshake buildFixtureHandshake(
         logicalFrame,
         surfaceWidth,
         surfaceHeight,
-        markerOffset);
+        markerTransform);
     return handshake;
 }
 

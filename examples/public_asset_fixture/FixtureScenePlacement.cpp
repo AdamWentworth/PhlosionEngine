@@ -3,8 +3,6 @@
 #include "FixtureData.h"
 #include "engine/core/AtomicFile.h"
 
-#include <algorithm>
-#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -25,11 +23,6 @@ bool fail(std::string* error, std::string message) {
     return false;
 }
 
-bool translationOnly(const AuthoredSceneTransform& transform) {
-    return transform.rotationDegrees == kSourceTransform.rotationDegrees
-        && transform.scale == kSourceTransform.scale;
-}
-
 } // namespace
 
 bool FixtureScenePlacement::open(std::filesystem::path path,
@@ -43,7 +36,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
         .coordinateSystem = kCoordinateSystem,
         .nodes = {}
     };
-    Translation initial{};
+    Transform initial{};
     if (!path.empty()) {
         std::error_code statusError;
         const bool exists = std::filesystem::exists(path, statusError);
@@ -66,15 +59,14 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
             }
             const auto& node = document.nodes.front();
             if (node.id != kFixtureMarkerId || !node.enabled || !node.transform
-                || !translationOnly(*node.transform) || !node.importedSource
+                || !node.importedSource
                 || node.importedSource->targetKind != kTargetKind
                 || node.importedSource->logicalName != kFixtureMarkerId
                 || node.importedSource->recordIndex != markerIndex
-                || !translationOnly(node.importedSource->expectedSourceTransform)
-                || node.importedSource->expectedSourceTransform.translation != kSourceTransform.translation) {
+                || node.importedSource->expectedSourceTransform != kSourceTransform) {
                 return fail(error, "The authored scene does not contain the fixture marker placement.");
             }
-            initial = node.transform->translation;
+            initial = *node.transform;
         } else {
             AuthoredSceneNode marker;
             marker.id = kFixtureMarkerId;
@@ -97,11 +89,14 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
     return true;
 }
 
-bool FixtureScenePlacement::preview(const Translation& translation, std::string* error) {
-    if (!editable() || !std::ranges::all_of(translation, [](float value) { return std::isfinite(value); })) {
-        return fail(error, "The fixture marker requires an editable scene and a finite translation.");
+bool FixtureScenePlacement::preview(const Transform& transform, std::string* error) {
+    if (!editable()) {
+        return fail(error, "The fixture marker requires an editable scene.");
     }
-    preview_ = translation;
+    if (!validAuthoredSceneTransform(transform)) {
+        return fail(error, "The marker requires finite transform values and positive scale on every axis.");
+    }
+    preview_ = transform;
     return true;
 }
 
@@ -147,9 +142,9 @@ bool FixtureScenePlacement::redo(std::string* error) {
     return true;
 }
 
-bool FixtureScenePlacement::save(const Translation& translation, std::string* error) const {
+bool FixtureScenePlacement::save(const Transform& transform, std::string* error) const {
     auto document = document_;
-    document.nodes.front().transform->translation = translation;
+    document.nodes.front().transform = transform;
     const std::string contents = serializeAuthoredSceneDocument(document);
     if (!engine::files::atomicWrite(path_, {
             reinterpret_cast<const std::uint8_t*>(contents.data()), contents.size()})) {

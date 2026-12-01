@@ -24,6 +24,7 @@
 namespace {
 
 using namespace engine::editor;
+using engine::fixture::AuthoredSceneTransform;
 using engine::fixture::kFixtureMarkerId;
 constexpr auto kFixtureGamePreviewId = "fixture/marker-playback";
 
@@ -38,6 +39,7 @@ bool isMarker(const char* stableId) {
 
 void projectMarker(EditorProjectLayoutObject& layout,
                    const engine::fixture::FixtureObject& object,
+                   const AuthoredSceneTransform& transform,
                    const engine::fixture::FixtureCamera& camera,
                    int logicalFrame,
                    int width, int height) {
@@ -48,7 +50,7 @@ void projectMarker(EditorProjectLayoutObject& layout,
     const auto viewProjection = glm::make_mat4(
         engine::fixture::fixtureViewProjection(camera, width, height).data());
     const auto model = glm::make_mat4(
-        engine::fixture::fixtureModelMatrix(object, logicalFrame, layout.translation).data());
+        engine::fixture::fixtureModelMatrix(object, logicalFrame, &transform).data());
     const auto minimum = glm::make_vec3(object.mesh.bounds.min.data());
     const auto maximum = glm::make_vec3(object.mesh.bounds.max.data());
     const glm::vec3 center(model * glm::vec4((minimum + maximum) * 0.5f, 1.0f));
@@ -180,7 +182,7 @@ public:
 
         surfaceWidth_ = context.surfaceWidth;
         surfaceHeight_ = context.surfaceHeight;
-        const auto markerOffset = placement_.translation();
+        const auto* markerTransform = placement_.editable() ? &placement_.transform() : nullptr;
         std::string renderError;
         if (!engine::fixture::renderFixture(
                 session_->activeContent(),
@@ -190,7 +192,7 @@ public:
                 context.surfaceHeight,
                 &drawStats_,
                 &renderError,
-                markerOffset)) {
+                markerTransform)) {
             throw std::runtime_error(
                 "public fixture render failed: " + renderError);
         }
@@ -205,7 +207,7 @@ public:
                     logicalFrame_,
                     context.surfaceWidth,
                     context.surfaceHeight,
-                    markerOffset);
+                    markerTransform);
             std::string handshakeError;
             if (!engine::fixture::writeFixtureHandshake(
                     handshakePath_,
@@ -269,7 +271,7 @@ public:
 
     void resetGamePreview() override {
         gameTick_ = 0;
-        gameMarkerOffset_ = placement_.translation();
+        gameMarkerTransform_ = placement_.transform();
         gameMarkerNudge_ = 0.0f;
     }
 
@@ -292,13 +294,13 @@ public:
         const auto& content = session_->activeContent();
         const auto& motion = content.findRole(kFixtureMarkerId)->motion;
         const auto frame = engine::fixture::fixturePlaybackFrame(motion, static_cast<double>(gameTick_));
-        auto offset = gameMarkerOffset_;
-        offset[0] += gameMarkerNudge_;
+        auto transform = gameMarkerTransform_;
+        transform.translation[0] += gameMarkerNudge_;
         auto& renderer = *context.renderer;
         renderer.beginWorldSceneColorPass(context.surfaceWidth, context.surfaceHeight);
         std::string error;
         const bool drawn = engine::fixture::renderFixture(content, renderer, frame,
-            context.surfaceWidth, context.surfaceHeight, nullptr, &error, offset);
+            context.surfaceWidth, context.surfaceHeight, nullptr, &error, &transform);
         renderer.endWorldSceneColorPass();
         if (!drawn) {
             throw std::runtime_error("public fixture game preview failed: " + error);
@@ -393,24 +395,26 @@ public:
             .capabilities = 0u
         };
         if (placement_.editable() && isMarker(layout.stableId)) {
-            layout.capabilities = EditorProjectLayoutTranslate;
-            layout.translation = placement_.translation();
+            const auto& transform = placement_.transform();
+            layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate | EditorProjectLayoutScale;
+            layout.translation = transform.translation;
+            layout.rotationDegrees = transform.rotationDegrees;
+            layout.scale = transform.scale;
             layout.hasOverride = placement_.hasOverride();
-            projectMarker(layout, object, session_->activeContent().camera,
+            projectMarker(layout, object, transform, session_->activeContent().camera,
                           logicalFrame_, surfaceWidth_, surfaceHeight_);
         }
         return layout;
     }
 
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
-        if (!isMarker(edit.stableId) || edit.suppressed || edit.rotationDegrees != std::array<float, 3>{}
-            || edit.scale != std::array{1.0f, 1.0f, 1.0f}) {
+        if (!isMarker(edit.stableId) || edit.suppressed) {
             if (error) {
-                *error = "The fixture supports translating the marker.";
+                *error = "Only the marker transform is editable in this fixture.";
             }
             return false;
         }
-        return placement_.preview(edit.translation, error);
+        return placement_.preview({edit.translation, edit.rotationDegrees, edit.scale}, error);
     }
 
     bool commitLayoutObjectOverride(const char* stableId, std::string* error) override {
@@ -495,7 +499,7 @@ private:
     std::string activeSceneId_;
     std::string sceneArchivePath_;
     std::string previewMeshId_;
-    std::array<float, 3> gameMarkerOffset_{};
+    AuthoredSceneTransform gameMarkerTransform_;
     std::uint64_t gameTick_ = 0;
     float gameMarkerNudge_ = 0.0f;
     bool gamePreviewReady_ = false;

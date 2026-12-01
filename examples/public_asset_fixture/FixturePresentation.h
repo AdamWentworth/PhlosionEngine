@@ -50,7 +50,7 @@ std::array<float, 16> fixtureViewProjection(
 std::array<float, 16> fixtureModelMatrix(
     const FixtureObject& object,
     int logicalFrame,
-    const std::array<float, 3>& markerOffset = {});
+    const AuthoredSceneTransform* markerTransform = nullptr);
 
 int fixturePlaybackFrame(const FixtureMotion& motion, double elapsedTicks);
 
@@ -65,7 +65,7 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const std::array<float, 3>& markerOffset = {});
+    const AuthoredSceneTransform* markerTransform = nullptr);
 
 bool renderFixture(
     const FixtureContent& content,
@@ -75,7 +75,7 @@ bool renderFixture(
     int surfaceHeight,
     FixtureDrawStats* outStats = nullptr,
     std::string* outError = nullptr,
-    const std::array<float, 3>& markerOffset = {});
+    const AuthoredSceneTransform* markerTransform = nullptr);
 
 bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
                               int surfaceWidth, int surfaceHeight, std::string* outError = nullptr);
@@ -88,7 +88,7 @@ FixtureHandshake buildFixtureHandshake(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const std::array<float, 3>& markerOffset = {});
+    const AuthoredSceneTransform* markerTransform = nullptr);
 
 bool writeFixtureHandshake(
     const std::string& path,

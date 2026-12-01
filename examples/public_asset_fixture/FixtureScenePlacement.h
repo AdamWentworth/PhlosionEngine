@@ -10,7 +10,7 @@ namespace engine::fixture {
 // The fixture authors one placement through the project scene document.
 class FixtureScenePlacement {
 public:
-    using Translation = std::array<float, 3>;
+    using Transform = engine::assets::phlosion::AuthoredSceneTransform;
 
     bool open(std::filesystem::path path,
               std::string_view sceneId,
@@ -19,9 +19,9 @@ public:
               std::string* error);
 
     bool editable() const noexcept { return !path_.empty(); }
-    Translation translation() const noexcept { return preview_.value_or(history_[current_]); }
-    bool hasOverride() const noexcept { return translation() != Translation{}; }
-    bool preview(const Translation& translation, std::string* error);
+    const Transform& transform() const noexcept { return preview_ ? *preview_ : history_[current_]; }
+    bool hasOverride() const noexcept { return transform() != Transform{}; }
+    bool preview(const Transform& transform, std::string* error);
     void cancel() noexcept { preview_.reset(); }
     bool commit(std::string* error);
     bool canUndo() const noexcept { return current_ > 0; }
@@ -30,13 +30,13 @@ public:
     bool redo(std::string* error);
 
 private:
-    bool save(const Translation& translation, std::string* error) const;
+    bool save(const Transform& transform, std::string* error) const;
 
     std::filesystem::path path_;
     engine::assets::phlosion::AuthoredSceneDocument document_;
-    std::vector<Translation> history_{Translation{}};
+    std::vector<Transform> history_{Transform{}};
     std::size_t current_ = 0;
-    std::optional<Translation> preview_;
+    std::optional<Transform> preview_;
 };
 
 } // namespace engine::fixture
