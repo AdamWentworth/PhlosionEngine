@@ -102,7 +102,8 @@ std::array<float, 16> fixtureViewProjection(
 
 std::array<float, 16> fixtureModelMatrix(
     const FixtureObject& object,
-    int logicalFrame) {
+    int logicalFrame,
+    const std::array<float, 3>& markerOffset) {
     const float progress = motionProgress(object, logicalFrame);
     const glm::vec3 translation{
         object.motion.from[0] +
@@ -111,18 +112,19 @@ std::array<float, 16> fixtureModelMatrix(
             (object.motion.to[1] - object.motion.from[1]) * progress,
         object.motion.from[2] +
             (object.motion.to[2] - object.motion.from[2]) * progress};
-    const glm::mat4 model =
-        glm::translate(glm::mat4(1.0f), object.motion.enabled
-                ? translation
-                : glm::vec3(0.0f));
-    return toArray(model);
+    glm::vec3 position = object.motion.enabled ? translation : glm::vec3(0.0f);
+    if (object.id == kFixtureMarkerId) {
+        position += glm::make_vec3(markerOffset.data());
+    }
+    return toArray(glm::translate(glm::mat4(1.0f), position));
 }
 
 std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     const FixtureContent& content,
     int logicalFrame,
     int surfaceWidth,
-    int surfaceHeight) {
+    int surfaceHeight,
+    const std::array<float, 3>& markerOffset) {
     const glm::mat4 viewProjection = glm::make_mat4(
         fixtureViewProjection(content.camera, surfaceWidth, surfaceHeight).data());
     std::map<std::string, FixtureRoleRect> rects;
@@ -131,7 +133,7 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
             continue;
         }
         const glm::mat4 model = glm::make_mat4(
-            fixtureModelMatrix(object, logicalFrame).data());
+            fixtureModelMatrix(object, logicalFrame, markerOffset).data());
         float minimumX = 1.0f;
         float minimumY = 1.0f;
         float maximumX = 0.0f;
@@ -168,7 +170,8 @@ bool renderFixture(
     int surfaceWidth,
     int surfaceHeight,
     FixtureDrawStats* outStats,
-    std::string* outError) {
+    std::string* outError,
+    const std::array<float, 3>& markerOffset) {
     if (surfaceWidth <= 0 || surfaceHeight <= 0) {
         return fail(outError, "fixture render requires a positive surface size");
     }
@@ -289,7 +292,7 @@ bool renderFixture(
         texture.depthTestEnabled = binding.material.depthTest;
         texture.materialMode = binding.material.materialMode;
         texture.alphaCutoff = binding.material.alphaCutoff;
-        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame);
+        texture.modelMatrix = fixtureModelMatrix(object, logicalFrame, markerOffset);
         texture.materialTimeSec =
             static_cast<float>(logicalFrame) / 60.0f;
         texture.cameraPosX = content.camera.position[0];
@@ -350,7 +353,8 @@ FixtureHandshake buildFixtureHandshake(
     const FixtureSession& session,
     int logicalFrame,
     int surfaceWidth,
-    int surfaceHeight) {
+    int surfaceHeight,
+    const std::array<float, 3>& markerOffset) {
     const FixtureContent& content = session.activeContent();
     FixtureHandshake handshake;
     handshake.host = std::move(host);
@@ -374,7 +378,8 @@ FixtureHandshake buildFixtureHandshake(
         content,
         logicalFrame,
         surfaceWidth,
-        surfaceHeight);
+        surfaceHeight,
+        markerOffset);
     return handshake;
 }
 

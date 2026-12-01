@@ -3,22 +3,81 @@
 // shared fixture session that the standalone runtime host uses.
 
 #include "FixturePresentation.h"
+#include "FixtureScenePlacement.h"
 
 #include "engine/core/Environment.h"
 #include "engine/editor/EditorProjectPlugin.h"
 
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
 
+using namespace engine::editor;
+using engine::fixture::kFixtureMarkerId;
+
 std::string envOrEmpty(const char* name) {
     const std::optional<std::string> value = engine::env::get(name);
     return value ? *value : std::string{};
+}
+
+bool isMarker(const char* stableId) {
+    return stableId && std::string_view(stableId) == kFixtureMarkerId;
+}
+
+void projectMarker(EditorProjectLayoutObject& layout,
+                   const engine::fixture::FixtureObject& object,
+                   const engine::fixture::FixtureCamera& camera,
+                   int logicalFrame,
+                   int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    const auto viewProjection = glm::make_mat4(
+        engine::fixture::fixtureViewProjection(camera, width, height).data());
+    const auto model = glm::make_mat4(
+        engine::fixture::fixtureModelMatrix(object, logicalFrame, layout.translation).data());
+    const auto minimum = glm::make_vec3(object.mesh.bounds.min.data());
+    const auto maximum = glm::make_vec3(object.mesh.bounds.max.data());
+    const glm::vec3 center(model * glm::vec4((minimum + maximum) * 0.5f, 1.0f));
+    const glm::vec2 extent(static_cast<float>(width), static_cast<float>(height));
+    const auto project = [&](const glm::vec3& point) {
+        const auto clip = viewProjection * glm::vec4(point, 1.0f);
+        return (glm::vec2(0.5f) + glm::vec2(clip.x, -clip.y) * (0.5f / clip.w)) * extent;
+    };
+    const auto clip = viewProjection * glm::vec4(center, 1.0f);
+    if (clip.w <= 0.0f || std::abs(clip.z) > clip.w) {
+        return;
+    }
+    const glm::vec2 position = project(center);
+    if (!(position.x >= 0 && position.x < extent.x && position.y >= 0 && position.y < extent.y)) {
+        return;
+    }
+    layout.viewportVisible = true;
+    layout.viewportPosition = {position.x, position.y};
+    for (glm::length_t axis = 0; axis < 3; ++axis) {
+        constexpr float sampleStep = 0.01f;
+        glm::vec3 sample = center;
+        sample[axis] += sampleStep;
+        const auto delta = project(sample) - position;
+        const float distance = glm::length(delta);
+        if (std::isfinite(distance) && distance > 1.0e-5f) {
+            const auto index = static_cast<std::size_t>(axis);
+            layout.viewportAxisDirections[index * 2] = delta.x / distance;
+            layout.viewportAxisDirections[index * 2 + 1] = delta.y / distance;
+            layout.viewportSourceUnitsPerPixel[index] = sampleStep / distance;
+        }
+    }
 }
 
 class FixtureEditorRuntime final : public engine::editor::IEditorProjectRuntime {
@@ -26,7 +85,6 @@ public:
     bool open(
         const engine::editor::EditorProjectOpenContext& context,
         std::string* outError) override {
-        (void)context;
         const std::string caseName = envOrEmpty("PHLOSION_FIXTURE_CASE");
         const std::optional<engine::fixture::FixtureCase> parsedCase =
             engine::fixture::parseFixtureCase(
@@ -71,7 +129,30 @@ public:
         if (!session_->prepare(outError)) {
             return false;
         }
+        std::filesystem::path authoredPath;
+        std::string_view sceneId;
+        std::string_view environmentId;
+        if (context.descriptor && context.descriptorPath) {
+            const auto& descriptor = *context.descriptor;
+            const auto scene = std::ranges::find(descriptor.scenes, descriptor.startupSceneId,
+                &ProjectScene::sceneId);
+            if (scene != descriptor.scenes.end()) {
+                if (!resolveAuthoredScenePath(context.descriptorPath, *scene, authoredPath, outError)) {
+                    return false;
+                }
+                sceneId = scene->sceneId;
+                environmentId = scene->environmentAssetId;
+            }
+        }
+        const auto& objects = session_->activeContent().objects;
+        const auto marker = std::ranges::find(objects, kFixtureMarkerId, &engine::fixture::FixtureObject::id);
+        if (!placement_.open(std::move(authoredPath), sceneId, environmentId,
+                static_cast<std::uint32_t>(marker - objects.begin()), outError)) {
+            return false;
+        }
         renderCount_ = 0;
+        surfaceWidth_ = 0;
+        surfaceHeight_ = 0;
         replacementAttempted_ = false;
         status_ = "Public asset fixture active: ";
         status_ += session_->activeContent().contentId;
@@ -108,6 +189,9 @@ public:
             }
         }
 
+        surfaceWidth_ = context.surfaceWidth;
+        surfaceHeight_ = context.surfaceHeight;
+        const auto markerOffset = placement_.translation();
         std::string renderError;
         if (!engine::fixture::renderFixture(
                 session_->activeContent(),
@@ -116,7 +200,8 @@ public:
                 context.surfaceWidth,
                 context.surfaceHeight,
                 &drawStats_,
-                &renderError)) {
+                &renderError,
+                markerOffset)) {
             throw std::runtime_error(
                 "public fixture render failed: " + renderError);
         }
@@ -130,7 +215,8 @@ public:
                     *session_,
                     logicalFrame_,
                     context.surfaceWidth,
-                    context.surfaceHeight);
+                    context.surfaceHeight,
+                    markerOffset);
             std::string handshakeError;
             if (!engine::fixture::writeFixtureHandshake(
                     handshakePath_,
@@ -167,13 +253,59 @@ public:
             return {};
         }
         const auto& object = session_->activeContent().objects[index];
-        return {
+        EditorProjectLayoutObject layout{
             .stableId = object.id.c_str(),
-            .displayName = object.id.c_str(),
+            .displayName = isMarker(object.id.c_str()) ? "Marker" : object.id.c_str(),
             .typeName = "Mesh",
             .capabilities = 0u
         };
+        if (placement_.editable() && isMarker(layout.stableId)) {
+            layout.capabilities = EditorProjectLayoutTranslate;
+            layout.translation = placement_.translation();
+            layout.hasOverride = placement_.hasOverride();
+            projectMarker(layout, object, session_->activeContent().camera,
+                          logicalFrame_, surfaceWidth_, surfaceHeight_);
+        }
+        return layout;
     }
+
+    bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
+        if (!isMarker(edit.stableId) || edit.suppressed || edit.rotationDegrees != std::array<float, 3>{}
+            || edit.scale != std::array{1.0f, 1.0f, 1.0f}) {
+            if (error) {
+                *error = "The fixture supports translating the marker.";
+            }
+            return false;
+        }
+        return placement_.preview(edit.translation, error);
+    }
+
+    bool commitLayoutObjectOverride(const char* stableId, std::string* error) override {
+        return isMarker(stableId) ? placement_.commit(error)
+            : IEditorProjectRuntime::commitLayoutObjectOverride(stableId, error);
+    }
+
+    void cancelLayoutObjectOverride(const char* stableId) override {
+        if (isMarker(stableId)) {
+            placement_.cancel();
+        }
+    }
+
+    bool setLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
+        if (!previewLayoutObjectOverride(edit, error)) {
+            return false;
+        }
+        if (placement_.commit(error)) {
+            return true;
+        }
+        placement_.cancel();
+        return false;
+    }
+
+    bool canUndoSceneEdit() const noexcept override { return placement_.canUndo(); }
+    bool canRedoSceneEdit() const noexcept override { return placement_.canRedo(); }
+    bool undoSceneEdit(std::string* error) override { return placement_.undo(error); }
+    bool redoSceneEdit(std::string* error) override { return placement_.redo(error); }
 
     const char* status() const noexcept override {
         return status_.c_str();
@@ -181,6 +313,7 @@ public:
 
 private:
     std::unique_ptr<engine::fixture::FixtureSession> session_;
+    engine::fixture::FixtureScenePlacement placement_;
     engine::fixture::FixtureCase fixtureCase_ =
         engine::fixture::FixtureCase::AFrame0;
     engine::fixture::FixtureDrawStats drawStats_{};
@@ -188,6 +321,8 @@ private:
     std::string requestedBackend_;
     std::string status_ = "Public asset fixture idle.";
     int logicalFrame_ = 0;
+    int surfaceWidth_ = 0;
+    int surfaceHeight_ = 0;
     int renderCount_ = 0;
     bool replacementAttempted_ = false;
 };

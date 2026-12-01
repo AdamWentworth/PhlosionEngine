@@ -21,6 +21,7 @@
       "display_name": "Fixture Scene",
       "category": "Fixture",
       "environment_asset_id": "fixture/environment",
+      "authored_scene_path": "scenes/fixture.scene.json",
       "status": "implemented"
     }
   ],

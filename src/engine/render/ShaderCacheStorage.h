@@ -1,28 +1,16 @@
 #pragma once
+#include "engine/core/AtomicFile.h"
 #include "engine/core/Environment.h"
 #include "engine/core/Paths.h"
 #include <array>
 #include <cstdint>
-#include <atomic>
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <mutex>
-#include <thread>
 #include <span>
 #include <sstream>
 #include <vector>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 
 namespace engine::render::shader_cache {
 inline std::uint64_t hashBytes(std::span<const std::uint8_t> bytes, std::uint64_t hash=14695981039346656037ull) {
@@ -56,36 +44,7 @@ inline std::filesystem::path preparedRoot() {
     if (auto root=engine::env::get("PHLOSION_PREPARED_SHADER_DIR");root&&!root->empty()) return *root;
     return std::filesystem::path(engine::paths::data(".phlosion/shaders"));
 }
-inline bool atomicWrite(const std::filesystem::path& path,std::span<const std::uint8_t> bytes) noexcept {
-    std::filesystem::path temp;
-    try {
-        std::error_code ec;std::filesystem::create_directories(path.parent_path(),ec);if(ec) return false;
-        static std::atomic_uint64_t serial{0};
-        auto suffix=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(serial.fetch_add(1));
-#ifdef _WIN32
-        suffix+="-"+std::to_string(GetCurrentProcessId());
-#endif
-        temp=path;temp+="."+suffix+".tmp";
-        {std::ofstream out(temp,std::ios::binary|std::ios::trunc);if(!out)return false;
-         out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
-         out.close();if(!out){std::filesystem::remove(temp,ec);return false;}}
-#ifdef _WIN32
-        static std::mutex replacementMutex;
-        std::lock_guard replacement(replacementMutex);
-        bool ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
-        for(unsigned attempt=0;!ok&&attempt<8;++attempt) {
-            const auto error=GetLastError();
-            if(error!=ERROR_SHARING_VIOLATION&&error!=ERROR_ACCESS_DENIED)break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
-        }
-#else
-        std::filesystem::rename(temp,path,ec);const bool ok=!ec;
-#endif
-        if(!ok)std::filesystem::remove(temp,ec);
-        return ok;
-    } catch (...) { std::error_code ec;if(!temp.empty())std::filesystem::remove(temp,ec);return false; }
-}
+using engine::files::atomicWrite;
 inline constexpr std::uint64_t magic=0x3250485348434143ull;
 inline constexpr std::uint64_t version=1;
 inline constexpr std::size_t maxShaderBytes=16u*1024u*1024u;

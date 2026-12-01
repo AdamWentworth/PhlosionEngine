@@ -1379,6 +1379,7 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE OR PHLOSION_BUILD_SCENE_FIXTURE OR PHLOS
         examples/public_asset_fixture/FixtureData.cpp
         examples/public_asset_fixture/FixtureSession.cpp
         examples/public_asset_fixture/FixturePresentation.cpp
+        examples/public_asset_fixture/FixtureScenePlacement.cpp
     )
     target_link_libraries(public_asset_fixture
         PUBLIC

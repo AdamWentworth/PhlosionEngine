@@ -6,13 +6,16 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDockWidget>
 #include <QEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLibrary>
 #include <QMainWindow>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPlatformSurfaceEvent>
@@ -25,10 +28,13 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -94,16 +100,39 @@ private:
 
 class SceneViewport final : public QWindow {
 public:
-    SceneViewport(IEditorProjectRuntime& runtime, bool useVulkan, QLabel& status, int frameLimit)
-        : runtime_(runtime), useVulkan_(useVulkan), status_(&status), frameLimit_(frameLimit) {
+    SceneViewport(IEditorProjectRuntime& runtime, bool useVulkan, QLabel& status,
+                  QStatusBar& statusBar, QAction& undo, QAction& redo, int frameLimit)
+        : runtime_(runtime), useVulkan_(useVulkan), status_(&status), statusBar_(&statusBar),
+          undo_(&undo), redo_(&redo), frameLimit_(frameLimit) {
         setTitle(QStringLiteral("Scene"));
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
         timer_.setInterval(16);
         connect(&timer_, &QTimer::timeout, this, &SceneViewport::renderFrame);
+        connect(&undo, &QAction::triggered, this, [this] { changeHistory(false); });
+        connect(&redo, &QAction::triggered, this, [this] { changeHistory(true); });
+        updateEditActions();
+    }
+
+    void selectObject(QByteArray id) {
+        cancelDrag();
+        selectedId_ = std::move(id);
+        runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
+        const auto object = selectedObject();
+        showMessage(object.capabilities & EditorProjectLayoutTranslate
+            ? QStringLiteral("Drag the selected object in Scene. Release to save.")
+            : QStringLiteral("Select a movable object in Hierarchy."));
     }
 
 private:
+    struct PlacementDrag {
+        EditorProjectLayoutObject object;
+        QPointF start;
+        QPointF pixelsPerX;
+        QPointF pixelsPerY;
+        qreal determinant;
+    };
+
     void exposeEvent(QExposeEvent*) override {
         if (isExposed()) {
             if (!timer_.isActive()) {
@@ -111,6 +140,7 @@ private:
             }
         } else {
             timer_.stop();
+            cancelDrag();
             releasePointer();
         }
     }
@@ -120,9 +150,11 @@ private:
             && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
                 == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
             timer_.stop();
+            cancelDrag();
             releasePointer();
             renderer_.reset();
         } else if (event->type() == QEvent::WindowDeactivate) {
+            cancelDrag();
             releasePointer();
         }
         return QWindow::event(event);
@@ -135,38 +167,186 @@ private:
 
     void focusOutEvent(QFocusEvent*) override {
         focused_ = false;
+        cancelDrag();
         releasePointer();
         updateStatus();
     }
 
     void mousePressEvent(QMouseEvent* event) override {
         requestActivate();
-        if (event->button() == Qt::RightButton && !pointerCaptured_) {
-            if (setMouseGrabEnabled(true)) {
-                showPointerCapture(true);
+        if (event->button() == Qt::LeftButton && !pointerCaptured_) {
+            beginDrag(event->position());
+        } else if (event->button() == Qt::RightButton && !drag_ && !pointerCaptured_
+                   && setMouseGrabEnabled(true)) {
+            showPointerCapture(true);
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (drag_) {
+            if (event->buttons() & Qt::LeftButton) {
+                previewDrag(event->position());
             }
+        } else if (!pointerCaptured_) {
+            setCursor(placementHit(selectedObject(), event->position())
+                ? Qt::OpenHandCursor : Qt::ArrowCursor);
         }
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override {
-        if (event->button() == Qt::RightButton) {
+        if (event->button() == Qt::LeftButton && drag_) {
+            finishDrag(event->position());
+        } else if (event->button() == Qt::RightButton) {
             releasePointer();
         }
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_Escape && pointerCaptured_) {
+        if (event->key() == Qt::Key_Escape && drag_) {
+            cancelDrag();
+            showMessage(QStringLiteral("Move cancelled."), 4000);
+        } else if (event->key() == Qt::Key_Escape && pointerCaptured_) {
             releasePointer();
+        } else if (undo_ && undo_->isEnabled() && event->matches(QKeySequence::Undo)) {
+            undo_->trigger();
+        } else if (redo_ && redo_->isEnabled() && event->matches(QKeySequence::Redo)) {
+            redo_->trigger();
         } else {
             QWindow::keyPressEvent(event);
         }
     }
 
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override {
-        if (static_cast<const MSG*>(message)->message == WM_CAPTURECHANGED && pointerCaptured_) {
-            showPointerCapture(false);
+        if (static_cast<const MSG*>(message)->message == WM_CAPTURECHANGED) {
+            if (pointerCaptured_) {
+                showPointerCapture(false);
+            }
+            // Qt can release capture before delivering the normal button-up event.
+            if (drag_ && GetKeyState(VK_LBUTTON) < 0) {
+                cancelDrag();
+            }
         }
         return QWindow::nativeEvent(type, message, result);
+    }
+
+    EditorProjectLayoutObject selectedObject() const {
+        if (!selectedId_.isEmpty()) {
+            for (std::size_t index = 0; index < runtime_.layoutObjectCount(); ++index) {
+                const auto object = runtime_.layoutObject(index);
+                if (object.stableId && selectedId_ == object.stableId) {
+                    return object;
+                }
+            }
+        }
+        return {.capabilities = 0u};
+    }
+
+    bool placementHit(const EditorProjectLayoutObject& object, QPointF position) const {
+        constexpr qreal hitRadius = 24.0;
+        return (object.capabilities & EditorProjectLayoutTranslate)
+            && (object.viewportMask & EditorProjectLayoutViewportScene)
+            && object.viewportVisible && pixelRatio_ > 0.0
+            && std::hypot(position.x() - object.viewportPosition[0] / pixelRatio_,
+                          position.y() - object.viewportPosition[1] / pixelRatio_) <= hitRadius;
+    }
+
+    void beginDrag(QPointF position) {
+        cancelDrag();
+        const auto object = selectedObject();
+        const auto& units = object.viewportSourceUnitsPerPixel;
+        if (!placementHit(object, position) || units[0] <= 0.0f || units[1] <= 0.0f) {
+            return;
+        }
+        const auto& axis = object.viewportAxisDirections;
+        const QPointF x = QPointF(axis[0], axis[1]) / units[0];
+        const QPointF y = QPointF(axis[2], axis[3]) / units[1];
+        const qreal determinant = x.x() * y.y() - x.y() * y.x();
+        if (std::isfinite(determinant) && std::abs(determinant) > 1.0e-5 && setMouseGrabEnabled(true)) {
+            drag_ = PlacementDrag{object, position, x, y, determinant};
+            setCursor(Qt::ClosedHandCursor);
+        }
+    }
+
+    bool previewDrag(QPointF position) {
+        const auto& drag = *drag_;
+        const QPointF delta = (position - drag.start) * pixelRatio_;
+        const auto& center = drag.object.viewportPosition;
+        const qreal dx = std::clamp<qreal>(center[0] + delta.x(), 0, pixelSize_.width() - 1) - center[0];
+        const qreal dy = std::clamp<qreal>(center[1] + delta.y(), 0, pixelSize_.height() - 1) - center[1];
+        auto translation = drag.object.translation;
+        translation[0] += static_cast<float>((dx * drag.pixelsPerY.y() - dy * drag.pixelsPerY.x()) / drag.determinant);
+        translation[1] += static_cast<float>((dy * drag.pixelsPerX.x() - dx * drag.pixelsPerX.y()) / drag.determinant);
+        const EditorProjectLayoutEdit edit{
+            .stableId = selectedId_.constData(),
+            .translation = translation,
+            .rotationDegrees = drag.object.rotationDegrees,
+            .scale = drag.object.scale,
+            .suppressed = drag.object.suppressed
+        };
+        std::string error;
+        if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
+            cancelDrag();
+            showMessage(QString::fromStdString(error), 8000);
+            return false;
+        }
+        return true;
+    }
+
+    void finishDrag(QPointF position) {
+        if (position == drag_->start) {
+            cancelDrag();
+            return;
+        }
+        if (!previewDrag(position)) {
+            return;
+        }
+        std::string error;
+        if (!runtime_.commitLayoutObjectOverride(selectedId_.constData(), &error)) {
+            cancelDrag();
+            showMessage(QString::fromStdString(error), 8000);
+            return;
+        }
+        releaseDrag();
+        updateEditActions();
+        showMessage(QStringLiteral("Scene placement saved."), 5000);
+    }
+
+    void cancelDrag() {
+        if (drag_) {
+            runtime_.cancelLayoutObjectOverride(selectedId_.constData());
+            releaseDrag();
+        }
+    }
+
+    void releaseDrag() {
+        drag_.reset();
+        if (GetCapture() == reinterpret_cast<HWND>(winId())) {
+            setMouseGrabEnabled(false);
+        }
+        unsetCursor();
+    }
+
+    void changeHistory(bool redo) {
+        cancelDrag();
+        std::string error;
+        const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
+        updateEditActions();
+        showMessage(saved
+            ? (redo ? QStringLiteral("Move redone and saved.") : QStringLiteral("Move undone and saved."))
+            : QString::fromStdString(error), 5000);
+    }
+
+    void updateEditActions() {
+        if (undo_ && redo_) {
+            undo_->setEnabled(runtime_.canUndoSceneEdit());
+            redo_->setEnabled(runtime_.canRedoSceneEdit());
+        }
+    }
+
+    void showMessage(const QString& message, int milliseconds = 0) {
+        if (statusBar_) {
+            statusBar_->showMessage(message, milliseconds);
+        }
     }
 
     void releasePointer() {
@@ -215,9 +395,11 @@ private:
                 }
                 runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
             } else if (size != pixelSize_) {
+                cancelDrag();
                 renderer_->onResize(size.width(), size.height());
             }
             if (size != pixelSize_ || pixelRatio_ != devicePixelRatio()) {
+                cancelDrag();
                 pixelSize_ = size;
                 pixelRatio_ = devicePixelRatio();
                 camera_.setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
@@ -255,11 +437,16 @@ private:
     IEditorProjectRuntime& runtime_;
     bool useVulkan_;
     QPointer<QLabel> status_;
+    QPointer<QStatusBar> statusBar_;
+    QPointer<QAction> undo_;
+    QPointer<QAction> redo_;
     const int frameLimit_;
     QTimer timer_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
+    QByteArray selectedId_;
+    std::optional<PlacementDrag> drag_;
     qreal pixelRatio_ = 0.0;
     int framesRendered_ = 0;
     bool focused_ = false;
@@ -295,17 +482,19 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
         }
     }
     tree->expandAll();
-    QObject::connect(tree, &QTreeWidget::currentItemChanged, tree, [&runtime](QTreeWidgetItem* item) {
-        const auto id = item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{};
-        runtime.selectLayoutObject(id.isEmpty() ? nullptr : id.constData());
-    });
     hierarchy->setWidget(tree);
     window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     window.resizeDocks({hierarchy}, {240}, Qt::Horizontal);
 
+    auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
+    auto* undo = edit->addAction(QStringLiteral("&Undo Move"));
+    auto* redo = edit->addAction(QStringLiteral("&Redo Move"));
+    undo->setShortcuts(QKeySequence::Undo);
+    redo->setShortcuts(QKeySequence::Redo);
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
-    window.statusBar()->addPermanentWidget(status);
-    window.statusBar()->showMessage(QStringLiteral("Hold the right mouse button in Scene to capture"));
+    auto* statusBar = window.statusBar();
+    statusBar->addPermanentWidget(status);
+    statusBar->showMessage(QStringLiteral("Select a movable object in Hierarchy."));
     auto* central = new QWidget;
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -313,7 +502,11 @@ void configureWindow(QMainWindow& window, Project& project, bool useVulkan, int 
     auto* heading = new QLabel(QStringLiteral("Scene"), central);
     heading->setContentsMargins(12, 7, 12, 7);
     layout->addWidget(heading);
-    auto* viewport = QWidget::createWindowContainer(new SceneViewport(runtime, useVulkan, *status, frameLimit), central);
+    auto* sceneWindow = new SceneViewport(runtime, useVulkan, *status, *statusBar, *undo, *redo, frameLimit);
+    auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, sceneWindow, [sceneWindow](QTreeWidgetItem* item) {
+        sceneWindow->selectObject(item ? item->data(0, Qt::UserRole).toString().toUtf8() : QByteArray{});
+    });
     viewport->setMinimumSize(240, 160);
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);

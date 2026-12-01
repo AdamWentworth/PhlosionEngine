@@ -105,9 +105,15 @@ cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
 ```
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
-viewport focus. Hold the right mouse button in Scene to capture the pointer.
-Release the button or press Escape to release it. For a bounded run, pass
-`--frames=10`. The default launch uses the generated fixture descriptor when
+viewport focus. With the fixture open, select **Marker** in Hierarchy and
+left-drag it from its center in Scene. Release to save the placement, or press
+Escape during the drag to cancel it. **Edit > Undo Move** and **Redo Move**
+also save the resulting placement. Reopening loads it from
+`build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
+
+Hold the right mouse button in Scene to capture the pointer. Release the button
+or press Escape to release it. For a bounded run, pass `--frames=10`. The default
+launch uses the generated fixture descriptor when
 `PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
 
 ## Exploration integration

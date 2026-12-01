@@ -1,6 +1,7 @@
 #include "FixtureData.h"
 #include "FixtureImageGuard.h"
 #include "FixturePresentation.h"
+#include "FixtureScenePlacement.h"
 #include "FixtureSession.h"
 
 #include "engine/assets/phlosion/PhlosionArchiveSession.h"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
@@ -1332,6 +1334,81 @@ bool caseViewportAndComparisons(std::string& outFail) {
     return true;
 }
 
+bool caseAuthoredPlacement(std::string& outFail) {
+    using engine::fixture::FixtureScenePlacement;
+    constexpr FixtureScenePlacement::Translation origin{};
+    constexpr FixtureScenePlacement::Translation offset{0.5f, 0.25f, 0.0f};
+    constexpr char environment[] = "fixture/environment";
+    constexpr std::uint32_t markerIndex = 5u;
+    const auto root = std::filesystem::temp_directory_path() / ("phlosion-fixture-placement-"
+        + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!std::filesystem::create_directory(root)) {
+        outFail = "could not reserve a fixture placement directory";
+        return false;
+    }
+    const auto path = root / "scene.json";
+    struct Cleanup {
+        const std::filesystem::path& path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+            std::filesystem::remove(path.parent_path(), error);
+        }
+    } cleanup{path};
+
+    FixtureScenePlacement placement;
+    std::string error;
+    const auto open = [&](FixtureScenePlacement& target) {
+        return target.open(path, engine::fixture::kFixtureSceneId, environment, markerIndex, &error);
+    };
+    if (!open(placement) || !placement.preview(offset, &error)
+        || placement.translation() != offset || placement.canUndo()
+        || std::filesystem::exists(path)) {
+        outFail = "fixture preview persisted or changed its undo history: " + error;
+        return false;
+    }
+    placement.cancel();
+    if (placement.translation() != origin || !placement.preview(offset, &error)) {
+        outFail = "fixture cancel did not restore the previous placement: " + error;
+        return false;
+    }
+    std::filesystem::create_directory(path);
+    if (placement.commit(&error) || placement.canUndo() || !std::filesystem::is_directory(path)) {
+        outFail = "failed fixture save changed the document or undo history";
+        return false;
+    }
+    std::filesystem::remove(path);
+    FixtureScenePlacement reopened;
+    if (!placement.commit(&error) || !placement.canUndo() || !open(reopened)
+        || reopened.translation() != offset || reopened.canUndo()) {
+        outFail = "fixture commit did not survive reopening: " + error;
+        return false;
+    }
+    if (!placement.undo(&error) || !placement.canRedo() || !open(reopened)
+        || reopened.translation() != origin || !placement.redo(&error)
+        || !open(reopened) || reopened.translation() != offset) {
+        outFail = "fixture undo or redo did not update the saved placement: " + error;
+        return false;
+    }
+
+    FixtureSession session(FixtureCase::AFrame0);
+    if (!session.prepare(&error)) {
+        outFail = "could not prepare the fixture for placement projection: " + error;
+        return false;
+    }
+    auto rects = engine::fixture::computeFixtureRoleRects(session.activeContent(), 0, 640, 360);
+    auto moved = engine::fixture::computeFixtureRoleRects(
+        session.activeContent(), 0, 640, 360, reopened.translation());
+    const auto marker = rects.extract(engine::fixture::kFixtureMarkerId);
+    const auto movedMarker = moved.extract(engine::fixture::kFixtureMarkerId);
+    if (marker.empty() || movedMarker.empty() || movedMarker.mapped()[0] <= marker.mapped()[0]
+        || movedMarker.mapped()[1] >= marker.mapped()[1] || rects != moved) {
+        outFail = "authored placement did not move just the fixture marker";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool test_public_asset_fixture_rendering_contract(std::string& outFail) {
@@ -1348,5 +1425,5 @@ bool test_public_asset_fixture_rendering_contract(std::string& outFail) {
     if (!caseViewportAndComparisons(outFail)) {
         return false;
     }
-    return true;
+    return caseAuthoredPlacement(outFail);
 }

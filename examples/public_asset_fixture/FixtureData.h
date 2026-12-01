@@ -25,6 +25,7 @@ inline constexpr char kFixtureSceneSchema[] =
     "phlosion.public-asset-fixture-scene";
 inline constexpr std::uint32_t kFixtureSceneSchemaVersion = 2u;
 inline constexpr char kFixtureSceneId[] = "fixture/scene";
+inline constexpr char kFixtureMarkerId[] = "marker";
 inline constexpr char kFixtureRootA[] = "fixture/scene-a";
 inline constexpr char kFixtureRootB[] = "fixture/scene-b";
 inline constexpr char kFixtureRootMissing[] = "fixture/scene-missing";
