@@ -4,6 +4,7 @@
 #include "engine/input/InputEvent.h"
 #include "engine/render/Camera3D.h"
 
+#include <optional>
 #include <set>
 #include <string>
 
@@ -20,7 +21,8 @@ namespace qt {
 
 class GamePreview {
 public:
-    explicit GamePreview(IEditorProjectRuntime& runtime) : runtime_(runtime) {}
+    explicit GamePreview(IEditorProjectRuntime& runtime, std::optional<float> fixedFrameSeconds = {})
+        : runtime_(runtime), fixedFrameSeconds_(fixedFrameSeconds) {}
 
     bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error);
     void stop();
@@ -47,6 +49,7 @@ private:
     enum class State { Stopped, Playing, Paused };
 
     IEditorProjectRuntime& runtime_;
+    const std::optional<float> fixedFrameSeconds_;
     EditorGamePreviewClock clock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     State state_ = State::Stopped;

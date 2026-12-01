@@ -1752,6 +1752,18 @@ endif()
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+        if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
+            foreach(api IN ITEMS d3d12 vulkan)
+                add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
+                set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+            endforeach()
+        endif()
         add_executable(PhlosionQtSceneCameraTests
             tests/TestQtSceneCamera.cpp
             src/engine/editor/qt/QtSceneCamera.cpp)

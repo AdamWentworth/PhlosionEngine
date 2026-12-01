@@ -7,6 +7,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 
 namespace engine::editor::qt {
 namespace {
@@ -111,7 +112,7 @@ void GamePreview::update() {
         accumulator_ = 0.0;
     }
     const bool running = playing() && runtime_.gamePreviewReady();
-    const auto delta = clock_.beginFrame(EditorGamePreviewClock::Clock::now(), running, {}, reset);
+    const auto delta = clock_.beginFrame(EditorGamePreviewClock::Clock::now(), running, fixedFrameSeconds_, reset);
     accumulator_ += delta;
     simulationSeconds_ += static_cast<float>(delta);
     for (int ticks = 0; running && accumulator_ + 1.0e-12 >= fixedDelta && ticks < 120; ++ticks) {
@@ -148,6 +149,9 @@ void GamePreview::sceneChanged() {
 }
 
 double GamePreview::remainder() const {
+    if (fixedFrameSeconds_ && std::abs(static_cast<double>(*fixedFrameSeconds_) - fixedDelta) < 1.0e-9) {
+        return 0.0;
+    }
     return std::clamp(accumulator_, 0.0, fixedDelta);
 }
 

@@ -207,6 +207,21 @@ Use the scene selector above **Hierarchy** to switch between project scenes.
 The viewport, hierarchy, asset catalog, and Game scenarios follow the open
 scene. The fixture includes two scenes with separate saved marker placements.
 
+Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
+preselect a scenario offered by that scene. Add `--play-game-preview` to start
+Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game
+inside the viewport. Scene and asset previews still use the full viewport.
+
+For a repeatable capture, `--fixed-delta=<seconds>` drives Game simulation
+with a fixed time per frame. Use `--frames=<count>` to exit after that many
+presented frames without activating the editor window. Repeat
+`--open-scene-at=<frame>:<id>` in ascending order to exercise scene changes
+after specific frames. Each change returns to Scene using the same renderer.
+
+```powershell
+.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview --game-aspect=16:9 --fixed-delta=0.016666667 --open-scene-at=6:fixture/scene --frames=12
+```
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory
