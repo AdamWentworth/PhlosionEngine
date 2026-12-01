@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "project_id": "phlosion-public-asset-fixture",
+  "display_name": "Public Asset Fixture",
+  "content_mounts": [
+    { "id": "fixture", "root": "content", "required": false }
+  ],
+  "startup_scene": { "scene_id": "fixture/scene" },
+  "environments": [
+    {
+      "asset_id": "fixture/environment",
+      "display_name": "Synthetic Fixture Environment",
+      "kind": "cooked",
+      "mount": "fixture",
+      "path": "scenes/fixture.phscene"
+    }
+  ],
+  "scenes": [
+    {
+      "scene_id": "fixture/scene",
+      "display_name": "Fixture Scene",
+      "category": "Fixture",
+      "environment_asset_id": "fixture/environment",
+      "status": "implemented"
+    }
+  ],
+  "editor_plugin": { "library": "PublicAssetFixtureEditorPlugin", "directory": "." }
+}

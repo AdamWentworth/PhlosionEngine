@@ -87,6 +87,29 @@ For isolated automation, use `--hidden`, `--frames=<count>` and
 `--state-directory=<temporary-directory>`. See [editor performance](EDITOR_PERFORMANCE.md)
 for captures, metrics and recording conventions.
 
+### Qt Widgets viewport prototype
+
+The Windows prototype opens the public asset fixture through its editor plugin.
+Its dockable hierarchy shows the fixture objects, and the Scene viewport presents
+directly into a Qt-owned child window with the selected engine renderer.
+
+Point CMake at a shared Qt 6.8 or newer MSVC x64 kit. The prototype is opt-in,
+and its Qt DLLs and Windows platform plugin are staged beside the prototype
+executable in the `qt-editor` build directory.
+
+```powershell
+cmake --preset vs2026 -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
+.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --renderer=d3d12
+.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --renderer=vulkan
+```
+
+The status bar reports the drawable size in pixels, Qt's scale factor, and
+viewport focus. Hold the right mouse button in Scene to capture the pointer.
+Release the button or press Escape to release it. For a bounded run, pass
+`--frames=10`. The default launch uses the generated fixture descriptor when
+`PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
+
 ## Exploration integration
 
 The game-owned [exploration preview](EXPLORATION_FIXTURE.md) composes collision,

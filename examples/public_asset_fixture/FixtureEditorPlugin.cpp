@@ -157,6 +157,24 @@ public:
         return result;
     }
 
+    std::size_t layoutObjectCount() const noexcept override {
+        return session_ ? session_->activeContent().objects.size() : 0u;
+    }
+
+    engine::editor::EditorProjectLayoutObject layoutObject(
+        std::size_t index) const noexcept override {
+        if (index >= layoutObjectCount()) {
+            return {};
+        }
+        const auto& object = session_->activeContent().objects[index];
+        return {
+            .stableId = object.id.c_str(),
+            .displayName = object.id.c_str(),
+            .typeName = "Mesh",
+            .capabilities = 0u
+        };
+    }
+
     const char* status() const noexcept override {
         return status_.c_str();
     }

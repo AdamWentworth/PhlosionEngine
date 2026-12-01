@@ -37,6 +37,7 @@
 
 #include "engine/render/IRenderBackend.h"
 #include "engine/render/RenderPhaseProfile.h"
+#include "engine/render/Win32RenderWindow.h"
 #include "engine/render/WorldResourceScopeState.h"
 #include "engine/render/WorldContactFilter.h"
 #include "engine/render/vulkan/VulkanWorldInstanceState.h"
@@ -202,6 +203,7 @@ struct VulkanRenderBackendImpl {
     using WorldPushConstants = engine::render::vulkan_backend::WorldPushConstants;
 
     SDL_Window* window = nullptr;
+    engine::render::Win32RenderWindow nativeWindow;
     bool initialized = false;
     bool frameActive = false;
     bool swapchainDirty = false;
@@ -661,7 +663,8 @@ struct VulkanRenderBackendImpl {
                     int width,
                     int height,
                     bool enableVsync,
-                    const std::string& preferredAdapterName);
+                    const std::string& preferredAdapterName,
+                    engine::render::Win32RenderWindow win32Window = {});
     void shutdown();
     void beginFrame(float r, float g, float b, float a);
     void endFrame();
@@ -697,6 +700,7 @@ struct VulkanRenderBackendImpl {
     void resumeMainRenderPass();
 
     void createInstance();
+    void createSurface();
     void selectPhysicalDevice(const std::string& preferredAdapterName);
     void createDevice();
     void createCommandResources();

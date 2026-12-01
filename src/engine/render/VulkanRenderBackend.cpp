@@ -16,12 +16,33 @@ VulkanRenderBackend::VulkanRenderBackend(SDL_Window *window,
                                          bool vsyncEnabled,
                                          const std::string &preferredAdapterName,
                                          const engine::render::WorldMaterialProfile &profile)
+    : VulkanRenderBackend(window, {}, width, height, vsyncEnabled,
+                          preferredAdapterName, profile) {}
+
+#if defined(_WIN32)
+VulkanRenderBackend::VulkanRenderBackend(engine::render::Win32RenderWindow window,
+                                         int width,
+                                         int height,
+                                         bool vsyncEnabled,
+                                         const std::string& preferredAdapterName,
+                                         const engine::render::WorldMaterialProfile& profile)
+    : VulkanRenderBackend(nullptr, window, width, height, vsyncEnabled,
+                          preferredAdapterName, profile) {}
+#endif
+
+VulkanRenderBackend::VulkanRenderBackend(SDL_Window* window,
+                                         engine::render::Win32RenderWindow nativeWindow,
+                                         int width,
+                                         int height,
+                                         bool vsyncEnabled,
+                                         const std::string& preferredAdapterName,
+                                         const engine::render::WorldMaterialProfile& profile)
     : IRenderBackend(profile), impl_(std::make_unique<VulkanRenderBackendImpl>()) {
-    if (!window) {
-        throw std::runtime_error("VulkanRenderBackend requires a valid SDL_Window.");
+    if (!window && !nativeWindow.hwnd) {
+        throw std::runtime_error("VulkanRenderBackend requires a presentation window.");
     }
     impl_->worldMaterialProfile = profile;
-    impl_->initialize(window, width, height, vsyncEnabled, preferredAdapterName);
+    impl_->initialize(window, width, height, vsyncEnabled, preferredAdapterName, nativeWindow);
 }
 
 VulkanRenderBackend::~VulkanRenderBackend() {

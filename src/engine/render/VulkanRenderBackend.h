@@ -39,6 +39,8 @@
 #include "engine/render/WorldShadowSchedule.h"
 #include "engine/render/WorldResourceScopeState.h"
 
+#include "engine/render/Win32RenderWindow.h"
+
 struct SDL_Window;
 struct VulkanRenderBackendImpl;
 
@@ -214,6 +216,14 @@ public:
                         bool vsyncEnabled,
                         const std::string &preferredAdapterName = {},
                         const engine::render::WorldMaterialProfile &profile = {});
+#if defined(_WIN32)
+    VulkanRenderBackend(engine::render::Win32RenderWindow window,
+                        int width,
+                        int height,
+                        bool vsyncEnabled,
+                        const std::string& preferredAdapterName = {},
+                        const engine::render::WorldMaterialProfile& profile = {});
+#endif
     ~VulkanRenderBackend() override;
     void setWorldMaterialProfile(const engine::render::WorldMaterialProfile &profile) override;
 
@@ -356,5 +366,13 @@ public:
         VkImageView& outImageView) const;
 
 private:
+    VulkanRenderBackend(SDL_Window* window,
+                        engine::render::Win32RenderWindow nativeWindow,
+                        int width,
+                        int height,
+                        bool vsyncEnabled,
+                        const std::string& preferredAdapterName,
+                        const engine::render::WorldMaterialProfile& profile);
+
     std::unique_ptr<VulkanRenderBackendImpl> impl_;
 };

@@ -17,7 +17,6 @@
 #include <type_traits>
 #include <vector>
 
-#include <SDL2/SDL.h>
 #include <stb_image_write.h>
 
 #if defined(_WIN32)
@@ -28,7 +27,6 @@
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
-#include <SDL2/SDL_syswm.h>
 #endif
 
 #if defined(_WIN32)
@@ -697,8 +695,6 @@ void D3D12RenderBackend::initDeviceAndSwapchain(const std::string& preferredAdap
     (void)preferredAdapterName;
     throw std::runtime_error("D3D12RenderBackend is only available on Windows.");
 #else
-    ensureWindowHandle();
-
     const bool validate = engine::env::flagEnabled("PHLOSION_D3D12_VALIDATION");
     if (validate) {
         Microsoft::WRL::ComPtr<ID3D12Debug> debug;
@@ -1062,22 +1058,6 @@ bool D3D12RenderBackend::waitForFenceValue(std::uint64_t value) {
 #else
     (void)value;
     return false;
-#endif
-}
-
-void D3D12RenderBackend::ensureWindowHandle() {
-#if defined(_WIN32)
-    if (hwnd_) return;
-
-    SDL_SysWMinfo wmInfo;
-    SDL_VERSION(&wmInfo.version);
-    if (!SDL_GetWindowWMInfo(window_, &wmInfo)) {
-        throw std::runtime_error(std::string("SDL_GetWindowWMInfo failed: ") + SDL_GetError());
-    }
-    hwnd_ = wmInfo.info.win.window;
-    if (!hwnd_) {
-        throw std::runtime_error("Failed to resolve HWND from SDL window.");
-    }
 #endif
 }
 

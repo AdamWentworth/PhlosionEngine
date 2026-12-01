@@ -44,6 +44,7 @@
 #include "engine/render/IWorldLocalShadowCache.h"
 #include "engine/render/WorldShadowSchedule.h"
 #include "engine/render/WorldResourceScopeState.h"
+#include "engine/render/Win32RenderWindow.h"
 
 struct SDL_Window;
 
@@ -222,6 +223,12 @@ public:
       engine::render::WorldResourceScopeStats& out) const override;
   engine::render::WorldResourceStats getWorldResourceStats() const override;
   D3D12RenderBackend(SDL_Window *window,
+                     int width,
+                     int height,
+                     bool vsyncEnabled,
+                     const std::string &preferredAdapterName = {},
+                     const engine::render::WorldMaterialProfile &profile = {});
+  D3D12RenderBackend(engine::render::Win32RenderWindow window,
                      int width,
                      int height,
                      bool vsyncEnabled,
@@ -567,11 +574,9 @@ private:
                                       int surfaceHeight);
     void waitForGpu();
     bool waitForFenceValue(std::uint64_t fenceValue);
-    void ensureWindowHandle();
     void initializeWorldSceneFastPathCaps();
 
 private:
-    SDL_Window* window_ = nullptr;
     int width_ = 1;
     int height_ = 1;
     bool initialized_ = false;

@@ -28,6 +28,7 @@ option(PHLOSION_BUILD_TESTS "Build Phlosion Engine contract tests" ${_phlosion_t
 option(PHLOSION_ENABLE_OPENGL "Build the shelved OpenGL backend and legacy GPU checks" OFF)
 option(PHLOSION_BUILD_GPU_TESTS "Build contract tests requiring a working native GPU" OFF)
 option(PHLOSION_BUILD_EDITOR "Build the native Phlosion Editor and UI framework" ${_phlosion_editor_default})
+option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Windows Qt Widgets editor prototype" OFF)
 option(PHLOSION_ENABLE_WARNINGS "Enable compiler warnings for engine sources" ON)
 option(PHLOSION_WARNINGS_AS_ERRORS "Treat engine warnings as errors" ${_phlosion_werror_default})
 option(PHLOSION_VERBOSE_STARTUP "Enable verbose startup and model-load logging" OFF)
@@ -96,6 +97,16 @@ if(WIN32)
 endif()
 if (PHLOSION_BUILD_EDITOR)
     find_package(imgui CONFIG REQUIRED)
+endif()
+if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+    if (NOT WIN32)
+        message(FATAL_ERROR "The Qt editor prototype currently requires Windows.")
+    endif()
+    find_package(Qt6 6.8 CONFIG REQUIRED COMPONENTS Widgets)
+    get_target_property(_phlosion_qt_core_type Qt6::Core TYPE)
+    if (NOT _phlosion_qt_core_type STREQUAL "SHARED_LIBRARY" OR NOT TARGET Qt6::QWindowsIntegrationPlugin)
+        message(FATAL_ERROR "The Qt editor prototype requires a shared Windows Qt 6 kit with the QPA plugin.")
+    endif()
 endif()
 
 if (TARGET sol2::sol2)
@@ -729,6 +740,26 @@ if (PHLOSION_BUILD_EDITOR)
             PhlosionEditorPluginProbe PRIVATE ${CMAKE_DL_LIBS})
     endif()
     phlosion_apply_settings(PhlosionEditorPluginProbe)
+endif()
+
+if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+    add_executable(PhlosionQtEditor src/engine/editor/qt/PhlosionQtEditorMain.cpp)
+    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)
+    target_compile_definitions(PhlosionQtEditor PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+    set_target_properties(PhlosionQtEditor PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/qt-editor"
+    )
+    add_custom_command(TARGET PhlosionQtEditor POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:Qt6::Core>" "$<TARGET_FILE:Qt6::Gui>" "$<TARGET_FILE:Qt6::Widgets>"
+            "${_phlosion_dxc_dir}/dxcompiler.dll" "${_phlosion_dxc_dir}/dxil.dll"
+            "$<TARGET_FILE_DIR:PhlosionQtEditor>"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>"
+            "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
+        VERBATIM
+    )
+    phlosion_apply_settings(PhlosionQtEditor)
 endif()
 
 add_library(engine_tools_vfx_preview STATIC
@@ -1394,7 +1425,7 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
     )
     phlosion_apply_settings(PublicAssetFixtureGuard)
 
-    if (PHLOSION_BUILD_EDITOR)
+    if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         add_library(PublicAssetFixtureEditorPlugin MODULE
             examples/public_asset_fixture/FixtureEditorPlugin.cpp
         )
@@ -1412,6 +1443,11 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
             OUTPUT_NAME "PublicAssetFixtureEditorPlugin"
         )
         phlosion_apply_settings(PublicAssetFixtureEditorPlugin)
+        if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+            add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin)
+            file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
+        endif()
     endif()
 endif()
 

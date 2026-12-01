@@ -28,16 +28,51 @@
 using namespace engine::render::d3d12_internal;
 #endif
 
+namespace {
+
+engine::render::Win32RenderWindow nativeWindowFromSdl(SDL_Window* window) {
+    if (!window) {
+        throw std::runtime_error("D3D12RenderBackend requires a valid SDL_Window.");
+    }
+#if defined(_WIN32)
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info)) {
+        throw std::runtime_error(std::string("SDL_GetWindowWMInfo failed: ") + SDL_GetError());
+    }
+    return {info.info.win.window};
+#else
+    throw std::runtime_error("D3D12RenderBackend is only available on Windows.");
+#endif
+}
+
+} // namespace
+
 D3D12RenderBackend::D3D12RenderBackend(SDL_Window *window,
                                        int width,
                                        int height,
                                        bool vsyncEnabled,
                                        const std::string &preferredAdapterName,
                                        const engine::render::WorldMaterialProfile &profile)
-    : IRenderBackend(profile), window_(window), width_((width > 1) ? width : 1), height_((height > 1) ? height : 1), vsyncEnabled_(vsyncEnabled) {
-    if (!window_) {
-        throw std::runtime_error("D3D12RenderBackend requires a valid SDL_Window.");
+    : D3D12RenderBackend(nativeWindowFromSdl(window), width, height,
+                         vsyncEnabled, preferredAdapterName, profile) {}
+
+D3D12RenderBackend::D3D12RenderBackend(engine::render::Win32RenderWindow window,
+                                       int width,
+                                       int height,
+                                       bool vsyncEnabled,
+                                       const std::string& preferredAdapterName,
+                                       const engine::render::WorldMaterialProfile& profile)
+    : IRenderBackend(profile), width_(std::max(1, width)), height_(std::max(1, height)),
+      vsyncEnabled_(vsyncEnabled) {
+#if defined(_WIN32)
+    if (!IsWindow(static_cast<HWND>(window.hwnd))) {
+        throw std::runtime_error("D3D12RenderBackend requires a valid HWND.");
     }
+    hwnd_ = window.hwnd;
+#else
+    (void)window;
+#endif
     initDeviceAndSwapchain(preferredAdapterName);
     engine::render::parity_contract::RuntimeConfig parityCfg =
         engine::render::parity_contract::makeBaselineConfig();

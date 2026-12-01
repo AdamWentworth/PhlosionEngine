@@ -13,6 +13,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <vulkan/vulkan_win32.h>
 #endif
 
 #include <SDL2/SDL.h>
@@ -401,18 +402,17 @@ void VulkanRenderBackendImpl::initialize(SDL_Window* sdlWindow,
                                          int width,
                                          int height,
                                          bool enableVsync,
-                                         const std::string& preferredAdapterName) {
+                                         const std::string& preferredAdapterName,
+                                         engine::render::Win32RenderWindow win32Window) {
     window = sdlWindow;
+    nativeWindow = win32Window;
     requestedWidth = std::max(1, width);
     requestedHeight = std::max(1, height);
     vsyncEnabled = enableVsync;
 
     try {
         createInstance();
-        if (SDL_Vulkan_CreateSurface(window, instance, &surface) != SDL_TRUE) {
-            throw std::runtime_error(
-                std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError());
-        }
+        createSurface();
         selectPhysicalDevice(preferredAdapterName);
         createDevice();
         createCommandResources();
@@ -503,16 +503,25 @@ void VulkanRenderBackendImpl::initialize(SDL_Window* sdlWindow,
 }
 
 void VulkanRenderBackendImpl::createInstance() {
-    unsigned int extensionCount = 0u;
-    if (SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, nullptr) != SDL_TRUE) {
-        throw std::runtime_error(
-            std::string("SDL_Vulkan_GetInstanceExtensions(count) failed: ") + SDL_GetError());
-    }
-    std::vector<const char*> extensions(extensionCount);
-    if (extensionCount > 0u &&
-        SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, extensions.data()) != SDL_TRUE) {
-        throw std::runtime_error(
-            std::string("SDL_Vulkan_GetInstanceExtensions(names) failed: ") + SDL_GetError());
+    std::vector<const char*> extensions;
+#if defined(_WIN32)
+    if (nativeWindow.hwnd) {
+        extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    } else
+#endif
+    {
+        unsigned int extensionCount = 0u;
+        if (SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, nullptr) != SDL_TRUE) {
+            throw std::runtime_error(
+                std::string("SDL_Vulkan_GetInstanceExtensions(count) failed: ") + SDL_GetError());
+        }
+        extensions.resize(extensionCount);
+        if (extensionCount > 0u &&
+            SDL_Vulkan_GetInstanceExtensions(window, &extensionCount, extensions.data()) != SDL_TRUE) {
+            throw std::runtime_error(
+                std::string("SDL_Vulkan_GetInstanceExtensions(names) failed: ") + SDL_GetError());
+        }
+        extensions.resize(extensionCount);
     }
 
     VkApplicationInfo applicationInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -524,9 +533,34 @@ void VulkanRenderBackendImpl::createInstance() {
 
     VkInstanceCreateInfo createInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     createInfo.pApplicationInfo = &applicationInfo;
-    createInfo.enabledExtensionCount = extensionCount;
+    createInfo.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
     requireVk(vkCreateInstance(&createInfo, nullptr, &instance), "vkCreateInstance");
+}
+
+void VulkanRenderBackendImpl::createSurface() {
+#if defined(_WIN32)
+    if (nativeWindow.hwnd) {
+        const auto hwnd = static_cast<HWND>(nativeWindow.hwnd);
+        if (!IsWindow(hwnd)) {
+            throw std::runtime_error("VulkanRenderBackend requires a valid HWND.");
+        }
+        const auto createWin32Surface = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
+            vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
+        if (!createWin32Surface) {
+            throw std::runtime_error("VK_KHR_win32_surface is unavailable.");
+        }
+        VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+        info.hwnd = hwnd;
+        info.hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
+        requireVk(createWin32Surface(instance, &info, nullptr, &surface), "vkCreateWin32SurfaceKHR");
+        return;
+    }
+#endif
+    if (SDL_Vulkan_CreateSurface(window, instance, &surface) != SDL_TRUE) {
+        throw std::runtime_error(
+            std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError());
+    }
 }
 
 void VulkanRenderBackendImpl::selectPhysicalDevice(const std::string& preferredAdapterName) {
@@ -1074,10 +1108,20 @@ void VulkanRenderBackendImpl::createFrameResources() {
 }
 
 bool VulkanRenderBackendImpl::recreateSwapchain() {
-    if (device == VK_NULL_HANDLE || window == nullptr) return false;
+    if (device == VK_NULL_HANDLE || (!window && !nativeWindow.hwnd)) return false;
     int drawableWidth = 0;
     int drawableHeight = 0;
-    SDL_Vulkan_GetDrawableSize(window, &drawableWidth, &drawableHeight);
+#if defined(_WIN32)
+    if (nativeWindow.hwnd) {
+        RECT client{};
+        if (!GetClientRect(static_cast<HWND>(nativeWindow.hwnd), &client)) return false;
+        drawableWidth = static_cast<int>(client.right - client.left);
+        drawableHeight = static_cast<int>(client.bottom - client.top);
+    } else
+#endif
+    {
+        SDL_Vulkan_GetDrawableSize(window, &drawableWidth, &drawableHeight);
+    }
     if (drawableWidth <= 0 || drawableHeight <= 0) {
         return false;
     }
@@ -2482,6 +2526,7 @@ void VulkanRenderBackendImpl::shutdown() {
     instance = VK_NULL_HANDLE;
     physicalDevice = VK_NULL_HANDLE;
     window = nullptr;
+    nativeWindow = {};
 }
 
 void VulkanRenderBackendImpl::configureScreenshotCapture() {
