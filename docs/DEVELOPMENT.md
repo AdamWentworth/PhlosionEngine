@@ -125,9 +125,15 @@ Viewport edits, Inspector edits, and resets share **Edit > Undo Transform** and
 Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 
-Hold the right mouse button in Scene to capture the pointer. Release the button
-or press Escape to release it. For a bounded run, pass `--frames=10`. The default
-launch uses the generated fixture descriptor when
+Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
+to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
+Select an object and click **Frame** or press **F** to frame it when the project
+provides world bounds. **Reset View** or **Home** restores the scene's starting
+camera. The camera is local to the editor and returns to the starting pose when
+you open a scene.
+
+For a bounded run, pass `--frames=10`. The default launch uses the generated
+fixture descriptor when
 `PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
 
 The **Asset Browser** lists the assets published by the project's editor plugin.

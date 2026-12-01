@@ -15,6 +15,12 @@ struct FixtureDrawStats {
     int triangles = 0;
 };
 
+struct FixtureView {
+    std::array<float, 16> viewProjection{};
+    std::array<float, 3> position{};
+    std::array<float, 3> target{};
+};
+
 // Normalized x/y/width/height inside the host's render surface, top-left
 // origin. The fixture derives these from the same camera and motion used for
 // drawing so the image guards validate real presentation instead of a copy of
@@ -65,7 +71,8 @@ std::map<std::string, FixtureRoleRect> computeFixtureRoleRects(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const AuthoredSceneTransform* markerTransform = nullptr);
+    const AuthoredSceneTransform* markerTransform = nullptr,
+    const FixtureView* view = nullptr);
 
 bool renderFixture(
     const FixtureContent& content,
@@ -75,7 +82,8 @@ bool renderFixture(
     int surfaceHeight,
     FixtureDrawStats* outStats = nullptr,
     std::string* outError = nullptr,
-    const AuthoredSceneTransform* markerTransform = nullptr);
+    const AuthoredSceneTransform* markerTransform = nullptr,
+    const FixtureView* view = nullptr);
 
 bool renderFixtureMeshPreview(const FixtureObject& object, IRenderBackend& renderer,
                               int surfaceWidth, int surfaceHeight, std::string* outError = nullptr);
@@ -88,7 +96,8 @@ FixtureHandshake buildFixtureHandshake(
     int logicalFrame,
     int surfaceWidth,
     int surfaceHeight,
-    const AuthoredSceneTransform* markerTransform = nullptr);
+    const AuthoredSceneTransform* markerTransform = nullptr,
+    const FixtureView* view = nullptr);
 
 bool writeFixtureHandshake(
     const std::string& path,

@@ -1,0 +1,47 @@
+#pragma once
+
+#include "engine/editor/EditorProjectPlugin.h"
+
+namespace engine::editor {
+
+struct EditorSceneCameraPose {
+    std::array<float, 3> position{0.0f, 2.0f, 6.0f};
+    std::array<float, 3> target{};
+    float verticalFovDegrees = 45.0f;
+    float nearPlane = 0.1f;
+    float farPlane = 1'000.0f;
+};
+
+struct EditorSceneWorldBounds {
+    std::array<float, 3> minimum{};
+    std::array<float, 3> maximum{};
+};
+
+// A host calls beginSceneView after opening a scene. Returning true supplies
+// its starting pose and opts the runtime into the host's Scene render camera.
+// Bounds are in that camera's world coordinates, including the current placement.
+struct EditorSceneViewExtension {
+    std::uint32_t version;
+    std::uint32_t structureSize;
+    std::uint64_t layoutFingerprint;
+    bool (*beginSceneView)(IEditorProjectRuntime*, EditorSceneCameraPose*);
+    bool (*worldBounds)(const IEditorProjectRuntime*, const char* stableId, EditorSceneWorldBounds*);
+};
+
+inline constexpr char kEditorSceneViewSymbol[] = "phlosionEditorSceneView";
+using EditorSceneViewFn = const EditorSceneViewExtension* (*)();
+
+inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
+    auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
+    hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);
+    hash = detail::appendEditorProjectAbiType<EditorSceneWorldBounds>(hash);
+    hash = detail::appendEditorProjectAbiValue(hash, offsetof(EditorSceneViewExtension, beginSceneView));
+    return detail::appendEditorProjectAbiValue(hash, offsetof(EditorSceneViewExtension, worldBounds));
+}();
+
+inline bool validEditorSceneView(const EditorSceneViewExtension* view) {
+    return view && view->version == 1 && view->structureSize == sizeof(EditorSceneViewExtension)
+        && view->layoutFingerprint == kEditorSceneViewFingerprint && view->beginSceneView;
+}
+
+} // namespace engine::editor

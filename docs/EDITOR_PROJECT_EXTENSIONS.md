@@ -61,6 +61,15 @@ fits that image to an exact ratio; other layouts keep their existing behavior.
 The [exploration course](EXPLORATION_FIXTURE.md#sdl-editor-extension-and-scheduling)
 demonstrates gate/rearm policy and once-per-tick input delivery.
 
+## Optional Scene camera
+
+A project can expose the version-1 [Scene view extension](../src/engine/editor/EditorSceneView.h)
+to supply its starting camera and world-space selection bounds. The Qt editor
+calls `beginSceneView` after opening each scene. A project that opts in uses the
+host's Scene view-projection matrix for drawing and picking. The optional bounds
+callback returns the selected object's current world bounds, including authored
+placement. Game Preview and asset preview keep their own cameras.
+
 ## A game project owns
 
 - scene and game-preview catalogs and all runtime-state transition semantics;

@@ -750,6 +750,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtCookAndPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
         src/engine/editor/qt/QtProjectWindow.cpp
+        src/engine/editor/qt/QtSceneCamera.cpp
         src/engine/editor/qt/QtSceneGizmo.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets)
@@ -1744,6 +1745,14 @@ endif()
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+        add_executable(PhlosionQtSceneCameraTests
+            tests/TestQtSceneCamera.cpp
+            src/engine/editor/qt/QtSceneCamera.cpp)
+        target_link_libraries(PhlosionQtSceneCameraTests PRIVATE Phlosion::Render)
+        phlosion_apply_settings(PhlosionQtSceneCameraTests)
+        add_test(NAME PhlosionQtSceneCameraContracts COMMAND PhlosionQtSceneCameraTests)
+        set_tests_properties(PhlosionQtSceneCameraContracts PROPERTIES TIMEOUT 120)
+
         add_executable(PhlosionQtSceneGizmoTests
             tests/TestQtSceneGizmo.cpp
             src/engine/editor/qt/QtSceneGizmo.cpp)

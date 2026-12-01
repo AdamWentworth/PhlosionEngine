@@ -7,6 +7,7 @@
 
 #include "engine/core/Environment.h"
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneView.h"
 #include "engine/input/InputEvent.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -25,6 +27,7 @@ namespace {
 
 using namespace engine::editor;
 using engine::fixture::AuthoredSceneTransform;
+using engine::fixture::FixtureView;
 using engine::fixture::kFixtureMarkerId;
 constexpr auto kFixtureGamePreviewId = "fixture/marker-playback";
 
@@ -40,15 +43,14 @@ bool isMarker(const char* stableId) {
 void projectMarker(EditorProjectLayoutObject& layout,
                    const engine::fixture::FixtureObject& object,
                    const AuthoredSceneTransform& transform,
-                   const engine::fixture::FixtureCamera& camera,
+                   const std::array<float, 16>& matrix,
                    int logicalFrame,
                    int width, int height) {
     if (width <= 0 || height <= 0) {
         return;
     }
 
-    const auto viewProjection = glm::make_mat4(
-        engine::fixture::fixtureViewProjection(camera, width, height).data());
+    const auto viewProjection = glm::make_mat4(matrix.data());
     const auto model = glm::make_mat4(
         engine::fixture::fixtureModelMatrix(object, logicalFrame, &transform).data());
     const auto minimum = glm::make_vec3(object.mesh.bounds.min.data());
@@ -163,6 +165,38 @@ public:
         (void)simulationSeconds;
     }
 
+    bool beginSceneView(EditorSceneCameraPose& out) {
+        if (!session_) {
+            return false;
+        }
+        const auto& camera = session_->activeContent().camera;
+        out = {camera.position, camera.target, camera.fovDegrees, camera.nearPlane, camera.farPlane};
+        useSceneCamera_ = true;
+        return true;
+    }
+
+    bool worldBounds(const char* stableId, EditorSceneWorldBounds& out) const {
+        if (!session_ || !stableId) {
+            return false;
+        }
+        const auto& objects = session_->activeContent().objects;
+        const auto object = std::ranges::find(objects, stableId, &engine::fixture::FixtureObject::id);
+        if (object == objects.end() || object->mesh.vertices.empty()) {
+            return false;
+        }
+        const auto* transform = placement_.editable() ? &placement_.transform() : nullptr;
+        const auto model = glm::make_mat4(engine::fixture::fixtureModelMatrix(*object, logicalFrame_, transform).data());
+        glm::vec3 minimum(std::numeric_limits<float>::max());
+        glm::vec3 maximum(std::numeric_limits<float>::lowest());
+        for (const auto& vertex : object->mesh.vertices) {
+            const glm::vec3 world(model * glm::vec4(glm::make_vec3(vertex.position.data()), 1.0f));
+            minimum = glm::min(minimum, world);
+            maximum = glm::max(maximum, world);
+        }
+        out = {{minimum.x, minimum.y, minimum.z}, {maximum.x, maximum.y, maximum.z}};
+        return true;
+    }
+
     void render(const engine::editor::EditorProjectRenderContext& context) override {
         if (!context.renderer || context.surfaceWidth <= 0 ||
             context.surfaceHeight <= 0) {
@@ -182,17 +216,29 @@ public:
 
         surfaceWidth_ = context.surfaceWidth;
         surfaceHeight_ = context.surfaceHeight;
+        const auto& content = session_->activeContent();
+        const auto& camera = content.camera;
+        FixtureView view;
+        if (useSceneCamera_ && context.viewProjectionMatrix4x4 && context.cameraWorldPosition3 && context.cameraTarget3) {
+            std::copy_n(context.viewProjectionMatrix4x4, view.viewProjection.size(), view.viewProjection.begin());
+            std::copy_n(context.cameraWorldPosition3, view.position.size(), view.position.begin());
+            std::copy_n(context.cameraTarget3, view.target.size(), view.target.begin());
+        } else {
+            view = {engine::fixture::fixtureViewProjection(camera, surfaceWidth_, surfaceHeight_), camera.position, camera.target};
+        }
+        sceneProjection_ = view.viewProjection;
         const auto* markerTransform = placement_.editable() ? &placement_.transform() : nullptr;
         std::string renderError;
         if (!engine::fixture::renderFixture(
-                session_->activeContent(),
+                content,
                 *context.renderer,
                 logicalFrame_,
                 context.surfaceWidth,
                 context.surfaceHeight,
                 &drawStats_,
                 &renderError,
-                markerTransform)) {
+                markerTransform,
+                &view)) {
             throw std::runtime_error(
                 "public fixture render failed: " + renderError);
         }
@@ -207,7 +253,8 @@ public:
                     logicalFrame_,
                     context.surfaceWidth,
                     context.surfaceHeight,
-                    markerTransform);
+                    markerTransform,
+                    &view);
             std::string handshakeError;
             if (!engine::fixture::writeFixtureHandshake(
                     handshakePath_,
@@ -403,7 +450,7 @@ public:
             layout.rotationDegrees = transform.rotationDegrees;
             layout.scale = transform.scale;
             layout.hasOverride = placement_.hasOverride();
-            projectMarker(layout, object, transform, session_->activeContent().camera,
+            projectMarker(layout, object, transform, sceneProjection_,
                           logicalFrame_, surfaceWidth_, surfaceHeight_);
         }
         return layout;
@@ -485,6 +532,7 @@ private:
         renderCount_ = 0;
         surfaceWidth_ = 0;
         surfaceHeight_ = 0;
+        useSceneCamera_ = false;
         replacementAttempted_ = false;
         previewMeshId_.clear();
         gamePreviewReady_ = false;
@@ -519,6 +567,8 @@ private:
     int logicalFrame_ = 0;
     int surfaceWidth_ = 0;
     int surfaceHeight_ = 0;
+    std::array<float, 16> sceneProjection_{};
+    bool useSceneCamera_ = false;
     int renderCount_ = 0;
     bool replacementAttempted_ = false;
 };
@@ -540,6 +590,17 @@ const engine::editor::EditorProjectPluginContract kContract{
     &createRuntime,
     &destroyRuntime};
 
+const EditorSceneViewExtension kSceneView{
+    1u,
+    sizeof(EditorSceneViewExtension),
+    kEditorSceneViewFingerprint,
+    [](IEditorProjectRuntime* runtime, EditorSceneCameraPose* out) {
+        return static_cast<FixtureEditorRuntime*>(runtime)->beginSceneView(*out);
+    },
+    [](const IEditorProjectRuntime* runtime, const char* id, EditorSceneWorldBounds* out) {
+        return static_cast<const FixtureEditorRuntime*>(runtime)->worldBounds(id, *out);
+    }};
+
 } // namespace
 
 PHLOSION_EDITOR_PROJECT_EXPORT std::uint32_t
@@ -550,6 +611,11 @@ phlosionEditorProjectPluginAbiVersion() {
 PHLOSION_EDITOR_PROJECT_EXPORT const engine::editor::EditorProjectPluginContract*
 phlosionEditorProjectPluginContract() {
     return &kContract;
+}
+
+PHLOSION_EDITOR_PROJECT_EXPORT const engine::editor::EditorSceneViewExtension*
+phlosionEditorSceneView() {
+    return &kSceneView;
 }
 
 PHLOSION_EDITOR_PROJECT_EXPORT engine::editor::IEditorProjectRuntime*
