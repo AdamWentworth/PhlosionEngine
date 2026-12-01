@@ -87,22 +87,31 @@ For isolated automation, use `--hidden`, `--frames=<count>` and
 `--state-directory=<temporary-directory>`. See [editor performance](EDITOR_PERFORMANCE.md)
 for captures, metrics and recording conventions.
 
-### Qt Widgets viewport prototype
+### Qt Widgets editor
 
-The Windows prototype opens the public asset fixture through its editor plugin.
-Its dockable hierarchy shows the fixture objects, and the Scene viewport presents
-directly into a Qt-owned child window with the selected engine renderer.
+The Windows Qt editor opens project descriptors and includes the public asset
+fixture as a sample. Its Scene viewport presents directly into a Qt-owned child
+window with the selected engine renderer.
 
-Point CMake at a shared Qt 6.8 or newer MSVC x64 kit. The prototype is opt-in,
-and its Qt DLLs and Windows platform plugin are staged beside the prototype
-executable in the `qt-editor` build directory.
+Point CMake at a shared Qt 6.8 or newer MSVC x64 kit. The Qt preset stages the
+Qt DLLs and Windows platform plugin beside the editor executable.
 
 ```powershell
-cmake --preset vs2026 -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
-cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
-.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --renderer=d3d12
-.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --renderer=vulkan
+cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build --preset qt-editor
+.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
 ```
+
+The project browser shows recently opened projects and the built sample. Use
+**Browse** to open another descriptor. Pass `--projects-directory=<path>` to
+list `phlosion.project.json` files in that directory and its immediate
+subdirectories. **File > Open Project** uses the same browser.
+
+Run `tools/Install-EditorPicker.ps1 -Qt` to add **Phlosion Qt Editor**
+shortcuts on the Desktop and Start menu. These shortcuts discover projects in
+the workstation's sibling `Games` directory. The Qt browser opens descriptors
+directly. Use the game's launcher for any project-specific build, asset setup,
+or environment configuration it requires.
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. With the fixture open, select **Marker** in Scene or Hierarchy.
@@ -214,7 +223,8 @@ inside the viewport. Scene and asset previews still use the full viewport.
 
 For a repeatable capture, `--fixed-delta=<seconds>` drives Game simulation
 with a fixed time per frame. Use `--frames=<count>` to exit after that many
-presented frames without activating the editor window. Repeat
+presented frames without activating the editor window. A bounded run without
+`--project` opens the fixture directly. Repeat
 `--open-scene-at=<frame>:<id>` in ascending order to exercise scene changes
 after specific frames. Each change returns to Scene using the same renderer.
 

@@ -1,12 +1,29 @@
 [CmdletBinding()]
 param(
     [switch]$ListProjects,
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    [switch]$Qt
 )
 
 $ErrorActionPreference = 'Stop'
 $engineRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $gamesRoot = [IO.Path]::GetFullPath((Join-Path $engineRoot '../../Games'))
+
+if ($Qt -and -not $ListProjects) {
+    $editor = Join-Path $engineRoot 'build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe'
+    if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
+        throw "Build the Qt editor with cmake --build --preset qt-editor. Expected: $editor"
+    }
+    $arguments = @("--projects-directory=`"$gamesRoot`"")
+    if ($SmokeTest) {
+        $process = Start-Process -FilePath $editor -ArgumentList ($arguments + '--frames=3') `
+            -WorkingDirectory $engineRoot -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Qt editor exited with code $($process.ExitCode)" }
+    } else {
+        Start-Process -FilePath $editor -ArgumentList $arguments -WorkingDirectory $engineRoot -WindowStyle Hidden
+    }
+    return
+}
 
 function Get-PhlosionProject {
     param([Parameter(Mandatory = $true)][string]$DescriptorPath)

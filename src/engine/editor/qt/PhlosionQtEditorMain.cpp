@@ -166,14 +166,10 @@ public:
         }
     }
 
-    ~Project() { close(); }
-
-    void close() {
+    void releaseRuntimes() {
         sceneView_ = nullptr;
         assetRuntime_.reset();
-        assetLibrary_.close();
         runtime_.reset();
-        library_.close();
     }
 
     IEditorProjectRuntime& runtime() { return *runtime_; }
@@ -470,7 +466,9 @@ public:
         releasePointer();
         game_.stop();
         closeAssetPreview();
-        project_.close();
+        // The runtimes release resources through the renderer. Keep their DLLs
+        // loaded until pending resource cleanup and renderer teardown finish.
+        project_.releaseRuntimes();
         renderer_.reset();
     }
 
@@ -1933,14 +1931,15 @@ int main(int argc, char** argv) {
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
+    const QCommandLineOption projectsOption(QStringLiteral("projects-directory"), QStringLiteral("Directory to discover projects in the project browser"), QStringLiteral("path"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
-                       aspectOption, deltaOption, framesOption, switchOption, stateOption, showOpenErrorOption});
+                       aspectOption, deltaOption, framesOption, switchOption, stateOption, projectsOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
-    bool showOpenError = parser.isSet(showOpenErrorOption);
+    const bool showOpenError = parser.isSet(showOpenErrorOption);
     try {
         LaunchOptions launch;
         if (parser.isSet(framesOption)) {
@@ -1989,28 +1988,24 @@ int main(int argc, char** argv) {
             }
             launch.fixedDelta = std::clamp(seconds, 0.0001f, 1.0f);
         }
-        if (!parser.isSet(projectOption)) {
-            const QDir applicationDirectory(QCoreApplication::applicationDirPath());
-            descriptorPath = applicationDirectory.filePath(QStringLiteral("../PublicAssetFixture.phlosion.project.json"));
-            if (launch.frameLimit == 0 && !QFileInfo(descriptorPath).isFile()) {
-                descriptorPath = qt::chooseProjectFile(nullptr, QDir::homePath());
-                if (descriptorPath.isEmpty()) {
-                    return 0;
-                }
-                showOpenError = true;
-            }
-        }
-        if (descriptorPath.isEmpty()) {
+        if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {
             throw std::runtime_error("--project requires a project descriptor path.");
         }
-        descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());
         const auto stateDirectory = parser.isSet(stateOption)
             ? QDir(parser.value(stateOption)).absolutePath() : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         if (stateDirectory.isEmpty() || (parser.isSet(stateOption) && parser.value(stateOption).isEmpty())) {
             throw std::runtime_error("The editor needs a workspace state directory.");
         }
-        Project project(std::filesystem::path(descriptorPath.toStdWString()), parser.value(rendererOption).toStdString(),
-                        startupScene.toStdString());
+        const auto projectsDirectory = parser.value(projectsOption);
+        if (parser.isSet(projectsOption) && projectsDirectory.isEmpty()) {
+            throw std::runtime_error("--projects-directory requires a path.");
+        }
+        const QDir applicationDirectory(QCoreApplication::applicationDirPath());
+        const qt::ProjectBrowserPaths browserPaths{
+            stateDirectory,
+            projectsDirectory.isEmpty() ? QString{} : QDir(projectsDirectory).absolutePath(),
+            applicationDirectory.absoluteFilePath(QStringLiteral("../PublicAssetFixture.phlosion.project.json"))
+        };
         application.setStyle(QStringLiteral("Fusion"));
         auto palette = application.palette();
         palette.setColor(QPalette::Window, QColor(QStringLiteral("#22252b")));
@@ -2022,12 +2017,37 @@ int main(int argc, char** argv) {
         application.setPalette(palette);
 
         const bool interactive = launch.frameLimit == 0;
-        qt::ProjectWindow window(descriptorPath, QString::fromStdString(project.descriptor.displayName), stateDirectory, interactive);
-        configureWindow(window, project, launch, showOpenError);
-        window.restoreWorkspace();
-        window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive);
-        window.show();
-        return application.exec();
+        const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
+        if (!interactive && !parser.isSet(projectOption)) {
+            descriptorPath = browserPaths.sampleDescriptor;
+        }
+        for (;;) {
+            if (chooseAtStartup) {
+                descriptorPath = qt::chooseProject(nullptr, browserPaths);
+                if (descriptorPath.isEmpty()) {
+                    return 0;
+                }
+            }
+            descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());
+            try {
+                Project project(std::filesystem::path(descriptorPath.toStdWString()), parser.value(rendererOption).toStdString(),
+                                startupScene.toStdString());
+                qt::ProjectWindow window(descriptorPath, QString::fromStdString(project.descriptor.displayName), browserPaths, interactive);
+                configureWindow(window, project, launch, showOpenError || chooseAtStartup);
+                window.restoreWorkspace();
+                window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive);
+                window.show();
+                return application.exec();
+            } catch (const std::exception& error) {
+                std::cerr << "[Phlosion Qt Editor] " << error.what() << '\n';
+                if (showOpenError || chooseAtStartup) {
+                    qt::showProjectOpenError(nullptr, descriptorPath, QString::fromUtf8(error.what()));
+                }
+                if (!chooseAtStartup) {
+                    return 1;
+                }
+            }
+        }
     } catch (const std::exception& error) {
         std::cerr << "[Phlosion Qt Editor] " << error.what() << '\n';
         if (showOpenError) {

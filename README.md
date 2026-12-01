@@ -147,6 +147,10 @@ you browse for another project, and uses a game's launch script when present to
 prepare its editor. Daily use needs no terminal. The game launchers remain
 available for builds, diagnostics, and renderer-specific probes.
 
+The Windows Qt editor has its own project browser and optional Desktop and
+Start menu shortcuts. Build it with the Qt preset and install the shortcuts
+with `tools/Install-EditorPicker.ps1 -Qt`. [Qt editor setup](docs/DEVELOPMENT.md#qt-widgets-editor)
+
 ## Use from a Game
 
 With `PHLOSION_ENGINE_SOURCE_DIR` set to an engine checkout, a consumer can use:

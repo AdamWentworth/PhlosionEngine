@@ -1,5 +1,6 @@
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtProjectCommands.h"
+#include "engine/editor/qt/QtProjectWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -7,11 +8,18 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSlider>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 
 #include <array>
 #include <cmath>
@@ -132,6 +140,76 @@ bool assetPreview() {
     return runtime.options.playbackSpeed == 1.5f;
 }
 
+bool projectBrowser(const QString& fixture) {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        return false;
+    }
+    const QDir root(sandbox.path());
+    const auto local = root.filePath(QStringLiteral("Games/B Local/phlosion.project.json"));
+    const auto current = root.filePath(QStringLiteral("Games/A Current/phlosion.project.json"));
+    const auto recent = root.filePath(QStringLiteral("Elsewhere/Recent.phlosion.project.json"));
+    const auto sample = root.filePath(QStringLiteral("Fixture.phlosion.project.json"));
+    for (const auto& target : {local, current, recent, sample}) {
+        if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(fixture, target)) {
+            return false;
+        }
+    }
+    if (!root.mkpath(QStringLiteral("Games/Broken"))) {
+        return false;
+    }
+    QFile broken(root.filePath(QStringLiteral("Games/Broken/phlosion.project.json")));
+    if (!broken.open(QIODevice::WriteOnly) || broken.write("{}") != 2) {
+        return false;
+    }
+    broken.close();
+    const auto state = root.filePath(QStringLiteral("Workspace"));
+    QSettings settings(QDir(state).filePath(QStringLiteral("workspace.ini")), QSettings::IniFormat);
+    const auto saveRecent = [&](const QString& key, const QString& path, int timestamp) {
+        settings.beginGroup(QStringLiteral("projects/") + key);
+        settings.setValue(QStringLiteral("descriptor"), path);
+        settings.setValue(QStringLiteral("name"), key);
+        settings.setValue(QStringLiteral("lastOpened"), timestamp);
+        settings.endGroup();
+    };
+    saveRecent(QStringLiteral("First"), recent, 3);
+    saveRecent(QStringLiteral("Second"), root.filePath(QStringLiteral("Games/B Local/../B Local/phlosion.project.json")), 2);
+    saveRecent(QStringLiteral("Current"), current, 1);
+    saveRecent(QStringLiteral("Missing"), root.filePath(QStringLiteral("Missing.phlosion.project.json")), 4);
+    settings.sync();
+
+    QWidget parent;
+    bool rowsMatch = false;
+    const auto checkProjects = [&](const QStringList& expected, int select) {
+        auto* dialog = parent.findChild<QDialog*>();
+        auto* projects = dialog->findChild<QTreeWidget*>();
+        QStringList paths;
+        for (int index = 0; index < projects->topLevelItemCount(); ++index) {
+            paths.append(projects->topLevelItem(index)->data(0, Qt::UserRole).toString());
+        }
+        rowsMatch = paths == expected;
+        if (rowsMatch && select >= 0) {
+            projects->itemActivated(projects->topLevelItem(select), 0);
+        } else {
+            dialog->reject();
+        }
+    };
+    const auto paths = [&](const QStringList& files) {
+        QStringList canonical;
+        for (const auto& file : files) {
+            canonical.append(QFileInfo(file).canonicalFilePath());
+        }
+        return canonical;
+    };
+    const qt::ProjectBrowserPaths browserPaths{state, root.filePath(QStringLiteral("Games")), sample};
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, current, sample}), 1); });
+    if (qt::chooseProject(&parent, browserPaths) != QFileInfo(local).canonicalFilePath() || !rowsMatch) {
+        return false;
+    }
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, sample}), -1); });
+    return qt::chooseProject(&parent, browserPaths, current).isEmpty() && rowsMatch;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -142,6 +220,10 @@ int main(int argc, char** argv) {
     }
     if (!assetPreview()) {
         std::cerr << "Qt asset preview did not deliver the selected playback or display options.\n";
+        return 1;
+    }
+    if (!projectBrowser(app.arguments().value(1))) {
+        std::cerr << "Qt project browser did not merge, order, or open the expected projects.\n";
         return 1;
     }
     return 0;

@@ -1,17 +1,27 @@
 #include "QtProjectWindow.h"
 
+#include "engine/editor/ProjectDescriptor.h"
+
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHeaderView>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
+#include <QPushButton>
+#include <QSet>
 #include <QSettings>
+#include <QTreeWidget>
+#include <QVBoxLayout>
 
 #include <algorithm>
 #include <utility>
@@ -20,10 +30,20 @@
 namespace engine::editor::qt {
 namespace {
 
+struct ProjectEntry {
+    QString path;
+    QString name;
+    qint64 lastOpened = 0;
+};
+
 QString canonicalProjectPath(const QString& path) {
     const QFileInfo file(path);
     const auto canonical = file.canonicalFilePath();
     return canonical.isEmpty() ? file.absoluteFilePath() : canonical;
+}
+
+QString workspaceSettingsPath(const QString& directory) {
+    return QDir(directory).filePath(QStringLiteral("workspace.ini"));
 }
 
 QString projectKey(const QString& path) {
@@ -31,11 +51,68 @@ QString projectKey(const QString& path) {
     return QStringLiteral("projects/") + QString::fromLatin1(hash.toHex());
 }
 
+std::vector<ProjectEntry> recentProjects(const QString& directory) {
+    QSettings settings(workspaceSettingsPath(directory), QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("projects"));
+    std::vector<ProjectEntry> recent;
+    for (const auto& project : settings.childGroups()) {
+        settings.beginGroup(project);
+        const auto path = settings.value(QStringLiteral("descriptor")).toString();
+        if (QFileInfo(path).isFile()) {
+            recent.push_back({canonicalProjectPath(path),
+                settings.value(QStringLiteral("name"), QFileInfo(path).fileName()).toString(),
+                settings.value(QStringLiteral("lastOpened")).toLongLong()});
+        }
+        settings.endGroup();
+    }
+    std::sort(recent.begin(), recent.end(), [](const ProjectEntry& left, const ProjectEntry& right) {
+        return left.lastOpened != right.lastOpened ? left.lastOpened > right.lastOpened : left.path < right.path;
+    });
+    return recent;
+}
+
+std::vector<ProjectEntry> availableProjects(const ProjectBrowserPaths& paths, const QString& currentDescriptor) {
+    QSet<QString> seen;
+    if (!currentDescriptor.isEmpty()) {
+        seen.insert(canonicalProjectPath(currentDescriptor).toCaseFolded());
+    }
+    std::vector<ProjectEntry> projects;
+    for (auto& entry : recentProjects(paths.stateDirectory)) {
+        const auto key = entry.path.toCaseFolded();
+        if (!seen.contains(key)) {
+            seen.insert(key);
+            projects.push_back(std::move(entry));
+        }
+    }
+    const auto addDescriptor = [&](const QString& path) {
+        if (!QFileInfo(path).isFile()) {
+            return;
+        }
+        const auto canonical = canonicalProjectPath(path);
+        const auto key = canonical.toCaseFolded();
+        ProjectDescriptor descriptor;
+        if (!seen.contains(key) && loadProjectDescriptor(canonical.toStdWString(), descriptor)) {
+            seen.insert(key);
+            projects.push_back({canonical, QString::fromStdString(descriptor.displayName)});
+        }
+    };
+    if (!paths.projectsDirectory.isEmpty()) {
+        const QDir root(paths.projectsDirectory);
+        const auto descriptorName = QStringLiteral("phlosion.project.json");
+        addDescriptor(root.filePath(descriptorName));
+        for (const auto& child : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
+            addDescriptor(QDir(child.absoluteFilePath()).filePath(descriptorName));
+        }
+    }
+    addDescriptor(paths.sampleDescriptor);
+    return projects;
+}
+
 } // namespace
 
-ProjectWindow::ProjectWindow(QString descriptor, QString projectName, QString stateDirectory, bool rememberWorkspace)
+ProjectWindow::ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace)
     : descriptor_(canonicalProjectPath(descriptor)), projectName_(std::move(projectName)),
-      stateDirectory_(std::move(stateDirectory)), settingsPath_(QDir(stateDirectory_).filePath(QStringLiteral("workspace.ini"))),
+      browserPaths_(std::move(browserPaths)), settingsPath_(workspaceSettingsPath(browserPaths_.stateDirectory)),
       projectKey_(projectKey(descriptor_)), rememberWorkspace_(rememberWorkspace) {
     auto* file = menuBar()->addMenu(QStringLiteral("&File"));
     auto* open = file->addAction(QStringLiteral("&Open Project…"));
@@ -98,7 +175,7 @@ void ProjectWindow::setBeforeClose(std::function<void()> callback) {
 }
 
 void ProjectWindow::openProjectDialog() {
-    const auto path = chooseProjectFile(this, QFileInfo(descriptor_).absolutePath());
+    const auto path = chooseProject(this, browserPaths_, descriptor_);
     if (!path.isEmpty()) {
         launchProject(path);
     }
@@ -109,26 +186,7 @@ void ProjectWindow::reportOpenError(const QString& error) {
 }
 
 void ProjectWindow::populateRecentProjects() {
-    struct RecentProject {
-        QString path;
-        QString name;
-        qint64 lastOpened;
-    };
-    QSettings settings(settingsPath_, QSettings::IniFormat);
-    settings.beginGroup(QStringLiteral("projects"));
-    std::vector<RecentProject> recent;
-    for (const auto& project : settings.childGroups()) {
-        settings.beginGroup(project);
-        const auto path = settings.value(QStringLiteral("descriptor")).toString();
-        if (QFileInfo(path).isFile()) {
-            recent.push_back({path, settings.value(QStringLiteral("name"), QFileInfo(path).fileName()).toString(),
-                              settings.value(QStringLiteral("lastOpened")).toLongLong()});
-        }
-        settings.endGroup();
-    }
-    std::sort(recent.begin(), recent.end(), [](const RecentProject& left, const RecentProject& right) {
-        return left.lastOpened != right.lastOpened ? left.lastOpened > right.lastOpened : left.path < right.path;
-    });
+    const auto recent = recentProjects(browserPaths_.stateDirectory);
 
     recentProjects_->clear();
     if (recent.empty()) {
@@ -149,8 +207,11 @@ void ProjectWindow::launchProject(const QString& path) {
     if (projectKey(descriptor) == projectKey_) {
         return;
     }
-    const QStringList arguments{QStringLiteral("--project=") + descriptor,
-        QStringLiteral("--state-directory=") + stateDirectory_, QStringLiteral("--show-open-error")};
+    QStringList arguments{QStringLiteral("--project=") + descriptor,
+        QStringLiteral("--state-directory=") + browserPaths_.stateDirectory, QStringLiteral("--show-open-error")};
+    if (!browserPaths_.projectsDirectory.isEmpty()) {
+        arguments.append(QStringLiteral("--projects-directory=") + browserPaths_.projectsDirectory);
+    }
     if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments)) {
         showProjectOpenError(this, descriptor, QStringLiteral("The editor process could not be started."));
     }
@@ -164,9 +225,63 @@ void showProjectOpenError(QWidget* parent, const QString& path, const QString& e
     message.exec();
 }
 
-QString chooseProjectFile(QWidget* parent, const QString& directory) {
-    return QFileDialog::getOpenFileName(parent, QStringLiteral("Open Phlosion Project"), directory,
-        QStringLiteral("Phlosion projects (*.phlosion.project.json phlosion.project.json);;JSON files (*.json)"));
+QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const QString& currentDescriptor) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Open Phlosion Project"));
+    dialog.resize(700, 340);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* projects = new QTreeWidget(&dialog);
+    projects->setAccessibleName(QStringLiteral("Projects"));
+    projects->setRootIsDecorated(false);
+    projects->setUniformRowHeights(true);
+    projects->setHeaderLabels({QStringLiteral("Project"), QStringLiteral("Descriptor")});
+    projects->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    for (const auto& project : availableProjects(paths, currentDescriptor)) {
+        const auto path = QDir::toNativeSeparators(project.path);
+        auto* row = new QTreeWidgetItem(projects, {project.name, path});
+        row->setData(0, Qt::UserRole, project.path);
+        row->setToolTip(1, path);
+    }
+    layout->addWidget(projects);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, &dialog);
+    auto* open = buttons->button(QDialogButtonBox::Open);
+    auto* browse = buttons->addButton(QStringLiteral("&Browse…"), QDialogButtonBox::ActionRole);
+    layout->addWidget(buttons);
+    open->setDefault(true);
+    open->setEnabled(projects->topLevelItemCount() > 0);
+    if (open->isEnabled()) {
+        projects->setCurrentItem(projects->topLevelItem(0));
+        projects->setFocus();
+    } else {
+        auto* empty = new QLabel(QStringLiteral("Browse to a phlosion.project.json to open a project."), &dialog);
+        layout->insertWidget(0, empty);
+        browse->setDefault(true);
+        browse->setFocus();
+    }
+    QObject::connect(projects, &QTreeWidget::itemSelectionChanged, open, [projects, open] {
+        open->setEnabled(!projects->selectedItems().isEmpty());
+    });
+    QString selected;
+    const auto openProject = [&](QTreeWidgetItem* item) {
+        if (item) {
+            selected = item->data(0, Qt::UserRole).toString();
+            dialog.accept();
+        }
+    };
+    QObject::connect(projects, &QTreeWidget::itemActivated, &dialog, openProject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] { openProject(projects->currentItem()); });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
+        const auto directory = !currentDescriptor.isEmpty() ? QFileInfo(currentDescriptor).absolutePath()
+            : QDir(paths.projectsDirectory).exists() && !paths.projectsDirectory.isEmpty() ? paths.projectsDirectory
+            : QDir::homePath();
+        selected = QFileDialog::getOpenFileName(&dialog, QStringLiteral("Open Phlosion Project"), directory,
+            QStringLiteral("Phlosion projects (*.phlosion.project.json phlosion.project.json);;JSON files (*.json)"));
+        if (!selected.isEmpty()) {
+            dialog.accept();
+        }
+    });
+    return dialog.exec() == QDialog::Accepted ? selected : QString{};
 }
 
 } // namespace engine::editor::qt
