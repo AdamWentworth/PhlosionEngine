@@ -1,4 +1,5 @@
 #include "FixtureData.h"
+#include "FixtureCookedScene.h"
 #include "FixtureImageGuard.h"
 #include "FixturePresentation.h"
 #include "FixtureScenePlacement.h"
@@ -1340,7 +1341,8 @@ bool caseAuthoredPlacement(std::string& outFail) {
     constexpr FixtureScenePlacement::Translation offset{0.5f, 0.25f, 0.0f};
     constexpr char environment[] = "fixture/environment";
     constexpr std::uint32_t markerIndex = 5u;
-    const auto root = std::filesystem::temp_directory_path() / ("phlosion-fixture-placement-"
+    const auto temp = std::filesystem::canonical(std::filesystem::temp_directory_path());
+    const auto root = temp / ("phlosion-fixture-placement-"
         + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!std::filesystem::create_directory(root)) {
         outFail = "could not reserve a fixture placement directory";
@@ -1348,13 +1350,15 @@ bool caseAuthoredPlacement(std::string& outFail) {
     }
     const auto path = root / "scene.json";
     struct Cleanup {
-        const std::filesystem::path& path;
+        const std::filesystem::path& root;
         ~Cleanup() {
             std::error_code error;
-            std::filesystem::remove(path, error);
-            std::filesystem::remove(path.parent_path(), error);
+            const auto resolved = std::filesystem::weakly_canonical(root, error);
+            if (!error && resolved == root) {
+                std::filesystem::remove_all(resolved, error);
+            }
         }
-    } cleanup{path};
+    } cleanup{root};
 
     FixtureScenePlacement placement;
     std::string error;
@@ -1404,6 +1408,38 @@ bool caseAuthoredPlacement(std::string& outFail) {
     if (marker.empty() || movedMarker.empty() || movedMarker.mapped()[0] <= marker.mapped()[0]
         || movedMarker.mapped()[1] >= marker.mapped()[1] || rects != moved) {
         outFail = "authored placement did not move just the fixture marker";
+        return false;
+    }
+
+    const auto original = engine::fixture::buildFixtureBundle(FixtureContentVariant::A);
+    const auto cooked = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.translation());
+    const auto repeated = engine::fixture::buildFixtureBundle(FixtureContentVariant::A, reopened.translation());
+    if (cooked.archiveBytes == original.archiveBytes || cooked.archiveBytes != repeated.archiveBytes
+        || !std::ranges::equal(original.meshes, cooked.meshes, {},
+            &engine::fixture::FixtureMeshResource::bytes, &engine::fixture::FixtureMeshResource::bytes)) {
+        outFail = "fixture cook did not deterministically encode placement with the original meshes";
+        return false;
+    }
+    const auto output = root / "cooked";
+    FixtureSession playback(FixtureCase::AFrame0);
+    if (!engine::fixture::writeCookedFixture(cooked, output, &error)
+        || !playback.prepareCooked(output, &error)) {
+        outFail = "cooked fixture could not activate from disk: " + error;
+        return false;
+    }
+    for (int frame : {0, 15, 30}) {
+        if (engine::fixture::computeFixtureRoleRects(playback.activeContent(), frame, 640, 360)
+            != engine::fixture::computeFixtureRoleRects(
+                session.activeContent(), frame, 640, 360, reopened.translation())) {
+            outFail = "cooked marker projection differs from the authored preview";
+            return false;
+        }
+    }
+    std::filesystem::remove(output / cooked.meshes.front().virtualPath);
+    FixtureSession incomplete(FixtureCase::AFrame0);
+    if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()
+        || error.find(cooked.meshes.front().virtualPath) == std::string::npos) {
+        outFail = "cooked fixture accepted a missing required mesh or omitted its diagnostic: " + error;
         return false;
     }
     return true;

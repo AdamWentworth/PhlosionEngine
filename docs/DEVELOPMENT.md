@@ -116,6 +116,23 @@ or press Escape to release it. For a bounded run, pass `--frames=10`. The defaul
 launch uses the generated fixture descriptor when
 `PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE` is enabled.
 
+### Cook and run the fixture
+
+After moving the Marker, cook the saved project and launch it with the standalone
+fixture runtime.
+
+```powershell
+cmake --build build --config RelWithDebInfo --target PublicAssetFixtureCook PublicAssetFixtureRuntime
+.\build\RelWithDebInfo\PublicAssetFixtureCook.exe .\build\RelWithDebInfo\PublicAssetFixture.phlosion.project.json .\build\cooked-fixture
+.\build\RelWithDebInfo\PublicAssetFixtureRuntime.exe --cooked-root=.\build\cooked-fixture --api=d3d12 --visible
+```
+
+The output contains `fixture/scene-a.phscene` and the loose resources it
+references. The runtime opens that resource directory directly. Use
+`--api=vulkan` to run the same cook with Vulkan. For a relocated Windows run,
+stage the runtime executable and its DLLs, and set `PHLOSION_VULKAN_SHADER_DIR`
+to the staged copy of `build/generated/vulkan` when using Vulkan.
+
 ## Exploration integration
 
 The game-owned [exploration preview](EXPLORATION_FIXTURE.md) composes collision,

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -34,6 +35,7 @@ struct Arguments {
     std::string api = "auto";
     std::string fixtureCaseName = "a-frame0";
     std::string handshakePath;
+    std::filesystem::path cookedRoot;
     int width = 640;
     int height = 360;
     std::optional<int> logicalFrame;
@@ -90,6 +92,11 @@ Arguments parseArguments(int argc, char** argv) {
             arguments.fixtureCaseName = *caseValue;
         } else if (const auto handshakeValue = valueAfter("--handshake=")) {
             arguments.handshakePath = *handshakeValue;
+        } else if (const auto rootValue = valueAfter("--cooked-root=")) {
+            if (rootValue->empty()) {
+                throw std::runtime_error("--cooked-root requires a resource directory.");
+            }
+            arguments.cookedRoot = *rootValue;
         } else if (const auto widthValue = valueAfter("--width=")) {
             arguments.width = parseInt(*widthValue, "--width");
         } else if (const auto heightValue = valueAfter("--height=")) {
@@ -194,6 +201,14 @@ int main(int argc, char** argv) {
             throw std::runtime_error("fixture logical frame must be non-negative.");
         }
 
+        FixtureSession session(*fixtureCase);
+        std::string error;
+        const bool prepared = arguments.cookedRoot.empty()
+            ? session.prepare(&error) : session.prepareCooked(arguments.cookedRoot, &error);
+        if (!prepared) {
+            throw std::runtime_error("fixture preparation failed: " + error);
+        }
+
         Graphics graphics = createGraphics(arguments);
         int width = 0;
         int height = 0;
@@ -209,12 +224,6 @@ int main(int argc, char** argv) {
             throw std::runtime_error(
                 "requested backend " + arguments.api +
                 " resolved to " + actualBackend);
-        }
-
-        FixtureSession session(*fixtureCase);
-        std::string error;
-        if (!session.prepare(&error)) {
-            throw std::runtime_error("fixture preparation failed: " + error);
         }
 
         const int replacementFrame = 2;

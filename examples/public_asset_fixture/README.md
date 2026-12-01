@@ -10,7 +10,12 @@ runtime host and the Phlosion Editor project plugin:
 | `FixtureSession.h/.cpp` | `PhlosionArchiveSession` activation and replacement lifecycle |
 | `FixturePresentation.h/.cpp` | Camera, rigid motion, cached indexed draws, role rectangles and handshake JSON |
 | `FixtureRuntimeMain.cpp` | Standalone `PublicAssetFixtureRuntime` host |
-| `FixtureEditorPlugin.cpp` | `PublicAssetFixtureEditorPlugin` project plugin (ABI 34) |
+| `FixtureEditorPlugin.cpp` | `PublicAssetFixtureEditorPlugin` project plugin |
+| `FixtureCookMain.cpp` | `PublicAssetFixtureCook` command for the saved scene and its loose dependencies |
+
+The cook embeds the saved Marker placement in the fixture's PHSC scene while
+retaining its motion track. See [cook and run the fixture](../../docs/DEVELOPMENT.md#cook-and-run-the-fixture)
+for commands.
 
 Verification support lives outside this directory and is deliberately not a
 dependency of the sample:

@@ -1380,6 +1380,7 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE OR PHLOSION_BUILD_SCENE_FIXTURE OR PHLOS
         examples/public_asset_fixture/FixtureSession.cpp
         examples/public_asset_fixture/FixturePresentation.cpp
         examples/public_asset_fixture/FixtureScenePlacement.cpp
+        examples/public_asset_fixture/FixtureCookedScene.cpp
     )
     target_link_libraries(public_asset_fixture
         PUBLIC
@@ -1408,6 +1409,12 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE OR PHLOSION_BUILD_SCENE_FIXTURE OR PHLOS
 endif()
 
 if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
+    add_executable(PublicAssetFixtureCook
+        examples/public_asset_fixture/FixtureCookMain.cpp
+    )
+    target_link_libraries(PublicAssetFixtureCook PRIVATE public_asset_fixture engine_editor_core)
+    phlosion_apply_settings(PublicAssetFixtureCook)
+
     add_executable(PublicAssetFixtureRuntime
         examples/public_asset_fixture/FixtureRuntimeMain.cpp
     )

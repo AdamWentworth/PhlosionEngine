@@ -3,6 +3,7 @@
 #include "FixtureData.h"
 
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -37,6 +38,7 @@ public:
     // session, validates the decoded fixture content and activates it. This
     // runs to completion within a finite timeout or fails explicitly.
     bool prepare(std::string* outError = nullptr);
+    bool prepareCooked(const std::filesystem::path& root, std::string* outError = nullptr);
 
     // Activates A first (during prepare) and then attempts the case's
     // replacement through the same session. A failure that the case expects
@@ -66,12 +68,13 @@ public:
     static constexpr std::chrono::milliseconds kPreparationTimeout{20000};
 
 private:
+    bool prepareFromStore(std::shared_ptr<const IAssetStore> store, std::string* outError);
+
     bool pumpCandidate(
         bool expectReplacement,
         std::string* outError);
 
     FixtureCase fixtureCase_;
-    std::shared_ptr<FixtureAssetStore> store_;
     std::unique_ptr<engine::assets::phlosion::PhlosionArchiveSession> session_;
     std::shared_ptr<const FixtureContent> activeContent_;
     FixtureTransition transition_;

@@ -525,6 +525,9 @@ std::string buildSceneJson(
         entry["mesh_hash"] = hashHex(meshes[index].contentHash);
         entry["mesh_submeshes"] = object.mesh.submeshes.size();
         entry["mesh_material_slots"] = object.mesh.materialSlots.size();
+        if (object.translation != std::array<float, 3>{}) {
+            entry["translation"] = object.translation;
+        }
         nlohmann::json slots = nlohmann::json::array();
         for (const FixtureMaterialBinding& binding :
              object.materialBindings) {
@@ -827,7 +830,9 @@ std::uint64_t fixtureDependencyHash() {
     return fnv1a64(fixtureDependencyBytes());
 }
 
-FixtureBundle buildFixtureBundle(FixtureContentVariant variant) {
+FixtureBundle buildFixtureBundle(
+    FixtureContentVariant variant,
+    const std::array<float, 3>& markerTranslation) {
     FixtureBundle bundle;
     bundle.variant = variant;
     const bool missing = variant == FixtureContentVariant::MissingDependency;
@@ -844,10 +849,13 @@ FixtureBundle buildFixtureBundle(FixtureContentVariant variant) {
     bundle.dependencyHash = fixtureDependencyHash();
     bundle.dependencyPresent = !missing;
 
-    const std::vector<FixtureObject> objects = makeFixtureObjects(contentId);
+    auto objects = makeFixtureObjects(contentId);
     std::vector<FixtureMeshResource> meshes;
     meshes.reserve(objects.size());
-    for (const FixtureObject& object : objects) {
+    for (FixtureObject& object : objects) {
+        if (object.id == kFixtureMarkerId) {
+            object.translation = markerTranslation;
+        }
         FixtureMeshResource resource;
         resource.assetId = object.meshAssetId;
         resource.virtualPath = object.meshVirtualPath;
@@ -1333,6 +1341,15 @@ bool validateFixtureSnapshot(
                         "fixture material binding slot '" + binding.slotLabel +
                             "' is not declared by the mesh for object '" +
                             object.id + "'");
+                }
+            }
+
+            if (const auto translation = entry.find("translation"); translation != entry.end()) {
+                if (!readVec3(*translation, object.translation, outError)) {
+                    return false;
+                }
+                if (!finiteVec3(object.translation)) {
+                    return fail(outError, "fixture translation must be finite for object '" + object.id + "'");
                 }
             }
 

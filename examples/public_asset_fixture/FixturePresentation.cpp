@@ -112,10 +112,11 @@ std::array<float, 16> fixtureModelMatrix(
             (object.motion.to[1] - object.motion.from[1]) * progress,
         object.motion.from[2] +
             (object.motion.to[2] - object.motion.from[2]) * progress};
-    glm::vec3 position = object.motion.enabled ? translation : glm::vec3(0.0f);
+    glm::vec3 placement = glm::make_vec3(object.translation.data());
     if (object.id == kFixtureMarkerId) {
-        position += glm::make_vec3(markerOffset.data());
+        placement += glm::make_vec3(markerOffset.data());
     }
+    const glm::vec3 position = (object.motion.enabled ? translation : glm::vec3(0.0f)) + placement;
     return toArray(glm::translate(glm::mat4(1.0f), position));
 }
 

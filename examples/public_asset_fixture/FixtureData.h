@@ -74,6 +74,7 @@ struct FixtureObject {
     std::string meshVirtualPath;
     std::uint64_t meshDocumentHash = 0u;
     std::vector<FixtureMaterialBinding> materialBindings;
+    std::array<float, 3> translation{};
     FixtureMotion motion;
     std::string geometryCacheKey;
 
@@ -184,7 +185,9 @@ std::uint64_t fixtureDependencyHash();
 // Builds one deterministic archive through the real PHSC/PHRC encoders. The
 // missing-dependency variant carries the same decodable scene document as A
 // but declares a required edge whose target is not present in the store.
-FixtureBundle buildFixtureBundle(FixtureContentVariant variant);
+FixtureBundle buildFixtureBundle(
+    FixtureContentVariant variant,
+    const std::array<float, 3>& markerTranslation = {});
 
 // Adds the present required leaf to the store. Missing-dependency bundles
 // deliberately leave it absent.

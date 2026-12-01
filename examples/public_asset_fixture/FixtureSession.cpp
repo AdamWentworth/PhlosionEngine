@@ -1,5 +1,7 @@
 #include "FixtureSession.h"
 
+#include "engine/assets/ResourceBank.h"
+
 #include <stdexcept>
 #include <thread>
 
@@ -8,6 +10,12 @@ namespace {
 
 using engine::assets::phlosion::ArchiveKind;
 using engine::assets::phlosion::ArchiveSessionState;
+
+struct CookedResources {
+    explicit CookedResources(const std::filesystem::path& root) : files(context, root) {}
+    engine::assets::ResourceLoadContext context;
+    engine::assets::ResourceFileStore files;
+};
 
 bool fail(std::string* outError, std::string message) {
     if (outError) {
@@ -63,22 +71,38 @@ bool FixtureSession::prepare(std::string* outError) {
         return fail(outError, "fixture session was already prepared");
     }
 
-    store_ = std::make_shared<FixtureAssetStore>();
-    addFixtureDependency(*store_);
+    auto store = std::make_shared<FixtureAssetStore>();
+    addFixtureDependency(*store);
     for (const FixtureContentVariant variant :
          {FixtureContentVariant::A,
           FixtureContentVariant::B,
           FixtureContentVariant::MissingDependency}) {
         FixtureBundle bundle = buildFixtureBundle(variant);
-        store_->add(bundle.virtualPath, std::move(bundle.archiveBytes));
+        store->add(bundle.virtualPath, std::move(bundle.archiveBytes));
         for (const FixtureMeshResource& mesh : bundle.meshes) {
-            store_->add(mesh.virtualPath, mesh.bytes);
+            store->add(mesh.virtualPath, mesh.bytes);
         }
     }
 
+    return prepareFromStore(std::move(store), outError);
+}
+
+bool FixtureSession::prepareCooked(const std::filesystem::path& root, std::string* outError) {
+    if (prepared_) {
+        return fail(outError, "fixture session was already prepared");
+    }
+    if (root.empty() || fixtureCaseReplaces(fixtureCase_)) {
+        return fail(outError, "cooked fixture playback requires a resource directory and a scene A case");
+    }
+    const auto resources = std::make_shared<CookedResources>(root);
+    // The archive session reads on a single worker. Keep the file store's context alive with it.
+    return prepareFromStore({resources, &resources->files}, outError);
+}
+
+bool FixtureSession::prepareFromStore(std::shared_ptr<const IAssetStore> store, std::string* outError) {
     session_ = std::make_unique<
         engine::assets::phlosion::PhlosionArchiveSession>(
-        store_,
+        std::move(store),
         fixtureAssetResolver);
     std::string sessionError;
     if (!session_->begin(kFixtureRootA, ArchiveKind::Scene, &sessionError)) {
