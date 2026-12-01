@@ -141,6 +141,10 @@ lives in the Qt editor's local application-data directory. Use
 `--state-directory=<path>` for an isolated profile. Bounded `--frames` runs
 use the default layout and leave the profile untouched.
 
+Use the scene selector above **Hierarchy** to switch between project scenes.
+The viewport, hierarchy, asset catalog, and Game scenarios follow the open
+scene. The fixture includes two scenes with separate saved marker placements.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory
@@ -152,7 +156,9 @@ the cook and runtime logs.
 The optional `cook_and_play` entry declares portable project-relative
 `cooker` and `runtime` executable paths. The cooker receives the project
 descriptor and an output directory. The runtime receives `--cooked-root`,
-`--api`, and `--play`.
+`--api`, and `--play`. Set `supports_scene_selection` to `true` when both
+tools accept `--scene=<id>`. The editor then cooks and launches the open scene.
+Tools without that option are available while the startup scene is open.
 
 After moving the Marker, cook the saved project and launch it with the standalone
 fixture runtime from PowerShell as well.
@@ -164,7 +170,9 @@ cmake --build build --config RelWithDebInfo --target PublicAssetFixtureCook Publ
 ```
 
 The output contains `fixture/scene-a.phscene` and the loose resources it
-references. The runtime opens that resource directory directly. Use
+references. To cook and launch the alternate scene, add
+`--scene=fixture/alternate` to both commands. The runtime opens the selected
+archive from that resource directory. Use
 `--api=vulkan` to run the same cook with Vulkan. For a relocated Windows run,
 stage the runtime executable and its DLLs, and set `PHLOSION_VULKAN_SHADER_DIR`
 to the staged copy of `build/generated/vulkan` when using Vulkan.

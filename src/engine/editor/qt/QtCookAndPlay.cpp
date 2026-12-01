@@ -26,10 +26,10 @@ namespace {
 class CookAndPlay final : public QObject {
 public:
     CookAndPlay(QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
-                const std::filesystem::path& descriptor, bool useVulkan)
+                const std::filesystem::path& descriptor, bool useVulkan, std::string_view startupScene)
         : QObject(&window), programs_(programs), descriptor_(QString::fromStdWString(descriptor.wstring())),
           api_(useVulkan ? QStringLiteral("vulkan") : QStringLiteral("d3d12")),
-          status_(window.statusBar()) {
+          startupScene_(startupScene), currentScene_(startupScene), status_(window.statusBar()) {
         auto* toolbar = window.addToolBar(QStringLiteral("Play"));
         toolbar->setObjectName(QStringLiteral("CookAndPlayToolbar"));
         toolbar->setMovable(false);
@@ -81,11 +81,22 @@ public:
         }
     }
 
+    void selectScene(std::string_view scene) {
+        currentScene_ = scene;
+        play_->setEnabled(phase_ == Phase::Idle && canCookCurrentScene());
+        play_->setToolTip(canCookCurrentScene() ? QStringLiteral("Cook and play the saved scene")
+                                                : QStringLiteral("These play tools support the startup scene only."));
+    }
+
 private:
     enum class Phase { Idle, Cooking, Playing, Stopping };
 
+    bool canCookCurrentScene() const {
+        return programs_.supportsSceneSelection || currentScene_ == startupScene_;
+    }
+
     void start() {
-        if (phase_ != Phase::Idle) {
+        if (phase_ != Phase::Idle || !canCookCurrentScene()) {
             return;
         }
         output_->clear();
@@ -106,7 +117,13 @@ private:
         status_->showMessage(QStringLiteral("Cooking saved scene…"));
         output_->appendPlainText(QStringLiteral("Cooking %1\n").arg(descriptor_));
         process_.setWorkingDirectory(QFileInfo(descriptor_).absolutePath());
-        process_.start(programs_.cooker, {descriptor_, stage_->path()});
+        QStringList arguments{descriptor_, stage_->path()};
+        sceneArgument_.clear();
+        if (programs_.supportsSceneSelection) {
+            sceneArgument_ = QStringLiteral("--scene=") + QString::fromStdString(currentScene_);
+            arguments.append(sceneArgument_);
+        }
+        process_.start(programs_.cooker, arguments);
     }
 
     void stop() {
@@ -132,11 +149,15 @@ private:
             status_->showMessage(QStringLiteral("Starting standalone playback…"));
             output_->appendPlainText(QStringLiteral("Launching standalone playback on %1\n").arg(api_));
             process_.setWorkingDirectory(stage_->path());
-            process_.start(programs_.runtime, {
+            QStringList arguments{
                 QStringLiteral("--cooked-root=") + stage_->path(),
                 QStringLiteral("--api=") + api_,
                 QStringLiteral("--play")
-            });
+            };
+            if (!sceneArgument_.isEmpty()) {
+                arguments.append(sceneArgument_);
+            }
+            process_.start(programs_.runtime, arguments);
         } else {
             complete(QStringLiteral("Play session ended."));
         }
@@ -162,13 +183,16 @@ private:
         stage_.reset();
         phase_ = Phase::Idle;
         stop_->setEnabled(false);
-        play_->setEnabled(true);
+        play_->setEnabled(canCookCurrentScene());
         status_->showMessage(message, 6000);
     }
 
     CookAndPlayPrograms programs_;
     QString descriptor_;
     QString api_;
+    std::string startupScene_;
+    std::string currentScene_;
+    QString sceneArgument_;
     QStatusBar* status_;
     QAction* play_ = nullptr;
     QAction* stop_ = nullptr;
@@ -199,12 +223,14 @@ std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
         }
         return QString::fromStdWString(resolved.wstring());
     };
-    return CookAndPlayPrograms{resolve("cooker"), resolve("runtime")};
+    return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"), tools->value("supports_scene_selection", false)};
 }
 
-void addCookAndPlayControls(QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
-                            const std::filesystem::path& descriptor, bool useVulkan) {
-    new CookAndPlay(window, view, programs, descriptor, useVulkan);
+std::function<void(std::string_view)> addCookAndPlayControls(
+    QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
+    const std::filesystem::path& descriptor, bool useVulkan, std::string_view startupScene) {
+    auto* controls = new CookAndPlay(window, view, programs, descriptor, useVulkan, startupScene);
+    return [controls](std::string_view scene) { controls->selectScene(scene); };
 }
 
 } // namespace engine::editor::qt

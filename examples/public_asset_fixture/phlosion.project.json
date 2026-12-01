@@ -13,6 +13,13 @@
       "kind": "cooked",
       "mount": "fixture",
       "path": "scenes/fixture.phscene"
+    },
+    {
+      "asset_id": "fixture/environment-alt",
+      "display_name": "Alternate Fixture Environment",
+      "kind": "cooked",
+      "mount": "fixture",
+      "path": "scenes/fixture-alt.phscene"
     }
   ],
   "scenes": [
@@ -23,11 +30,20 @@
       "environment_asset_id": "fixture/environment",
       "authored_scene_path": "scenes/fixture.scene.json",
       "status": "implemented"
+    },
+    {
+      "scene_id": "fixture/alternate",
+      "display_name": "Alternate Fixture Scene",
+      "category": "Fixture",
+      "environment_asset_id": "fixture/environment-alt",
+      "authored_scene_path": "scenes/fixture-alt.scene.json",
+      "status": "implemented"
     }
   ],
   "editor_plugin": { "library": "PublicAssetFixtureEditorPlugin", "directory": "." },
   "cook_and_play": {
     "cooker": "PublicAssetFixtureCook.exe",
-    "runtime": "PublicAssetFixtureRuntime.exe"
+    "runtime": "PublicAssetFixtureRuntime.exe",
+    "supports_scene_selection": true
   }
 }

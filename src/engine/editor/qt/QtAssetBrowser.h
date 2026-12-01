@@ -14,6 +14,7 @@ namespace qt {
 
 QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
                              std::function<void(const WorkspaceAsset&)> preview);
+void reloadAssetBrowser(QDockWidget& dock);
 
 } // namespace qt
 } // namespace engine::editor

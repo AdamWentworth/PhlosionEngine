@@ -66,46 +66,52 @@ bool FixtureSession::pumpCandidate(
             " preparation");
 }
 
-bool FixtureSession::prepare(std::string* outError) {
+bool FixtureSession::prepare(std::string* outError, FixtureContentVariant variant) {
     if (prepared_) {
         return fail(outError, "fixture session was already prepared");
     }
 
     auto store = std::make_shared<FixtureAssetStore>();
     addFixtureDependency(*store);
-    for (const FixtureContentVariant variant :
+    for (const FixtureContentVariant storedVariant :
          {FixtureContentVariant::A,
           FixtureContentVariant::B,
           FixtureContentVariant::MissingDependency}) {
-        FixtureBundle bundle = buildFixtureBundle(variant);
+        FixtureBundle bundle = buildFixtureBundle(storedVariant);
         store->add(bundle.virtualPath, std::move(bundle.archiveBytes));
         for (const FixtureMeshResource& mesh : bundle.meshes) {
             store->add(mesh.virtualPath, mesh.bytes);
         }
     }
 
-    return prepareFromStore(std::move(store), outError);
+    return prepareFromStore(std::move(store), variant, outError);
 }
 
-bool FixtureSession::prepareCooked(const std::filesystem::path& root, std::string* outError) {
+bool FixtureSession::prepareCooked(const std::filesystem::path& root, std::string* outError, FixtureContentVariant variant) {
     if (prepared_) {
         return fail(outError, "fixture session was already prepared");
     }
     if (root.empty() || fixtureCaseReplaces(fixtureCase_)) {
-        return fail(outError, "cooked fixture playback requires a resource directory and a scene A case");
+        return fail(outError, "cooked fixture playback requires a resource directory and a case without replacement");
     }
     const auto resources = std::make_shared<CookedResources>(root);
     // The archive session reads on a single worker. Keep the file store's context alive with it.
-    return prepareFromStore({resources, &resources->files}, outError);
+    return prepareFromStore({resources, &resources->files}, variant, outError);
 }
 
-bool FixtureSession::prepareFromStore(std::shared_ptr<const IAssetStore> store, std::string* outError) {
+bool FixtureSession::prepareFromStore(std::shared_ptr<const IAssetStore> store, FixtureContentVariant variant,
+                                      std::string* outError) {
+    if (variant == FixtureContentVariant::MissingDependency ||
+        (variant != FixtureContentVariant::A && fixtureCaseReplaces(fixtureCase_))) {
+        return fail(outError, "The requested fixture scene cannot start this case.");
+    }
+    const std::string root = variant == FixtureContentVariant::B ? kFixtureRootB : kFixtureRootA;
     session_ = std::make_unique<
         engine::assets::phlosion::PhlosionArchiveSession>(
         std::move(store),
         fixtureAssetResolver);
     std::string sessionError;
-    if (!session_->begin(kFixtureRootA, ArchiveKind::Scene, &sessionError)) {
+    if (!session_->begin(root, ArchiveKind::Scene, &sessionError)) {
         return fail(
             outError,
             "fixture initial activation was rejected: " + sessionError);
@@ -116,7 +122,7 @@ bool FixtureSession::prepareFromStore(std::shared_ptr<const IAssetStore> store, 
     if (session_->state() != ArchiveSessionState::Staged) {
         return fail(
             outError,
-            "fixture initial activation did not stage scene A: " +
+            "fixture initial activation did not stage " + root + ": " +
                 session_->error());
     }
     const std::shared_ptr<const engine::assets::phlosion::ArchiveSnapshot>
@@ -130,7 +136,7 @@ bool FixtureSession::prepareFromStore(std::shared_ptr<const IAssetStore> store, 
         return false;
     }
     if (!session_->activate()) {
-        return fail(outError, "fixture initial activation could not publish scene A");
+        return fail(outError, "fixture initial activation could not publish " + root);
     }
     activeContent_ = std::move(content);
     activationCount_ = 1;

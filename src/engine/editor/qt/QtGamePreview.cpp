@@ -141,6 +141,12 @@ void GamePreview::rendererReleased() {
     initialized_ = false;
 }
 
+void GamePreview::sceneChanged() {
+    suspend();
+    state_ = State::Stopped;
+    initialized_ = runtime_.gamePreviewReady();
+}
+
 double GamePreview::remainder() const {
     return std::clamp(accumulator_, 0.0, fixedDelta);
 }

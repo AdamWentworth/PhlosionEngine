@@ -12,8 +12,8 @@ int main(int argc, char** argv) {
     using namespace engine::editor;
     using namespace engine::fixture;
 
-    if (argc != 3) {
-        std::cerr << "Run PublicAssetFixtureCook <project.json> <output-directory>\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "Run PublicAssetFixtureCook <project.json> <output-directory> [--scene=<id>]\n";
         return argc == 2 && std::string_view(argv[1]) == "--help" ? 0 : 1;
     }
     try {
@@ -27,27 +27,37 @@ int main(int argc, char** argv) {
         if (!loadProjectDescriptor(projectPath, project, &error)) {
             throw std::runtime_error(error);
         }
-        const auto startup = std::ranges::find(project.scenes, project.startupSceneId, &ProjectScene::sceneId);
-        if (startup == project.scenes.end() || startup->sceneId != kFixtureSceneId || startup->authoredScenePath.empty()) {
-            throw std::runtime_error("The project must start in the public fixture scene and declare an authored scene path.");
+        std::string_view sceneId = project.startupSceneId;
+        if (argc == 4) {
+            constexpr std::string_view prefix = "--scene=";
+            const std::string_view option(argv[3]);
+            if (!option.starts_with(prefix) || option.size() == prefix.size()) {
+                throw std::runtime_error("Use --scene=<id> to select a fixture scene.");
+            }
+            sceneId = option.substr(prefix.size());
+        }
+        const auto scene = std::ranges::find(project.scenes, sceneId, &ProjectScene::sceneId);
+        const auto variant = fixtureSceneVariant(sceneId);
+        if (!variant || scene == project.scenes.end() || scene->authoredScenePath.empty()) {
+            throw std::runtime_error("A public fixture scene with an authored scene path is required.");
         }
         std::filesystem::path authored;
-        if (!resolveAuthoredScenePath(projectPath, *startup, authored, &error)) {
+        if (!resolveAuthoredScenePath(projectPath, *scene, authored, &error)) {
             throw std::runtime_error(error);
         }
-        auto bundle = buildFixtureBundle(FixtureContentVariant::A);
+        auto bundle = buildFixtureBundle(*variant);
         const auto marker = std::ranges::find(bundle.meshes,
             fixtureMeshAssetId(kFixtureMarkerId, bundle.contentId), &FixtureMeshResource::assetId);
         if (marker == bundle.meshes.end()) {
             throw std::runtime_error("The source fixture has no marker to cook.");
         }
         FixtureScenePlacement placement;
-        if (!placement.open(authored, startup->sceneId, startup->environmentAssetId,
+        if (!placement.open(authored, scene->sceneId, scene->environmentAssetId,
                 static_cast<std::uint32_t>(marker - bundle.meshes.begin()), &error)) {
             throw std::runtime_error(error);
         }
         if (placement.hasOverride()) {
-            bundle = buildFixtureBundle(FixtureContentVariant::A, placement.translation());
+            bundle = buildFixtureBundle(*variant, placement.translation());
         }
         const auto overlapsInput = [&](const std::string& resource) {
             const auto destination = output / resource;

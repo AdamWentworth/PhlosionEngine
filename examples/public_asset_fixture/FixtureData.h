@@ -25,6 +25,7 @@ inline constexpr char kFixtureSceneSchema[] =
     "phlosion.public-asset-fixture-scene";
 inline constexpr std::uint32_t kFixtureSceneSchemaVersion = 2u;
 inline constexpr char kFixtureSceneId[] = "fixture/scene";
+inline constexpr char kFixtureAlternateSceneId[] = "fixture/alternate";
 inline constexpr char kFixtureMarkerId[] = "marker";
 inline constexpr char kFixtureRootA[] = "fixture/scene-a";
 inline constexpr char kFixtureRootB[] = "fixture/scene-b";
@@ -112,6 +113,12 @@ enum class FixtureContentVariant {
     B,
     MissingDependency,
 };
+
+inline std::optional<FixtureContentVariant> fixtureSceneVariant(std::string_view sceneId) {
+    if (sceneId == kFixtureSceneId) return FixtureContentVariant::A;
+    if (sceneId == kFixtureAlternateSceneId) return FixtureContentVariant::B;
+    return std::nullopt;
+}
 
 // One typed `.phmesh` document in the fixture store.
 struct FixtureMeshResource {

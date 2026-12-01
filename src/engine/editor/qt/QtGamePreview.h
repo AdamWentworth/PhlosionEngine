@@ -30,6 +30,7 @@ public:
     void presented();
     void suspend();
     void rendererReleased();
+    void sceneChanged();
 
     bool key(const QKeyEvent& event, bool pressed);
     void pointer(const QMouseEvent& event, InputEvent::Type type, double scale);

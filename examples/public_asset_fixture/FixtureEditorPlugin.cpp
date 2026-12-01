@@ -98,8 +98,6 @@ public:
             return false;
         }
         fixtureCase_ = *parsedCase;
-        session_ =
-            std::make_unique<engine::fixture::FixtureSession>(fixtureCase_);
         handshakePath_ = envOrEmpty("PHLOSION_FIXTURE_HANDSHAKE");
         requestedBackend_ = envOrEmpty("PHLOSION_FIXTURE_API");
         if (requestedBackend_.empty()) {
@@ -128,11 +126,8 @@ public:
             }
             return false;
         }
-        if (!session_->prepare(outError)) {
-            return false;
-        }
         std::filesystem::path authoredPath;
-        std::string_view sceneId;
+        std::string_view sceneId = engine::fixture::kFixtureSceneId;
         std::string_view environmentId;
         if (context.descriptor && context.descriptorPath) {
             const auto& descriptor = *context.descriptor;
@@ -146,25 +141,13 @@ public:
                 environmentId = scene->environmentAssetId;
             }
         }
-        const auto& objects = session_->activeContent().objects;
-        const auto marker = std::ranges::find(objects, kFixtureMarkerId, &engine::fixture::FixtureObject::id);
-        if (!placement_.open(std::move(authoredPath), sceneId, environmentId,
-                static_cast<std::uint32_t>(marker - objects.begin()), outError)) {
-            return false;
-        }
-        renderCount_ = 0;
-        surfaceWidth_ = 0;
-        surfaceHeight_ = 0;
-        replacementAttempted_ = false;
-        previewMeshId_.clear();
-        sceneArchivePath_ = session_->activeContent().rootAssetId + ".phscene";
-        gamePreviewReady_ = false;
-        status_ = "Public asset fixture active: ";
-        status_ += session_->activeContent().contentId;
-        if (outError) {
-            outError->clear();
-        }
-        return true;
+        return activateScene(std::move(authoredPath), sceneId, environmentId, fixtureCase_, logicalFrame_, outError);
+    }
+
+    bool openScene(const EditorProjectSceneContext& context, std::string* error) override {
+        return activateScene(context.authoredScenePath ? context.authoredScenePath : "",
+                             context.sceneId ? context.sceneId : "", context.environmentAssetId ? context.environmentAssetId : "",
+                             engine::fixture::FixtureCase::AFrame0, 0, error);
     }
 
     void prewarm(
@@ -256,7 +239,7 @@ public:
     EditorProjectGamePreview gamePreview(std::size_t index) const noexcept override {
         return index < gamePreviewCount() ? EditorProjectGamePreview{
             kFixtureGamePreviewId, "Marker Playback", "Fixture",
-            "Use Left and Right to move the marker during playback.", engine::fixture::kFixtureSceneId
+            "Use Left and Right to move the marker during playback.", activeSceneId_.c_str()
         } : EditorProjectGamePreview{};
     }
 
@@ -462,6 +445,42 @@ public:
     }
 
 private:
+    bool activateScene(std::filesystem::path authoredPath, std::string_view sceneId, std::string_view environmentId,
+                       engine::fixture::FixtureCase fixtureCase, int logicalFrame, std::string* error) {
+        const auto variant = engine::fixture::fixtureSceneVariant(sceneId);
+        if (!variant) {
+            if (error) *error = "Unknown public fixture scene " + std::string(sceneId);
+            return false;
+        }
+        auto candidate = std::make_unique<engine::fixture::FixtureSession>(fixtureCase);
+        if (!candidate->prepare(error, *variant)) {
+            return false;
+        }
+        const auto& objects = candidate->activeContent().objects;
+        const auto marker = std::ranges::find(objects, kFixtureMarkerId, &engine::fixture::FixtureObject::id);
+        engine::fixture::FixtureScenePlacement placement;
+        if (!placement.open(std::move(authoredPath), sceneId, environmentId,
+                            static_cast<std::uint32_t>(marker - objects.begin()), error)) {
+            return false;
+        }
+        activeSceneId_ = sceneId;
+        sceneArchivePath_ = candidate->activeContent().rootAssetId + ".phscene";
+        status_ = "Public asset fixture active: " + candidate->activeContent().contentId;
+        session_ = std::move(candidate);
+        placement_ = std::move(placement);
+        fixtureCase_ = fixtureCase;
+        logicalFrame_ = logicalFrame;
+        drawStats_ = {};
+        renderCount_ = 0;
+        surfaceWidth_ = 0;
+        surfaceHeight_ = 0;
+        replacementAttempted_ = false;
+        previewMeshId_.clear();
+        gamePreviewReady_ = false;
+        if (error) error->clear();
+        return true;
+    }
+
     const engine::fixture::FixtureObject* previewMesh() const noexcept {
         if (!session_ || previewMeshId_.empty()) {
             return nullptr;
@@ -473,6 +492,7 @@ private:
 
     std::unique_ptr<engine::fixture::FixtureSession> session_;
     engine::fixture::FixtureScenePlacement placement_;
+    std::string activeSceneId_;
     std::string sceneArchivePath_;
     std::string previewMeshId_;
     std::array<float, 3> gameMarkerOffset_{};

@@ -72,11 +72,6 @@ public:
         reload();
     }
 
-private:
-    const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
-        return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
-    }
-
     void reload() {
         const auto currentCategory = category_->currentData();
         const QSignalBlocker block(category_);
@@ -94,6 +89,11 @@ private:
         }
         category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
         filter();
+    }
+
+private:
+    const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
+        return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
     }
 
     void filter() {
@@ -160,6 +160,10 @@ QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& r
     dock->setWidget(new AssetBrowser(runtime, std::move(preview), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
+}
+
+void reloadAssetBrowser(QDockWidget& dock) {
+    static_cast<AssetBrowser*>(dock.widget())->reload();
 }
 
 } // namespace engine::editor::qt

@@ -133,6 +133,34 @@ public:
 
     IEditorProjectRuntime& runtime() { return *runtime_; }
 
+    bool openScene(const ProjectScene& scene, std::string& error) {
+        std::filesystem::path environmentPath;
+        std::filesystem::path authoredPath;
+        if (!resolveScenePath(path, descriptor, scene, environmentPath, &error) ||
+            !resolveAuthoredScenePath(path, scene, authoredPath, &error)) {
+            return false;
+        }
+        const auto environment = std::ranges::find(descriptor.environments, scene.environmentAssetId, &ProjectEnvironment::assetId);
+        if (environment == descriptor.environments.end()) {
+            error = "Unknown scene environment " + scene.environmentAssetId;
+            return false;
+        }
+        const auto environmentFile = environmentPath.generic_string();
+        const auto authoredFile = authoredPath.generic_string();
+        const auto runtimeFile = scene.runtimePath.generic_string();
+        const EditorProjectSceneContext context{
+            .sceneId = scene.sceneId.c_str(),
+            .displayName = scene.displayName.c_str(),
+            .environmentAssetId = scene.environmentAssetId.c_str(),
+            .environmentKind = environment->kind.c_str(),
+            .environmentPath = environmentFile.c_str(),
+            .authoredScenePath = authoredFile.c_str(),
+            .runtimePath = runtimeFile.c_str(),
+            .status = scene.status.c_str()
+        };
+        return runtime_->openScene(context, &error);
+    }
+
     ProjectDescriptor descriptor;
     std::filesystem::path path;
     std::string renderer;
@@ -229,35 +257,10 @@ public:
     }
 
     void addGameControls(QHBoxLayout& row, QWidget& parent, std::string_view sceneId) {
-        std::vector<std::pair<std::string, std::string>> scenarios;
         scenario_ = new QComboBox(&parent);
         scenario_->setAccessibleName(QStringLiteral("Game scenario"));
         scenario_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         scenario_->setMinimumContentsLength(14);
-        for (std::size_t index = 0; index < runtime_.gamePreviewCount(); ++index) {
-            const auto preview = runtime_.gamePreview(index);
-            if (preview.id && *preview.id) {
-                scenarios.emplace_back(preview.id, preview.sceneId ? preview.sceneId : "");
-                scenario_->addItem(QString::fromUtf8(preview.displayName ? preview.displayName : preview.id),
-                                   QString::fromUtf8(preview.id));
-                if (preview.description) {
-                    scenario_->setItemData(scenario_->count() - 1, QString::fromUtf8(preview.description), Qt::ToolTipRole);
-                }
-            }
-        }
-        if (scenarios.empty()) {
-            delete scenario_;
-            return;
-        }
-        std::vector<GamePreviewRoute> routes;
-        routes.reserve(scenarios.size());
-        for (const auto& [id, scene] : scenarios) {
-            routes.push_back({id, scene});
-        }
-        if (const auto preferred = preferredGamePreviewRoute(routes, sceneId, {})) {
-            scenario_->setCurrentIndex(static_cast<int>(*preferred));
-        }
-
         gameToggle_ = new QPushButton(QStringLiteral("Play Game"), &parent);
         gameStep_ = new QPushButton(QStringLiteral("Step"), &parent);
         gameStop_ = new QPushButton(QStringLiteral("Stop Game"), &parent);
@@ -272,7 +275,31 @@ public:
             }
         });
         connect(gameStop_, &QPushButton::clicked, this, &SceneViewport::showScene);
-        updateGameControls();
+        refreshGameScenarios(sceneId);
+    }
+
+    bool switchScene(Project& project, const ProjectScene& scene) {
+        cancelDrag();
+        releasePointer();
+        game_.suspend();
+        std::string error;
+        if (!project.openScene(scene, error)) {
+            showMessage(QStringLiteral("Could not open %1. %2")
+                .arg(QString::fromStdString(scene.displayName), QString::fromStdString(error)), 10000);
+            return false;
+        }
+        game_.sceneChanged();
+        previewing_ = false;
+        selectedId_.clear();
+        runtime_.selectLayoutObject(nullptr);
+        heading_->setText(QStringLiteral("Scene"));
+        back_->hide();
+        unsetCursor();
+        sceneNeedsPrewarm_ = true;
+        refreshGameScenarios(scene.sceneId);
+        updateStatus();
+        showMessage(QStringLiteral("Opened %1.").arg(QString::fromStdString(scene.displayName)), 5000);
+        return true;
     }
 
     void previewAsset(const WorkspaceAsset& asset, const std::filesystem::path& projectRoot) {
@@ -321,6 +348,33 @@ private:
         qreal determinant;
     };
 
+    void refreshGameScenarios(std::string_view sceneId) {
+        const auto selected = scenario_->currentData().toString().toStdString();
+        scenario_->clear();
+        std::vector<std::pair<std::string, std::string>> scenarios;
+        for (std::size_t index = 0; index < runtime_.gamePreviewCount(); ++index) {
+            const auto preview = runtime_.gamePreview(index);
+            const std::string_view owner = preview.sceneId ? preview.sceneId : "";
+            if (!preview.id || !*preview.id || (!owner.empty() && owner != sceneId)) {
+                continue;
+            }
+            scenarios.emplace_back(preview.id, owner);
+            scenario_->addItem(QString::fromUtf8(preview.displayName ? preview.displayName : preview.id),
+                               QString::fromUtf8(preview.id));
+            if (preview.description) {
+                scenario_->setItemData(scenario_->count() - 1, QString::fromUtf8(preview.description), Qt::ToolTipRole);
+            }
+        }
+        std::vector<GamePreviewRoute> routes;
+        for (const auto& [id, owner] : scenarios) {
+            routes.push_back({id, owner});
+        }
+        if (const auto preferred = preferredGamePreviewRoute(routes, sceneId, selected)) {
+            scenario_->setCurrentIndex(static_cast<int>(*preferred));
+        }
+        updateGameControls();
+    }
+
     void showScene() {
         if (previewing_ || game_.active()) {
             game_.stop();
@@ -365,9 +419,11 @@ private:
             return;
         }
         const bool active = game_.active();
+        const bool hasScenario = scenario_->count() > 0;
         scenario_->setVisible(scenario_->count() > 1);
         scenario_->setEnabled(!active);
-        gameToggle_->setEnabled(renderer_ != nullptr);
+        gameToggle_->setVisible(hasScenario);
+        gameToggle_->setEnabled(hasScenario && renderer_ != nullptr);
         gameToggle_->setText(active ? (game_.playing() ? QStringLiteral("Pause") : QStringLiteral("Resume"))
                                     : QStringLiteral("Play Game"));
         gameStep_->setVisible(active);
@@ -705,10 +761,7 @@ private:
                 } else {
                     renderer_ = std::make_unique<D3D12RenderBackend>(window, size.width(), size.height(), true);
                 }
-                const auto position = camera_.getPosition();
-                const auto direction = camera_.getDirection();
-                const auto target = camera_.getTarget();
-                runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
+                sceneNeedsPrewarm_ = true;
                 updateGameControls();
             } else if (size != pixelSize_) {
                 cancelDrag();
@@ -723,6 +776,13 @@ private:
                 std::cout << "[Qt Scene] renderer=" << renderer_->backendId()
                           << " pixels=" << size.width() << 'x' << size.height()
                           << " scale=" << pixelRatio_ << '\n' << std::flush;
+            }
+            if (sceneNeedsPrewarm_) {
+                const auto position = camera_.getPosition();
+                const auto direction = camera_.getDirection();
+                const auto target = camera_.getTarget();
+                runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
+                sceneNeedsPrewarm_ = false;
             }
             Camera3D activeCamera = camera_;
             if (game_.active()) {
@@ -823,7 +883,24 @@ private:
     bool pointerCaptured_ = false;
     bool previewing_ = false;
     bool presented_ = false;
+    bool sceneNeedsPrewarm_ = true;
 };
+
+void rebuildHierarchy(QTreeWidget& tree, const ProjectScene& scene, const IEditorProjectRuntime& runtime) {
+    const QSignalBlocker block(&tree);
+    tree.clear();
+    auto* root = new QTreeWidgetItem(&tree, {QString::fromStdString(scene.displayName)});
+    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
+        const auto object = runtime.layoutObject(index);
+        if (object.stableId && *object.stableId) {
+            auto* item = new QTreeWidgetItem(root, {
+                QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
+            });
+            item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
+        }
+    }
+    root->setExpanded(true);
+}
 
 void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit, bool showOpenError) {
     const bool useVulkan = project.renderer == "vulkan";
@@ -837,29 +914,32 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     auto* hierarchy = new QDockWidget(QStringLiteral("Hierarchy"), &window);
     hierarchy->setObjectName(QStringLiteral("HierarchyDock"));
     hierarchy->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    auto* tree = new QTreeWidget(hierarchy);
+    auto* hierarchyPanel = new QWidget(hierarchy);
+    auto* hierarchyLayout = new QVBoxLayout(hierarchyPanel);
+    hierarchyLayout->setContentsMargins(0, 0, 0, 0);
+    auto* scenePicker = new QComboBox(hierarchyPanel);
+    scenePicker->setAccessibleName(QStringLiteral("Open scene"));
+    scenePicker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    scenePicker->setMinimumContentsLength(12);
+    const auto& descriptor = project.descriptor;
+    const auto startup = std::ranges::find(descriptor.scenes, descriptor.startupSceneId, &ProjectScene::sceneId);
+    const auto startupIndex = static_cast<int>(startup - descriptor.scenes.begin());
+    for (const auto& scene : descriptor.scenes) {
+        scenePicker->addItem(QString::fromStdString(scene.displayName));
+        scenePicker->setItemData(scenePicker->count() - 1,
+            QStringLiteral("%1 · %2").arg(QString::fromStdString(scene.category), QString::fromStdString(scene.status)),
+            Qt::ToolTipRole);
+    }
+    scenePicker->setCurrentIndex(startupIndex);
+    scenePicker->setVisible(descriptor.scenes.size() > 1);
+    hierarchyLayout->addWidget(scenePicker);
+    auto* tree = new QTreeWidget(hierarchyPanel);
     tree->setHeaderHidden(true);
     tree->setMinimumWidth(200);
-    const auto& descriptor = project.descriptor;
-    auto* scene = new QTreeWidgetItem(tree, {QString::fromStdString(descriptor.startupSceneId)});
-    for (const auto& entry : descriptor.scenes) {
-        if (entry.sceneId == descriptor.startupSceneId) {
-            scene->setText(0, QString::fromStdString(entry.displayName));
-            break;
-        }
-    }
     auto& runtime = project.runtime();
-    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
-        const auto object = runtime.layoutObject(index);
-        if (object.stableId && *object.stableId) {
-            auto* item = new QTreeWidgetItem(scene, {
-                QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
-            });
-            item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
-        }
-    }
-    tree->expandAll();
-    hierarchy->setWidget(tree);
+    rebuildHierarchy(*tree, *startup, runtime);
+    hierarchyLayout->addWidget(tree, 1);
+    hierarchy->setWidget(hierarchyPanel);
     window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
     inspectorDock->setObjectName(QStringLiteral("InspectorDock"));
@@ -909,9 +989,28 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     });
     view->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {235}, Qt::Vertical);
+    std::function<void(std::string_view)> setCookScene;
     if (project.cookAndPlay) {
-        qt::addCookAndPlayControls(window, *view, *project.cookAndPlay, project.path, useVulkan);
+        setCookScene = qt::addCookAndPlayControls(window, *view, *project.cookAndPlay,
+                                                 project.path, useVulkan, descriptor.startupSceneId);
     }
+    QObject::connect(scenePicker, &QComboBox::activated, sceneWindow,
+        [&, scenePicker, sceneWindow, tree, assets, activeIndex = startupIndex, setCookScene = std::move(setCookScene)](int index) mutable {
+            if (index == activeIndex) {
+                return;
+            }
+            const auto& scene = project.descriptor.scenes[static_cast<std::size_t>(index)];
+            if (!sceneWindow->switchScene(project, scene)) {
+                scenePicker->setCurrentIndex(activeIndex);
+                return;
+            }
+            activeIndex = index;
+            rebuildHierarchy(*tree, scene, project.runtime());
+            qt::reloadAssetBrowser(*assets);
+            if (setCookScene) {
+                setCookScene(scene.sceneId);
+            }
+        });
 }
 
 } // namespace

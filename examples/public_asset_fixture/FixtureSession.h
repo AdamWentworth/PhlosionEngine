@@ -34,11 +34,12 @@ public:
     FixtureSession(FixtureSession&&) = delete;
     FixtureSession& operator=(FixtureSession&&) = delete;
 
-    // Builds the deterministic archives, stages A through the real archive
+    // Builds the deterministic archives, stages the requested scene through the real archive
     // session, validates the decoded fixture content and activates it. This
     // runs to completion within a finite timeout or fails explicitly.
-    bool prepare(std::string* outError = nullptr);
-    bool prepareCooked(const std::filesystem::path& root, std::string* outError = nullptr);
+    bool prepare(std::string* outError = nullptr, FixtureContentVariant variant = FixtureContentVariant::A);
+    bool prepareCooked(const std::filesystem::path& root, std::string* outError = nullptr,
+                       FixtureContentVariant variant = FixtureContentVariant::A);
 
     // Activates A first (during prepare) and then attempts the case's
     // replacement through the same session. A failure that the case expects
@@ -68,7 +69,7 @@ public:
     static constexpr std::chrono::milliseconds kPreparationTimeout{20000};
 
 private:
-    bool prepareFromStore(std::shared_ptr<const IAssetStore> store, std::string* outError);
+    bool prepareFromStore(std::shared_ptr<const IAssetStore> store, FixtureContentVariant variant, std::string* outError);
 
     bool pumpCandidate(
         bool expectReplacement,

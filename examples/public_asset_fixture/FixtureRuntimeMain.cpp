@@ -37,6 +37,7 @@ struct Arguments {
     std::string api = "auto";
     std::string fixtureCaseName = "a-frame0";
     std::string handshakePath;
+    std::string sceneId = engine::fixture::kFixtureSceneId;
     std::filesystem::path cookedRoot;
     int width = 640;
     int height = 360;
@@ -95,6 +96,8 @@ Arguments parseArguments(int argc, char** argv) {
             arguments.fixtureCaseName = *caseValue;
         } else if (const auto handshakeValue = valueAfter("--handshake=")) {
             arguments.handshakePath = *handshakeValue;
+        } else if (const auto sceneId = valueAfter("--scene=")) {
+            arguments.sceneId = *sceneId;
         } else if (const auto rootValue = valueAfter("--cooked-root=")) {
             if (rootValue->empty()) {
                 throw std::runtime_error("--cooked-root requires a resource directory.");
@@ -276,13 +279,17 @@ int main(int argc, char** argv) {
             throw std::runtime_error("fixture logical frame must be non-negative.");
         }
         if (arguments.play && engine::fixture::fixtureCaseReplaces(*fixtureCase)) {
-            throw std::runtime_error("Interactive fixture playback requires a scene A case.");
+            throw std::runtime_error("Interactive fixture playback requires a case without replacement.");
         }
 
+        const auto variant = engine::fixture::fixtureSceneVariant(arguments.sceneId);
+        if (!variant) {
+            throw std::runtime_error("unknown fixture scene: " + arguments.sceneId);
+        }
         FixtureSession session(*fixtureCase);
         std::string error;
         const bool prepared = arguments.cookedRoot.empty()
-            ? session.prepare(&error) : session.prepareCooked(arguments.cookedRoot, &error);
+            ? session.prepare(&error, *variant) : session.prepareCooked(arguments.cookedRoot, &error, *variant);
         if (!prepared) {
             throw std::runtime_error("fixture preparation failed: " + error);
         }

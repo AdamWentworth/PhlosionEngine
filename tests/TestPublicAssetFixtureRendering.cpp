@@ -1445,6 +1445,19 @@ bool caseAuthoredPlacement(std::string& outFail) {
             return false;
         }
     }
+    const auto alternate = engine::fixture::buildFixtureBundle(FixtureContentVariant::B, reopened.translation());
+    FixtureSession alternateSource(FixtureCase::AFrame0);
+    FixtureSession alternatePlayback(FixtureCase::AFrame0);
+    if (!alternateSource.prepare(&error, FixtureContentVariant::B)
+        || !engine::fixture::writeCookedFixture(alternate, output, &error)
+        || !alternatePlayback.prepareCooked(output, &error, FixtureContentVariant::B)
+        || alternatePlayback.activeContent().rootAssetId != engine::fixture::kFixtureRootB
+        || alternatePlayback.activationCount() != 1
+        || engine::fixture::computeFixtureRoleRects(alternatePlayback.activeContent(), 30, 640, 360)
+            != engine::fixture::computeFixtureRoleRects(alternateSource.activeContent(), 30, 640, 360, reopened.translation())) {
+        outFail = "the alternate cook must load its own archive and placement when both cooked scenes exist: " + error;
+        return false;
+    }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);
     FixtureSession incomplete(FixtureCase::AFrame0);
     if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()
