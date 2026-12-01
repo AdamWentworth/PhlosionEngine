@@ -396,7 +396,9 @@ public:
         };
         if (placement_.editable() && isMarker(layout.stableId)) {
             const auto& transform = placement_.transform();
-            layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate | EditorProjectLayoutScale;
+            layout.capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutRotate |
+                EditorProjectLayoutScale | EditorProjectLayoutReset;
+            layout.resetLabel = "Reset to Source";
             layout.translation = transform.translation;
             layout.rotationDegrees = transform.rotationDegrees;
             layout.scale = transform.scale;
@@ -437,6 +439,11 @@ public:
         }
         placement_.cancel();
         return false;
+    }
+
+    bool resetLayoutObjectOverride(const char* stableId, std::string* error) override {
+        return isMarker(stableId) ? setLayoutObjectOverride({.stableId = stableId}, error)
+            : IEditorProjectRuntime::resetLayoutObjectOverride(stableId, error);
     }
 
     bool canUndoSceneEdit() const noexcept override { return placement_.canUndo(); }

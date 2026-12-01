@@ -16,6 +16,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCommandLineParser>
 #include <QComboBox>
 #include <QDir>
@@ -42,6 +43,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
@@ -197,6 +199,23 @@ constexpr std::array kTransformChannels{
                      &EditorProjectLayoutEdit::scale, 0.000001, 0.1},
 };
 
+struct TransformToolControl {
+    qt::TransformTool tool;
+    Qt::Key key;
+    const char* label;
+    const char* hint;
+};
+
+constexpr std::array kTransformTools{
+    TransformToolControl{qt::TransformTool::Move, Qt::Key_W, "Move", "Drag an arrow or the center to move the object."},
+    TransformToolControl{qt::TransformTool::Rotate, Qt::Key_E, "Rotate", "Drag a colored ring to rotate around its axis."},
+    TransformToolControl{qt::TransformTool::Scale, Qt::Key_R, "Scale", "Drag a square handle or the center to scale the object."},
+};
+
+bool sameTransform(const EditorProjectLayoutEdit& left, const EditorProjectLayoutEdit& right) {
+    return left.translation == right.translation && left.rotationDegrees == right.rotationDegrees && left.scale == right.scale;
+}
+
 class TransformInspector final : public QWidget {
 public:
     explicit TransformInspector(QWidget* parent) : QWidget(parent) {
@@ -205,6 +224,8 @@ public:
         object_ = new QLabel(this);
         object_->setWordWrap(true);
         layout->addRow(object_);
+        reset_ = new QPushButton(this);
+        layout->addRow(reset_);
         const std::array axes{QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")};
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             const auto& definition = kTransformChannels[channel];
@@ -229,10 +250,14 @@ public:
     }
 
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
+    QPushButton* resetButton() const { return reset_; }
 
     void showObject(const EditorProjectLayoutObject& object) {
         object_->setText(object.stableId ? QString::fromUtf8(object.displayName ? object.displayName : object.stableId)
                                         : QStringLiteral("Select an object"));
+        reset_->setText(QString::fromUtf8(object.resetLabel ? object.resetLabel : "Reset Transform"));
+        reset_->setVisible((object.capabilities & EditorProjectLayoutReset) != 0);
+        reset_->setEnabled(object.hasOverride);
         for (std::size_t channel = 0; channel < fields_.size(); ++channel) {
             const auto& definition = kTransformChannels[channel];
             const auto& values = object.*definition.value;
@@ -247,6 +272,7 @@ public:
 
 private:
     QLabel* object_ = nullptr;
+    QPushButton* reset_ = nullptr;
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
@@ -277,6 +303,7 @@ public:
 
     void bindInspector(TransformInspector& inspector) {
         inspector_ = &inspector;
+        connect(inspector.resetButton(), &QPushButton::clicked, this, &SceneViewport::resetTransform);
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 connect(inspector.field(channel, axis), &QDoubleSpinBox::valueChanged, this,
@@ -285,6 +312,35 @@ public:
                     });
             }
         }
+        refreshPlacementControls();
+    }
+
+    void addTransformControls(QHBoxLayout& row, QWidget& parent) {
+        transformControls_ = new QWidget(&parent);
+        transformControls_->setStyleSheet(QStringLiteral(
+            "QToolButton:checked:enabled { background-color: palette(highlight); color: palette(highlighted-text); }"));
+        auto* layout = new QHBoxLayout(transformControls_);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(4);
+        auto* tools = new QButtonGroup(transformControls_);
+        for (std::size_t index = 0; index < kTransformTools.size(); ++index) {
+            const auto& definition = kTransformTools[index];
+            auto* button = new QToolButton(transformControls_);
+            button->setText(QString::fromLatin1(definition.label));
+            button->setToolTip(QStringLiteral("%1 (%2)\n%3").arg(button->text(), QKeySequence(definition.key).toString(),
+                                                                 QString::fromLatin1(definition.hint)));
+            button->setCheckable(true);
+            tools->addButton(button);
+            layout->addWidget(button);
+            toolButtons_[index] = button;
+            connect(button, &QToolButton::clicked, this, [this, index] { selectTransformTool(kTransformTools[index]); });
+        }
+        snap_ = new QToolButton(transformControls_);
+        snap_->setText(QStringLiteral("Snap"));
+        snap_->setToolTip(QStringLiteral("Snap viewport drags. Hold Ctrl to snap temporarily."));
+        snap_->setCheckable(true);
+        layout->addWidget(snap_);
+        row.addWidget(transformControls_);
         refreshPlacementControls();
     }
 
@@ -357,6 +413,7 @@ public:
             return;
         }
         previewing_ = true;
+        refreshPlacementControls();
         previewClock_.start();
         heading_->setText(QStringLiteral("Asset Preview — %1").arg(QString::fromStdString(asset.displayName)));
         back_->show();
@@ -375,17 +432,19 @@ public:
         runtime_.selectLayoutObject(selectedId_.isEmpty() ? nullptr : selectedId_.constData());
         refreshPlacementControls();
         const auto object = selectedObject();
-        showMessage(object.capabilities & EditorProjectLayoutTranslate
-            ? QStringLiteral("Drag an axis or the center in Scene. Release to save.")
-            : QStringLiteral("Select an object in Scene or Hierarchy."));
+        if (object.capabilities & qt::transformCapability(transformTool_)) {
+            showMessage(QString::fromLatin1(kTransformTools[static_cast<std::size_t>(transformTool_)].hint));
+        } else {
+            showMessage(object.stableId ? QString{} : QStringLiteral("Select an object in Scene or Hierarchy."));
+        }
     }
 
 private:
     struct PlacementDrag {
         EditorProjectLayoutObject object;
-        qt::MoveGizmo gizmo;
-        qt::MoveHandle handle;
-        QPointF start;
+        qt::TransformGizmo gizmo;
+        qt::TransformGizmo::Drag gesture;
+        std::optional<EditorProjectLayoutEdit> preview;
     };
 
     void refreshGameScenarios(std::string_view sceneId) {
@@ -469,9 +528,6 @@ private:
         gameStep_->setVisible(active);
         gameStep_->setEnabled(game_.canStep());
         gameStop_->setVisible(active);
-        if (inspector_) {
-            inspector_->setEnabled(!active);
-        }
         refreshPlacementControls();
     }
 
@@ -554,10 +610,10 @@ private:
         }
         if (drag_) {
             if (event->buttons() & Qt::LeftButton) {
-                previewDrag(event->position());
+                previewDrag(event->position(), event->modifiers());
             }
         } else if (!pointerCaptured_) {
-            const auto gizmo = moveGizmo(selectedObject());
+            const auto gizmo = transformGizmo(selectedObject());
             hoveredHandle_ = gizmo ? gizmo->hit(event->position()) : std::nullopt;
             if (hoveredHandle_) {
                 setCursor(Qt::OpenHandCursor);
@@ -571,7 +627,7 @@ private:
         if (game_.active()) {
             game_.pointer(*event, InputEvent::Type::MouseUp, devicePixelRatio());
         } else if (event->button() == Qt::LeftButton && drag_) {
-            finishDrag(event->position());
+            finishDrag(event->position(), event->modifiers());
         } else if (event->button() == Qt::RightButton) {
             releasePointer();
         }
@@ -586,13 +642,21 @@ private:
             event->accept();
         } else if (event->key() == Qt::Key_Escape && drag_) {
             cancelDrag();
-            showMessage(QStringLiteral("Move cancelled."), 4000);
+            showMessage(QStringLiteral("Transform cancelled."), 4000);
         } else if (event->key() == Qt::Key_Escape && pointerCaptured_) {
             releasePointer();
         } else if (undo_ && undo_->isEnabled() && event->matches(QKeySequence::Undo)) {
             undo_->trigger();
         } else if (redo_ && redo_->isEnabled() && event->matches(QKeySequence::Redo)) {
             redo_->trigger();
+        } else if (editingScene() && !pointerCaptured_ && event->modifiers() == Qt::NoModifier) {
+            const auto tool = std::ranges::find(kTransformTools, static_cast<Qt::Key>(event->key()), &TransformToolControl::key);
+            if (tool != kTransformTools.end()) {
+                selectTransformTool(*tool);
+                event->accept();
+            } else {
+                QWindow::keyPressEvent(event);
+            }
         } else {
             QWindow::keyPressEvent(event);
         }
@@ -686,31 +750,55 @@ private:
         hierarchy_->setCurrentItem(nullptr);
     }
 
-    std::optional<qt::MoveGizmo> moveGizmo(const EditorProjectLayoutObject& object) const {
-        return qt::MoveGizmo::project(object, pixelSize_, pixelRatio_);
+    bool editingScene() const { return !game_.active() && !previewing_; }
+
+    void selectTransformTool(const TransformToolControl& control) {
+        const auto object = selectedObject();
+        if (!editingScene() || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
+            return;
+        }
+        cancelDrag();
+        hoveredHandle_.reset();
+        transformTool_ = control.tool;
+        toolButtons_[static_cast<std::size_t>(transformTool_)]->setChecked(true);
+        showMessage(QString::fromLatin1(control.hint), 5000);
+    }
+
+    std::optional<qt::TransformGizmo> transformGizmo(const EditorProjectLayoutObject& object) const {
+        return qt::TransformGizmo::project(object, transformTool_, pixelSize_, pixelRatio_);
     }
 
     bool beginDrag(QPointF position) {
         cancelDrag();
         const auto object = selectedObject();
-        const auto gizmo = moveGizmo(object);
+        const auto gizmo = transformGizmo(object);
         const auto handle = gizmo ? gizmo->hit(position) : std::nullopt;
         if (!handle) {
             return false;
         }
         if (setMouseGrabEnabled(true)) {
-            drag_ = PlacementDrag{object, *gizmo, *handle, position};
+            drag_ = PlacementDrag{object, *gizmo, gizmo->beginDrag(*handle, position), std::nullopt};
             setCursor(Qt::ClosedHandCursor);
         }
         return true;
     }
 
-    bool previewDrag(QPointF position) {
-        const auto& drag = *drag_;
-        const auto delta = drag.gizmo.translationDelta(drag.handle, position - drag.start);
-        auto edit = layoutEdit(drag.object);
-        for (std::size_t axis = 0; axis < delta.size(); ++axis) {
-            edit.translation[axis] += delta[axis];
+    bool previewDrag(QPointF position, Qt::KeyboardModifiers modifiers) {
+        auto& drag = *drag_;
+        const auto original = layoutEdit(drag.object);
+        auto edit = original;
+        drag.gizmo.apply(drag.gesture, position, snap_->isChecked() || modifiers.testFlag(Qt::ControlModifier),
+                         drag.object, edit);
+        if (sameTransform(edit, original)) {
+            if (drag.preview) {
+                runtime_.cancelLayoutObjectOverride(edit.stableId);
+                drag.preview.reset();
+                refreshInspector();
+            }
+            return true;
+        }
+        if (drag.preview && sameTransform(edit, *drag.preview)) {
+            return true;
         }
         std::string error;
         if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
@@ -718,15 +806,17 @@ private:
             showMessage(QString::fromStdString(error), 8000);
             return false;
         }
+        drag.preview = edit;
+        refreshInspector();
         return true;
     }
 
-    void finishDrag(QPointF position) {
-        if (position == drag_->start) {
-            cancelDrag();
+    void finishDrag(QPointF position, Qt::KeyboardModifiers modifiers) {
+        if (!previewDrag(position, modifiers)) {
             return;
         }
-        if (!previewDrag(position)) {
+        if (!drag_->preview) {
+            releaseDrag();
             return;
         }
         std::string error;
@@ -737,13 +827,14 @@ private:
         }
         releaseDrag();
         refreshPlacementControls();
-        showMessage(QStringLiteral("Scene placement saved."), 5000);
+        showMessage(QStringLiteral("Transform saved."), 5000);
     }
 
     void cancelDrag() {
         if (drag_) {
             runtime_.cancelLayoutObjectOverride(selectedId_.constData());
             releaseDrag();
+            refreshInspector();
         }
     }
 
@@ -779,7 +870,7 @@ private:
     void setTransformAxis(const TransformChannel& channel, std::size_t axis, float value) {
         cancelDrag();
         const auto object = selectedObject();
-        if (!(object.capabilities & channel.capability) || value == (object.*channel.value)[axis]) {
+        if (!editingScene() || !(object.capabilities & channel.capability) || value == (object.*channel.value)[axis]) {
             return;
         }
         auto edit = layoutEdit(object);
@@ -787,16 +878,55 @@ private:
         std::string error;
         const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
         refreshPlacementControls();
-        showMessage(saved ? QStringLiteral("Scene placement saved.") : QString::fromStdString(error), 5000);
+        showMessage(saved ? QStringLiteral("Transform saved.") : QString::fromStdString(error), 5000);
+    }
+
+    void resetTransform() {
+        cancelDrag();
+        const auto object = selectedObject();
+        if (!editingScene() || !(object.capabilities & EditorProjectLayoutReset) || !object.hasOverride) {
+            return;
+        }
+        std::string error;
+        const bool saved = runtime_.resetLayoutObjectOverride(selectedId_.constData(), &error);
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Source transform restored.") : QString::fromStdString(error), 5000);
+        if (saved) {
+            requestActivate();
+        }
+    }
+
+    void refreshInspector() {
+        if (inspector_) {
+            inspector_->showObject(selectedObject());
+        }
     }
 
     void refreshPlacementControls() {
+        const bool editing = editingScene();
         if (undo_ && redo_) {
-            undo_->setEnabled(!game_.active() && runtime_.canUndoSceneEdit());
-            redo_->setEnabled(!game_.active() && runtime_.canRedoSceneEdit());
+            undo_->setEnabled(editing && runtime_.canUndoSceneEdit());
+            redo_->setEnabled(editing && runtime_.canRedoSceneEdit());
         }
+        const auto object = selectedObject();
         if (inspector_) {
-            inspector_->showObject(selectedObject());
+            inspector_->setEnabled(editing);
+            inspector_->showObject(object);
+        }
+        if (transformControls_) {
+            transformControls_->setVisible(editing);
+            const auto supports = [&](const TransformToolControl& control) {
+                return !object.stableId || (object.capabilities & qt::transformCapability(control.tool));
+            };
+            const auto first = std::ranges::find_if(kTransformTools, supports);
+            if (first != kTransformTools.end() && !supports(kTransformTools[static_cast<std::size_t>(transformTool_)])) {
+                transformTool_ = first->tool;
+            }
+            for (std::size_t index = 0; index < kTransformTools.size(); ++index) {
+                toolButtons_[index]->setEnabled(supports(kTransformTools[index]));
+            }
+            toolButtons_[static_cast<std::size_t>(transformTool_)]->setChecked(true);
+            snap_->setEnabled(first != kTransformTools.end());
         }
     }
 
@@ -917,8 +1047,8 @@ private:
                 }
                 renderer_->endWorldSceneColorPass();
                 if (!previewing_) {
-                    if (const auto gizmo = moveGizmo(selectedObject())) {
-                        gizmo->draw(*renderer_, drag_ ? std::optional{drag_->handle} : hoveredHandle_);
+                    if (const auto gizmo = transformGizmo(selectedObject())) {
+                        gizmo->draw(*renderer_, drag_ ? std::optional{drag_->gesture.handle} : hoveredHandle_);
                     }
                 }
             }
@@ -958,6 +1088,9 @@ private:
     QPointer<TransformInspector> inspector_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
+    QPointer<QWidget> transformControls_;
+    std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
+    QPointer<QToolButton> snap_;
     QPointer<QComboBox> scenario_;
     QPointer<QPushButton> gameToggle_;
     QPointer<QPushButton> gameStep_;
@@ -972,7 +1105,8 @@ private:
     QByteArray selectedId_;
     mutable std::size_t selectedIndex_ = 0;
     std::optional<PlacementDrag> drag_;
-    std::optional<qt::MoveHandle> hoveredHandle_;
+    std::optional<qt::TransformHandle> hoveredHandle_;
+    qt::TransformTool transformTool_ = qt::TransformTool::Move;
     qreal pixelRatio_ = 0.0;
     int framesRendered_ = 0;
     bool focused_ = false;
@@ -1076,6 +1210,7 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     sceneWindow->bindHierarchy(*tree);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindPreviewControls(*heading, *back);
+    sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, descriptor.startupSceneId);
     auto* viewport = QWidget::createWindowContainer(sceneWindow, central);
     viewport->setMinimumSize(240, 160);

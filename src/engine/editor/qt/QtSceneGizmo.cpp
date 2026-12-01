@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 
 namespace engine::editor::qt {
 namespace {
@@ -13,9 +15,35 @@ constexpr qreal kCenterRadius = 12.0;
 constexpr qreal kShaftRadius = 7.0;
 constexpr qreal kMinArrowLength = 24.0;
 constexpr qreal kMaxArrowLength = 52.0;
+constexpr std::size_t kRingSegments = 48;
+
+const auto kCircle = [] {
+    std::array<QPointF, kRingSegments> points;
+    for (std::size_t index = 0; index < points.size(); ++index) {
+        const qreal angle = index * 2.0 * std::numbers::pi_v<qreal> / points.size();
+        points[index] = QPointF(std::cos(angle), std::sin(angle));
+    }
+    return points;
+}();
 
 qreal cross(QPointF left, QPointF right) {
     return left.x() * right.y() - left.y() * right.x();
+}
+
+QPointF perpendicular(QPointF point) {
+    return {-point.y(), point.x()};
+}
+
+qreal distanceToSegment(QPointF point, QPointF start, QPointF end) {
+    const auto segment = end - start;
+    const auto progress = std::clamp(QPointF::dotProduct(point - start, segment)
+                                    / QPointF::dotProduct(segment, segment), 0.0, 1.0);
+    const auto offset = point - (start + segment * progress);
+    return std::hypot(offset.x(), offset.y());
+}
+
+qreal snapped(qreal value, qreal step) {
+    return std::isfinite(step) && step > 0.0 ? std::round(value / step) * step : value;
 }
 
 qreal lengthToEdge(qreal position, qreal direction, qreal extent) {
@@ -33,20 +61,31 @@ qreal lengthToEdge(qreal position, qreal direction, qreal extent) {
 std::optional<QPointF> sceneObjectCenter(const EditorProjectLayoutObject& object, QSize pixels, qreal scale) {
     const auto [x, y] = object.viewportPosition;
     if (!object.stableId || !*object.stableId || !object.viewportVisible
-        || !(object.viewportMask & EditorProjectLayoutViewportScene) || scale <= 0.0
+        || !(object.viewportMask & EditorProjectLayoutViewportScene) || !std::isfinite(scale) || scale <= 0.0
         || !(x >= 0 && x < pixels.width() && y >= 0 && y < pixels.height())) {
         return std::nullopt;
     }
     return QPointF(x / scale, y / scale);
 }
 
-std::optional<MoveGizmo> MoveGizmo::project(const EditorProjectLayoutObject& object, QSize pixels, qreal scale) {
+std::uint32_t transformCapability(TransformTool tool) {
+    switch (tool) {
+    case TransformTool::Move: return EditorProjectLayoutTranslate;
+    case TransformTool::Rotate: return EditorProjectLayoutRotate;
+    case TransformTool::Scale: return EditorProjectLayoutScale;
+    }
+    return 0u;
+}
+
+std::optional<TransformGizmo> TransformGizmo::project(const EditorProjectLayoutObject& object,
+                                                      TransformTool tool, QSize pixels, qreal scale) {
     const auto center = sceneObjectCenter(object, pixels, scale);
-    if (!center || !(object.capabilities & EditorProjectLayoutTranslate)) {
+    if (!center || !(object.capabilities & transformCapability(tool))) {
         return std::nullopt;
     }
 
-    MoveGizmo gizmo;
+    TransformGizmo gizmo;
+    gizmo.tool_ = tool;
     gizmo.center_ = *center;
     gizmo.pixels_ = pixels;
     gizmo.scale_ = scale;
@@ -55,7 +94,8 @@ std::optional<MoveGizmo> MoveGizmo::project(const EditorProjectLayoutObject& obj
         const QPointF projected(values[index * 2], values[index * 2 + 1]);
         const qreal length = std::hypot(projected.x(), projected.y());
         const qreal units = object.viewportSourceUnitsPerPixel[index] * scale;
-        if (!std::isfinite(length) || length <= 1.0e-5 || !std::isfinite(units) || units <= 0.0) {
+        if (!std::isfinite(length) || length <= 1.0e-5
+            || (tool == TransformTool::Move && (!std::isfinite(units) || units <= 0.0))) {
             continue;
         }
         const auto direction = projected / length;
@@ -73,87 +113,203 @@ std::optional<MoveGizmo> MoveGizmo::project(const EditorProjectLayoutObject& obj
         }
     }
     gizmo.planeDeterminant_ = cross(gizmo.axes_[0].direction, gizmo.axes_[1].direction);
+    if (tool == TransformTool::Rotate) {
+        for (std::size_t axis = 0; axis < gizmo.rings_.size(); ++axis) {
+            const auto first = gizmo.axes_[(axis + 1) % 3].direction;
+            const auto second = gizmo.axes_[(axis + 2) % 3].direction;
+            const qreal det = cross(first, second);
+            const qreal radius = 40.0 + 13.0 * axis;
+            const auto major = !first.isNull() ? first : !second.isNull() ? perpendicular(second) : QPointF(1, 0);
+            // Keep edge-on rings wide enough to click and drag.
+            const qreal aspect = std::clamp(std::abs(det), 0.32, 1.0);
+            const qreal sign = det > 0.0 ? 1.0 : -1.0;
+            gizmo.rings_[axis] = {major * radius, perpendicular(major) * (radius * aspect * sign)};
+        }
+    }
     return gizmo;
 }
 
-std::optional<MoveHandle> MoveGizmo::hit(QPointF position) const {
+std::optional<TransformHandle> TransformGizmo::hit(QPointF position) const {
     const auto offset = position - center_;
     const auto distance = std::hypot(offset.x(), offset.y());
-    const bool plane = std::abs(planeDeterminant_) > 1.0e-5;
-    if (plane && distance <= kCenterRadius) {
-        return MoveHandle::Plane;
+    const bool centerHandle = tool_ == TransformTool::Scale ||
+        (tool_ == TransformTool::Move && std::abs(planeDeterminant_) > 1.0e-5);
+    if (centerHandle && distance <= kCenterRadius) {
+        return TransformHandle::Center;
     }
 
-    std::optional<MoveHandle> result;
+    std::optional<TransformHandle> result;
     qreal best = kShaftRadius;
+    if (tool_ == TransformTool::Rotate) {
+        for (std::size_t index = 0; index < rings_.size(); ++index) {
+            const auto& ring = rings_[index];
+            auto previous = ring.major;
+            for (std::size_t segment = 1; segment <= kCircle.size(); ++segment) {
+                const auto point = kCircle[segment % kCircle.size()];
+                const auto next = ring.major * point.x() + ring.minor * point.y();
+                const auto segmentDistance = distanceToSegment(offset, previous, next);
+                if (segmentDistance < best) {
+                    result = static_cast<TransformHandle>(index);
+                    best = segmentDistance;
+                }
+                previous = next;
+            }
+        }
+        return result;
+    }
     for (std::size_t index = 0; index < axes_.size(); ++index) {
         const auto& axis = axes_[index];
         const auto along = QPointF::dotProduct(offset, axis.direction);
         const auto across = std::abs(cross(offset, axis.direction));
         if (axis.length >= kMinArrowLength && along >= kCenterRadius
             && along <= axis.length + kShaftRadius && across < best) {
-            result = static_cast<MoveHandle>(index);
+            result = static_cast<TransformHandle>(index);
             best = across;
         }
     }
-    if (!result && plane && distance <= kScenePickRadius) {
-        return MoveHandle::Plane;
+    if (!result && tool_ == TransformTool::Move && centerHandle && distance <= kScenePickRadius) {
+        return TransformHandle::Center;
     }
     return result;
 }
 
-std::array<float, 3> MoveGizmo::translationDelta(MoveHandle handle, QPointF delta) const {
-    if (handle == MoveHandle::Plane) {
+std::array<qreal, 3> TransformGizmo::moveDelta(TransformHandle handle, QPointF delta) const {
+    if (delta.isNull()) {
+        return {};
+    }
+    if (handle == TransformHandle::Center) {
         const auto position = center_ + delta;
         delta = QPointF(std::clamp(position.x(), 0.0, (pixels_.width() - 1.0) / scale_),
                         std::clamp(position.y(), 0.0, (pixels_.height() - 1.0) / scale_)) - center_;
-        return {static_cast<float>(cross(delta, axes_[1].direction) / planeDeterminant_ * axes_[0].unitsPerPixel),
-                static_cast<float>(cross(axes_[0].direction, delta) / planeDeterminant_ * axes_[1].unitsPerPixel),
+        return {cross(delta, axes_[1].direction) / planeDeterminant_ * axes_[0].unitsPerPixel,
+                cross(axes_[0].direction, delta) / planeDeterminant_ * axes_[1].unitsPerPixel,
                 0.0f};
     }
-    std::array<float, 3> translation{};
+    std::array<qreal, 3> translation{};
     const auto index = static_cast<std::size_t>(handle);
     const auto& axis = axes_[index];
-    translation[index] = static_cast<float>(QPointF::dotProduct(delta, axis.direction) * axis.unitsPerPixel);
+    translation[index] = QPointF::dotProduct(delta, axis.direction) * axis.unitsPerPixel;
     return translation;
 }
 
-void MoveGizmo::draw(IRenderBackend& renderer, std::optional<MoveHandle> active) const {
+std::optional<qreal> TransformGizmo::ringAngle(TransformHandle handle, QPointF position) const {
+    const auto offset = position - center_;
+    if (std::hypot(offset.x(), offset.y()) < 5.0) {
+        return std::nullopt;
+    }
+    const auto& ring = rings_[static_cast<std::size_t>(handle)];
+    const auto x = QPointF::dotProduct(offset, ring.major) / QPointF::dotProduct(ring.major, ring.major);
+    const auto y = QPointF::dotProduct(offset, ring.minor) / QPointF::dotProduct(ring.minor, ring.minor);
+    return std::atan2(y, x) * 180.0 / std::numbers::pi_v<qreal>;
+}
+
+TransformGizmo::Drag TransformGizmo::beginDrag(TransformHandle handle, QPointF position) const {
+    return {handle, position, tool_ == TransformTool::Rotate ? ringAngle(handle, position) : std::nullopt};
+}
+
+void TransformGizmo::apply(Drag& drag, QPointF position, bool snap, const EditorProjectLayoutObject& object,
+                           EditorProjectLayoutEdit& edit) const {
+    constexpr qreal limit = std::numeric_limits<float>::max();
+    const auto delta = position - drag.start;
+    const auto axis = static_cast<std::size_t>(drag.handle);
+    if (tool_ == TransformTool::Move) {
+        const auto offsets = moveDelta(drag.handle, delta);
+        for (std::size_t index = 0; index < offsets.size(); ++index) {
+            const auto step = object.fineTranslationSnap[index];
+            const auto offset = snap ? snapped(offsets[index], step > 0.0 ? step : 0.25) : offsets[index];
+            if (offset != 0.0) {
+                const auto value = snapped(object.translation[index] + offset, object.translationSnap[index]);
+                edit.translation[index] = static_cast<float>(std::clamp(value, -limit, limit));
+            }
+        }
+    } else if (tool_ == TransformTool::Rotate) {
+        if (const auto angle = ringAngle(drag.handle, position)) {
+            if (drag.angle) {
+                drag.rotationDegrees += std::remainder(*angle - *drag.angle, 360.0);
+            }
+            drag.angle = angle;
+        }
+        const auto degrees = snap ? snapped(drag.rotationDegrees, 15.0) : drag.rotationDegrees;
+        if (std::abs(degrees) > 1.0e-8) {
+            edit.rotationDegrees[axis] = static_cast<float>(std::clamp(object.rotationDegrees[axis] + degrees, -limit, limit));
+        }
+    } else {
+        const bool uniform = drag.handle == TransformHandle::Center;
+        const qreal travel = uniform ? (delta.x() - delta.y()) * std::numbers::sqrt2_v<qreal> * 0.5
+                                    : QPointF::dotProduct(delta, axes_[axis].direction);
+        qreal factor = std::exp(std::clamp(travel / 90.0, -16.0, 16.0));
+        if (snap) {
+            factor = std::max(0.1, snapped(factor, 0.1));
+        }
+        for (std::size_t index = 0; index < edit.scale.size(); ++index) {
+            if ((uniform || index == axis) && factor != 1.0) {
+                const qreal minimum = std::min<qreal>(0.000001, object.scale[index]);
+                edit.scale[index] = static_cast<float>(std::clamp(object.scale[index] * factor, minimum, limit));
+            }
+        }
+    }
+}
+
+void TransformGizmo::draw(IRenderBackend& renderer, std::optional<TransformHandle> active) const {
     constexpr std::array colors{std::array{1.00f, 0.37f, 0.34f}, std::array{0.54f, 0.93f, 0.32f},
                                 std::array{0.32f, 0.66f, 1.00f}};
     constexpr std::array outline{0.08f, 0.09f, 0.11f};
     constexpr std::array highlight{1.0f, 0.89f, 0.56f};
-    std::array<IRenderBackend::DebugLine, 26> lines;
+    std::array<IRenderBackend::DebugLine, 2 * (3 * kRingSegments + 4)> lines;
     std::size_t count = 0;
-    const auto line = [&](QPointF start, QPointF end, float width, const std::array<float, 3>& color) {
+    const auto stroke = [&](QPointF start, QPointF end, const std::array<float, 3>& color) {
         lines[count++] = {static_cast<float>(start.x() * scale_), static_cast<float>(start.y() * scale_),
                           static_cast<float>(end.x() * scale_), static_cast<float>(end.y() * scale_),
-                          static_cast<float>(width * scale_), color[0], color[1], color[2], 1.0f};
-    };
-    const auto stroke = [&](QPointF start, QPointF end, const std::array<float, 3>& color) {
-        line(start, end, 5.0f, outline);
-        line(start, end, 2.5f, color);
+                          static_cast<float>(2.5 * scale_), color[0], color[1], color[2], 1.0f};
     };
     for (std::size_t index = 0; index < axes_.size(); ++index) {
+        const auto& color = active == static_cast<TransformHandle>(index) ? highlight : colors[index];
+        if (tool_ == TransformTool::Rotate) {
+            const auto& ring = rings_[index];
+            auto previous = center_ + ring.major;
+            for (std::size_t segment = 1; segment <= kCircle.size(); ++segment) {
+                const auto point = kCircle[segment % kCircle.size()];
+                const auto next = center_ + ring.major * point.x() + ring.minor * point.y();
+                stroke(previous, next, color);
+                previous = next;
+            }
+            continue;
+        }
         const auto& axis = axes_[index];
         if (axis.length < kMinArrowLength) {
             continue;
         }
-        const auto& color = active == static_cast<MoveHandle>(index) ? highlight : colors[index];
         const auto tip = center_ + axis.direction * axis.length;
-        const auto base = tip - axis.direction * 9.0;
-        const QPointF wing(-axis.direction.y() * 5.0, axis.direction.x() * 5.0);
-        stroke(center_ + axis.direction * 8.0, tip, color);
-        stroke(tip, base + wing, color);
-        stroke(tip, base - wing, color);
+        if (tool_ == TransformTool::Scale) {
+            constexpr std::array square{QPointF(-4, -4), QPointF(4, -4), QPointF(4, 4), QPointF(-4, 4)};
+            stroke(center_ + axis.direction * 8.0, tip - axis.direction * 4.0, color);
+            for (std::size_t edge = 0; edge < square.size(); ++edge) {
+                stroke(tip + square[edge], tip + square[(edge + 1) % square.size()], color);
+            }
+        } else {
+            const auto base = tip - axis.direction * 9.0;
+            const auto wing = perpendicular(axis.direction) * 5.0;
+            stroke(center_ + axis.direction * 8.0, tip, color);
+            stroke(tip, base + wing, color);
+            stroke(tip, base - wing, color);
+        }
     }
     constexpr std::array corners{QPointF(0, -7), QPointF(7, 0), QPointF(0, 7), QPointF(-7, 0)};
     constexpr std::array neutral{0.96f, 0.96f, 0.96f};
     for (std::size_t index = 0; index < corners.size(); ++index) {
         stroke(center_ + corners[index], center_ + corners[(index + 1) % corners.size()],
-               active == MoveHandle::Plane ? highlight : neutral);
+               active == TransformHandle::Center ? highlight : neutral);
     }
-    renderer.drawDebugLines(lines.data(), count, pixels_.width(), pixels_.height());
+    std::move_backward(lines.begin(), lines.begin() + count, lines.begin() + count * 2);
+    for (std::size_t index = 0; index < count; ++index) {
+        auto line = lines[count + index];
+        line.thickness += static_cast<float>(2.5 * scale_);
+        line.r = outline[0];
+        line.g = outline[1];
+        line.b = outline[2];
+        lines[index] = line;
+    }
+    renderer.drawDebugLines(lines.data(), count * 2, pixels_.width(), pixels_.height());
 }
 
 } // namespace engine::editor::qt

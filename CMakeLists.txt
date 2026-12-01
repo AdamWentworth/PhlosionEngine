@@ -1743,6 +1743,18 @@ endif()
 
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
+    if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+        add_executable(PhlosionQtSceneGizmoTests
+            tests/TestQtSceneGizmo.cpp
+            src/engine/editor/qt/QtSceneGizmo.cpp)
+        target_link_libraries(PhlosionQtSceneGizmoTests PRIVATE Qt6::Core Phlosion::Core)
+        phlosion_apply_settings(PhlosionQtSceneGizmoTests)
+        add_test(NAME PhlosionQtSceneGizmoContracts COMMAND PhlosionQtSceneGizmoTests)
+        set_tests_properties(PhlosionQtSceneGizmoContracts PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
+
     add_executable(PhlosionInputTests tests/TestInputActions.cpp)
     target_link_libraries(PhlosionInputTests PRIVATE Phlosion::Input)
     phlosion_apply_settings(PhlosionInputTests)

@@ -4,6 +4,7 @@
 #include <QSize>
 
 #include <array>
+#include <cstdint>
 #include <optional>
 
 class IRenderBackend;
@@ -11,6 +12,7 @@ class IRenderBackend;
 namespace engine::editor {
 
 struct EditorProjectLayoutObject;
+struct EditorProjectLayoutEdit;
 
 namespace qt {
 
@@ -18,15 +20,28 @@ inline constexpr qreal kScenePickRadius = 24.0;
 
 std::optional<QPointF> sceneObjectCenter(const EditorProjectLayoutObject& object, QSize pixels, qreal scale);
 
-enum class MoveHandle { X, Y, Z, Plane };
+enum class TransformTool { Move, Rotate, Scale };
+enum class TransformHandle { X, Y, Z, Center };
 
-class MoveGizmo {
+std::uint32_t transformCapability(TransformTool tool);
+
+class TransformGizmo {
 public:
-    static std::optional<MoveGizmo> project(const EditorProjectLayoutObject& object, QSize pixels, qreal scale);
+    struct Drag {
+        TransformHandle handle;
+        QPointF start;
+        std::optional<qreal> angle;
+        qreal rotationDegrees = 0.0;
+    };
 
-    std::optional<MoveHandle> hit(QPointF position) const;
-    std::array<float, 3> translationDelta(MoveHandle handle, QPointF delta) const;
-    void draw(IRenderBackend& renderer, std::optional<MoveHandle> active) const;
+    static std::optional<TransformGizmo> project(const EditorProjectLayoutObject& object,
+                                                  TransformTool tool, QSize pixels, qreal scale);
+
+    std::optional<TransformHandle> hit(QPointF position) const;
+    Drag beginDrag(TransformHandle handle, QPointF position) const;
+    void apply(Drag& drag, QPointF position, bool snap, const EditorProjectLayoutObject& object,
+               EditorProjectLayoutEdit& edit) const;
+    void draw(IRenderBackend& renderer, std::optional<TransformHandle> active) const;
 
 private:
     struct Axis {
@@ -35,10 +50,20 @@ private:
         qreal length = 0.0;
     };
 
+    struct Ring {
+        QPointF major;
+        QPointF minor;
+    };
+
+    std::array<qreal, 3> moveDelta(TransformHandle handle, QPointF delta) const;
+    std::optional<qreal> ringAngle(TransformHandle handle, QPointF position) const;
+
+    TransformTool tool_ = TransformTool::Move;
     QPointF center_;
     QSize pixels_;
     qreal scale_ = 1.0;
     std::array<Axis, 3> axes_{};
+    std::array<Ring, 3> rings_{};
     qreal planeDeterminant_ = 0.0;
 };
 

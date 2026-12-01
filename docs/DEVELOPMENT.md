@@ -106,13 +106,22 @@ cmake --build build --config RelWithDebInfo --target PhlosionQtEditor
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. With the fixture open, select **Marker** in Scene or Hierarchy.
-Drag a red, green, or blue arrow to move along X, Y, or Z, or drag the center
-diamond to move in the X/Y plane. Release to save, or press Escape during the
-drag to cancel. Click empty space in Scene to clear the selection. Edit any
-axis under **Translation**, **Rotation (degrees)**, or **Scale** in the
-Inspector and press Enter to save.
-Rotation and scale use the marker's center as the pivot. Viewport moves and
-Inspector edits share **Edit > Undo Transform** and **Redo Transform**.
+Choose **Move**, **Rotate**, or **Scale** in the Scene toolbar. With the viewport
+focused, use **W**, **E**, or **R**. Red, green, and blue handles edit X, Y, and Z.
+The center diamond moves in the X/Y plane in Move mode and scales all three axes
+proportionally in Scale mode. Rotate by dragging along a colored ring.
+
+Turn on **Snap** or hold **Ctrl** while dragging. Move uses the project's fine
+translation step when supplied and defaults to 0.25 source units. Rotate snaps
+in 15-degree increments and Scale snaps in 0.1× increments. Project-defined
+translation grids also apply during viewport moves.
+
+The Inspector shows live values during a drag. Release to save or press Escape
+to cancel. Click empty space in Scene to clear selection. Edit an Inspector
+value and press Enter to save, or use **Reset to Source** to restore the marker's
+original transform. Rotation and scale use the marker's center as the pivot.
+Viewport edits, Inspector edits, and resets share **Edit > Undo Transform** and
+**Redo Transform**.
 Reopening loads it from
 `build/RelWithDebInfo/scenes/fixture.scene.json` for the default project.
 
