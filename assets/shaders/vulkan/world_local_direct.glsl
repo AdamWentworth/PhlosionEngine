@@ -6,13 +6,13 @@ LOCAL_LIGHT_STORAGE uint localLightConsumer=4u;
 uint localLightReceiver() {
     return localLightReceiverOverride<256u?localLightReceiverOverride:(uint(ENV_POINT(1).w)>>16u);
 }
-uint localLightFlags(float packed){return (uint(packed)>>8u)&255u;}
-bool localLightAllows(float packed) {
-    uint bits=uint(packed);
-    return ((bits&255u)&localLightReceiver())!=0u && (localLightFlags(packed)&localLightConsumer)!=0u;
+uint localLightFlags(float packedLight){return (uint(packedLight)>>8u)&255u;}
+bool localLightAllows(float packedLight) {
+    uint bits=uint(packedLight);
+    return ((bits&255u)&localLightReceiver())!=0u && (localLightFlags(packedLight)&localLightConsumer)!=0u;
 }
-vec2 localLightLobes(float packed) {
-    uint flags=localLightFlags(packed);
+vec2 localLightLobes(float packedLight) {
+    uint flags=localLightFlags(packedLight);
     return vec2((flags&1u)!=0u?1.0:0.0,(flags&2u)!=0u?1.0:0.0);
 }
 
