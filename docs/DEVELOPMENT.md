@@ -154,6 +154,11 @@ native viewport. Use **Back to Scene** to resume editing and **Refresh** to relo
 the catalog. The public fixture publishes its active scene archive and the typed
 meshes used by that archive.
 
+Select the **Marker** mesh and click **Add to Scene** from Scene or Asset
+Preview. The editor saves and selects a new enabled instance using the asset's
+default transform and an open placement position. **Undo Scene Edit** removes
+the new instance and **Redo Scene Edit** restores it.
+
 **Play Game** starts a project-provided scenario in the native viewport. The
 fixture starts from the authored marker placement and advances at 60 Hz. Click
 the Game viewport and use Left/Right or A/D to move the marker during playback.

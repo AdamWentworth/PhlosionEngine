@@ -171,20 +171,43 @@ bool FixtureScenePlacement::rename(std::string_view id, std::string_view name, s
     return apply(std::move(next), error);
 }
 
+bool FixtureScenePlacement::addMarker(std::string* createdId, std::string* error) {
+    if (!editable()) {
+        return fail(error, "Adding a marker requires an editable fixture scene.");
+    }
+    constexpr float spacing = 0.5f;
+    FixtureMarkerPlacement placement;
+    placement.displayName += " Instance";
+    auto& translation = placement.transform.translation;
+    translation[0] = spacing;
+    const auto& current = history_[current_];
+    while (translation == current.marker.transform.translation
+        || std::ranges::any_of(current.copies, [&](const FixtureMarkerCopy& copy) {
+            return copy.placement.transform.translation == translation;
+        })) {
+        translation[0] += spacing;
+    }
+    return addCopy(std::move(placement), createdId, error);
+}
+
 bool FixtureScenePlacement::duplicate(std::string_view id, std::string* createdId, std::string* error) {
-    auto next = history_[current_];
-    const auto* source = find(next, id);
+    const auto* source = find(history_[current_], id);
     if (!editable() || !source) {
         return fail(error, "Select an editable fixture marker to duplicate.");
     }
+    auto placement = *source;
+    placement.displayName += " Copy";
+    placement.transform.translation[0] += 0.5f;
+    return addCopy(std::move(placement), createdId, error);
+}
+
+bool FixtureScenePlacement::addCopy(FixtureMarkerPlacement placement, std::string* createdId, std::string* error) {
+    auto next = history_[current_];
     std::string copyId;
     auto number = nextCopyNumber_;
     do {
         copyId = kFixtureMarkerCopyPrefix + std::to_string(number++);
     } while (find(next, copyId));
-    auto placement = *source;
-    placement.displayName += " Copy";
-    placement.transform.translation[0] += 0.5f;
     const auto creation = placement.transform;
     next.copies.push_back({copyId, std::move(placement), creation});
     if (!apply(std::move(next), error)) {

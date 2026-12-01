@@ -23,8 +23,8 @@ namespace {
 class AssetBrowser final : public QWidget {
 public:
     AssetBrowser(const IEditorProjectRuntime& runtime, std::function<void(const WorkspaceAsset&)> preview,
-                 QWidget* parent)
-        : QWidget(parent), runtime_(runtime), preview_(std::move(preview)) {
+                 std::function<void(const WorkspaceAsset&)> place, QWidget* parent)
+        : QWidget(parent), runtime_(runtime), preview_(std::move(preview)), place_(std::move(place)) {
         auto* layout = new QVBoxLayout(this);
         auto* filters = new QHBoxLayout;
         search_ = new QLineEdit(this);
@@ -55,8 +55,13 @@ public:
         details_->setAccessibleName(QStringLiteral("Asset details"));
         details_->setReadOnly(true);
         details->addWidget(details_, 1);
+        auto* actions = new QHBoxLayout;
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
-        details->addWidget(previewButton_, 0, Qt::AlignLeft);
+        addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
+        actions->addWidget(previewButton_);
+        actions->addWidget(addButton_);
+        actions->addStretch();
+        details->addLayout(actions);
         body->addLayout(details, 2);
         layout->addLayout(body, 1);
 
@@ -69,6 +74,11 @@ public:
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
         connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
         connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(results_->currentItem()); });
+        connect(addButton_, &QPushButton::clicked, this, [this] {
+            if (const auto* asset = assetFor(results_->currentItem()); placementEnabled_ && asset && asset->sceneInstantiable) {
+                place_(*asset);
+            }
+        });
         reload();
     }
 
@@ -81,6 +91,7 @@ public:
         }
         assets_.clear();
         appendProjectAssets(runtime_, assets_);
+        addButton_->setVisible(std::ranges::any_of(assets_, &WorkspaceAsset::sceneInstantiable));
         category_->clear();
         category_->addItem(QStringLiteral("All categories"), QString{});
         for (const auto& category : assetBrowserCategories(assets_)) {
@@ -89,6 +100,11 @@ public:
         }
         category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
         filter();
+    }
+
+    void setPlacementEnabled(bool enabled) {
+        placementEnabled_ = enabled;
+        updatePlacementButton(assetFor(results_->currentItem()));
     }
 
 private:
@@ -121,6 +137,7 @@ private:
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setEnabled(asset && asset->previewable3d);
+        updatePlacementButton(asset);
         if (!asset) {
             details_->setPlainText(QStringLiteral("Select an asset to see its details."));
             return;
@@ -134,6 +151,10 @@ private:
         details_->setPlainText(text);
     }
 
+    void updatePlacementButton(const WorkspaceAsset* asset) {
+        addButton_->setEnabled(placementEnabled_ && asset && asset->sceneInstantiable);
+    }
+
     void previewItem(const QTreeWidgetItem* item) {
         if (const auto* asset = assetFor(item); asset && asset->previewable3d) {
             preview_(*asset);
@@ -142,28 +163,36 @@ private:
 
     const IEditorProjectRuntime& runtime_;
     std::function<void(const WorkspaceAsset&)> preview_;
+    std::function<void(const WorkspaceAsset&)> place_;
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
     QComboBox* category_ = nullptr;
     QTreeWidget* results_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
     QPushButton* previewButton_ = nullptr;
+    QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
+    bool placementEnabled_ = true;
 };
 
 } // namespace
 
 QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
-                             std::function<void(const WorkspaceAsset&)> preview) {
+                             std::function<void(const WorkspaceAsset&)> preview,
+                             std::function<void(const WorkspaceAsset&)> place) {
     auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
-    dock->setWidget(new AssetBrowser(runtime, std::move(preview), dock));
+    dock->setWidget(new AssetBrowser(runtime, std::move(preview), std::move(place), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
 
 void reloadAssetBrowser(QDockWidget& dock) {
     static_cast<AssetBrowser*>(dock.widget())->reload();
+}
+
+void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {
+    static_cast<AssetBrowser*>(dock.widget())->setPlacementEnabled(enabled);
 }
 
 } // namespace engine::editor::qt

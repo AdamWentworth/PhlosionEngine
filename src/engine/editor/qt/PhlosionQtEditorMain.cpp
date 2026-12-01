@@ -395,6 +395,11 @@ public:
         refreshPlacementControls();
     }
 
+    void bindAssetBrowser(QDockWidget& browser) {
+        assets_ = &browser;
+        qt::setAssetPlacementEnabled(browser, !game_.active());
+    }
+
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
         transformControls_ = new QWidget(&parent);
         transformControls_->setStyleSheet(QStringLiteral(
@@ -513,6 +518,25 @@ public:
             ? QStringLiteral("%1 vertices · %2 triangles").arg(info.vertexCount).arg(info.triangleCount)
             : QStringLiteral("Previewing %1.").arg(QString::fromStdString(asset.displayName)));
         updateStatus();
+    }
+
+    void placeAsset(const WorkspaceAsset& asset) {
+        if (game_.active() || !asset.sceneInstantiable) {
+            return;
+        }
+        cancelDrag();
+        releasePointer();
+        std::string createdId;
+        std::string error;
+        if (!runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error)) {
+            showMessage(error.empty() ? QStringLiteral("Could not add the asset to the scene.")
+                                      : QString::fromStdString(error), 8000);
+            return;
+        }
+        showScene();
+        refreshHierarchy(createdId.empty() ? selectedId_ : QByteArray::fromStdString(createdId));
+        refreshPlacementControls();
+        showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
     }
 
     void selectObject(QByteArray id) {
@@ -1154,6 +1178,9 @@ private:
 
     void refreshPlacementControls() {
         const bool editing = editingScene();
+        if (assets_) {
+            qt::setAssetPlacementEnabled(*assets_, !game_.active());
+        }
         if (undo_ && redo_) {
             undo_->setEnabled(editing && runtime_.canUndoSceneEdit());
             redo_->setEnabled(editing && runtime_.canRedoSceneEdit());
@@ -1383,6 +1410,7 @@ private:
     QPointer<QAction> redo_;
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
+    QPointer<QDockWidget> assets_;
     QPointer<QTreeWidget> hierarchy_;
     QPointer<SceneObjectInspector> inspector_;
     QPointer<QLabel> heading_;
@@ -1513,9 +1541,10 @@ void configureWindow(qt::ProjectWindow& window, Project& project, int frameLimit
     viewport->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewport, 1);
     window.setCentralWidget(central);
-    auto* assets = qt::addAssetBrowser(window, runtime, [sceneWindow, root = project.path.parent_path()](const WorkspaceAsset& asset) {
-        sceneWindow->previewAsset(asset, root);
-    });
+    auto* assets = qt::addAssetBrowser(window, runtime,
+        [sceneWindow, root = project.path.parent_path()](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset, root); },
+        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); });
+    sceneWindow->bindAssetBrowser(*assets);
     view->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {235}, Qt::Vertical);
     std::function<void(std::string_view)> setCookScene;

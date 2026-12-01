@@ -32,6 +32,7 @@ public:
     bool preview(std::string_view id, const Transform& transform, bool enabled, std::string* error);
     bool rename(std::string_view name, std::string* error) { return rename(kFixtureMarkerId, name, error); }
     bool rename(std::string_view id, std::string_view name, std::string* error);
+    bool addMarker(std::string* createdId, std::string* error);
     bool duplicate(std::string_view id, std::string* createdId, std::string* error);
     bool remove(std::string_view id, std::string* error);
     bool previewing(std::string_view id) const noexcept { return preview_ && previewId_ == id; }
@@ -52,6 +53,7 @@ private:
 
     const Edits& edits() const noexcept { return preview_ ? *preview_ : history_[current_]; }
     static FixtureMarkerPlacement* find(Edits& edits, std::string_view id) noexcept;
+    bool addCopy(FixtureMarkerPlacement placement, std::string* createdId, std::string* error);
     bool apply(Edits next, std::string* error);
     bool save(const Edits& next, std::string* error) const;
 

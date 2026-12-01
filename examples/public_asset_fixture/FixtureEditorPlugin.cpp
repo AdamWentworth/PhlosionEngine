@@ -382,15 +382,28 @@ public:
             };
         }
         const auto& object = content.objects[index];
+        const bool marker = isMarker(object.id.c_str());
         return {
             .id = object.meshAssetId.c_str(),
-            .displayName = isMarker(object.id.c_str()) ? kFixtureMarkerDisplayName : object.id.c_str(),
+            .displayName = marker ? kFixtureMarkerDisplayName : object.id.c_str(),
             .typeName = "Static Mesh",
             .category = "Fixture/Meshes",
             .path = object.meshVirtualPath.c_str(),
             .description = "Typed Phlosion mesh with fixture material bindings.",
-            .previewable = true
+            .previewable = true,
+            .sceneInstantiable = marker && placement_.editable()
         };
+    }
+
+    bool instantiateAsset(const char* assetId, std::string* createdId, std::string* error) override {
+        const auto* marker = session_ ? session_->activeContent().findRole(kFixtureMarkerId) : nullptr;
+        if (!marker || !assetId || marker->meshAssetId != assetId) {
+            return IEditorProjectRuntime::instantiateAsset(assetId, createdId, error);
+        }
+        if (createdId) {
+            createdId->clear();
+        }
+        return placement_.addMarker(createdId, error);
     }
 
     bool selectAssetPreview(const char* assetId, const char*, std::string* error) override {

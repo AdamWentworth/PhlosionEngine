@@ -1593,6 +1593,23 @@ bool caseAuthoredPlacement(std::string& outFail) {
             return false;
         }
     }
+    std::string firstInstance;
+    std::string secondInstance;
+    const FixtureMarkerPlacement firstDefault{
+        .transform = {.translation = {0.5f, 0.0f, 0.0f}}, .displayName = "Marker Instance"
+    };
+    auto secondDefault = firstDefault;
+    secondDefault.transform.translation[0] = 1.0f;
+    if (!placement.addMarker(&firstInstance, &error) || !placement.addMarker(&secondInstance, &error)
+        || firstInstance == secondInstance || !open(reopened) || reopened.state() != disabled
+        || !reopened.find(firstInstance) || *reopened.find(firstInstance) != firstDefault
+        || !reopened.find(secondInstance) || *reopened.find(secondInstance) != secondDefault
+        || *reopened.resetTarget(secondInstance) != secondDefault.transform
+        || !placement.undo(&error) || !open(reopened) || reopened.find(secondInstance)
+        || !placement.redo(&error) || !open(reopened) || reopened.copies() != placement.copies()) {
+        outFail = "adding a fixture asset must place independent enabled instances and persist their undo history: " + error;
+        return false;
+    }
     std::filesystem::remove(output / cooked.meshes.front().virtualPath);
     FixtureSession incomplete(FixtureCase::AFrame0);
     if (incomplete.prepareCooked(output, &error) || incomplete.preparationComplete()
