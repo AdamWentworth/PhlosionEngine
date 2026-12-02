@@ -28,16 +28,32 @@ async def rejects(client: Client, name: str, arguments: dict[str, Any], message:
     assert result.is_error and any(message in getattr(item, "text", "") for item in result.content), result.content
 
 
-async def viewport(client: Client, renderer: str, asset_id: str | None = None) -> bytes:
-    result = await client.call_tool("capture_viewport", {"renderer": renderer, "asset_id": asset_id})
+async def capture(client: Client, tool: str, arguments: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    result = await client.call_tool(tool, arguments)
     assert not result.is_error, result.content
     status, image = result.content
     assert status.type == "text" and image.type == "image"
     details = json.loads(status.text)
-    assert (details["renderer"], details["asset_id"]) == (renderer, asset_id)
+    assert details["renderer"] == arguments["renderer"]
+    assert details["project_id"] == "phlosion-public-asset-fixture"
+    assert details["scene_id"] == "fixture/scene"
     assert (details["width"], details["height"]) == (640, 360)
     assert image.mime_type == "image/png"
-    return base64.b64decode(image.data, validate=True)
+    return base64.b64decode(image.data, validate=True), details
+
+
+async def viewport(client: Client, renderer: str, asset_id: str | None = None) -> bytes:
+    image, details = await capture(client, "capture_viewport", {"renderer": renderer, "asset_id": asset_id})
+    assert details["asset_id"] == asset_id
+    return image
+
+
+async def cooked_scene(client: Client, renderer: str) -> tuple[bytes, dict[str, Any]]:
+    image, details = await capture(client, "capture_cooked_scene", {"renderer": renderer})
+    report = details["runtime_report"]
+    assert report["host"] == "runtime" and report["actual_backend"] == renderer
+    assert report["active"]["root"] == "fixture/scene-a"
+    return image, report["objects"]
 
 
 async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
@@ -68,15 +84,22 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     read_tools = {"inspect_scene", "list_assets", "inspect_asset", "prepare_transforms"}
     environment = None
     if qt_editor is not None:
+        for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
+            shutil.copy2(binary / f"{name}{executable_suffix}", root)
         arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
-        read_tools.add("capture_viewport")
-        if sys.platform == "linux":
+        read_tools.update({"capture_viewport", "capture_cooked_scene"})
+        if sys.platform == "win32":
+            for name in ("dxcompiler.dll", "dxil.dll"):
+                shutil.copy2(binary / name, root)
+            environment = {"PATH": os.pathsep.join((str(binary), os.environ.get("PATH", "")))}
+        elif sys.platform == "linux":
             names = ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER",
                      "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES")
             environment = {name: os.environ[name] for name in names if name in os.environ}
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
-    async with Client(read_only, read_timeout_seconds=30) as client:
+    cooked_baseline = {}
+    async with Client(read_only, read_timeout_seconds=120) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools
@@ -94,13 +117,14 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
             for renderer in renderers:
                 baseline[renderer] = await viewport(client, renderer)
+                cooked_baseline[renderer] = await cooked_scene(client, renderer)
             catalog = await call(client, "list_assets")
             marker = next(item["id"] for item in catalog["assets"] if item["id"].startswith("fixture/mesh/marker-"))
             assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
         assert authored.read_bytes() == original
 
     writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"], env=environment)
-    async with Client(writer, read_timeout_seconds=30, mode="legacy") as client:
+    async with Client(writer, read_timeout_seconds=120, mode="legacy") as client:
         assert client.protocol_version.startswith("2025-")
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools | {"apply_transforms"}
@@ -122,16 +146,34 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert saved != original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) != before
+            image, objects = await cooked_scene(client, renderer)
+            previous_image, previous_objects = cooked_baseline[renderer]
+            assert image != previous_image
+            assert all(object_id in objects and objects[object_id] != previous_objects.get(object_id)
+                       for object_id in ids)
         await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
         assert authored.read_bytes() == saved
         await call(client, "apply_transforms", {"plan": applied["reverse"]})
         assert authored.read_bytes() == original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == before
+            assert (await cooked_scene(client, renderer)) == cooked_baseline[renderer]
+
+    if qt_editor is not None:
+        startup_only = root / "startup-only.project.json"
+        settings = json.loads(descriptor.read_bytes())
+        settings["cook_and_play"]["supports_scene_selection"] = False
+        startup_only.write_text(json.dumps(settings), encoding="utf-8")
+        alternate = [str(startup_only) if arg == str(descriptor) else
+                     "fixture/alternate" if arg == "fixture/scene" else arg for arg in arguments]
+        unsupported = StdioServerParameters(command=sys.executable, args=alternate, env=environment)
+        async with Client(unsupported, read_timeout_seconds=30) as client:
+            tools = (await client.list_tools()).tools
+            assert {tool.name for tool in tools} == read_tools - {"capture_cooked_scene"}
 
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
     if qt_editor:
-        print(f"Verified hidden Qt captures on {', '.join(baseline)} before save, after save and after reversing it.")
+        print(f"Verified hidden Qt and cooked standalone captures on {', '.join(baseline)} before save, after save and after reversing it.")
 
 
 if __name__ == "__main__":

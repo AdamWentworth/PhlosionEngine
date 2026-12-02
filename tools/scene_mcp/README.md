@@ -69,6 +69,13 @@ On Linux, the editor uses an X11 display. Pass `DISPLAY` and, when needed,
 `QT_QPA_PLATFORM=xcb` and `SDL_VIDEODRIVER=x11`. Qt kits that require an
 external library search path also need `LD_LIBRARY_PATH` in that environment.
 
+For a project that supports Cook & Play capture in the selected scene,
+`capture_cooked_scene` runs the configured cooker and standalone runtime.
+It returns a 640×360 PNG and the runtime's JSON report. The cook and capture
+use temporary storage, so this tool is available with scene editing disabled.
+The active renderer is selected the same way as for `capture_viewport`.
+[Cook & Play contract](../../docs/DEVELOPMENT.md#cook-and-run-the-fixture)
+
 ## Verify
 
 Build `PhlosionSceneEdit`, `PhlosionEditorSceneTransformTests`,
@@ -80,8 +87,9 @@ disposable copy of the fixture.
 ```
 
 Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to also
-compare the rendered scene before the save, after the save, and after applying
-the reverse plan on Direct3D 12 and Vulkan.
+compare the editor and cooked runtime captures before the save, after the
+save, and after applying the reverse plan on Direct3D 12 and Vulkan. The
+standalone check also verifies the rendered positions of the edited objects.
 
 On Linux, use the build directory and Qt editor path for your shared Qt kit.
 Run from an X11 session or inside Xvfb. The script checks the same save and

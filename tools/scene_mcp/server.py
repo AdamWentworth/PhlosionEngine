@@ -21,9 +21,11 @@ ObjectId = Annotated[str, Field(min_length=1)]
 Component = Annotated[FiniteFloat, Field(strict=True, ge=-3.4028234663852886e38, le=3.4028234663852886e38)]
 Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
+Renderer = Literal["auto", "d3d12", "vulkan"]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
 QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
+QT_PLAY_REPORT_PREFIX = "[Qt Play] "
 
 
 class Transform(BaseModel):
@@ -98,7 +100,7 @@ class AppliedTransforms(BaseModel):
     reverse: EditPlan
 
 
-def run_native(command: list[str], cwd: Path, timeout: float, prefix: str, label: str,
+def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[str, ...], label: str,
                environment: dict[str, str] | None = None) -> str:
     try:
         completed = subprocess.run(command, cwd=cwd, env=environment, capture_output=True,
@@ -108,7 +110,8 @@ def run_native(command: list[str], cwd: Path, timeout: float, prefix: str, label
     except (OSError, ValueError) as error:
         raise ToolError(f"Could not launch {label}. {error}") from error
     if completed.returncode:
-        errors = [line[len(prefix):] for line in completed.stderr.splitlines() if line.startswith(prefix)]
+        errors = [line[len(prefix):] for line in completed.stderr.splitlines()
+                  for prefix in prefixes if line.startswith(prefix)]
         reason = errors[-1] if errors else f"{label} exited with status {completed.returncode}."
         raise ToolError(reason)
     return completed.stdout
@@ -125,7 +128,7 @@ class SceneCommand:
 
     def run(self, *arguments: str) -> dict[str, Any]:
         command = [str(self.executable), f"--project={self.project}", f"--scene={self.scene_id}", *arguments]
-        output = run_native(command, self.working_directory, self.timeout, REPORT_PREFIX, "Scene command")
+        output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command")
         reports = [line[len(REPORT_PREFIX):] for line in output.splitlines()
                    if line.startswith(REPORT_PREFIX)]
         if len(reports) != 1:
@@ -153,32 +156,37 @@ class SceneCommand:
         return AppliedTransforms(objects=updated, reverse=reverse)
 
 
-    def capture(self, editor: Path, renderer: str, asset_id: str | None) -> list[TextContent | ImageContent]:
+    def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
+                *, cooked: bool = False) -> list[TextContent | ImageContent]:
         width, height = 640, 360
         with TemporaryDirectory(prefix="phlosion-viewport-") as directory:
             temp = Path(directory)
             snapshot = temp / "viewport.png"
             metrics = temp / "metrics.json"
-            environment = {
-                **os.environ,
-                "PHLOSION_BACKEND_SCREENSHOT_PATH": str(snapshot),
-                "PHLOSION_BACKEND_SCREENSHOT_FRAME": "8",
-                "PHLOSION_BACKEND_SCREENSHOT_DEFER": "0",
-            }
             command = [
                 str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
                 f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
-                "--frames=12", "--fixed-delta=0.016666667", f"--state-directory={temp / 'state'}",
-                f"--metrics-output={metrics}",
+                "--frames=3" if cooked else "--frames=12", "--fixed-delta=0.016666667",
+                f"--state-directory={temp / 'state'}", f"--metrics-output={metrics}",
             ]
+            environment = dict(os.environ)
+            environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
+            if cooked:
+                command.append(f"--cook-and-capture={snapshot.with_suffix('')}")
+            else:
+                environment.update(PHLOSION_BACKEND_SCREENSHOT_PATH=str(snapshot),
+                                   PHLOSION_BACKEND_SCREENSHOT_FRAME="8", PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
             if asset_id is not None:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
-            run_native(command, self.working_directory, self.timeout, QT_REPORT_PREFIX, "Qt capture", environment)
+            label = "Cooked scene capture" if cooked else "Qt capture"
+            run_native(command, self.working_directory, self.timeout,
+                       (QT_REPORT_PREFIX, QT_PLAY_REPORT_PREFIX), label, environment)
             try:
                 image = snapshot.read_bytes()
                 report = json.loads(metrics.read_text(encoding="utf-8"))
+                runtime_report = json.loads(snapshot.with_suffix(".json").read_text(encoding="utf-8")) if cooked else None
             except (OSError, ValueError) as error:
-                raise ToolError("Qt did not produce the viewport image and metrics.") from error
+                raise ToolError(f"{label} did not produce an image and valid metadata.") from error
 
         capture = report.get("capture", {})
         project = report.get("project", {})
@@ -193,12 +201,18 @@ class SceneCommand:
                 struct.unpack(">II", image[16:24]) != (width, height)):
             raise ToolError("Qt returned an invalid viewport image.")
         result = {"project_id": self.project_id, "scene_id": self.scene_id, "renderer": backend,
-                  "width": width, "height": height, "asset_id": asset_id}
+                  "width": width, "height": height}
+        if cooked:
+            if not isinstance(runtime_report, dict):
+                raise ToolError("The standalone runtime did not return a JSON object.")
+            result["runtime_report"] = runtime_report
+        else:
+            result["asset_id"] = asset_id
         return [TextContent(type="text", text=json.dumps(result)),
                 ImageContent(type="image", data=base64.b64encode(image).decode("ascii"), mime_type="image/png")]
 
 
-def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None) -> MCPServer:
+def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None, supports_cook: bool) -> MCPServer:
     server = MCPServer("Phlosion Scene")
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
@@ -242,10 +256,16 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
     if qt_editor is not None:
         @server.tool(annotations=read_only, structured_output=False)
-        def capture_viewport(renderer: Literal["auto", "d3d12", "vulkan"] = "auto",
+        def capture_viewport(renderer: Renderer = "auto",
                              asset_id: ObjectId | None = None) -> list[ImageContent | TextContent]:
             """Render the saved scene or a catalog asset in a hidden Qt viewport and return a PNG."""
             return scene.capture(qt_editor, renderer, asset_id)
+
+        if supports_cook:
+            @server.tool(annotations=read_only, structured_output=False)
+            def capture_cooked_scene(renderer: Renderer = "auto") -> list[ImageContent | TextContent]:
+                """Cook the saved scene in temporary storage and return its standalone PNG and runtime report."""
+                return scene.capture(qt_editor, renderer, cooked=True)
 
     if allow_write:
         @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False, open_world_hint=False))
@@ -287,7 +307,12 @@ def main() -> None:
     except (OSError, TypeError, ValueError, KeyError) as error:
         parser.error(str(error))
     scene = SceneCommand(executable, project, project_id, args.scene, working_dir, args.timeout)
-    create_server(scene, args.allow_write, qt_editor).run(transport="stdio")
+    play = descriptor.get("cook_and_play")
+    startup = descriptor.get("startup_scene")
+    startup_id = startup.get("scene_id") if isinstance(startup, dict) else None
+    supports_cook = (isinstance(play, dict) and play.get("supports_capture") is True and
+                     (play.get("supports_scene_selection") is True or args.scene == startup_id))
+    create_server(scene, args.allow_write, qt_editor, supports_cook).run(transport="stdio")
 
 
 if __name__ == "__main__":
