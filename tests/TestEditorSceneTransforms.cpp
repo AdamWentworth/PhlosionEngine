@@ -1,0 +1,161 @@
+#include "engine/editor/EditorDynamicLibrary.h"
+#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorProjectPluginContract.h"
+#include "engine/editor/EditorSceneTransforms.h"
+
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+
+using namespace engine::editor;
+
+void check(bool passed, const char* message) {
+    if (!passed) {
+        throw std::runtime_error(message);
+    }
+}
+
+class Layout final : public IEditorProjectRuntime {
+public:
+    bool open(const EditorProjectOpenContext&, std::string*) override { return true; }
+    void prewarm(IRenderBackend&, const EditorProjectCameraContext&) override {}
+    void update(float) override {}
+    void render(const EditorProjectRenderContext&) override {}
+    EditorProjectStats stats() const override { return {}; }
+    const char* status() const noexcept override { return "fixture"; }
+
+    std::size_t layoutObjectCount() const noexcept override { return 2; }
+    EditorProjectLayoutObject layoutObject(std::size_t index) const noexcept override {
+        return {.stableId = index == 0 || duplicateIds ? "moving" : "locked",
+                .capabilities = index == 0 ? EditorProjectLayoutTranslate : 0u, .translation = position};
+    }
+    bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string*) override {
+        check(std::string_view(edit.stableId) == "moving", "preview edited the wrong object");
+        position = edit.translation;
+        ++previewCalls;
+        return true;
+    }
+    bool commitLayoutObjectOverride(const char*, std::string* error) override {
+        *error = "Save failed";
+        return false;
+    }
+    void cancelLayoutObjectOverride(const char*) override { position = {}; }
+
+    std::array<float, 3> position{};
+    int previewCalls = 0;
+    bool duplicateIds = false;
+};
+
+void testValidation() {
+    Layout runtime;
+    EditorSceneTransforms commands(runtime);
+    check(!commands.inspect("missing"), "missing object was inspected");
+    auto moving = commands.inspect("moving").value();
+    const auto locked = commands.inspect("locked").value();
+    SceneTransform proposal{.translation = {1.0f, 2.0f, 3.0f}};
+    std::string error;
+    check(!commands.validate(locked, proposal, error) && !error.empty(), "accepted read-only translation");
+
+    auto invalid = proposal;
+    invalid.translation[0] = std::numeric_limits<float>::infinity();
+    check(!commands.validate(moving, invalid, error) && !error.empty(), "accepted nonfinite translation");
+    invalid = proposal;
+    invalid.suppressed = true;
+    check(!commands.validate(moving, invalid, error) && !error.empty(), "accepted read-only visibility");
+    check(runtime.previewCalls == 0 && commands.validate(moving, proposal, error) && error.empty(),
+          "validation had side effects or rejected permitted translation");
+
+    check(commands.preview(moving, proposal, error) == SceneTransformPreview::Updated && commands.hasPreview(),
+          "preview did not start");
+    check(commands.preview(moving, proposal, error) == SceneTransformPreview::Unchanged && runtime.previewCalls == 1,
+          "identical drag updates reached the project twice");
+    check(commands.preview(locked, proposal, error) == SceneTransformPreview::Rejected && commands.hasPreview(),
+          "second object interrupted the current preview");
+    check(commands.preview(moving, moving.transform, error) == SceneTransformPreview::Updated && !commands.hasPreview() &&
+          runtime.position == moving.transform.translation, "returning to the start did not cancel the preview");
+
+    check(commands.preview(moving, proposal, error) == SceneTransformPreview::Updated, "preview did not restart");
+    check(!commands.commit(error) && error == "Save failed" && !commands.hasPreview() &&
+          runtime.position == moving.transform.translation, "failed save left a preview active");
+
+    runtime.position[0] = 5.0f;
+    check(!commands.apply(moving, proposal, error) && !error.empty(), "stale snapshot was applied");
+    moving = commands.inspect("moving").value();
+    commands.sceneOpened();
+    check(!commands.validate(moving, proposal, error), "snapshot remained valid after a scene opened");
+    runtime.duplicateIds = true;
+    check(!commands.inspect("moving"), "ambiguous stable ID was inspected");
+}
+
+void testFixture(const std::filesystem::path& module, const std::filesystem::path& testRoot) {
+    DynamicLibrary library;
+    std::string error;
+    if (!library.open(std::filesystem::absolute(module), error)) {
+        throw std::runtime_error(error);
+    }
+    const auto getContract = library.function<EditorProjectPluginContractFn>(kEditorProjectPluginContractSymbol);
+    check(getContract != nullptr, "fixture is missing the editor project contract");
+    const auto* contract = getContract();
+    if (!validateEditorProjectPluginContract(contract, PHLOSION_EDITOR_BUILD_CONFIGURATION, error)) {
+        throw std::runtime_error(error);
+    }
+    std::unique_ptr<IEditorProjectRuntime, DestroyEditorProjectRuntimeFn> runtime(contract->createRuntime(), contract->destroyRuntime);
+    check(runtime != nullptr, "fixture could not create its editor runtime");
+
+    const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto folder = testRoot / ("scene edit " + std::to_string(run));
+    std::filesystem::create_directories(folder);
+    const auto path = folder / "fixture.scene.json";
+    const auto scenePath = path.generic_string();
+    const EditorProjectSceneContext scene{.sceneId = "fixture/scene", .environmentAssetId = "fixture/environment",
+                                          .authoredScenePath = scenePath.c_str()};
+    if (!runtime->openScene(scene, &error)) {
+        throw std::runtime_error(error);
+    }
+
+    EditorSceneTransforms commands(*runtime);
+    const auto marker = commands.inspect("marker").value();
+    SceneTransform adjusted{.translation = {0.8f, 0.2f, -0.6f}, .rotationDegrees = {12.0f, 45.0f, 0.0f},
+                            .scale = {1.1f, 1.2f, 0.9f}};
+    auto invalid = adjusted;
+    invalid.scale[1] = -1.0f;
+    check(commands.preview(marker, invalid, error) == SceneTransformPreview::Rejected && !commands.hasPreview(),
+          "fixture's positive scale validation was bypassed");
+    check(commands.preview(marker, adjusted, error) == SceneTransformPreview::Updated &&
+          commands.inspect("marker")->transform == adjusted && !std::filesystem::exists(path) && !runtime->canUndoSceneEdit(),
+          "fixture preview did not stay in memory");
+    check(commands.commit(error) && runtime->canUndoSceneEdit() && std::filesystem::is_regular_file(path),
+          "fixture preview was not saved as an undoable edit");
+    check(commands.undo(error) && commands.inspect("marker")->transform == marker.transform && !runtime->canUndoSceneEdit(),
+          "fixture transform did not undo in one operation");
+    check(commands.redo(error) && commands.inspect("marker")->transform == adjusted, "fixture transform did not redo");
+
+    const auto saved = commands.inspect("marker").value();
+    adjusted.suppressed = true;
+    check(commands.apply(saved, adjusted, error) && commands.inspect("marker")->transform == adjusted,
+          "fixture one-shot visibility edit failed");
+    check(runtime->openScene(scene, &error), "fixture could not reopen the saved scene");
+    commands.sceneOpened();
+    check(commands.inspect("marker")->transform == adjusted && !runtime->canUndoSceneEdit(),
+          "reopened scene did not contain the saved transform and visibility");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 3) {
+            testFixture(argv[1], argv[2]);
+        } else {
+            testValidation();
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

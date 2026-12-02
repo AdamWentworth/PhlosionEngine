@@ -180,6 +180,15 @@ This historical slice was intentionally read-only. The active editor now has
 stable selections, project-owned layout transactions, undo/redo, terrain
 authoring, and declarative project commands.
 
+Qt's transform gizmo and Inspector share `EditorSceneTransforms` in EditorCore.
+The caller inspects an object by stable ID and proposes a transform against that
+snapshot. The service checks that the snapshot belongs to the current scene,
+the values are finite, and the project allows each requested change. The
+project adapter validates its own constraints as it previews or applies the
+edit. A preview changes the live scene until it is cancelled or committed.
+Commit writes one edit to the project's undo history. Inspector changes can
+also apply in one step through the same validation path.
+
 ## Local AI Boundary
 
 Local AI operates out of process and calls the same typed editor commands as a

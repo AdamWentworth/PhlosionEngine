@@ -658,6 +658,7 @@ add_library(engine_editor_core STATIC
     src/engine/editor/EditorGamePreviewRouting.cpp
     src/engine/editor/EditorRendererPreference.cpp
     src/engine/editor/EditorProjectPluginContract.cpp
+    src/engine/editor/EditorSceneTransforms.cpp
     src/engine/editor/ProjectDescriptor.cpp
 )
 target_link_libraries(engine_editor_core
@@ -1775,6 +1776,16 @@ endif()
 
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
+    add_executable(PhlosionEditorSceneTransformTests tests/TestEditorSceneTransforms.cpp)
+    target_link_libraries(PhlosionEditorSceneTransformTests PRIVATE Phlosion::EditorCore)
+    target_compile_definitions(PhlosionEditorSceneTransformTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+    phlosion_apply_settings(PhlosionEditorSceneTransformTests)
+    add_test(NAME PhlosionEditorSceneTransformContracts COMMAND PhlosionEditorSceneTransformTests)
+    if (TARGET PublicAssetFixtureEditorPlugin)
+        add_test(NAME PhlosionEditorSceneTransformFixture COMMAND PhlosionEditorSceneTransformTests
+            "$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+            "${CMAKE_CURRENT_BINARY_DIR}/scene-transform-test/$<CONFIG>")
+    endif()
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         add_test(NAME PhlosionQtEditorPackages COMMAND "${CMAKE_COMMAND}"
             "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"

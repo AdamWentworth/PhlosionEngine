@@ -1,6 +1,7 @@
 #include "QtSceneGizmo.h"
 
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneTransforms.h"
 #include "engine/render/IRenderBackend.h"
 
 #include <algorithm>
@@ -208,7 +209,7 @@ TransformGizmo::Drag TransformGizmo::beginDrag(TransformHandle handle, QPointF p
 }
 
 void TransformGizmo::apply(Drag& drag, QPointF position, bool snap, const EditorProjectLayoutObject& object,
-                           EditorProjectLayoutEdit& edit) const {
+                           SceneTransform& edit) const {
     constexpr qreal limit = std::numeric_limits<float>::max();
     const auto delta = position - drag.start;
     const auto axis = static_cast<std::size_t>(drag.handle);

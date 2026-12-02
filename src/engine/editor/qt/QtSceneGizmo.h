@@ -12,7 +12,7 @@ class IRenderBackend;
 namespace engine::editor {
 
 struct EditorProjectLayoutObject;
-struct EditorProjectLayoutEdit;
+struct SceneTransform;
 
 namespace qt {
 
@@ -40,7 +40,7 @@ public:
     std::optional<TransformHandle> hit(QPointF position) const;
     Drag beginDrag(TransformHandle handle, QPointF position) const;
     void apply(Drag& drag, QPointF position, bool snap, const EditorProjectLayoutObject& object,
-               EditorProjectLayoutEdit& edit) const;
+               SceneTransform& edit) const;
     void draw(IRenderBackend& renderer, std::optional<TransformHandle> active) const;
 
 private:

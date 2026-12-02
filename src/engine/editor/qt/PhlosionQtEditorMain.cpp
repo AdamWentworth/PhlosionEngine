@@ -4,6 +4,7 @@
 #include "engine/editor/EditorGamePreviewRouting.h"
 #include "engine/editor/EditorGameplayReload.h"
 #include "engine/editor/EditorProjectPluginContract.h"
+#include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
@@ -373,7 +374,7 @@ struct TransformChannel {
     const char* label;
     std::uint32_t capability;
     std::array<float, 3> EditorProjectLayoutObject::*value;
-    std::array<float, 3> EditorProjectLayoutEdit::*edit;
+    std::array<float, 3> SceneTransform::*edit;
     double minimum;
     double step;
 };
@@ -381,11 +382,11 @@ struct TransformChannel {
 constexpr auto kTransformLimit = static_cast<double>(std::numeric_limits<float>::max());
 constexpr std::array kTransformChannels{
     TransformChannel{"Translation", EditorProjectLayoutTranslate, &EditorProjectLayoutObject::translation,
-                     &EditorProjectLayoutEdit::translation, -kTransformLimit, 0.1},
+                     &SceneTransform::translation, -kTransformLimit, 0.1},
     TransformChannel{"Rotation", EditorProjectLayoutRotate, &EditorProjectLayoutObject::rotationDegrees,
-                     &EditorProjectLayoutEdit::rotationDegrees, -kTransformLimit, 1.0},
+                     &SceneTransform::rotationDegrees, -kTransformLimit, 1.0},
     TransformChannel{"Scale", EditorProjectLayoutScale, &EditorProjectLayoutObject::scale,
-                     &EditorProjectLayoutEdit::scale, 0.000001, 0.1},
+                     &SceneTransform::scale, 0.000001, 0.1},
 };
 
 struct TransformToolControl {
@@ -400,10 +401,6 @@ constexpr std::array kTransformTools{
     TransformToolControl{qt::TransformTool::Rotate, Qt::Key_E, "Rotate", "Drag a colored ring to rotate around its axis."},
     TransformToolControl{qt::TransformTool::Scale, Qt::Key_R, "Scale", "Drag a square handle or the center to scale the object."},
 };
-
-bool sameTransform(const EditorProjectLayoutEdit& left, const EditorProjectLayoutEdit& right) {
-    return left.translation == right.translation && left.rotationDegrees == right.rotationDegrees && left.scale == right.scale;
-}
 
 QString objectDisplayName(const EditorProjectLayoutObject& object) {
     return QString::fromUtf8(object.displayName ? object.displayName : object.stableId);
@@ -570,7 +567,7 @@ public:
     SceneViewport(Project& project, QLabel& status,
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
-        : project_(project), runtime_(project.runtime()),
+        : project_(project), runtime_(project.runtime()), sceneTransforms_(runtime_),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), hiddenViewport_(launch.hiddenViewport),
@@ -862,6 +859,7 @@ public:
             return false;
         }
         saveSceneCamera();
+        sceneTransforms_.sceneOpened();
         game_.sceneChanged();
         sceneId_ = scene.sceneId;
         beginSceneView();
@@ -1024,7 +1022,7 @@ private:
         EditorProjectLayoutObject object;
         qt::TransformGizmo gizmo;
         qt::TransformGizmo::Drag gesture;
-        std::optional<EditorProjectLayoutEdit> preview;
+        SceneTransformTarget target;
     };
 
     void refreshGameScenarios(std::string_view sceneId) {
@@ -1505,8 +1503,9 @@ private:
         if (!handle) {
             return false;
         }
-        if (setMouseGrabEnabled(true)) {
-            drag_ = PlacementDrag{object, *gizmo, gizmo->beginDrag(*handle, position), std::nullopt};
+        auto target = sceneTransforms_.inspect(object.stableId);
+        if (target && setMouseGrabEnabled(true)) {
+            drag_ = PlacementDrag{object, *gizmo, gizmo->beginDrag(*handle, position), std::move(*target)};
             setCursor(Qt::ClosedHandCursor);
         }
         return true;
@@ -1514,29 +1513,19 @@ private:
 
     bool previewDrag(QPointF position, Qt::KeyboardModifiers modifiers) {
         auto& drag = *drag_;
-        const auto original = layoutEdit(drag.object);
-        auto edit = original;
+        auto transform = drag.target.transform;
         drag.gizmo.apply(drag.gesture, position, snap_->isChecked() || modifiers.testFlag(Qt::ControlModifier),
-                         drag.object, edit);
-        if (sameTransform(edit, original)) {
-            if (drag.preview) {
-                runtime_.cancelLayoutObjectOverride(edit.stableId);
-                drag.preview.reset();
-                refreshInspector();
-            }
-            return true;
-        }
-        if (drag.preview && sameTransform(edit, *drag.preview)) {
-            return true;
-        }
+                         drag.object, transform);
         std::string error;
-        if (!runtime_.previewLayoutObjectOverride(edit, &error)) {
+        const auto preview = sceneTransforms_.preview(drag.target, transform, error);
+        if (preview == SceneTransformPreview::Rejected) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return false;
         }
-        drag.preview = edit;
-        refreshInspector();
+        if (preview == SceneTransformPreview::Updated) {
+            refreshInspector();
+        }
         return true;
     }
 
@@ -1544,12 +1533,12 @@ private:
         if (!previewDrag(position, modifiers)) {
             return;
         }
-        if (!drag_->preview) {
+        if (!sceneTransforms_.hasPreview()) {
             releaseDrag();
             return;
         }
         std::string error;
-        if (!runtime_.commitLayoutObjectOverride(singleSelectedId(), &error)) {
+        if (!sceneTransforms_.commit(error)) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return;
@@ -1561,7 +1550,7 @@ private:
 
     void cancelDrag() {
         if (drag_) {
-            runtime_.cancelLayoutObjectOverride(singleSelectedId());
+            sceneTransforms_.cancel();
             releaseDrag();
             refreshInspector();
         }
@@ -1579,7 +1568,7 @@ private:
     void changeHistory(bool redo) {
         cancelDrag();
         std::string error;
-        const bool saved = redo ? runtime_.redoSceneEdit(&error) : runtime_.undoSceneEdit(&error);
+        const bool saved = redo ? sceneTransforms_.redo(error) : sceneTransforms_.undo(error);
         if (saved) {
             refreshHierarchy();
             if (commands_) {
@@ -1592,26 +1581,20 @@ private:
             : QString::fromStdString(error), 5000);
     }
 
-    EditorProjectLayoutEdit layoutEdit(const EditorProjectLayoutObject& object) const {
-        return {
-            .stableId = singleSelectedId(),
-            .translation = object.translation,
-            .rotationDegrees = object.rotationDegrees,
-            .scale = object.scale,
-            .suppressed = object.suppressed
-        };
-    }
-
     void setTransformAxis(const TransformChannel& channel, std::size_t axis, float value) {
         cancelDrag();
-        const auto object = selectedObject();
-        if (!editingScene() || !(object.capabilities & channel.capability) || value == (object.*channel.value)[axis]) {
+        const auto* selected = singleSelectedId();
+        if (!editingScene() || !selected) {
             return;
         }
-        auto edit = layoutEdit(object);
+        const auto target = sceneTransforms_.inspect(selected);
+        if (!target || !(target->capabilities & channel.capability) || value == (target->transform.*channel.edit)[axis]) {
+            return;
+        }
+        auto edit = target->transform;
         (edit.*channel.edit)[axis] = value;
         std::string error;
-        const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
+        const bool saved = sceneTransforms_.apply(*target, edit, error);
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Transform saved.") : QString::fromStdString(error), 5000);
     }
@@ -1635,14 +1618,18 @@ private:
 
     void setSelectedObjectEnabled(bool enabled) {
         cancelDrag();
-        const auto object = selectedObject();
-        if (!editingScene() || !(object.capabilities & EditorProjectLayoutSuppress) || enabled == !object.suppressed) {
+        const auto* selected = singleSelectedId();
+        if (!editingScene() || !selected) {
             return;
         }
-        auto edit = layoutEdit(object);
+        const auto target = sceneTransforms_.inspect(selected);
+        if (!target || !(target->capabilities & EditorProjectLayoutSuppress) || enabled == !target->transform.suppressed) {
+            return;
+        }
+        auto edit = target->transform;
         edit.suppressed = !enabled;
         std::string error;
-        const bool saved = runtime_.setLayoutObjectOverride(edit, &error);
+        const bool saved = sceneTransforms_.apply(*target, edit, error);
         if (saved) {
             hoveredHandle_.reset();
             refreshHierarchy();
@@ -2208,6 +2195,7 @@ private:
 
     Project& project_;
     IEditorProjectRuntime& runtime_;
+    EditorSceneTransforms sceneTransforms_;
     qt::GamePreview game_;
     QPointer<QLabel> status_;
     QPointer<QStatusBar> statusBar_;

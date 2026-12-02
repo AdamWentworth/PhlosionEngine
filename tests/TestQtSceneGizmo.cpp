@@ -1,4 +1,5 @@
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtSceneGizmo.h"
 
 #include <cmath>
@@ -28,8 +29,8 @@ const EditorProjectLayoutObject kObject{
     .viewportVisible = true
 };
 
-EditorProjectLayoutEdit originalEdit() {
-    return {.stableId = kObject.stableId, .translation = kObject.translation,
+SceneTransform originalEdit() {
+    return {.translation = kObject.translation,
             .rotationDegrees = kObject.rotationDegrees, .scale = kObject.scale};
 }
 
