@@ -37,7 +37,7 @@ add_custom_target(GameModule
     set(ENV{PHLOSION_FIXTURE_HANDSHAKE} "${handshake}")
     execute_process(
         COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --rebuild-gameplay --frames=6
-            --open-scene-at=2:fixture/alternate "--state-directory=${root}/profile"
+            --open-scene-at=2:fixture/alternate "--state-directory=${root}/profile" ${ARGN}
         TIMEOUT 55
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${root}/stdout.log" "${output}")
@@ -73,4 +73,5 @@ file(COPY_FILE "${WORKING_MODULE}" "${valid_replacement}")
 # Distinct output bytes keep the copy operation observable without changing its ABI.
 file(APPEND "${valid_replacement}" "Qt gameplay reload fixture")
 check_reload(success "${valid_replacement}" "0" "restored scene=fixture/alternate")
+check_reload(hidden "${valid_replacement}" "0" "restored scene=fixture/alternate" --hidden --viewport-size=640x360)
 check_reload(rollback "${REJECTED_MODULE}" "1" "restored previous module scene=fixture/alternate")

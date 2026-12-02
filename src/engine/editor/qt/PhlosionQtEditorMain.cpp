@@ -671,10 +671,12 @@ public:
     }
 
     bool canReload() const {
-        return presented_ && isExposed() && !closed_ && !drag_ && !cameraDrag_ &&
-            (!standaloneBusy_ || !standaloneBusy_()) && !QApplication::activeModalWidget() &&
+        if (!presented_ || closed_ || (standaloneBusy_ && standaloneBusy_())) {
+            return false;
+        }
+        return !hiddenViewport_.isEmpty() || (isExposed() && !drag_ && !cameraDrag_ && !QApplication::activeModalWidget() &&
             QApplication::mouseButtons() == Qt::NoButton && !qobject_cast<QLineEdit*>(QApplication::focusWidget()) &&
-            !qobject_cast<QDoubleSpinBox*>(QApplication::focusWidget());
+            !qobject_cast<QDoubleSpinBox*>(QApplication::focusWidget()));
     }
 
     void closeProject() {
