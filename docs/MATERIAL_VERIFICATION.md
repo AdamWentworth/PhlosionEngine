@@ -115,8 +115,9 @@ on the left half of the patch.
 
 ## Capture matrix and guard
 
-`tools/material_fixture/run_capture_matrix.ps1` captures three cases x three
-native APIs x two hosts (18 images), records the engine revision/baseline, dirty
+`tools/material_fixture/run_capture_matrix.ps1` captures three cases in Qt
+and the standalone runtime on D3D12 and Vulkan (12 images). The legacy editor
+matrix also includes OpenGL (18 images). The runner records the engine revision/baseline, dirty
 state, per-binary SHA-256 and size, requested capture frames and parsed log
 provenance, and then runs `MaterialFixtureGuard matrix --require-complete`. It
 captures the editor viewport first, derives the validated viewport dimensions
@@ -130,13 +131,15 @@ resolved to a commit and must match HEAD.
 
 `MaterialFixtureGuard`:
 
-- loads PNGs, detects the fixture's green background band so editor chrome never
-  contaminates a comparison, and compares all 18 same-size cross-API pairs and
-  all nine runtime/editor pairs with the approved limits (normalized MAE <= 0.01,
+- samples the constant-color interior of each diagnostic patch half, excluding
+  the half-texel blend at the split and wrap edge;
+- compares full viewport captures from Qt and crops the legacy editor's dock
+  chrome using the fixture's green background band. The guard compares each
+  cross-API and runtime/editor pair with the approved limits (normalized MAE <= 0.01,
   RMSE <= 0.08, changed ratio <= 0.05 at channel tolerance 8) that cannot be
   loosened;
-- requires exactly the unique `{runtime, editor} x {opengl, vulkan, d3d12} x
-  three cases` Cartesian set, a zero exit code, exactly one matching
+- requires every case for both hosts on each API in the selected editor matrix,
+  a zero exit code, exactly one matching
   `[Screenshot][<Backend>] WROTE` record at the requested frame, a passing parity
   contract for that API and no OpenGL compatibility fallback;
 - re-hashes the runtime, editor, plugin and guard binaries and requires the
@@ -266,12 +269,13 @@ those equations.
 ## Running it
 
 ```powershell
-cmake --build build-presentation --config Debug --parallel 8
-ctest --test-dir build-presentation -C Debug --output-on-failure
-powershell -NoProfile -ExecutionPolicy Bypass `
-    -File tools/material_fixture/run_capture_matrix.ps1 `
-    -EngineRoot . -RunId my-run
+cmake --build --preset editor
+cmake --build build --config RelWithDebInfo --target MaterialFixtureGuard MaterialFixtureRuntime MaterialFixtureEditorPlugin
+.\tools\material_fixture\run_capture_matrix.ps1 -RunId my-run
 ```
+
+To run the legacy matrix, build OpenGL and use
+`-EditorHost legacy -Apis opengl,vulkan,d3d12` with the legacy build.
 
 `MaterialFixtureGuard` also exposes `detect`, `compare`, `expect`, `handshake`,
 `synth` and `echo` subcommands for individual images and handshakes.

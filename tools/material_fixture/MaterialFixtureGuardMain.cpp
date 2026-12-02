@@ -812,6 +812,10 @@ int runMatrix(const std::vector<std::string>& arguments) {
         return fail(error);
     }
     std::vector<std::string> manifestFailures;
+    const auto editorHost = manifest.value("editor_host", std::string{"legacy"});
+    if (editorHost != "qt" && editorHost != "legacy") {
+        manifestFailures.push_back("manifest editor_host is unknown: " + editorHost);
+    }
     Thresholds thresholds;
     parseThresholds(manifest, thresholds, manifestFailures);
     checkBinaryIdentities(manifest, manifestFailures);
@@ -885,7 +889,9 @@ int runMatrix(const std::vector<std::string>& arguments) {
     std::set<std::string> apis;
     std::set<std::string> cases;
     const std::set<std::string> allowedHosts{"runtime", "editor"};
-    const std::set<std::string> allowedApis{"opengl", "vulkan", "d3d12"};
+    const auto allowedApis = editorHost == "qt"
+        ? std::set<std::string>{"vulkan", "d3d12"}
+        : std::set<std::string>{"opengl", "vulkan", "d3d12"};
     std::map<std::string, int> captureFrames;
     if (manifest.find("capture_frames") != manifest.end() &&
         manifest.at("capture_frames").is_object()) {
@@ -1126,6 +1132,7 @@ int runMatrix(const std::vector<std::string>& arguments) {
 
             FixtureImage image;
             std::string imageError;
+            const bool qtCapture = entry.host == "editor" && editorHost == "qt";
             if (entry.resolvedPng.empty() ||
                 !std::filesystem::exists(entry.resolvedPng)) {
                 entry.failures.push_back("entry produced no capture");
@@ -1152,7 +1159,9 @@ int runMatrix(const std::vector<std::string>& arguments) {
                         "log");
                 }
                 FixtureCrop crop;
-                if (!detectFixtureViewport(image, crop, &imageError)) {
+                if (qtCapture) {
+                    entry.crop = std::move(image);
+                } else if (!detectFixtureViewport(image, crop, &imageError)) {
                     entry.failures.push_back(imageError);
                 } else {
                     entry.crop = cropFixtureImage(image, crop);
@@ -1242,6 +1251,17 @@ int runMatrix(const std::vector<std::string>& arguments) {
                                 "editor metrics have no renderer backend");
                         }
                         const auto captureFound = metrics.find("capture");
+                        if (qtCapture) {
+                            int viewportWidth = 0;
+                            int viewportHeight = 0;
+                            if (captureFound == metrics.end() || !captureFound->is_object() ||
+                                captureFound->value("host", std::string{}) != "qt" || !captureFound->value("hidden", false) ||
+                                !jsonInt(*captureFound, "viewport_width", 1, 4096, viewportWidth) ||
+                                !jsonInt(*captureFound, "viewport_height", 1, 4096, viewportHeight) ||
+                                viewportWidth != entry.pngWidth || viewportHeight != entry.pngHeight) {
+                                entry.failures.push_back("editor metrics do not describe the hidden Qt capture");
+                            }
+                        }
                         int frames = 0;
                         if (captureFound != metrics.end() &&
                             captureFound->is_object() &&
@@ -1440,9 +1460,9 @@ int runMatrix(const std::vector<std::string>& arguments) {
     // sizes: the capture runner derives the editor viewport first and records the
     // standalone host at exactly those dimensions, so the same approved limits
     // (MAE 0.01, RMSE 0.08, changed ratio 0.05 at channel tolerance 8) gate the
-    // nine host pairs as well.
+    // host pairs as well.
     nlohmann::json crossHost = nlohmann::json::array();
-    for (const char* api : {"opengl", "vulkan", "d3d12"}) {
+    for (const auto& api : allowedApis) {
         for (const auto& info : fixtureCaseCatalog()) {
             const Entry* runtimeEntry = nullptr;
             const Entry* editorEntry = nullptr;

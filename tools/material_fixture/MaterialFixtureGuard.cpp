@@ -356,8 +356,9 @@ InteriorRect patchHalfInterior(const FixtureImage& viewport,
     const int verticalInset =
         std::max(1, static_cast<int>(std::lround(region.height * 0.20)));
     const int halfWidth = region.width / 2;
-    const int horizontalInset =
-        std::max(1, static_cast<int>(std::lround(halfWidth * 0.12)));
+    // The authored eight-texel maps blend across the split and the wrap edge
+    // for up to half a texel. Account for that footprint and rectangle rounding.
+    const int horizontalInset = static_cast<int>(std::ceil(region.width / 16.0)) + 1;
     const int startX = half == PatchHalf::Left
         ? region.x + horizontalInset
         : region.x + halfWidth + horizontalInset;
