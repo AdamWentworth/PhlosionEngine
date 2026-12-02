@@ -468,6 +468,9 @@ cmake --install build --config RelWithDebInfo --component FixtureRuntime --prefi
 The package check cooks two independent source copies and compares SHA-256
 for each output file. The native check runs the relocated package from a
 separate working directory with the Windows system PATH on D3D12 and Vulkan.
+Pass `--validate-cooked --cooked-root=<directory>` to the standalone executable
+to validate the selected scene and its required dependencies without opening
+a window. The command prints the resolved scene root and content hash.
 
 On Ubuntu x64, the same component stages the Linux executable and bundled
 Vulkan shaders. The target system supplies the Vulkan loader, driver, and C++

@@ -45,6 +45,7 @@ struct Arguments {
     int screenshotFrame = 6;
     bool hidden = true;
     bool play = false;
+    bool validateCooked = false;
 };
 
 std::string envOrEmpty(const char* name) {
@@ -112,6 +113,8 @@ Arguments parseArguments(int argc, char** argv) {
         } else if (const auto screenshotValue = valueAfter("--screenshot-frame=")) {
             arguments.screenshotFrame =
                 parseInt(*screenshotValue, "--screenshot-frame");
+        } else if (argument == "--validate-cooked") {
+            arguments.validateCooked = true;
         } else if (argument == "--play") {
             arguments.play = true;
             arguments.hidden = false;
@@ -124,6 +127,10 @@ Arguments parseArguments(int argc, char** argv) {
     arguments.width = std::clamp(arguments.width, 64, 4096);
     arguments.height = std::clamp(arguments.height, 64, 4096);
     arguments.screenshotFrame = std::clamp(arguments.screenshotFrame, 1, 10000);
+    if (arguments.validateCooked && (arguments.cookedRoot.empty() || !arguments.hidden ||
+                                     !arguments.handshakePath.empty())) {
+        throw std::runtime_error("--validate-cooked requires --cooked-root and runs without playback or a render handshake.");
+    }
     return arguments;
 }
 
@@ -266,12 +273,15 @@ void playFixture(Graphics& graphics, const engine::fixture::FixtureContent& cont
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         std::cout << "Usage: PublicAssetFixtureRuntime [--cooked-root=<directory>] [--scene=<id>] "
-                     "[--api=auto|d3d12|vulkan] [--play]\n";
+                     "[--api=auto|d3d12|vulkan] [--play]\n"
+                     "       PublicAssetFixtureRuntime --validate-cooked --cooked-root=<directory> [--scene=<id>]\n";
         return 0;
     }
     try {
         Arguments arguments = parseArguments(argc, argv);
-        arguments.api = engine::render::rendererCandidates(engine::render::defaultRendererPolicy(), arguments.api).front();
+        if (!arguments.validateCooked) {
+            arguments.api = engine::render::rendererCandidates(engine::render::defaultRendererPolicy(), arguments.api).front();
+        }
         const std::optional<FixtureCase> fixtureCase =
             engine::fixture::parseFixtureCase(arguments.fixtureCaseName);
         if (!fixtureCase) {
@@ -297,6 +307,13 @@ int main(int argc, char** argv) {
             ? session.prepare(&error, *variant) : session.prepareCooked(arguments.cookedRoot, &error, *variant);
         if (!prepared) {
             throw std::runtime_error("fixture preparation failed: " + error);
+        }
+        if (arguments.validateCooked) {
+            const auto& content = session.activeContent();
+            std::cout << "[PublicAssetFixture][CookedValidation] scene=" << arguments.sceneId
+                      << " root=" << content.rootAssetId << " hash=" << content.contentHash
+                      << " embedded_files=" << session.archiveFileCount() << '\n';
+            return 0;
         }
 
         Graphics graphics = createGraphics(arguments);

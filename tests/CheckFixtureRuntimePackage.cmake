@@ -81,6 +81,38 @@ if (NOT EXISTS "${package}/content/fixture/scene-b.phscene")
     message(FATAL_ERROR "The cook did not produce the alternate fixture scene.")
 endif()
 
+execute_process(COMMAND ${launch_runtime} "${runtime}" --validate-cooked
+    "--cooked-root=${package}/content" --scene=fixture/alternate
+    WORKING_DIRECTORY "${cwd}" TIMEOUT 25
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${root}/validate-cooked.log" "${output}\n${errors}")
+if (NOT result STREQUAL "0" OR
+    NOT output MATCHES "scene=fixture/alternate root=fixture/scene-b hash=([0-9a-f]+) embedded_files=[1-9]")
+    message(FATAL_ERROR "The installed fixture could not validate its cooked content. See ${root}/validate-cooked.log")
+endif()
+set(validated_hash "${CMAKE_MATCH_1}")
+
+set(dependency "${root}/content second/fixture/leaf/core.bin")
+if (NOT EXISTS "${dependency}")
+    message(FATAL_ERROR "Missing test dependency ${dependency}")
+endif()
+foreach(fault IN ITEMS corrupt missing)
+    if (fault STREQUAL "corrupt")
+        file(APPEND "${dependency}" "corrupt")
+    else()
+        file(REMOVE "${dependency}")
+    endif()
+    execute_process(COMMAND ${launch_runtime} "${runtime}" --validate-cooked
+        "--cooked-root=${root}/content second" --scene=fixture/alternate
+        WORKING_DIRECTORY "${cwd}" TIMEOUT 25
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/validate-${fault}.log" "${output}\n${errors}")
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "fixture preparation failed: .*fixture/leaf/core"
+        OR output MATCHES "CookedValidation")
+        message(FATAL_ERROR "Cooked validation missed the ${fault} dependency. See ${root}/validate-${fault}.log")
+    endif()
+endforeach()
+
 if (CHECK_RENDERS)
     foreach(api IN LISTS apis)
         set(handshake "${root}/${api}.json")
@@ -102,10 +134,8 @@ if (CHECK_RENDERS)
         string(JSON backend GET "${data}" actual_backend)
         string(JSON scene GET "${data}" active root)
         string(JSON hash GET "${data}" active content_hash)
-        if (NOT backend STREQUAL api OR NOT scene STREQUAL "fixture/scene-b" OR
-            (DEFINED captured_hash AND NOT hash STREQUAL captured_hash))
+        if (NOT backend STREQUAL api OR NOT scene STREQUAL "fixture/scene-b" OR NOT hash STREQUAL validated_hash)
             message(FATAL_ERROR "The runtime loaded unexpected cooked data. See ${handshake}")
         endif()
-        set(captured_hash "${hash}")
     endforeach()
 endif()
