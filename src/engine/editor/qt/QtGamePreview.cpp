@@ -88,9 +88,6 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
 void GamePreview::stop() {
     if (active()) {
         suspend();
-        if (sdlInput_ && sdlInput_->replaying()) {
-            sdlInput_->suspend();
-        }
         runtime_.resetGamePreview();
         runtime_.update(0.0f);
         state_ = State::Stopped;

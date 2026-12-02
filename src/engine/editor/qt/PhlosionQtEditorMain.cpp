@@ -13,6 +13,7 @@
 #include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
 #include "QtAssetPreview.h"
+#include "QtAutomationMetrics.h"
 #include "QtGamePreview.h"
 #include "QtProjectCommands.h"
 #include "QtProjectPlay.h"
@@ -67,6 +68,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -95,6 +97,8 @@ struct LaunchOptions {
     QSize gameAspect;
     std::optional<float> fixedDelta;
     std::filesystem::path inputReplay;
+    QString metricsOutput;
+    int metricsWarmupSamples = 10;
     std::vector<ScheduledSceneOpen> sceneOpens;
     bool rebuildGameplay = false;
     QString standalonePlayId;
@@ -466,12 +470,8 @@ public:
         if (aspect.isEmpty() || size.isEmpty()) {
             return size;
         }
-        const auto height = static_cast<qint64>(size.width()) * aspect.height() / aspect.width();
-        if (height <= size.height()) {
-            return QSize(size.width(), std::max(1, static_cast<int>(height)));
-        }
-        const auto width = static_cast<qint64>(size.height()) * aspect.width() / aspect.height();
-        return QSize(std::max(1, static_cast<int>(width)), size.height());
+        const auto fitted = fitGameViewport(size.width(), size.height(), aspect.width(), aspect.height());
+        return QSize(fitted.width, fitted.height);
     }
 
     void setAspect(QSize aspect) {
@@ -515,8 +515,12 @@ public:
         : project_(project), runtime_(project.runtime()),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
-          frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), showOpenError_(showOpenError),
+          frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
+          showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
+        if (!launch.metricsOutput.isEmpty()) {
+            metrics_.emplace(launch.metricsOutput, launch.metricsWarmupSamples);
+        }
         setTitle(QStringLiteral("Scene"));
         beginSceneView();
         timer_.setInterval(16);
@@ -527,6 +531,8 @@ public:
     }
 
     ~SceneViewport() override { closeProject(); }
+
+    bool metricsComplete() const { return !metrics_ || metricsWritten_; }
 
     WorkspaceSnapshot snapshot() const {
         return {sceneId_, camera_, selectedIds_, scenario_->currentData().toString(),
@@ -1747,6 +1753,12 @@ private:
             return;
         }
         try {
+            using Clock = std::chrono::steady_clock;
+            const auto timestamp = [this] { return metrics_ ? Clock::now() : Clock::time_point{}; };
+            const auto milliseconds = [](Clock::time_point start, Clock::time_point end) {
+                return std::chrono::duration<double, std::milli>(end - start).count();
+            };
+            const auto frameStart = timestamp();
             const auto hwnd = reinterpret_cast<HWND>(winId());
             RECT client{};
             if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0) {
@@ -1794,6 +1806,7 @@ private:
             }
             Camera3D activeCamera = camera_.view();
             bool assetReady = false;
+            double simulationMs = 0;
             if (game_.active()) {
                 game_.camera().setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
                 const auto* focus = QApplication::focusWidget();
@@ -1809,7 +1822,9 @@ private:
                     .textEditing = editingText,
                     .viewport = {0, 0, size.width(), size.height()}
                 };
+                const auto simulationStart = timestamp();
                 game_.update(inputContext);
+                simulationMs = milliseconds(simulationStart, timestamp());
                 activeCamera = game_.camera();
                 gameStep_->setEnabled(game_.canStep());
             } else if (previewRuntime_) {
@@ -1844,6 +1859,7 @@ private:
                 .cameraTarget3 = glm::value_ptr(activeTarget),
                 .fixedUpdateRemainderSeconds = game_.active() ? game_.remainder() : 0.0
             };
+            const auto viewportStart = timestamp();
             if (game_.active()) {
                 runtime_.renderGamePreview(context);
             } else {
@@ -1862,7 +1878,13 @@ private:
                     }
                 }
             }
+            const auto viewportEnd = timestamp();
             renderer_->endFrame();
+            if (metrics_) {
+                metrics_->add({.frameMs = milliseconds(frameStart, Clock::now()),
+                               .viewportMs = milliseconds(viewportStart, viewportEnd),
+                               .simulationMs = simulationMs}, *renderer_);
+            }
             if (game_.active()) {
                 game_.presented();
             }
@@ -1892,6 +1914,11 @@ private:
             }
             if (!holdFrameLimit_ && frameLimit_ > 0 && framesRendered_ >= frameLimit_) {
                 timer_.stop();
+                if (metrics_) {
+                    metrics_->write(*renderer_, size, project_.descriptor.projectId, sceneId_,
+                                    game_.active() ? scenario_->currentData().toString() : QString{}, fixedDelta_);
+                    metricsWritten_ = true;
+                }
                 QCoreApplication::quit();
             }
         } catch (const std::exception& error) {
@@ -1934,6 +1961,9 @@ private:
     QPointer<ViewportFrame> viewportFrame_;
     const int frameLimit_;
     const QSize gameAspect_;
+    const std::optional<float> fixedDelta_;
+    std::optional<qt::AutomationMetrics> metrics_;
+    bool metricsWritten_ = false;
     const bool showOpenError_;
     std::function<bool(int)> openScene_;
     std::function<bool()> standaloneBusy_;
@@ -2378,6 +2408,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive || (workspace && !workspace->activeWindow));
             window.show();
             exitCode = application.exec();
+            if (exitCode == 0 && !viewport.metricsComplete()) {
+                throw std::runtime_error("The editor exited before completing its metrics capture.");
+            }
             activationError = viewport.renderError();
         } catch (const std::exception& error) {
             if (!previous || replacement) {
@@ -2422,6 +2455,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
     const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance Game by a fixed time per frame"), QStringLiteral("seconds"));
     const QCommandLineOption replayOption(QStringLiteral("input-replay"), QStringLiteral("Replay scripted SDL Game input in a bounded launch"), QStringLiteral("path"));
+    const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
+    const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
@@ -2432,7 +2467,8 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
-                       aspectOption, deltaOption, replayOption, framesOption, switchOption, stateOption, projectsOption, rebuildOption,
+                       aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
+                       framesOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
 
@@ -2455,6 +2491,20 @@ int main(int argc, char** argv) {
             launch.frameLimit = parser.value(framesOption).toInt(&parsed);
             if (!parsed || launch.frameLimit <= 0) {
                 throw std::runtime_error("--frames must be a positive integer.");
+            }
+        }
+        if (parser.isSet(metricsOption)) {
+            launch.metricsOutput = parser.value(metricsOption);
+            if (launch.metricsOutput.isEmpty() || launch.frameLimit == 0 || launch.rebuildGameplay ||
+                !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--metrics-output requires a path and --frames in a single editor run.");
+            }
+        }
+        if (parser.isSet(metricsWarmupOption)) {
+            bool parsed = false;
+            launch.metricsWarmupSamples = parser.value(metricsWarmupOption).toInt(&parsed);
+            if (launch.metricsOutput.isEmpty() || !parsed || launch.metricsWarmupSamples < 0) {
+                throw std::runtime_error("--metrics-warmup-samples requires --metrics-output and a non-negative integer.");
             }
         }
         int previousFrame = 0;

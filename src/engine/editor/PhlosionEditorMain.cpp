@@ -13,6 +13,7 @@
 #include "engine/editor/EditorSdlGameInput.h"
 #include "engine/input/SdlInputReplay.h"
 #include "engine/editor/EditorGameplayReload.h"
+#include "engine/editor/EditorAutomationMetrics.h"
 #include "engine/editor/EditorPerformanceRecording.h"
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorRenderSurface.h"
@@ -1188,38 +1189,6 @@ double logProjectLoadPhase(
     return milliseconds;
 }
 
-nlohmann::json metricSummary(
-    const std::vector<double>& samples,
-    std::size_t skip = 0u) {
-    nlohmann::json result;
-    if (skip >= samples.size()) {
-        result["sample_count"] = 0u;
-        return result;
-    }
-    std::vector<double> selected(
-        samples.begin() + static_cast<std::ptrdiff_t>(skip),
-        samples.end());
-    std::sort(selected.begin(), selected.end());
-    double total = 0.0;
-    for (const double sample : selected) {
-        total += sample;
-    }
-    const std::size_t percentileIndex =
-        std::min(
-            selected.size() - 1u,
-            static_cast<std::size_t>(
-                std::ceil(
-                    static_cast<double>(selected.size()) *
-                    0.95)) -
-                1u);
-    result["sample_count"] = selected.size();
-    result["mean_ms"] = total / static_cast<double>(selected.size());
-    result["min_ms"] = selected.front();
-    result["max_ms"] = selected.back();
-    result["p95_ms"] = selected[percentileIndex];
-    return result;
-}
-
 void writeAutomationMetrics(
     const Arguments& arguments,
     const LoadedProject* project,
@@ -1273,18 +1242,18 @@ void writeAutomationMetrics(
          renderer.backendId() ? renderer.backendId() : "unknown"},
         {"gpu_name", renderer.activeGpuName()},
         {"gpu_is_discrete", renderer.activeGpuIsDiscrete()},
-        {"cpu_frame_all", metricSummary(cpuFrameMilliseconds)},
+        {"cpu_frame_all", engine::editor::automationMetricSummary(cpuFrameMilliseconds)},
         {"cpu_frame_steady",
-         metricSummary(cpuFrameMilliseconds, arguments.metricsWarmupSamples)},
+         engine::editor::automationMetricSummary(cpuFrameMilliseconds, arguments.metricsWarmupSamples)},
         {"present_wait_all",
-         metricSummary(presentWaitMilliseconds)},
+         engine::editor::automationMetricSummary(presentWaitMilliseconds)},
         {"present_wait_steady",
-         metricSummary(presentWaitMilliseconds, arguments.metricsWarmupSamples)},
-        {"gpu_frame_all", metricSummary(gpuFrameMilliseconds)},
+         engine::editor::automationMetricSummary(presentWaitMilliseconds, arguments.metricsWarmupSamples)},
+        {"gpu_frame_all", engine::editor::automationMetricSummary(gpuFrameMilliseconds)},
         {"gpu_frame_steady",
-         metricSummary(gpuFrameMilliseconds, arguments.metricsWarmupSamples)},
-        {"viewport_cpu_steady", metricSummary(viewportMilliseconds, arguments.metricsWarmupSamples)},
-        {"simulation_cpu_steady", metricSummary(simulationMilliseconds, arguments.metricsWarmupSamples)},
+         engine::editor::automationMetricSummary(gpuFrameMilliseconds, arguments.metricsWarmupSamples)},
+        {"viewport_cpu_steady", engine::editor::automationMetricSummary(viewportMilliseconds, arguments.metricsWarmupSamples)},
+        {"simulation_cpu_steady", engine::editor::automationMetricSummary(simulationMilliseconds, arguments.metricsWarmupSamples)},
         {"live_stats", {{"fps",livePerformance.fps}, {"frame_ms",livePerformance.frameMs},
                         {"gpu_valid",livePerformance.gpuValid}, {"gpu_ms",livePerformance.gpuMs},
                         {"samples",livePerformance.samples}}}};

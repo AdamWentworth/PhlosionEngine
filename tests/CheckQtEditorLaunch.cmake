@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.22)
 file(MAKE_DIRECTORY "${TEST_ROOT}")
 set(handshake "${TEST_ROOT}/scene.json")
 set(screenshot "${TEST_ROOT}/game.png")
-file(REMOVE "${handshake}" "${screenshot}")
+set(metrics "${TEST_ROOT}/timing output/scene.json")
+file(REMOVE "${handshake}" "${screenshot}" "${metrics}")
 if (API STREQUAL "d3d12")
     set(ENV{QT_SCALE_FACTOR} "1")
     set(aspect_width 16)
@@ -33,7 +34,7 @@ execute_process(
         --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview
         "--game-aspect=${aspect_width}:9" --fixed-delta=0.016666667 --frames=8
         --open-scene-at=4:fixture/alternate --open-scene-at=6:fixture/scene
-        "--state-directory=${profile}"
+        "--state-directory=${profile}" "--metrics-output=${metrics}" --metrics-warmup-samples=3
     TIMEOUT 90
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -71,4 +72,21 @@ string(JSON width GET "${scene}" surface width)
 string(JSON height GET "${scene}" surface height)
 if (NOT root STREQUAL "fixture/scene-a" OR NOT width EQUAL initial_width OR NOT height EQUAL initial_height)
     message(FATAL_ERROR "The new Scene did not render at the restored size. See ${TEST_ROOT}/scene.json")
+endif()
+
+file(READ "${metrics}" timings)
+string(JSON schema GET "${timings}" schema)
+string(JSON host GET "${timings}" capture host)
+string(JSON frames GET "${timings}" capture frames)
+string(JSON measured_width GET "${timings}" capture viewport_width)
+string(JSON measured_height GET "${timings}" capture viewport_height)
+string(JSON backend GET "${timings}" renderer backend)
+string(JSON all_samples GET "${timings}" renderer cpu_frame_all sample_count)
+string(JSON steady_samples GET "${timings}" renderer cpu_frame_steady sample_count)
+string(JSON gpu_samples GET "${timings}" renderer gpu_frame_steady sample_count)
+if (NOT schema STREQUAL "phlosion-editor-baseline-metrics-v1" OR NOT host STREQUAL "qt" OR
+    NOT backend STREQUAL API OR NOT frames EQUAL 8 OR NOT all_samples EQUAL 8 OR NOT steady_samples EQUAL 5 OR
+    gpu_samples LESS 1 OR gpu_samples GREATER 5 OR
+    NOT measured_width EQUAL initial_width OR NOT measured_height EQUAL initial_height)
+    message(FATAL_ERROR "Qt reported incorrect metrics. See ${metrics}")
 endif()

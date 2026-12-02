@@ -276,6 +276,15 @@ and `--fixed-delta=<seconds>` to override the cadence. Script frame 1 is
 the first presented Game frame. Scripted play and pause control simulation,
 while scripted focus and pointer state drive the Game input gate.
 
+Add `--metrics-output=<file.json>` to a bounded Qt run to record render
+callback, viewport, Game update, present wait, and available GPU timings.
+The report includes the native backend and the final drawable dimensions.
+`--metrics-warmup-samples=<count>` excludes that many initial presented frames
+from steady summaries and defaults to 10. Bounded Qt runs use the editor's
+normal vsync setting and report present wait separately. The report is written
+after the final frame. Use a separate timing run when benchmarking screenshot
+captures.
+
 Projects with `play_configurations` have a **Play** menu for their standalone
 launch profiles. A profile can build a CMake target first. **Play Output**
 shows the compiler output, and **Stop** cancels an in-progress build.

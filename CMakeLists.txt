@@ -752,6 +752,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/PhlosionQtEditorMain.cpp
         src/engine/editor/qt/QtAssetBrowser.cpp
         src/engine/editor/qt/QtAssetPreview.cpp
+        src/engine/editor/qt/QtAutomationMetrics.cpp
         src/engine/editor/qt/QtProjectPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
         src/engine/editor/qt/QtProjectCommands.cpp
