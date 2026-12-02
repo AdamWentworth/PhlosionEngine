@@ -22,7 +22,12 @@ struct CookAndPlayPrograms {
 std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     const std::string& projectJson, const std::filesystem::path& descriptor);
 
-std::function<void(std::string_view)> addCookAndPlayControls(
+struct CookAndPlayControls {
+    std::function<void(std::string_view)> selectScene;
+    std::function<bool()> busy;
+};
+
+CookAndPlayControls addCookAndPlayControls(
     QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
     const std::filesystem::path& descriptor, bool useVulkan, std::string_view startupScene);
 

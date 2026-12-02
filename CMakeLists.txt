@@ -1753,6 +1753,10 @@ if (PHLOSION_BUILD_TESTS)
     include(CTest)
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
+            add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
+            target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
+            target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+            phlosion_apply_settings(PhlosionQtRejectedGameplayFixture)
             foreach(api IN ITEMS d3d12 vulkan)
                 add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
@@ -1762,6 +1766,18 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
                 set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+                add_test(NAME PhlosionQtGameplayReload-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DWORKING_MODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DREJECTED_MODULE=$<TARGET_FILE:PhlosionQtRejectedGameplayFixture>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-gameplay-test/$<CONFIG>/${api}"
+                    "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+                    "-DTEST_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtGameplayReload.cmake")
+                set_tests_properties(PhlosionQtGameplayReload-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 180)
             endforeach()
         endif()
         add_executable(PhlosionQtSceneCameraTests

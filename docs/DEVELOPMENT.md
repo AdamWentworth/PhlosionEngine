@@ -242,6 +242,18 @@ after specific frames. Each change returns to Scene using the same renderer.
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview --game-aspect=16:9 --fixed-delta=0.016666667 --open-scene-at=6:fixture/scene --frames=12
 ```
 
+Projects with a `gameplay_reload` configuration also have a **Gameplay** menu.
+Use **Rebuild Gameplay** to build the configured CMake target, or enable
+**Auto Reload** to build after source saves settle. **Gameplay Build** shows
+the current status and compiler output.
+
+After a successful build, Qt reopens the active scene and restores the camera,
+selection, and dock layout. Game returns to Scene and retains the scenario
+selection when it is still available. The editor keeps the previous module
+available until the replacement renders successfully. Use
+`--rebuild-gameplay --frames=<count>` to verify one build and reload in a
+bounded launch.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory

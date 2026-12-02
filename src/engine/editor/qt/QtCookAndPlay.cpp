@@ -88,6 +88,8 @@ public:
                                                 : QStringLiteral("These play tools support the startup scene only."));
     }
 
+    bool busy() const { return phase_ != Phase::Idle; }
+
 private:
     enum class Phase { Idle, Cooking, Playing, Stopping };
 
@@ -226,11 +228,14 @@ std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"), tools->value("supports_scene_selection", false)};
 }
 
-std::function<void(std::string_view)> addCookAndPlayControls(
+CookAndPlayControls addCookAndPlayControls(
     QMainWindow& window, QMenu& view, const CookAndPlayPrograms& programs,
     const std::filesystem::path& descriptor, bool useVulkan, std::string_view startupScene) {
     auto* controls = new CookAndPlay(window, view, programs, descriptor, useVulkan, startupScene);
-    return [controls](std::string_view scene) { controls->selectScene(scene); };
+    return {
+        [controls](std::string_view scene) { controls->selectScene(scene); },
+        [controls] { return controls->busy(); }
+    };
 }
 
 } // namespace engine::editor::qt
