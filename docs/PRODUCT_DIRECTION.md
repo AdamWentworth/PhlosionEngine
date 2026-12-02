@@ -255,6 +255,12 @@ with pixel-identical native captures on both Windows renderers. Its small
 Vulkan stages compiled more slowly in the Slang process-launch test.
 [Slang debug overlay pilot](agent-work/lighting-foundation/SLANG_DEBUG_OVERLAY.md)
 
+The December 2 Tracy pilot captured the public asset fixture and a Cyberpunk
+encounter replay on D3D12 and Vulkan. The instrumented builds reproduced
+their ordinary builds' fixed-frame images. The traces distinguish renderer
+startup, Game update, draw submission, and backend GPU time.
+[Tracy viewport pilot](agent-work/lighting-foundation/TRACY_VIEWPORT.md)
+
 The October 31 [workload report](agent-work/lighting-foundation/WORKLOAD_ORGANIZATION.md) documents selected optimized 1080p Medium GPU means:
 
 | API / scene | Before (ms) | After (ms) |
