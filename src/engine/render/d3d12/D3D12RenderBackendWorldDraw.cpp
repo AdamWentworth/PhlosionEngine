@@ -1052,6 +1052,8 @@ void D3D12RenderBackend::drawWorldIndexedMeshInternal(const WorldMeshVertex* ver
         vsConstantsWriteOffset + kWorldViewConstantStride > vsConstantsFrameEnd) {
         return;
     }
+    // View bindings can allocate planar constants from the same frame buffer.
+    worldVsConstantFrameOffset_ = static_cast<UINT>(vsConstantsWriteOffset + kWorldViewConstantStride);
 
     std::memcpy(worldVertexMappedData_ + vertexWriteOffset, vertices, vertexBytes);
     auto* outIndices = reinterpret_cast<std::uint32_t*>(worldIndexMappedData_ + indexWriteOffset);
@@ -1198,7 +1200,6 @@ void D3D12RenderBackend::drawWorldIndexedMeshInternal(const WorldMeshVertex* ver
 
     worldVertexFrameOffset_ = static_cast<UINT>(vertexWriteOffset + vertexBytes);
     worldIndexFrameOffset_ = static_cast<UINT>(indexWriteOffset + indexBytes);
-    worldVsConstantFrameOffset_ = std::max(worldVsConstantFrameOffset_,static_cast<UINT>(vsConstantsWriteOffset + kWorldViewConstantStride));
 #else
     (void)vertices;
     (void)vertexCount;

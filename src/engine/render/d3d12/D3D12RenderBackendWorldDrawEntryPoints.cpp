@@ -78,6 +78,7 @@ void D3D12RenderBackend::drawWorldTriangles(const WorldTriangle* triangles,
         static_cast<std::size_t>(worldVsConstantBufferBytesPerFrame_);
     if (neededBytes == 0 || writeOffset + neededBytes > vertexFrameEnd) return;
     if (vsConstantsWriteOffset + kWorldViewConstantStride > vsConstantsFrameEnd) return;
+    worldVsConstantFrameOffset_ = static_cast<UINT>(vsConstantsWriteOffset + kWorldViewConstantStride);
 
     WorldVertex* out = reinterpret_cast<WorldVertex*>(worldVertexMappedData_ + writeOffset);
     for (std::size_t i = 0; i < safeCount; ++i) {
@@ -168,7 +169,6 @@ void D3D12RenderBackend::drawWorldTriangles(const WorldTriangle* triangles,
     ++frameDrawCalls_;
     frameTriangles_ += static_cast<std::uint64_t>(vertexCount / 3u);
     worldVertexFrameOffset_ = static_cast<UINT>(writeOffset + neededBytes);
-    worldVsConstantFrameOffset_ = std::max(worldVsConstantFrameOffset_,static_cast<UINT>(vsConstantsWriteOffset + kWorldViewConstantStride));
 #else
     (void)triangles;
     (void)triangleCount;
