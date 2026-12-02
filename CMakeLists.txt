@@ -1804,11 +1804,11 @@ if (PHLOSION_BUILD_TESTS)
                 "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-install-test/$<CONFIG>"
                 "-DCHECK_RENDERS=${PHLOSION_BUILD_GPU_TESTS}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorInstall.cmake")
-            set_tests_properties(PhlosionQtEditorInstall PROPERTIES TIMEOUT 100)
+            set_tests_properties(PhlosionQtEditorInstall PROPERTIES TIMEOUT 125)
         endif()
         if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
             set_tests_properties(PhlosionQtEditorInstall PROPERTIES
-                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 250)
+                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
             add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
             target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
             target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
@@ -1834,11 +1834,13 @@ if (PHLOSION_BUILD_TESTS)
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
                     "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
+                    "-DRUNTIME=$<TARGET_FILE:PublicAssetFixtureRuntime>"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-scene-transform-test/$<CONFIG>/${api}"
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtSceneTransformScript.cmake")
                 set_tests_properties(PhlosionQtSceneTransformScript-${api} PROPERTIES
-                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 100)
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 175)
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"

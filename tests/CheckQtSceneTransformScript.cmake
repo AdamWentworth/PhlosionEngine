@@ -42,6 +42,34 @@ function(check_pose index frame x yaw scale disabled)
     endif()
 endfunction()
 
+function(cook_and_capture case)
+    set(cooked "${root}/cooked-${case}")
+    execute_process(COMMAND "${COOKER}" "${project}" "${cooked}" --scene=fixture/scene
+        TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "0")
+        message(FATAL_ERROR "${case} scene cook failed (${result}).\n${output}\n${errors}")
+    endif()
+    set(report "${root}/runtime-${case}.json")
+    set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${root}/runtime-${case}.png")
+    set(ENV{PHLOSION_BACKEND_SCREENSHOT_FRAME} "2")
+    set(ENV{PHLOSION_BACKEND_SCREENSHOT_DEFER} "0")
+    execute_process(COMMAND "${RUNTIME}" "--api=${API}" "--cooked-root=${cooked}"
+        "--handshake=${report}" --logical-frame=0 --screenshot-frame=2
+        TIMEOUT 20 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/runtime-${case}.log" "${output}\n${errors}")
+    if (NOT result STREQUAL "0" OR NOT EXISTS "${report}" OR NOT EXISTS "${root}/runtime-${case}.png")
+        message(FATAL_ERROR "The standalone runtime did not render ${case} (${result}). See ${root}/runtime-${case}.log")
+    endif()
+    file(READ "${report}" data)
+    string(JSON backend GET "${data}" actual_backend)
+    string(JSON host GET "${data}" host)
+    if (NOT backend STREQUAL API OR NOT host STREQUAL "runtime")
+        message(FATAL_ERROR "The cooked fixture used an unexpected backend or host. See ${report}")
+    endif()
+    set("runtime_${case}" "${data}" PARENT_SCOPE)
+endfunction()
+
+cook_and_capture(source)
 run_editor(draft 4 [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[
     {"frame":0,"op":"preview","object":"marker","translation":[0.5,0.25,0]},
@@ -89,6 +117,16 @@ if (NOT EXISTS "${scene}" OR EXISTS "${root}/profile")
 endif()
 
 file(SHA256 "${scene}" before)
+cook_and_capture(edited)
+string(JSON source_marker TYPE "${runtime_source}" objects marker)
+string(JSON edited_marker ERROR_VARIABLE marker_error TYPE "${runtime_edited}" objects marker)
+string(JSON source_triangles GET "${runtime_source}" active triangles)
+string(JSON edited_triangles GET "${runtime_edited}" active triangles)
+if (NOT source_marker STREQUAL "OBJECT" OR NOT marker_error MATCHES "not found" OR
+    NOT edited_triangles LESS source_triangles)
+    message(FATAL_ERROR "The cooked edit did not hide its saved marker in the standalone runtime. See ${root}")
+endif()
+
 file(WRITE "${root}/invalid-steps.json" [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[
     {"frame":0,"op":"apply","object":"marker","translation":[0,0,0]},

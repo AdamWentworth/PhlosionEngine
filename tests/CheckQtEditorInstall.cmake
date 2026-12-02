@@ -34,6 +34,15 @@ execute_process(
 if (NOT result STREQUAL "0" OR NOT output MATCHES "--viewport-size")
     message(FATAL_ERROR "The relocated Qt editor could not start (${result}).\n${output}\n${errors}")
 endif()
+
+set(cooked "${TEST_ROOT}/cooked sample-${suffix}")
+execute_process(
+    COMMAND "${prefix}/PublicAssetFixtureCook.exe" "${prefix}/PublicAssetFixture.phlosion.project.json" "${cooked}"
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT EXISTS "${cooked}/fixture/scene-a.phscene")
+    message(FATAL_ERROR "The relocated sample could not cook its scene (${result}).\n${output}\n${errors}")
+endif()
 if (NOT CHECK_RENDERS)
     return()
 endif()
@@ -60,6 +69,26 @@ foreach(api IN ITEMS d3d12 vulkan)
     if (NOT backend STREQUAL api OR NOT project STREQUAL "phlosion-public-asset-fixture" OR
         NOT output MATCHES "size=640x360 frame=2")
         message(FATAL_ERROR "The relocated editor did not render its sample on ${api}. See ${prefix}/${api}.log")
+    endif()
+
+    set(screenshot "${prefix}/runtime-${api}.png")
+    set(handshake "${prefix}/runtime-${api}.json")
+    set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
+    execute_process(
+        COMMAND "${prefix}/PublicAssetFixtureRuntime.exe" "--api=${api}" "--cooked-root=${cooked}"
+            "--handshake=${handshake}" --width=640 --height=360 --screenshot-frame=2
+        WORKING_DIRECTORY "${cwd}"
+        TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${prefix}/runtime-${api}.log" "${output}\n${errors}")
+    if (NOT result STREQUAL "0" OR NOT EXISTS "${handshake}" OR NOT EXISTS "${screenshot}")
+        message(FATAL_ERROR "The relocated sample runtime failed on ${api} (${result}). See ${prefix}/runtime-${api}.log")
+    endif()
+    file(READ "${handshake}" data)
+    string(JSON backend GET "${data}" actual_backend)
+    string(JSON host GET "${data}" host)
+    string(JSON active GET "${data}" active root)
+    if (NOT backend STREQUAL api OR NOT host STREQUAL "runtime" OR NOT active STREQUAL "fixture/scene-a")
+        message(FATAL_ERROR "The relocated runtime did not render the cooked scene. See ${handshake}")
     endif()
 endforeach()
 

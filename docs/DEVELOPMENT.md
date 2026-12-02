@@ -445,7 +445,9 @@ project artifacts when the corresponding ABI or material interface changes.
 ## Verify a change
 
 To reproduce the Qt CI checks locally, build and run the CPU contracts. These
-include starting a relocated Qt install with the staged Windows platform plugin.
+include starting a relocated Qt install with the staged Windows platform plugin
+and cooking its bundled sample. The native checks also start the relocated
+standalone runtime with that cooked sample on both renderers.
 
 ```powershell
 cmake --preset vs2026-qt-contracts -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64 -DPHLOSION_WARNINGS_AS_ERRORS=ON
