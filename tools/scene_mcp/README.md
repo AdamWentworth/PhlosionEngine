@@ -88,6 +88,13 @@ ticks processed since the scenario started. Projects with SDL Game input can
 also accept `key_events`, each with a one-based `frame`, SDL key name in `key`,
 and `down` state. Events at the same frame run in the order supplied.
 
+Use `record_viewport_performance` to measure a hidden 1280×720 viewport after
+two seconds of warmup. Pass a Game `preview_id` to measure that scenario.
+`seconds` accepts 1 through 30 and defaults to 5. The result includes the
+actual backend, build configuration, GPU name, starting camera, and p50,
+p95, and p99 timings. It uses the same recorder as the Performance dock.
+Use the same scene, camera, renderer, and hardware when comparing runs.
+
 `preview_transforms` accepts a prepared plan and uses the same hidden Scene
 viewport to render it before saving. It checks the full expected transforms,
 returns the observed transforms with the PNG, and discards the preview.

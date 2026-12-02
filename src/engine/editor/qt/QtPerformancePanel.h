@@ -22,6 +22,7 @@ struct PerformanceRequest {
     double duration = 30;
     double warmup = 2;
     QString output;
+    bool exitAfterSave = false;
 };
 
 struct PerformanceContext {
@@ -54,6 +55,7 @@ public:
     void resetLive();
     const QString& automationError() const { return automationError_; }
     bool automationComplete() const { return !request_ || saved_; }
+    bool shouldExitAfterRecording() const { return request_ && request_->exitAfterSave && saved_; }
 
 private:
     void begin(const PerformanceContext& context, const Camera3D& camera, const IEditorProjectRuntime& runtime);

@@ -3,6 +3,7 @@
 #include "engine/editor/EditorBuildProfile.h"
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <string>
 
 bool test_editor_performance_contract(std::string& error) {
@@ -36,8 +37,15 @@ bool test_editor_performance_contract(std::string& error) {
         error="A recording must end on real elapsed frame time with warmup excluded."; return false;
     }
     const auto metric = summarizePerformance({1, 2, 3, 4, 90, -1, std::numeric_limits<double>::quiet_NaN()});
-    if (metric.samples != 5 || metric.meanMs != 20 || metric.p95Ms != 90 || metric.maxMs != 90) {
+    if (metric.samples != 5 || metric.meanMs != 20 || metric.p50Ms != 3 || metric.p95Ms != 90 || metric.maxMs != 90) {
         error="Recordings must retain frame spikes and reject invalid observations."; return false;
+    }
+    std::vector<double> percentiles(100);
+    std::iota(percentiles.begin(), percentiles.end(), 1.0);
+    const auto tail = summarizePerformance(percentiles);
+    if (tail.p50Ms != 50 || tail.p95Ms != 95 || tail.p99Ms != 99 || tail.maxMs != 100) {
+        error = "Recording percentiles must select the nearest ranks.";
+        return false;
     }
     recording.start(.1, 0);
     recording.add({.frameMs=10});

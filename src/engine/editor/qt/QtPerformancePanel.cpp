@@ -26,7 +26,8 @@ QString milliseconds(double value) { return QString::number(value, 'f', 2) + QSt
 
 QJsonObject timingSummary(const PerformanceMetric& metric) {
     return {{QStringLiteral("samples"), static_cast<qint64>(metric.samples)},
-            {QStringLiteral("mean_ms"), metric.meanMs}, {QStringLiteral("p95_ms"), metric.p95Ms},
+            {QStringLiteral("mean_ms"), metric.meanMs}, {QStringLiteral("p50_ms"), metric.p50Ms},
+            {QStringLiteral("p95_ms"), metric.p95Ms}, {QStringLiteral("p99_ms"), metric.p99Ms},
             {QStringLiteral("max_ms"), metric.maxMs}};
 }
 

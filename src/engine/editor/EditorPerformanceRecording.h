@@ -6,7 +6,7 @@
 namespace engine::editor {
 struct PerformanceMetric {
     std::size_t samples = 0;
-    double meanMs = 0, p95Ms = 0, maxMs = 0;
+    double meanMs = 0, p50Ms = 0, p95Ms = 0, p99Ms = 0, maxMs = 0;
 };
 inline PerformanceMetric summarizePerformance(std::vector<double> values) {
     std::erase_if(values, [](double v) { return !std::isfinite(v) || v < 0; });
@@ -14,8 +14,10 @@ inline PerformanceMetric summarizePerformance(std::vector<double> values) {
     std::sort(values.begin(), values.end());
     double sum = 0;
     for (double value : values) sum += value;
-    const auto p95 = static_cast<std::size_t>(std::ceil(values.size() * .95)) - 1;
-    return {values.size(), sum / values.size(), values[p95], values.back()};
+    const auto percentile = [&](double fraction) {
+        return values[static_cast<std::size_t>(std::ceil(values.size() * fraction)) - 1];
+    };
+    return {values.size(), sum / values.size(), percentile(.50), percentile(.95), percentile(.99), values.back()};
 }
 
 // A finite capture of real host frames. Fixed simulation delta never controls

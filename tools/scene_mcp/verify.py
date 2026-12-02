@@ -105,7 +105,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
             shutil.copy2(binary / f"{name}{executable_suffix}", root)
         arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
-        read_tools.update({"capture_viewport", "capture_cooked_scene", "capture_game_preview", "preview_transforms"})
+        read_tools.update({"capture_viewport", "capture_cooked_scene", "capture_game_preview", "preview_transforms",
+                           "record_viewport_performance"})
         if sys.platform == "win32":
             for name in ("dxcompiler.dll", "dxil.dll"):
                 shutil.copy2(binary / name, root)
@@ -189,8 +190,17 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert authored.read_bytes() == original
         if qt_editor is not None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
+            await rejects(client, "record_viewport_performance", {"preview_id": "fixture/missing"}, "No unique Game scenario")
             single = await call(client, "prepare_transforms", {"edits": requested[:1]})
             for renderer in renderers:
+                for view, params in (("Scene", {}), ("Game", {"preview_id": scenario["id"]})):
+                    perf = await call(client, "record_viewport_performance",
+                                      {"renderer": renderer, "seconds": 1, **params})
+                    assert perf["schema"] == "phlosion-performance-summary-v1" and "frames" not in perf
+                    assert perf["context"]["view"] == view and perf["context"]["backend"] == renderer
+                    assert perf["warmup_seconds"] == 2 and perf["recorded_seconds"] >= 1 - 1e-6
+                    frame = perf["frame"]
+                    assert frame["samples"] > 0 and 0 < frame["p50_ms"] <= frame["p95_ms"] <= frame["p99_ms"] <= frame["max_ms"]
                 baseline[renderer] = await viewport(client, renderer)
                 game, playback = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
                 assert playback["game_preview"] == scenario["id"] and playback["render_frame"] == 8

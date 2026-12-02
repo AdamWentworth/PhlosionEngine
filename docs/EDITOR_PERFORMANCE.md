@@ -18,6 +18,9 @@ For a scripted run, use `--record-performance-at=<frame>` to begin after the
 specified zero-based presented frame. Set `--record-performance-seconds`,
 `--record-performance-warmup-seconds`, and `--performance-output` as needed.
 A bounded run fails if it reaches `--frames` before completing the recording.
+Add `--exit-after-performance-recording` to close as soon as the report is
+saved. The frame count then sets an upper limit. Reports include nearest-rank
+p50, p95, and p99 for frame, CPU, GPU, and present timings.
 Use separate output paths when also requesting `--metrics-output`.
 
 ## Legacy live viewport statistics

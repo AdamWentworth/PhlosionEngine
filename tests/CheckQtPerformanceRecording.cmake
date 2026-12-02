@@ -10,7 +10,7 @@ set(arguments "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}"
 
 execute_process(
     COMMAND ${arguments} --stats --game-preview=fixture/marker-playback --play-game-preview
-        --frames=45 --record-performance-at=2 --record-performance-seconds=0.15
+        --frames=10000 --exit-after-performance-recording --record-performance-at=2 --record-performance-seconds=0.15
         --record-performance-warmup-seconds=0.04 "--performance-output=${report}"
     TIMEOUT 45 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${TEST_ROOT}/record.log" "${output}\n${errors}")
@@ -28,12 +28,17 @@ string(JSON duration GET "${data}" recorded_seconds)
 string(JSON samples GET "${data}" frame samples)
 string(JSON frame_count LENGTH "${data}" frames)
 string(JSON mean GET "${data}" frame mean_ms)
+string(JSON p50 GET "${data}" frame p50_ms)
+string(JSON p95 GET "${data}" frame p95_ms)
+string(JSON p99 GET "${data}" frame p99_ms)
+string(JSON worst GET "${data}" frame max_ms)
 string(JSON gpu_samples GET "${data}" gpu samples)
 string(JSON camera LENGTH "${data}" starting_setup camera_position)
 if (NOT schema STREQUAL "phlosion-performance-recording-v1" OR NOT host STREQUAL "qt" OR
     NOT backend STREQUAL API OR NOT view STREQUAL "Game" OR NOT scenario STREQUAL "fixture/marker-playback" OR
     NOT warmup EQUAL 0.04 OR duration LESS 0.15 OR NOT samples EQUAL frame_count OR
-    samples LESS 1 OR mean LESS 2 OR gpu_samples LESS 1 OR gpu_samples GREATER samples OR NOT camera EQUAL 3)
+    samples LESS 1 OR mean LESS 2 OR p50 LESS_EQUAL 0 OR p95 LESS p50 OR p99 LESS p95 OR worst LESS p99 OR
+    gpu_samples LESS 1 OR gpu_samples GREATER samples OR NOT camera EQUAL 3)
     message(FATAL_ERROR "Incorrect recording metadata or frame data. See ${report}")
 endif()
 

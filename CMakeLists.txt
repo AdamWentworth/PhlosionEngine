@@ -2010,13 +2010,6 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneTransformBatch.cmake")
                 set_tests_properties(PhlosionQtSceneTransformBatch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 90)
-                if (NOT WIN32)
-                    set_tests_properties(PhlosionQtEditorLaunch-${api}
-                        PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
-                        PhlosionQtSceneTransformBatch-${api}
-                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
-                    continue()
-                endif()
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
@@ -2025,6 +2018,13 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtPerformanceRecording.cmake")
                 set_tests_properties(PhlosionQtPerformanceRecording-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+                if (NOT WIN32)
+                    set_tests_properties(PhlosionQtEditorLaunch-${api}
+                        PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
+                        PhlosionQtSceneTransformBatch-${api} PhlosionQtPerformanceRecording-${api}
+                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                    continue()
+                endif()
                 add_test(NAME PhlosionQtGameplayReload-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"

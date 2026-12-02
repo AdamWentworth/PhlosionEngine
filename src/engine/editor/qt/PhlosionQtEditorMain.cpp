@@ -2548,7 +2548,8 @@ private:
                     ++nextSceneOpen_;
                 }
             }
-            if (!holdFrameLimit_ && frameLimit_ > 0 && framesRendered_ >= frameLimit_) {
+            const bool recorded = performance_ && performance_->shouldExitAfterRecording();
+            if (!holdFrameLimit_ && (recorded || (frameLimit_ > 0 && framesRendered_ >= frameLimit_))) {
                 timer_.stop();
                 const auto previewInfo = previewRuntime_ ? previewRuntime_->assetPreviewInfo()
                                                         : EditorProjectAssetPreviewInfo{};
@@ -3265,6 +3266,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption durationOption(QStringLiteral("record-performance-seconds"), QStringLiteral("Record this many real-time seconds"), QStringLiteral("seconds"), QStringLiteral("30"));
     const QCommandLineOption warmupOption(QStringLiteral("record-performance-warmup-seconds"), QStringLiteral("Skip this much time before recording performance"), QStringLiteral("seconds"), QStringLiteral("2"));
     const QCommandLineOption performanceOutputOption(QStringLiteral("performance-output"), QStringLiteral("Write the completed performance recording to this file"), QStringLiteral("path"));
+    const QCommandLineOption exitAfterRecordingOption(QStringLiteral("exit-after-performance-recording"),
+        QStringLiteral("Exit as soon as a scripted performance recording is saved"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
     const QCommandLineOption hiddenOption(QStringLiteral("hidden"), QStringLiteral("Run without showing the editor window"));
     const QCommandLineOption sizeOption(QStringLiteral("viewport-size"), QStringLiteral("Size of a hidden viewport in physical pixels"), QStringLiteral("widthxheight"), QStringLiteral("1280x720"));
@@ -3290,7 +3293,7 @@ int main(int argc, char** argv) {
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
                        selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
-                       statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
+                       statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
@@ -3421,6 +3424,11 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--record-performance-warmup-seconds must be between 0 and 30.");
             }
             recording.output = parser.value(performanceOutputOption);
+            recording.exitAfterSave = parser.isSet(exitAfterRecordingOption);
+            if (recording.exitAfterSave && (parser.isSet(switchOption) || parser.isSet(sceneTransformScriptOption) ||
+                parser.isSet(cookedCaptureOption) || parser.isSet(cookedExportOption))) {
+                throw std::runtime_error("Run --exit-after-performance-recording separately from scene scripts or cooking.");
+            }
             if (parser.isSet(performanceOutputOption) && recording.output.isEmpty()) {
                 throw std::runtime_error("--performance-output requires a file path.");
             }
@@ -3429,7 +3437,8 @@ int main(int argc, char** argv) {
                     QFileInfo(launch.metricsOutput).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
                 throw std::runtime_error("Use separate paths for performance recording and metrics output.");
             }
-        } else if (parser.isSet(durationOption) || parser.isSet(warmupOption) || parser.isSet(performanceOutputOption)) {
+        } else if (parser.isSet(durationOption) || parser.isSet(warmupOption) || parser.isSet(performanceOutputOption) ||
+                   parser.isSet(exitAfterRecordingOption)) {
             throw std::runtime_error("Performance recording options require --record-performance-at.");
         }
         int previousFrame = 0;

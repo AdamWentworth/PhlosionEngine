@@ -24,6 +24,7 @@ Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
 Renderer = Literal["auto", "d3d12", "vulkan"]
 GameRenderFrame = Annotated[int, Field(ge=2, le=9999)]
+RecordingSeconds = Annotated[FiniteFloat, Field(ge=1, le=30)]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
 QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
@@ -182,6 +183,52 @@ class SceneCommand:
             for edit in plan.edits
         ])
         return AppliedTransforms(objects=updated, reverse=reverse)
+
+    def qt_command(self, editor: Path, renderer: Renderer, temp: Path,
+                   width: int, height: int, frames: int) -> list[str]:
+        return [
+            str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
+            f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
+            f"--frames={frames}", "--fixed-delta=0.016666667", f"--state-directory={temp / 'state'}",
+        ]
+
+    def record_performance(self, editor: Path, renderer: Renderer, seconds: float,
+                           game_preview: str | None) -> dict[str, Any]:
+        width, height = 1280, 720
+        with TemporaryDirectory(prefix="phlosion-performance-") as directory:
+            temp = Path(directory)
+            output = temp / "performance.json"
+            command = self.qt_command(editor, renderer, temp, width, height, 100_000)
+            command += ["--exit-after-performance-recording", "--record-performance-at=2",
+                        "--record-performance-warmup-seconds=2", f"--record-performance-seconds={seconds}",
+                        f"--performance-output={output}"]
+            if game_preview is not None:
+                command += [f"--game-preview={game_preview}", "--game-aspect=16:9", "--play-game-preview"]
+            environment = dict(os.environ)
+            environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
+            run_native(command, self.working_directory, self.timeout, (QT_REPORT_PREFIX, QT_SCENE_REPORT_PREFIX),
+                       "Qt performance recording", environment)
+            try:
+                report = json.loads(output.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise ToolError("Qt did not produce a valid performance recording.") from error
+
+        context = report.get("context", {})
+        backend = context.get("backend")
+        if (report.get("schema") != "phlosion-performance-recording-v1" or context.get("host") != "qt" or
+                context.get("project") != self.project_id or context.get("scene") != self.scene_id or
+                (context.get("viewport_width"), context.get("viewport_height")) != (width, height) or
+                context.get("view") != ("Scene" if game_preview is None else "Game") or
+                context.get("scenario") != (game_preview or "") or
+                context.get("playing") is not (game_preview is not None) or
+                backend not in {"d3d12", "vulkan"} or (renderer != "auto" and renderer != backend) or
+                report.get("recorded_seconds", 0) < seconds - 1e-6 or
+                report.get("frame", {}).get("samples") != len(report.get("frames", []))):
+            raise ToolError("Qt returned an incomplete or mismatched performance recording.")
+        del report["frames"]
+        report["starting_setup"].pop("layout_objects", None)
+        report["schema"] = "phlosion-performance-summary-v1"
+        return report
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
                 *, cooked: bool = False, plan: EditPlan | None = None, game_preview: str | None = None,
                 render_frame: int = 8, key_events: list[GameKey] | None = None) -> list[TextContent | ImageContent]:
@@ -193,12 +240,8 @@ class SceneCommand:
             temp = Path(directory)
             snapshot = temp / "viewport.png"
             metrics = temp / "metrics.json"
-            command = [
-                str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
-                f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
-                f"--frames={frames}", "--fixed-delta=0.016666667",
-                f"--state-directory={temp / 'state'}", f"--metrics-output={metrics}",
-            ]
+            command = self.qt_command(editor, renderer, temp, width, height, frames)
+            command.append(f"--metrics-output={metrics}")
             timeout = self.timeout
             environment = dict(os.environ)
             environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
@@ -352,6 +395,19 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return EditPlan(project_id=scene.project_id, scene_id=scene.scene_id, edits=guarded)
 
     if qt_editor is not None:
+        def require_game_preview(preview_id: str) -> None:
+            previews = list_game_previews()["scenarios"]
+            if sum(preview["id"] == preview_id for preview in previews) != 1:
+                raise ToolError(f"No unique Game scenario {preview_id!r} is available in this scene.")
+
+        @server.tool(annotations=read_only)
+        def record_viewport_performance(renderer: Renderer = "auto", seconds: RecordingSeconds = 5,
+                                        preview_id: ObjectId | None = None) -> dict[str, Any]:
+            """Measure 1280x720 Qt viewport timings. Supply a Game scenario ID to measure it instead of Scene."""
+            if preview_id is not None:
+                require_game_preview(preview_id)
+            return scene.record_performance(qt_editor, renderer, seconds, preview_id)
+
         @server.tool(annotations=read_only, structured_output=False)
         def capture_viewport(renderer: Renderer = "auto",
                              asset_id: ObjectId | None = None) -> list[ImageContent | TextContent]:
@@ -373,9 +429,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
             Render frames are zero-based. Optional one-based SDL key events require the project's SDL input adapter.
             """
-            previews = list_game_previews()["scenarios"]
-            if sum(preview["id"] == preview_id for preview in previews) != 1:
-                raise ToolError(f"No unique Game scenario {preview_id!r} is available in this scene.")
+            require_game_preview(preview_id)
             event_frames = [event.frame for event in key_events or []]
             if event_frames and (event_frames != sorted(event_frames) or event_frames[-1] > render_frame + 1):
                 raise ToolError("Game key events must be in frame order and fit inside the capture.")
