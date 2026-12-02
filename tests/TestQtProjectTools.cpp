@@ -12,6 +12,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPushButton>
@@ -210,6 +212,68 @@ bool projectBrowser(const QString& fixture) {
     return qt::chooseProject(&parent, browserPaths, current).isEmpty() && rowsMatch;
 }
 
+bool projectSetup() {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        return false;
+    }
+    const QDir project(sandbox.filePath(QStringLiteral("Project with spaces")));
+    const auto descriptor = project.filePath(QStringLiteral("phlosion.project.json"));
+    const qt::ProjectBrowserPaths paths{sandbox.filePath(QStringLiteral("Workspace profile")), sandbox.path(), {}};
+    QWidget parent;
+    if (!project.mkpath(QStringLiteral("tools")) ||
+        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Unavailable) {
+        return false;
+    }
+    QFile projectFile(descriptor);
+    if (!projectFile.open(QIODevice::WriteOnly) || projectFile.write("{}") != 2) {
+        return false;
+    }
+    projectFile.close();
+    const auto writeLauncher = [&](const QByteArray& body) {
+        QFile script(project.filePath(QStringLiteral("tools/Launch-QtEditor.ps1")));
+        const QByteArray parameters = "param([string]$EditorExecutable, [string]$Configuration, "
+                                      "[string]$StateDirectory, [string]$ProjectsDirectory)\r\n";
+        return script.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+            script.write(parameters) == parameters.size() && script.write(body) == body.size();
+    };
+    if (!writeLauncher(R"(
+        $result = @{
+            editor=$EditorExecutable; config=$Configuration
+            state=$StateDirectory; projects=$ProjectsDirectory; directory=(Get-Location).Path
+        }
+        [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'setup-result.json'), ($result | ConvertTo-Json))
+)") || qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+        return false;
+    }
+    QFile report(project.filePath(QStringLiteral("setup-result.json")));
+    if (!report.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const auto values = QJsonDocument::fromJson(report.readAll()).object();
+    if (values.value(QStringLiteral("editor")).toString() != QCoreApplication::applicationFilePath() ||
+        values.value(QStringLiteral("config")).toString() != QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION) ||
+        values.value(QStringLiteral("state")).toString() != paths.stateDirectory ||
+        values.value(QStringLiteral("projects")).toString() != paths.projectsDirectory ||
+        QDir::fromNativeSeparators(values.value(QStringLiteral("directory")).toString()) != project.path()) {
+        return false;
+    }
+    if (!writeLauncher("Write-Output 'Fixture setup failed'\r\nexit 7\r\n")) {
+        return false;
+    }
+    bool explained = false;
+    QTimer inspect;
+    QObject::connect(&inspect, &QTimer::timeout, &parent, [&] {
+        if (auto* error = parent.findChild<QMessageBox*>()) {
+            explained = error->informativeText().contains(QStringLiteral("code 7")) &&
+                error->detailedText().contains(QStringLiteral("Fixture setup failed"));
+            error->accept();
+        }
+    });
+    inspect.start(10);
+    return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -224,6 +288,10 @@ int main(int argc, char** argv) {
     }
     if (!projectBrowser(app.arguments().value(1))) {
         std::cerr << "Qt project browser did not merge, order, or open the expected projects.\n";
+        return 1;
+    }
+    if (!projectSetup()) {
+        std::cerr << "Qt project setup did not forward launch settings or report the setup failure.\n";
         return 1;
     }
     return 0;

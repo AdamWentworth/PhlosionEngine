@@ -2018,6 +2018,9 @@ int main(int argc, char** argv) {
 
         const bool interactive = launch.frameLimit == 0;
         const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
+        const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
+            !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
+            !launch.fixedDelta && launch.sceneOpens.empty();
         if (!interactive && !parser.isSet(projectOption)) {
             descriptorPath = browserPaths.sampleDescriptor;
         }
@@ -2026,6 +2029,15 @@ int main(int argc, char** argv) {
                 descriptorPath = qt::chooseProject(nullptr, browserPaths);
                 if (descriptorPath.isEmpty()) {
                     return 0;
+                }
+                if (useProjectSetup) {
+                    const auto setup = qt::launchProjectSetup(nullptr, descriptorPath, browserPaths);
+                    if (setup == qt::ProjectSetupResult::Launched) {
+                        return 0;
+                    }
+                    if (setup == qt::ProjectSetupResult::Failed) {
+                        continue;
+                    }
                 }
             }
             descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());

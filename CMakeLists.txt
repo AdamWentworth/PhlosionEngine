@@ -1799,6 +1799,7 @@ if (PHLOSION_BUILD_TESTS)
             src/engine/editor/qt/QtProjectCommands.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
         target_link_libraries(PhlosionQtProjectToolsTests PRIVATE Qt6::Widgets engine_editor_core)
+        target_compile_definitions(PhlosionQtProjectToolsTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
         add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")

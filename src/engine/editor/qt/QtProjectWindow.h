@@ -14,6 +14,8 @@ struct ProjectBrowserPaths {
     QString sampleDescriptor;
 };
 
+enum class ProjectSetupResult { Unavailable, Launched, Failed };
+
 class ProjectWindow final : public QMainWindow {
 public:
     ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace);
@@ -42,7 +44,8 @@ private:
     bool projectOpened_ = false;
 };
 
-void showProjectOpenError(QWidget* parent, const QString& path, const QString& error);
+void showProjectOpenError(QWidget* parent, const QString& path, const QString& error, const QString& details = {});
 QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const QString& currentDescriptor = {});
+ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths);
 
 } // namespace engine::editor::qt

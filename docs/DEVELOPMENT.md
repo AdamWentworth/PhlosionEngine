@@ -109,9 +109,19 @@ subdirectories. **File > Open Project** uses the same browser.
 
 Run `tools/Install-EditorPicker.ps1 -Qt` to add **Phlosion Qt Editor**
 shortcuts on the Desktop and Start menu. These shortcuts discover projects in
-the workstation's sibling `Games` directory. The Qt browser opens descriptors
-directly. Use the game's launcher for any project-specific build, asset setup,
-or environment configuration it requires.
+the workstation's sibling `Games` directory.
+
+When you choose a project's `phlosion.project.json`, Qt runs
+`tools/Launch-QtEditor.ps1` if the project provides it. The script receives
+`-EditorExecutable`, `-Configuration`, `-StateDirectory`, and
+`-ProjectsDirectory` when a discovery directory is configured. It prepares
+the project, starts the supplied editor with the project descriptor and
+workspace options, and exits after starting the editor. The browser shows the
+script's diagnostic output when setup fails. Cyberpunk uses this handoff to
+prepare its content and stage its plugins.
+
+Other projects open directly. Use `--project=<path>` for a preconfigured
+project environment or an automated run.
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. With the fixture open, select **Marker** in Scene or Hierarchy.

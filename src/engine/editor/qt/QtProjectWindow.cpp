@@ -9,6 +9,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -17,6 +18,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
@@ -26,6 +28,8 @@
 #include <algorithm>
 #include <utility>
 #include <vector>
+
+#include <windows.h>
 
 namespace engine::editor::qt {
 namespace {
@@ -207,6 +211,9 @@ void ProjectWindow::launchProject(const QString& path) {
     if (projectKey(descriptor) == projectKey_) {
         return;
     }
+    if (launchProjectSetup(this, descriptor, browserPaths_) != ProjectSetupResult::Unavailable) {
+        return;
+    }
     QStringList arguments{QStringLiteral("--project=") + descriptor,
         QStringLiteral("--state-directory=") + browserPaths_.stateDirectory, QStringLiteral("--show-open-error")};
     if (!browserPaths_.projectsDirectory.isEmpty()) {
@@ -217,11 +224,78 @@ void ProjectWindow::launchProject(const QString& path) {
     }
 }
 
-void showProjectOpenError(QWidget* parent, const QString& path, const QString& error) {
+ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths) {
+    const QFileInfo project(descriptor);
+    if (!project.isFile() || project.fileName().compare(QStringLiteral("phlosion.project.json"), Qt::CaseInsensitive) != 0) {
+        return ProjectSetupResult::Unavailable;
+    }
+    const auto setup = project.dir().filePath(QStringLiteral("tools/Launch-QtEditor.ps1"));
+    if (!QFileInfo(setup).isFile()) {
+        return ProjectSetupResult::Unavailable;
+    }
+
+    QProgressDialog progress(QStringLiteral("Preparing %1…").arg(project.dir().dirName()), {}, 0, 0, parent);
+    progress.setWindowTitle(QStringLiteral("Open Phlosion Project"));
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setWindowFlag(Qt::WindowCloseButtonHint, false);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(0);
+
+    QProcess process;
+    process.setWorkingDirectory(project.absolutePath());
+    process.setProgram(QStringLiteral("powershell.exe"));
+    QStringList arguments{
+        QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-File"), setup,
+        QStringLiteral("-EditorExecutable"), QCoreApplication::applicationFilePath(),
+        QStringLiteral("-Configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION),
+        QStringLiteral("-StateDirectory"), paths.stateDirectory
+    };
+    if (!paths.projectsDirectory.isEmpty()) {
+        arguments.append({QStringLiteral("-ProjectsDirectory"), paths.projectsDirectory});
+    }
+    process.setArguments(arguments);
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+
+    QByteArray output;
+    QEventLoop wait;
+    const auto collect = [&] { output = (output + process.readAll()).right(8000); };
+    QObject::connect(&process, &QProcess::readyRead, &wait, collect);
+    QObject::connect(&process, &QProcess::finished, &wait, &QEventLoop::quit);
+    QObject::connect(&process, &QProcess::errorOccurred, &wait, [&](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            wait.quit();
+        }
+    });
+    process.start();
+    if (process.state() != QProcess::NotRunning) {
+        progress.show();
+        wait.exec();
+    }
+    progress.close();
+    collect();
+    if (process.error() == QProcess::FailedToStart) {
+        showProjectOpenError(parent, descriptor, process.errorString());
+    } else if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+        return ProjectSetupResult::Launched;
+    } else {
+        const auto diagnostic = QString::fromLocal8Bit(output.trimmed());
+        showProjectOpenError(parent, descriptor, QStringLiteral("Project setup exited with code %1.")
+            .arg(process.exitCode()), diagnostic);
+    }
+    return ProjectSetupResult::Failed;
+}
+
+void showProjectOpenError(QWidget* parent, const QString& path, const QString& error, const QString& details) {
     QMessageBox message(QMessageBox::Critical, QStringLiteral("Could not open project"), {}, QMessageBox::Ok, parent);
     message.setTextFormat(Qt::PlainText);
     message.setText(QDir::toNativeSeparators(path));
     message.setInformativeText(error);
+    if (!details.isEmpty()) {
+        message.setDetailedText(details);
+    }
     message.exec();
 }
 
