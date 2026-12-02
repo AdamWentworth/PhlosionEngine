@@ -145,7 +145,8 @@ bool renderModel(void* context,const render::ModelRenderFrame* request) noexcept
                 const float* data=batch.sharedSkinMatrices?batch.sharedSkinMatrices:batch.skinMatrices.data();
                 if(!batch.sharedSkinMatrices && count>batch.skinMatrices.size())
                     throw std::logic_error("Incomplete deformation palette");
-                palettes.emplace_back(data,count);
+                if (batch.deformation) palettes.emplace_back(batch.deformation);
+                else palettes.emplace_back(data,count);
             }
             render::prepareWorldDeformations(*request->renderer,palettes);
         }
@@ -381,7 +382,8 @@ bool renderCollected(void* context,std::uint64_t handle,const render::ModelRende
                 const float* data=batch.sharedSkinMatrices?batch.sharedSkinMatrices:batch.skinMatrices.data();
                 if(!batch.sharedSkinMatrices && count>batch.skinMatrices.size())
                     throw std::logic_error("Incomplete deformation palette");
-                palettes.emplace_back(data,count);
+                if (batch.deformation) palettes.emplace_back(batch.deformation);
+                else palettes.emplace_back(data,count);
             }
             render::prepareWorldDeformations(*request->renderer,palettes);
         }
