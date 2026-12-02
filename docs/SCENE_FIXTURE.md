@@ -27,7 +27,8 @@ never constructs `Model` and never hand-builds runtime geometry.
 
 ## Cases
 
-Six cases are captured on each native API by both hosts (36 captures):
+Six cases are captured in Qt and standalone on D3D12 and Vulkan
+(24 captures). The legacy matrix also includes OpenGL (36 captures).
 
 | Case | Authored state |
 | --- | --- |
@@ -46,11 +47,14 @@ It is written at the capture frame, including actual render/transition counters.
 The `a-pose` case starts in bind pose and changes the same loaded snapshot at
 frame 3. A separate, tiny imported albedo panel uses the generic adapter under
 debug view 2 and resets that state after drawing.
+The head lamp uses a dark diffuse base so the emissive factor supplies the
+brightness difference between the posed and emission-off captures.
 
 ## Verification
 
 `tools/scene_fixture/run_capture_matrix.ps1` sizes the runtime viewport from the
-validated editor viewport, records process/PNG/handshake/binaries evidence and
+validated editor viewport. It records matching physical dimensions for Qt
+and standalone, captures process/PNG/handshake/binaries evidence and
 runs `SceneFixtureGuard matrix`. The guard derives every expectation from the
 authored source, never from a capture:
 
@@ -92,10 +96,13 @@ document import, lifecycle transitions, oracle including a negative case) and
 ## Running it
 
 ```powershell
-cmake --build --preset debug
-powershell -NoProfile -ExecutionPolicy Bypass -File `
-    tools/scene_fixture/run_capture_matrix.ps1 -EngineRoot . -RunId my-scene-run
+cmake --build --preset editor
+cmake --build build --config RelWithDebInfo --target SceneFixtureGuard SceneFixtureRuntime SceneFixtureEditorPlugin
+.\tools\scene_fixture\run_capture_matrix.ps1 -RunId my-scene-run
 ```
+
+To reproduce the legacy three-API matrix, use the legacy build with OpenGL
+enabled and pass `-EditorHost legacy -Apis opengl,vulkan,d3d12`.
 
 Evidence lands in `artifacts/m1-k/matrix/<run-id>`: `manifest.json`,
 `validation.json`, `contact-sheet.png`, `guard.log` and per-capture

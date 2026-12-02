@@ -1396,6 +1396,13 @@ bool validateMatrix(const std::string& manifestPath,
     if (!loadJsonFile(manifestFile, manifest, error)) {
         return hardFail(error);
     }
+    const auto editorHost = manifest.value("editor_host", std::string{"legacy"});
+    if (editorHost != "qt" && editorHost != "legacy") {
+        return hardFail("manifest editor_host is unknown: " + editorHost);
+    }
+    const auto apis = editorHost == "qt"
+        ? std::vector<const char*>{"d3d12", "vulkan"}
+        : std::vector<const char*>{"opengl", "vulkan", "d3d12"};
     if (manifest.value("schema", std::string{}) !=
         "phlosion-scene-fixture-matrix-v1") {
         result.failures.push_back("manifest schema is not the scene fixture matrix schema");
@@ -1500,7 +1507,7 @@ bool validateMatrix(const std::string& manifestPath,
                                           host);
                 continue;
             }
-            if (api != "opengl" && api != "vulkan" && api != "d3d12") {
+            if (std::find(apis.begin(), apis.end(), api) == apis.end()) {
                 result.failures.push_back("capture records unknown api: " + api);
                 continue;
             }
@@ -1601,6 +1608,11 @@ bool validateMatrix(const std::string& manifestPath,
                 row.handshake.contains("surface")
                     ? row.handshake["surface"].value("height", 0)
                     : 0;
+            if (host == "editor" && editorHost == "qt" &&
+                (handshakeWidth != windowWidth || handshakeHeight != windowHeight)) {
+                result.failures.push_back("Qt capture does not match the full viewport: " + key);
+                continue;
+            }
             FixtureCrop viewportCrop{};
             if (!detectSceneViewport(row.image, handshakeWidth, handshakeHeight,
                                      viewportCrop, error)) {
@@ -2005,6 +2017,10 @@ bool validateMatrix(const std::string& manifestPath,
                         std::int64_t frames = 0;
                         std::int64_t viewportWidth = 0;
                         std::int64_t viewportHeight = 0;
+                        if (editorHost == "qt" && (metrics.at("capture").value("host", std::string{}) != "qt" ||
+                                                   !metrics.at("capture").value("hidden", false))) {
+                            result.failures.push_back("editor metrics do not describe a hidden Qt capture: " + key);
+                        }
                         if (!readJsonInt(metrics.at("capture"), "frames", frames,
                                          error) ||
                             !readJsonInt(metrics.at("capture"),
@@ -2050,13 +2066,12 @@ bool validateMatrix(const std::string& manifestPath,
         }
     }
 
-    // Exact Cartesian coverage: 6 cases x 2 hosts x 3 APIs.
+    // Require every case in both hosts on each API in the selected matrix.
     std::map<FixtureCase, std::vector<std::size_t>> byCase;
     const std::array<const char*, 2> kHosts{"runtime", "editor"};
-    const std::array<const char*, 3> kApis{"opengl", "vulkan", "d3d12"};
     for (const FixtureCaseInfo& info : fixtureCaseCatalog()) {
         for (const char* host : kHosts) {
-            for (const char* api : kApis) {
+            for (const char* api : apis) {
                 const std::string key = rowKey(info.fixtureCase, host, api);
                 const auto found = rowIndex.find(key);
                 if (found == rowIndex.end()) {
@@ -2068,9 +2083,10 @@ bool validateMatrix(const std::string& manifestPath,
         }
     }
     result.metrics["capture_rows"] = static_cast<double>(rows.size());
-    if (rows.size() != 36u) {
-        result.failures.push_back("expected exactly 36 captures, found " +
-                                  std::to_string(rows.size()));
+    const auto expectedRows = fixtureCaseCatalog().size() * kHosts.size() * apis.size();
+    if (rows.size() != expectedRows) {
+        result.failures.push_back("expected exactly " + std::to_string(expectedRows) +
+                                  " captures, found " + std::to_string(rows.size()));
     }
 
     // Every capture of a case must agree across hosts and APIs.
@@ -2112,14 +2128,14 @@ bool validateMatrix(const std::string& manifestPath,
 
     // Authored cross-case expectations.
     // Independent per host/API effect checks: a missing or wrong effect on one
-    // backend must fail even when the OpenGL reference looks correct.
+    // backend must fail even when the reference looks correct.
     const auto findRow = [&](FixtureCase fixtureCase, const char* host,
                              const char* api) -> const MatrixRow* {
         const auto found = rowIndex.find(rowKey(fixtureCase, host, api));
         return found == rowIndex.end() ? nullptr : &rows[found->second];
     };
     for (const char* host : kHosts) {
-        for (const char* api : kApis) {
+        for (const char* api : apis) {
             const MatrixRow* bind = findRow(FixtureCase::ABind, host, api);
             const MatrixRow* posed = findRow(FixtureCase::APose, host, api);
             const MatrixRow* failed =
@@ -2216,7 +2232,7 @@ bool validateMatrix(const std::string& manifestPath,
             if (fallback == nullptr) {
                 fallback = &rows[index].image;
             }
-            if (rows[index].host == "runtime" && rows[index].api == "opengl") {
+            if (rows[index].host == "runtime" && rows[index].api == apis.front()) {
                 return &rows[index].image;
             }
         }

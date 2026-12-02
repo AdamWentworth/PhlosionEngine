@@ -1,7 +1,7 @@
 # glTF scene fixture capture matrix runner.
 #
 # Captures the six authored cases on each native API for both the standalone
-# runtime host and the real Phlosion Editor project plugin (36 captures),
+# runtime host and the real Phlosion Editor project plugin,
 # records the process/handshake/hash evidence and validates the images through
 # the scene fixture guard.
 #
@@ -10,8 +10,9 @@
 [CmdletBinding()]
 param(
     [string]$EngineRoot = '',
-    [string]$BuildDirectory = 'build-presentation',
-    [string]$Configuration = 'Debug',
+    [string]$BuildDirectory = '',
+    [string]$Configuration = 'RelWithDebInfo',
+    [ValidateSet('qt', 'legacy')][string]$EditorHost = 'qt',
     [string]$ArtifactsRoot = 'artifacts/m1-k/matrix',
     [string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'),
     [string[]]$Apis = @(& (Join-Path $PSScriptRoot "../Get-ProjectRenderers.ps1")),
@@ -38,7 +39,7 @@ if ([string]::IsNullOrWhiteSpace($EngineRoot)) {
 $processModule = Join-Path $PSScriptRoot '..\public_asset_fixture\FixtureProcess.psm1'
 Import-Module (Resolve-Path -LiteralPath $processModule).Path -Force
 
-$allowedApis = @('opengl', 'vulkan', 'd3d12')
+$allowedApis = if ($EditorHost -eq 'qt') { @('vulkan', 'd3d12') } else { @('opengl', 'vulkan', 'd3d12') }
 $allowedHosts = @('runtime', 'editor')
 $approvedThresholds = @{
     normalized_mae = 0.01
@@ -65,9 +66,10 @@ if ($RunId -notmatch '^[A-Za-z0-9._-]+$') {
 }
 
 $engineRootPath = (Resolve-Path -LiteralPath $EngineRoot).Path
+if (!$BuildDirectory) { $BuildDirectory = if ($EditorHost -eq 'qt') { 'build' } else { 'build-presentation' } }
 $buildOutput = Join-Path $engineRootPath (Join-Path $BuildDirectory $Configuration)
 $runtimeExe = Join-Path $buildOutput 'SceneFixtureRuntime.exe'
-$editorExe = Join-Path $buildOutput 'PhlosionEditor.exe'
+$editorExe = Join-Path $buildOutput $(if ($EditorHost -eq 'qt') { 'qt-editor/PhlosionQtEditor.exe' } else { 'PhlosionEditor.exe' })
 $guardExe = Join-Path $buildOutput 'SceneFixtureGuard.exe'
 $pluginDll = Join-Path $buildOutput 'SceneFixtureEditorPlugin.dll'
 foreach ($required in @($runtimeExe, $editorExe, $guardExe, $pluginDll)) {
@@ -241,16 +243,18 @@ function Invoke-SceneFixtureCapture {
             -TimeoutSeconds $ProcessTimeoutSeconds
     } else {
         New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+        $arguments = @(
+            "--project=$descriptorPath",
+            "--renderer=$api",
+            '--hidden',
+            "--state-directory=$stateDirectory",
+            '--fixed-delta=0.016666667',
+            "--frames=$EditorFrames",
+            "--metrics-output=$metricsPath")
+        if ($EditorHost -eq 'qt') { $arguments += "--viewport-size=$($RuntimeWidth)x$RuntimeHeight" }
         $processResult = Invoke-FixtureProcess `
             -FilePath $editorExe `
-            -Arguments @(
-                "--project=$descriptorPath",
-                "--renderer=$api",
-                '--hidden',
-                "--state-directory=$stateDirectory",
-                '--fixed-delta=0.016666667',
-                "--frames=$EditorFrames",
-                "--metrics-output=$metricsPath") `
+            -Arguments $arguments `
             -WorkingDirectory $engineRootPath `
             -EnvironmentOverrides $environmentOverrides `
             -TimeoutSeconds $ProcessTimeoutSeconds
@@ -330,7 +334,7 @@ function Invoke-SceneFixtureCapture {
         $pngHeight = [int]$size.Height
         $pngHash = (Get-FileHash -LiteralPath $capturePath -Algorithm SHA256).Hash.ToLowerInvariant()
         $pngBytes = [uint64](Get-Item -LiteralPath $capturePath).Length
-        if ($hostName -eq 'runtime' -and $viewportWidth -gt 0 -and
+        if (($hostName -eq 'runtime' -or $EditorHost -eq 'qt') -and $viewportWidth -gt 0 -and
             ($pngWidth -ne $viewportWidth -or $pngHeight -ne $viewportHeight)) {
             $failures.Add("$label capture dimensions do not match its handshake surface")
         }
@@ -435,6 +439,7 @@ $manifest = [ordered]@{
     run_id = $RunId
     engine_root = $engineRootPath
     build_directory = $BuildDirectory
+    editor_host = $EditorHost
     configuration = $Configuration
     generated_utc = (Get-Date).ToUniversalTime().ToString('o')
     source_revision = $sourceRevision

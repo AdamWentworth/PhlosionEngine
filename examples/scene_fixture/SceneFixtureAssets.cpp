@@ -85,7 +85,7 @@ const VariantGeometry& geometry(SceneVariant variant) {
 
 const AuthoredMaterial kMaterials[2][5] = {
     {{"Body", "body.png", {0.78f, 0.86f, 1.00f, 1.0f}, {0.0f, 0.0f, 0.0f}, 0.10f, 0.85f},
-     {"HeadLamp", nullptr, {0.16f, 0.17f, 0.22f, 1.0f}, {0.90f, 0.60f, 0.20f}, 0.0f, 0.55f},
+     {"HeadLamp", nullptr, {0.09f, 0.10f, 0.13f, 1.0f}, {0.90f, 0.60f, 0.20f}, 0.0f, 0.55f},
      {"Floor", "floor.png", {0.92f, 0.96f, 0.90f, 1.0f}, {0.0f, 0.0f, 0.0f}, 0.0f, 0.95f},
      {"Wall", "wall.png", {0.62f, 0.70f, 0.78f, 1.0f}, {0.0f, 0.0f, 0.0f}, 0.0f, 0.90f},
      {"Prop", "prop.png", {1.00f, 0.82f, 0.62f, 1.0f}, {0.0f, 0.0f, 0.0f}, 0.05f, 0.70f}},
