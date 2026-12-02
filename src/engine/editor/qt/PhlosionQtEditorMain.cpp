@@ -1700,10 +1700,10 @@ private:
         if (!project_.applySceneTransforms) {
             return;
         }
+        auto selected = inspectSelectedTransforms();
         std::vector<SceneTransformEdit> edits;
-        edits.reserve(static_cast<std::size_t>(selectedIds_.size()));
-        for (const auto& id : selectedIds_) {
-            const auto target = sceneTransforms_.inspect(id.toStdString());
+        edits.reserve(selected.size());
+        for (auto& target : selected) {
             if (!target || !(target->capabilities & EditorProjectLayoutSuppress)) {
                 refreshPlacementControls();
                 showMessage(QStringLiteral("The selection is no longer editable together."), 5000);
@@ -1712,7 +1712,7 @@ private:
             if (target->transform.suppressed == enabled) {
                 auto edit = target->transform;
                 edit.suppressed = !enabled;
-                edits.push_back({*target, edit});
+                edits.push_back({std::move(*target), edit});
             }
         }
         if (edits.empty()) {
@@ -1729,6 +1729,15 @@ private:
         const auto message = enabled ? QStringLiteral("Enabled %1 objects and saved the scene.").arg(edits.size())
                                      : QStringLiteral("Disabled %1 objects and saved the scene.").arg(edits.size());
         showMessage(saved ? message : QString::fromStdString(error), 5000);
+    }
+
+    std::vector<std::optional<SceneTransformTarget>> inspectSelectedTransforms() const {
+        std::vector<std::string_view> ids;
+        ids.reserve(static_cast<std::size_t>(selectedIds_.size()));
+        for (const auto& id : selectedIds_) {
+            ids.emplace_back(id.constData(), static_cast<std::size_t>(id.size()));
+        }
+        return sceneTransforms_.inspectBatch(ids);
     }
 
     void reparentSelectedObject() {
@@ -1811,15 +1820,16 @@ private:
         if (!editingScene() || !selection) {
             return;
         }
+        auto selected = inspectSelectedTransforms();
         std::vector<SceneTransformEdit> edits;
-        edits.reserve(static_cast<std::size_t>(selectedIds_.size()));
-        for (const auto& id : selectedIds_) {
-            auto target = sceneTransforms_.inspect(id.toStdString());
+        edits.reserve(selected.size());
+        for (auto& target : selected) {
             if (!target) {
                 showMessage(QStringLiteral("An object in the selection is no longer available."), 5000);
                 return;
             }
-            edits.push_back({*target, target->transform});
+            const auto transform = target->transform;
+            edits.push_back({std::move(*target), transform});
         }
 
         QDialog dialog(workspace_);
