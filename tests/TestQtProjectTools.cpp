@@ -1,7 +1,9 @@
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/editor/ProjectDescriptor.h"
+#include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
+#include "engine/editor/qt/QtGroupTranslation.h"
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
@@ -14,12 +16,14 @@
 #include <QDoubleSpinBox>
 #include <QEventLoop>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -83,6 +87,103 @@ public:
     bool enabled = true;
     EditorProjectAssetPreviewOptions options{.animationIndex = 0};
 };
+
+class GroupRuntime final : public IEditorProjectRuntime {
+public:
+    using Positions = std::array<std::array<float, 3>, 2>;
+    static constexpr Positions original{{{0.f, 2.f, -3.f}, {1.f, 2.f, 3.f}}};
+
+    bool open(const EditorProjectOpenContext&, std::string*) override { return true; }
+    void prewarm(IRenderBackend&, const EditorProjectCameraContext&) override {}
+    void update(float) override {}
+    void render(const EditorProjectRenderContext&) override {}
+    EditorProjectStats stats() const override { return {}; }
+    const char* status() const noexcept override { return ""; }
+    std::size_t layoutObjectCount() const noexcept override { return saved.size(); }
+    EditorProjectLayoutObject layoutObject(std::size_t index) const noexcept override {
+        return {.stableId = index == 0 ? "first" : "second",
+            .capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutLockTranslationY,
+            .translation = (draft ? *draft : saved)[index]};
+    }
+
+    static bool stage(IEditorProjectRuntime* runtime, const EditorProjectLayoutEdit* edits, std::size_t count,
+                      std::string* error) {
+        auto& group = *static_cast<GroupRuntime*>(runtime);
+        if (!edits) {
+            group.draft.reset();
+            return true;
+        }
+        auto pending = group.saved;
+        for (const auto& edit : std::span(edits, count)) {
+            if (edit.translation[0] > 10.f) {
+                *error = "Move exceeds the allowed range.";
+                return false;
+            }
+            pending[std::string_view(edit.stableId) == "first" ? 0 : 1] = edit.translation;
+        }
+        group.draft = pending;
+        return true;
+    }
+
+    static bool apply(IEditorProjectRuntime* runtime, const EditorProjectLayoutEdit* edits, std::size_t count,
+                      std::string* error) {
+        if (!stage(runtime, edits, count, error)) {
+            return false;
+        }
+        auto& group = *static_cast<GroupRuntime*>(runtime);
+        group.saved = *group.draft;
+        group.draft.reset();
+        ++group.saves;
+        return true;
+    }
+
+    Positions saved = original;
+    std::optional<Positions> draft;
+    unsigned saves = 0;
+};
+
+bool groupTranslation(bool save, bool previewSupport) {
+    GroupRuntime runtime;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
+    const auto first = commands.inspect("first").value();
+    const auto second = commands.inspect("second").value();
+    std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
+    constexpr GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    QMainWindow window;
+    bool inspected = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto fields = dialog->findChildren<QDoubleSpinBox*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (fields.size() != 3 || !buttons || fields[1]->isEnabled()) {
+            dialog->reject();
+            return;
+        }
+        if (previewSupport) {
+            fields[0]->setValue(15);
+            const auto labels = dialog->findChildren<QLabel*>();
+            if (runtime.draft || std::ranges::none_of(labels, [](const QLabel* label) {
+                    return label->text() == QStringLiteral("Move exceeds the allowed range.");
+                })) {
+                dialog->reject();
+                return;
+            }
+        }
+        fields[0]->setValue(0.5);
+        fields[2]->setValue(-1);
+        inspected = runtime.saved == GroupRuntime::original && runtime.saves == 0 &&
+            (previewSupport ? runtime.draft == moved : !runtime.draft);
+        buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    const bool saved = qt::showTranslateSelectionDialog(window, QStringLiteral("Fixture metres"),
+        {true, false, true}, edits, commands);
+    return inspected && saved == save && !commands.hasPreview() && !runtime.draft &&
+        runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? moved : GroupRuntime::original);
+}
 
 bool assetBrowser() {
     QTemporaryDir folder;
@@ -600,6 +701,10 @@ int main(int argc, char** argv) {
     }
     if (!assetBrowser()) {
         std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
+        return 1;
+    }
+    if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {
+        std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
         return 1;
     }
     if (!projectBrowser(app.arguments().value(1))) {

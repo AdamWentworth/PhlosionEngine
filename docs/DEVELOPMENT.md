@@ -328,7 +328,9 @@ scene. The fixture includes two scenes with separate saved marker placements.
 Select multiple objects in **Hierarchy**, then use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
-and the project supports saving a batch. One undo restores the whole selection.
+and the project supports saving a batch. Projects with batch preview show the
+offsets in the Scene viewport before saving. **Cancel** discards the preview.
+**Move Objects** saves all offsets together, and one undo restores the selection.
 When every selected object supports visibility edits, the Inspector's
 **Enabled in Scene** checkbox also edits the selection in one save. A mixed
 checkbox enables the group on the first click. Undo restores each object's

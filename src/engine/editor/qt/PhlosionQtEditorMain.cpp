@@ -17,6 +17,7 @@
 #include "QtAssetPreview.h"
 #include "QtAutomationMetrics.h"
 #include "QtGamePreview.h"
+#include "QtGroupTranslation.h"
 #include "QtPerformancePanel.h"
 #include "QtProjectCommands.h"
 #include "QtProjectPlay.h"
@@ -35,8 +36,6 @@
 #include <QCommandLineParser>
 #include <QComboBox>
 #include <QCursor>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -1909,6 +1908,7 @@ private:
     }
 
     void translateSelectedObjects() {
+        cancelDrag();
         const auto selection = translationSelection();
         if (!editingScene() || !selection) {
             return;
@@ -1925,52 +1925,7 @@ private:
             edits.push_back({std::move(*target), transform});
         }
 
-        QDialog dialog(workspace_);
-        dialog.setWindowTitle(QStringLiteral("Translate Selected Objects"));
-        QFormLayout form(&dialog);
-        QLabel coordinates(QStringLiteral("%1 objects · %2").arg(selectedIds_.size()).arg(selection->coordinateSystem), &dialog);
-        coordinates.setTextFormat(Qt::PlainText);
-        form.addRow(&coordinates);
-        std::array<QDoubleSpinBox*, 3> fields{};
-        const std::array axes{QStringLiteral("X offset"), QStringLiteral("Y offset"), QStringLiteral("Z offset")};
-        for (std::size_t axis = 0; axis < fields.size(); ++axis) {
-            auto* field = new QDoubleSpinBox(&dialog);
-            field->setDecimals(6);
-            field->setRange(-kTransformLimit, kTransformLimit);
-            field->setSingleStep(0.1);
-            field->setAccessibleName(axes[axis]);
-            field->setEnabled(selection->editableAxes[axis]);
-            form.addRow(axes[axis], field);
-            fields[axis] = field;
-        }
-        QLabel errorLabel(&dialog);
-        errorLabel.setTextFormat(Qt::PlainText);
-        errorLabel.setWordWrap(true);
-        errorLabel.hide();
-        form.addRow(&errorLabel);
-        QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        buttons.button(QDialogButtonBox::Ok)->setText(QStringLiteral("Move Objects"));
-        form.addRow(&buttons);
-        connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-            for (auto& edit : edits) {
-                for (std::size_t axis = 0; axis < fields.size(); ++axis) {
-                    edit.after.translation[axis] = edit.before.transform.translation[axis] + static_cast<float>(fields[axis]->value());
-                }
-            }
-            if (std::ranges::none_of(edits, [](const auto& edit) { return edit.after != edit.before.transform; })) {
-                dialog.reject();
-                return;
-            }
-            std::string error;
-            if (!sceneTransforms_.applyBatch(edits, error)) {
-                errorLabel.setText(QString::fromStdString(error));
-                errorLabel.show();
-                return;
-            }
-            dialog.accept();
-        });
-        if (dialog.exec() == QDialog::Accepted) {
+        if (qt::showTranslateSelectionDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_)) {
             refreshHierarchy();
             refreshPlacementControls();
             showMessage(QStringLiteral("Moved %1 objects and saved the scene.").arg(edits.size()), 5000);

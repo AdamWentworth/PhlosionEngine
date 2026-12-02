@@ -68,6 +68,7 @@ public:
     bool validate(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) const;
     SceneTransformPreview preview(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool previewBatch(std::span<const SceneTransformEdit> edits, std::string& error);
+    bool supportsBatchPreview() const { return previewBatch_ != nullptr; }
     bool hasPreview() const { return pending_.has_value() || batchPreviewActive_; }
     bool commit(std::string& error);
     void cancel();
