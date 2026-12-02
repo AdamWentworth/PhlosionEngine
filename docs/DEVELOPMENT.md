@@ -2,7 +2,7 @@
 
 ## Requirements
 
-The maintained workstation and CI path is Windows x64 with MSVC. Install:
+For Windows x64 development, install the following.
 
 - Visual Studio 2026 or 2022 Build Tools with the C++ desktop workload and Windows SDK
 - CMake 4.2 or newer for the checked-in presets
@@ -53,8 +53,7 @@ ctest --test-dir build-vs2022 -C Debug --output-on-failure
 
 For Ninja, start in an x64 MSVC developer shell and use `ninja-msvc`,
 `ninja-debug` / `ninja-release`, and `ctest --test-dir build-ninja -C Debug
---output-on-failure`. Other operating systems are not covered by the current
-Windows CI workflow.
+--output-on-failure`.
 
 `PHLOSION_BUILD_TESTS` defaults to `ON` for a standalone engine checkout and
 `OFF` when included by another CMake project. For a fresh engine-only build,
@@ -63,6 +62,25 @@ configure with `vs2026`. When reusing a build directory, pass
 to disable the editor hosts. The `vs2026-qt` preset enables the Qt host.
 Windows CI builds the Qt editor and the legacy host in separate jobs with
 warnings as errors. The Qt job uses the pinned Qt 6.8.3 Windows base SDK.
+
+### Ubuntu CPU contracts
+
+Ubuntu 24.04 x64 CI builds the engine, scene tools and public fixtures with
+GCC and Ninja. Use the manifest's vcpkg baseline and the compiler,
+X11, and Wayland packages in the workflow.
+[CI configuration](../.github/workflows/ci.yml)
+
+```bash
+cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+  -DVCPKG_TARGET_TRIPLET=x64-linux -DPHLOSION_WARNINGS_AS_ERRORS=OFF \
+  -DPHLOSION_BUILD_EDITOR_TOOLS=ON -DPHLOSION_BUILD_TESTS=ON -DPHLOSION_BUILD_GPU_TESTS=OFF
+cmake --build build-linux --parallel 3
+ctest --test-dir build-linux --output-on-failure
+```
+
+The Ubuntu job runs the CPU suite, including the POSIX file-lock test and
+the terminal scene edit and batch checks. GCC warnings remain visible.
 
 ## Run the editor
 

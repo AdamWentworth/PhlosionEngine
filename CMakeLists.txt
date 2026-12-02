@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 option(PHLOSION_BUILD_EDITOR "Build the legacy Dear ImGui editor" OFF)
 option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Windows Qt Widgets editor" OFF)
+option(PHLOSION_BUILD_EDITOR_TOOLS "Build the toolkit-independent scene tool and plugin probe" OFF)
 # vcpkg reads manifest features during project(). The parent owns dependency
 # selection when Phlosion is included with add_subdirectory().
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND PHLOSION_BUILD_EDITOR)
@@ -9,6 +10,10 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND PHLOSION_BUILD_EDITOR
     list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 endif()
 project(PhlosionEngine VERSION 0.1.0 LANGUAGES CXX)
+
+if (UNIX AND (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_EDITOR_TOOLS))
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 
 # RelWithDebInfo backs the Development editor: optimization, symbols and assertions.
 # Keep the release CRT/iterator ABI so optimized engine and game agree.
@@ -739,7 +744,7 @@ if (PHLOSION_BUILD_EDITOR)
     phlosion_apply_settings(PhlosionEditor)
 endif()
 
-if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE OR PHLOSION_BUILD_EDITOR_TOOLS)
     add_executable(PhlosionSceneEdit src/engine/editor/PhlosionSceneEditMain.cpp)
     target_link_libraries(PhlosionSceneEdit PRIVATE engine_editor_core)
     target_compile_definitions(PhlosionSceneEdit PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
@@ -843,7 +848,9 @@ add_library(PhlosionModelPreviewPlugin SHARED EXCLUDE_FROM_ALL tools/models/Mode
 target_link_libraries(PhlosionModelPreviewPlugin PRIVATE Phlosion::ModelPreview)
 target_compile_definitions(PhlosionModelPreviewPlugin PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
 phlosion_apply_settings(PhlosionModelPreviewPlugin)
-set_target_properties(PhlosionModelRuntime PhlosionModelPreviewPlugin PROPERTIES PREFIX "")
+set_target_properties(PhlosionModelRuntime PhlosionModelPreviewPlugin PROPERTIES
+    PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}"
+    SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}")
 if(TARGET PhlosionEditor)
     add_dependencies(PhlosionEditor PhlosionModelRuntime PhlosionModelPreviewPlugin)
 endif()
@@ -1507,15 +1514,16 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
                 PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>"
         )
         set_target_properties(PublicAssetFixtureEditorPlugin PROPERTIES
-            PREFIX ""
+            PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}"
+            SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
             OUTPUT_NAME "PublicAssetFixtureEditorPlugin"
         )
         phlosion_apply_settings(PublicAssetFixtureEditorPlugin)
+        file(GENERATE OUTPUT "$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+            INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
         if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
             add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin
                 PublicAssetFixtureCook PublicAssetFixtureRuntime)
-            file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
-                INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
             install(TARGETS PublicAssetFixtureEditorPlugin PublicAssetFixtureCook PublicAssetFixtureRuntime
                 RUNTIME DESTINATION "." COMPONENT QtEditorSample
                 LIBRARY DESTINATION "." COMPONENT QtEditorSample)
@@ -1590,7 +1598,8 @@ if (PHLOSION_BUILD_ANIMATION_FIXTURE)
                 PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>"
         )
         set_target_properties(AnimationFixtureEditorPlugin PROPERTIES
-            PREFIX ""
+            PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}"
+            SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
             OUTPUT_NAME "AnimationFixtureEditorPlugin"
         )
         phlosion_apply_settings(AnimationFixtureEditorPlugin)
@@ -1662,7 +1671,8 @@ if (PHLOSION_BUILD_MATERIAL_FIXTURE)
                 PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>"
         )
         set_target_properties(MaterialFixtureEditorPlugin PROPERTIES
-            PREFIX ""
+            PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}"
+            SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
             OUTPUT_NAME "MaterialFixtureEditorPlugin"
         )
         phlosion_apply_settings(MaterialFixtureEditorPlugin)
@@ -1737,7 +1747,8 @@ if (PHLOSION_BUILD_SCENE_FIXTURE)
                 PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>"
         )
         set_target_properties(SceneFixtureEditorPlugin PROPERTIES
-            PREFIX ""
+            PREFIX "${CMAKE_SHARED_LIBRARY_PREFIX}"
+            SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
             OUTPUT_NAME "SceneFixtureEditorPlugin"
         )
         phlosion_apply_settings(SceneFixtureEditorPlugin)

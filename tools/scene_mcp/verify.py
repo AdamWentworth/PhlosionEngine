@@ -28,8 +28,11 @@ async def rejects(client: Client, name: str, arguments: dict[str, Any], message:
 
 async def verify(binary: Path, root: Path) -> None:
     executable_suffix = ".exe" if sys.platform == "win32" else ""
-    plugin_suffix = ".dll" if sys.platform == "win32" else ".so"
-    plugin = binary / f"PublicAssetFixtureEditorPlugin{plugin_suffix}"
+    if sys.platform == "win32":
+        plugin = binary / "PublicAssetFixtureEditorPlugin.dll"
+    else:
+        plugin_suffix = ".dylib" if sys.platform == "darwin" else ".so"
+        plugin = binary / f"libPublicAssetFixtureEditorPlugin{plugin_suffix}"
     subprocess.run([binary / f"PhlosionEditorSceneTransformTests{executable_suffix}", plugin, root / "seed"],
                    check=True, timeout=30)
     descriptor = root / "phlosion.project.json"

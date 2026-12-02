@@ -86,3 +86,46 @@ jobs:
       - name: Engine contracts
         if: matrix.editor == 'legacy'
         run: ctest --preset debug
+
+  linux:
+    name: Ubuntu 24.04 CPU contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg_cache,readwrite
+      VCPKG_DISABLE_METRICS: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf-archive gperf libtool libtool-bin ninja-build pkgconf python3-venv \
+            libx11-dev libxcb1-dev libxext-dev libxrandr-dev libxrender-dev \
+            libwayland-dev wayland-protocols
+      - name: Cache vcpkg binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: engine-vcpkg-ubuntu-24.04-x64-${{ hashFiles('vcpkg.json') }}
+      - name: Bootstrap pinned vcpkg
+        run: |
+          baseline="$(jq -er '."builtin-baseline"' vcpkg.json)"
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --detach "$baseline"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Configure engine and fixtures
+        run: |
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-linux -DPHLOSION_WARNINGS_AS_ERRORS=OFF \
+            -DPHLOSION_BUILD_EDITOR_TOOLS=ON -DPHLOSION_BUILD_TESTS=ON -DPHLOSION_BUILD_GPU_TESTS=OFF
+      - name: Build engine and fixtures
+        run: cmake --build build-linux --parallel 3
+      - name: Engine contracts
+        run: ctest --test-dir build-linux --output-on-failure

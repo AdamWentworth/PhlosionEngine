@@ -296,7 +296,14 @@ Complete a vertical workflow: import a source asset, inspect/edit it, resolve de
 
 ## 8. Cross-platform and lightweight policy
 
-Distinguish renderer API availability from actual platform qualification. Windows is primary; Linux Vulkan has limited evidence. Start with Windows, Linux and Steam Deck, including CI, physical input, drivers, editor, runtime and packaging. macOS (Metal or validated portability path), Android/iOS and consoles follow real product needs. Console SDK access, platform-holder programs and certification are distinct from PC API compatibility.
+Distinguish renderer API availability from actual platform qualification.
+Windows is primary. The Ubuntu 24.04 x64 engine and headless scene tools
+passed 73 CPU checks, including scene and asset contracts. Start with Windows,
+Linux and Steam Deck, including CI, physical input, drivers, editor, runtime and
+packaging. macOS (Metal or validated portability path), Android/iOS and
+consoles follow real product needs. Console SDK access, platform-holder
+programs and certification are distinct from PC API compatibility.
+[Ubuntu CPU contracts](DEVELOPMENT.md#ubuntu-cpu-contracts)
 
 Use opt-in modules rather than mandatory monolithic tiers:
 
