@@ -112,6 +112,9 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     if (NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "The Qt editor requires Windows or Linux.")
     endif()
+    if (NOT WIN32)
+        include(GNUInstallDirs)
+    endif()
     find_package(Qt6 6.8 CONFIG REQUIRED COMPONENTS Widgets)
     get_target_property(_phlosion_qt_core_type Qt6::Core TYPE)
     if (NOT _phlosion_qt_core_type STREQUAL "SHARED_LIBRARY")
@@ -809,6 +812,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         RUNTIME_OUTPUT_DIRECTORY "${_phlosion_qt_directory}"
     )
     if (WIN32)
+        set(_phlosion_qt_install_bin ".")
         add_custom_command(TARGET PhlosionQtEditor POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "$<TARGET_FILE:Qt6::Core>" "$<TARGET_FILE:Qt6::Gui>" "$<TARGET_FILE:Qt6::Widgets>"
@@ -822,11 +826,28 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         install(TARGETS PhlosionQtEditor PhlosionSceneEdit RUNTIME DESTINATION "." COMPONENT QtEditor)
         install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
             FILES_MATCHING PATTERN "*.dll")
-        install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS} DESTINATION "shaders/vulkan" COMPONENT QtEditor)
-        install(FILES LICENSE DESTINATION "." COMPONENT QtEditor)
     else()
         target_include_directories(PhlosionQtEditor PRIVATE "${X11_INCLUDE_DIR}")
         target_link_libraries(PhlosionQtEditor PRIVATE X11::xcb)
+        if (NOT CMAKE_CROSSCOMPILING)
+            set(_phlosion_qt_install_bin "${CMAKE_INSTALL_BINDIR}")
+            file(RELATIVE_PATH _phlosion_qt_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+            set_property(TARGET PhlosionQtEditor PROPERTY INSTALL_RPATH "$ORIGIN/${_phlosion_qt_library_path}")
+            install(TARGETS PhlosionQtEditor PhlosionSceneEdit
+                RUNTIME DESTINATION "${_phlosion_qt_install_bin}" COMPONENT QtEditor)
+            qt6_import_plugins(PhlosionQtEditor NO_DEFAULT INCLUDE Qt6::QXcbIntegrationPlugin Qt6::QOffscreenIntegrationPlugin)
+            qt6_generate_deploy_script(TARGET PhlosionQtEditor OUTPUT_SCRIPT _phlosion_qt_deploy CONTENT [=[
+                qt6_deploy_runtime_dependencies(EXECUTABLE "$<TARGET_FILE:PhlosionQtEditor>"
+                    GENERATE_QT_CONF NO_TRANSLATIONS)
+            ]=])
+            qt6_finalize_target(PhlosionQtEditor)
+            install(SCRIPT "${_phlosion_qt_deploy}" COMPONENT QtEditor)
+        endif()
+    endif()
+    if (DEFINED _phlosion_qt_install_bin)
+        install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS}
+            DESTINATION "${_phlosion_qt_install_bin}/shaders/vulkan" COMPONENT QtEditor)
+        install(FILES LICENSE DESTINATION "." COMPONENT QtEditor)
     endif()
     phlosion_apply_settings(PhlosionQtEditor)
 endif()
@@ -1557,12 +1578,12 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
         if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
             add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin
                 PublicAssetFixtureCook PublicAssetFixtureRuntime)
-            if (WIN32)
+            if (DEFINED _phlosion_qt_install_bin)
                 install(TARGETS PublicAssetFixtureEditorPlugin PublicAssetFixtureCook PublicAssetFixtureRuntime
-                    RUNTIME DESTINATION "." COMPONENT QtEditorSample
-                    LIBRARY DESTINATION "." COMPONENT QtEditorSample)
+                    RUNTIME DESTINATION "${_phlosion_qt_install_bin}" COMPONENT QtEditorSample
+                    LIBRARY DESTINATION "${_phlosion_qt_install_bin}" COMPONENT QtEditorSample)
                 install(FILES "$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
-                    DESTINATION "." COMPONENT QtEditorSample)
+                    DESTINATION "${_phlosion_qt_install_bin}" COMPONENT QtEditorSample)
             endif()
         endif()
     endif()
@@ -1894,10 +1915,11 @@ if (PHLOSION_BUILD_TESTS)
         add_executable(PhlosionQtPlayFixture tests/FixtureQtProjectPlay.cpp)
         target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
         phlosion_apply_settings(PhlosionQtPlayFixture)
-        if (WIN32 AND TARGET PublicAssetFixtureEditorPlugin)
+        if (DEFINED _phlosion_qt_install_bin AND TARGET PublicAssetFixtureEditorPlugin)
             add_test(NAME PhlosionQtEditorInstall COMMAND "${CMAKE_COMMAND}"
                 "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "-DCONFIGURATION=$<CONFIG>"
+                "-DINSTALL_BIN=${_phlosion_qt_install_bin}"
                 "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-install-test/$<CONFIG>"
                 "-DCHECK_RENDERS=${PHLOSION_BUILD_GPU_TESTS}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorInstall.cmake")
@@ -1913,6 +1935,9 @@ if (PHLOSION_BUILD_TESTS)
                 target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
                 target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
                 phlosion_apply_settings(PhlosionQtRejectedGameplayFixture)
+            elseif (DEFINED _phlosion_qt_install_bin)
+                set_tests_properties(PhlosionQtEditorInstall PROPERTIES
+                    LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
             endif()
             foreach(api IN LISTS _phlosion_qt_apis)
                 if (WIN32)

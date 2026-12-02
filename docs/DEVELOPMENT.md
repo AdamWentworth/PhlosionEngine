@@ -110,7 +110,26 @@ QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux-qt/qt-editor/PhlosionQtEdi
 
 The Linux editor uses Vulkan on X11. Open prepared project descriptors with
 their Linux editor modules already staged. The PowerShell project setup
-handoff and the Qt editor install component are available on Windows.
+handoff is available on Windows.
+
+On a native Linux build, install the editor and its public sample together.
+The editor component installs the Qt libraries and platform plugins from the
+configured kit, along with the scene CLI and Vulkan shaders. The sample
+component installs the descriptor, plugin, cooker, and runtime beside it.
+The installed editor uses the host's X11 and Vulkan platform libraries.
+[Qt CMake deployment](https://doc.qt.io/qt-6.8/cmake-deployment.html)
+
+```bash
+cmake --build build-linux-qt --target PhlosionQtEditor PhlosionSceneEdit
+cmake --install build-linux-qt --prefix build-linux-qt/editor-install --strip --component QtEditor
+cmake --install build-linux-qt --prefix build-linux-qt/editor-install --strip --component QtEditorSample
+QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux-qt/editor-install/bin/PhlosionQtEditor
+```
+
+`PhlosionQtEditorInstall` moves both components to a fresh path and checks
+the editor's help, scene inspection, and cooking. With native GPU tests
+enabled and an X11 display, it also renders the sample and cooks and captures
+the alternate scene after a guarded edit.
 
 The project browser shows recently opened projects and the built sample. Use
 **Browse** to open another descriptor. Pass `--projects-directory=<path>` to

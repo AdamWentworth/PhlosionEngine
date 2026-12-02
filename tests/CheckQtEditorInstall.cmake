@@ -1,34 +1,66 @@
 cmake_minimum_required(VERSION 3.22)
 
 string(RANDOM LENGTH 12 suffix)
+set(staged "${TEST_ROOT}/staged-editor-${suffix}")
 set(prefix "${TEST_ROOT}/relocated editor-${suffix}")
 set(cwd "${TEST_ROOT}/isolated-cwd")
+if (NOT DEFINED INSTALL_BIN)
+    set(INSTALL_BIN ".")
+endif()
+set(bin "${prefix}/${INSTALL_BIN}")
+set(apis vulkan)
+set(render_timeout 90)
+set(cook_timeout 100)
+set(install_options --strip)
+if (CMAKE_HOST_WIN32)
+    set(apis d3d12 vulkan)
+    set(render_timeout 45)
+    set(cook_timeout 30)
+    set(install_options)
+    set(executable_suffix ".exe")
+    set(plugin "${bin}/PublicAssetFixtureEditorPlugin.dll")
+else()
+    set(executable_suffix "")
+    set(plugin "${bin}/libPublicAssetFixtureEditorPlugin.so")
+endif()
+set(editor "${bin}/PhlosionQtEditor${executable_suffix}")
+set(scene_edit "${bin}/PhlosionSceneEdit${executable_suffix}")
+set(cooker "${bin}/PublicAssetFixtureCook${executable_suffix}")
+set(runtime "${bin}/PublicAssetFixtureRuntime${executable_suffix}")
+set(project "${bin}/PublicAssetFixture.phlosion.project.json")
 file(MAKE_DIRECTORY "${TEST_ROOT}" "${cwd}")
 foreach(component IN ITEMS QtEditor QtEditorSample)
     execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_ROOT}"
-        --config "${CONFIGURATION}" --prefix "${prefix}" --component "${component}"
+        --config "${CONFIGURATION}" --prefix "${staged}" --component "${component}" ${install_options}
         TIMEOUT 40 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     if (NOT result STREQUAL "0")
         message(FATAL_ERROR "Installing ${component} failed (${result}).\n${output}\n${errors}")
     endif()
 endforeach()
-if (NOT EXISTS "${prefix}/platforms/qwindows.dll" AND NOT EXISTS "${prefix}/platforms/qwindowsd.dll")
-    message(FATAL_ERROR "The staged editor is missing the Windows Qt platform plugin.")
+file(RENAME "${staged}" "${prefix}")
+if (CMAKE_HOST_WIN32)
+    if (NOT EXISTS "${bin}/platforms/qwindows.dll" AND NOT EXISTS "${bin}/platforms/qwindowsd.dll")
+        message(FATAL_ERROR "The staged editor is missing the Windows Qt platform plugin.")
+    endif()
+    set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
+    set(ENV{QT_QPA_PLATFORM} "windows")
+else()
+    if (NOT EXISTS "${bin}/qt.conf" OR NOT EXISTS "${prefix}/plugins/platforms/libqxcb.so" OR
+        NOT EXISTS "${prefix}/plugins/platforms/libqoffscreen.so")
+        message(FATAL_ERROR "The staged editor is missing its Qt Linux platform configuration or plugins.")
+    endif()
+    unset(ENV{LD_LIBRARY_PATH})
+    set(ENV{QT_QPA_PLATFORM} "offscreen")
 endif()
-if (NOT EXISTS "${prefix}/shaders/vulkan/debug.vert.spv" OR
-    NOT EXISTS "${prefix}/PublicAssetFixtureEditorPlugin.dll" OR
-    NOT EXISTS "${prefix}/PublicAssetFixture.phlosion.project.json" OR
-    NOT EXISTS "${prefix}/PublicAssetFixtureCook.exe" OR
-    NOT EXISTS "${prefix}/PublicAssetFixtureRuntime.exe")
+if (NOT EXISTS "${bin}/shaders/vulkan/debug.vert.spv" OR NOT EXISTS "${plugin}" OR
+    NOT EXISTS "${project}" OR NOT EXISTS "${cooker}" OR NOT EXISTS "${runtime}")
     message(FATAL_ERROR "The staged editor is missing its shaders or sample files.")
 endif()
 
-set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
 unset(ENV{QT_PLUGIN_PATH})
 unset(ENV{QT_QPA_PLATFORM_PLUGIN_PATH})
-set(ENV{QT_QPA_PLATFORM} "windows")
 execute_process(
-    COMMAND "${prefix}/PhlosionQtEditor.exe" --help
+    COMMAND "${editor}" --help
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT output MATCHES "--viewport-size")
@@ -36,7 +68,7 @@ if (NOT result STREQUAL "0" OR NOT output MATCHES "--viewport-size")
 endif()
 
 execute_process(
-    COMMAND "${prefix}/PhlosionSceneEdit.exe" "--project=${prefix}/PublicAssetFixture.phlosion.project.json"
+    COMMAND "${scene_edit}" "--project=${project}"
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT output MATCHES "phlosion-scene-edit-report-v1" OR NOT output MATCHES "\"id\":\"marker\"")
@@ -45,7 +77,7 @@ endif()
 
 set(cooked "${TEST_ROOT}/cooked sample-${suffix}")
 execute_process(
-    COMMAND "${prefix}/PublicAssetFixtureCook.exe" "${prefix}/PublicAssetFixture.phlosion.project.json" "${cooked}"
+    COMMAND "${cooker}" "${project}" "${cooked}"
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${cooked}/fixture/scene-a.phscene")
@@ -53,6 +85,10 @@ if (NOT result STREQUAL "0" OR NOT EXISTS "${cooked}/fixture/scene-a.phscene")
 endif()
 if (NOT CHECK_RENDERS)
     return()
+endif()
+if (NOT CMAKE_HOST_WIN32)
+    set(ENV{QT_QPA_PLATFORM} "xcb")
+    set(ENV{SDL_VIDEODRIVER} "x11")
 endif()
 
 set(script "${prefix}/suppress-marker.json")
@@ -68,7 +104,7 @@ file(WRITE "${script}" [=[
 }
 ]=])
 execute_process(
-    COMMAND "${prefix}/PhlosionSceneEdit.exe" "--project=${prefix}/PublicAssetFixture.phlosion.project.json"
+    COMMAND "${scene_edit}" "--project=${project}"
         --scene=fixture/alternate "--script=${script}" --write
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
@@ -77,25 +113,25 @@ if (NOT result STREQUAL "0")
 endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "")
-foreach(api IN ITEMS d3d12 vulkan)
+foreach(api IN LISTS apis)
     set(metrics "${prefix}/${api}-metrics.json")
     set(screenshot "${prefix}/${api}.png")
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_FRAME} "2")
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_DEFER} "0")
     execute_process(
-        COMMAND "${prefix}/PhlosionQtEditor.exe" "--renderer=${api}" --hidden --viewport-size=640x360
+        COMMAND "${editor}" "--renderer=${api}" --hidden --viewport-size=640x360
             --frames=5 "--state-directory=${prefix}/profile" "--metrics-output=${metrics}"
         WORKING_DIRECTORY "${cwd}"
-        TIMEOUT 45 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+        TIMEOUT ${render_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${prefix}/${api}.log" "${output}\n${errors}")
     if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}")
         message(FATAL_ERROR "The relocated editor failed on ${api} (${result}). See ${prefix}/${api}.log")
     endif()
     file(READ "${metrics}" data)
     string(JSON backend GET "${data}" renderer backend)
-    string(JSON project GET "${data}" project id)
-    if (NOT backend STREQUAL api OR NOT project STREQUAL "phlosion-public-asset-fixture" OR
+    string(JSON project_id GET "${data}" project id)
+    if (NOT backend STREQUAL api OR NOT project_id STREQUAL "phlosion-public-asset-fixture" OR
         NOT output MATCHES "size=640x360 frame=2")
         message(FATAL_ERROR "The relocated editor did not render its sample on ${api}. See ${prefix}/${api}.log")
     endif()
@@ -103,11 +139,11 @@ foreach(api IN ITEMS d3d12 vulkan)
     set(capture "${prefix}/runtime-${api}")
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "")
     execute_process(
-        COMMAND "${prefix}/PhlosionQtEditor.exe" "--renderer=${api}" --hidden --viewport-size=640x360
+        COMMAND "${editor}" "--renderer=${api}" --hidden --viewport-size=640x360
             --frames=3 --open-scene-at=1:fixture/alternate "--cook-and-capture=${capture}"
             "--state-directory=${prefix}/profile"
         WORKING_DIRECTORY "${cwd}"
-        TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+        TIMEOUT ${cook_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${capture}.log" "${output}\n${errors}")
     if (NOT result STREQUAL "0" OR NOT EXISTS "${capture}.json" OR NOT EXISTS "${capture}.png" OR
         NOT output MATCHES "opened=fixture/alternate after-frame=1" OR NOT output MATCHES "size=640x360 frame=2")
@@ -124,12 +160,13 @@ foreach(api IN ITEMS d3d12 vulkan)
     endif()
 endforeach()
 
-file(READ "${prefix}/PublicAssetFixture.phlosion.project.json" startup_only)
+file(READ "${project}" startup_only)
 string(JSON startup_only SET "${startup_only}" cook_and_play supports_scene_selection false)
-file(WRITE "${prefix}/StartupOnly.phlosion.project.json" "${startup_only}")
+file(WRITE "${bin}/StartupOnly.phlosion.project.json" "${startup_only}")
+list(GET apis 0 renderer)
 execute_process(
-    COMMAND "${prefix}/PhlosionQtEditor.exe" "--project=${prefix}/StartupOnly.phlosion.project.json"
-        --renderer=d3d12 --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2
+    COMMAND "${editor}" "--project=${bin}/StartupOnly.phlosion.project.json"
+        "--renderer=${renderer}" --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2
         "--cook-and-capture=${prefix}/invalid-capture"
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
@@ -140,7 +177,7 @@ endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${prefix}/explicit-missing-shaders")
 execute_process(
-    COMMAND "${prefix}/PhlosionQtEditor.exe" --renderer=vulkan --hidden --viewport-size=640x360 --frames=1
+    COMMAND "${editor}" --renderer=vulkan --hidden --viewport-size=640x360 --frames=1
     WORKING_DIRECTORY "${cwd}"
     TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "1" OR NOT errors MATCHES "explicit-missing-shaders")
