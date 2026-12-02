@@ -117,10 +117,11 @@ their Linux editor modules already staged. The PowerShell project setup
 handoff is available on Windows.
 
 On a native Linux build, install the editor and its public sample together.
-The editor component installs the Qt libraries and platform plugins from the
-configured kit, along with the scene CLI and Vulkan shaders. The sample
-component installs the descriptor, plugin, cooker, and runtime beside it.
-The installed editor uses the host's X11 and Vulkan platform libraries.
+The editor component deploys the kit's non-system Qt libraries and platform
+plugins, along with the scene CLI and Vulkan shaders. The sample component
+installs the descriptor, plugin, cooker, and runtime beside it. The installed
+editor uses the host's X11 and Vulkan platform libraries and any Qt libraries
+provided by the system.
 [Qt CMake deployment](https://doc.qt.io/qt-6.8/cmake-deployment.html)
 
 ```bash
