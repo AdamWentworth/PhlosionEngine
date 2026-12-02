@@ -66,6 +66,7 @@ public:
     // Empty, missing or ambiguous IDs have no snapshot.
     std::vector<std::optional<SceneTransformTarget>> inspectBatch(std::span<const std::string_view> stableIds) const;
     bool validate(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) const;
+    bool validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const;
     SceneTransformPreview preview(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool previewBatch(std::span<const SceneTransformEdit> edits, std::string& error);
     bool supportsBatchPreview() const { return previewBatch_ != nullptr; }
@@ -83,7 +84,6 @@ private:
         SceneTransform after;
         SceneTransformTarget observed;
     };
-    bool validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const;
 
     IEditorProjectRuntime& runtime_;
     ApplyEditorSceneTransformsFn applyBatch_;

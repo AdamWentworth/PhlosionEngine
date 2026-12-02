@@ -9,6 +9,33 @@
 
 namespace engine::editor {
 
+struct SceneTransformChange {
+    std::string object;
+    std::optional<std::array<float, 3>> translation;
+    std::optional<std::array<float, 3>> rotationDegrees;
+    std::optional<std::array<float, 3>> scale;
+    std::optional<bool> suppressed;
+
+    SceneTransform applyTo(const SceneTransform& before) const;
+};
+
+struct SceneTransformBatchEdit {
+    SceneTransformChange change;
+    std::optional<SceneTransformChange> expected;
+};
+
+class GuardedSceneTransformPlan {
+public:
+    static GuardedSceneTransformPlan read(const std::filesystem::path& path);
+    std::vector<SceneTransformEdit> resolve(std::string_view projectId, std::string_view sceneId,
+                                           const EditorSceneTransforms& commands) const;
+
+private:
+    std::string projectId_;
+    std::string sceneId_;
+    std::vector<SceneTransformBatchEdit> edits_;
+};
+
 class EditorSceneTransformScript {
 public:
     static EditorSceneTransformScript read(const std::filesystem::path& path, int frameLimit);
@@ -27,28 +54,12 @@ private:
 
     enum class Operation { Inspect, Expect, Preview, PreviewBatch, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
 
-    struct Change {
-        std::string object;
-        std::optional<std::array<float, 3>> translation;
-        std::optional<std::array<float, 3>> rotationDegrees;
-        std::optional<std::array<float, 3>> scale;
-        std::optional<bool> suppressed;
-
-        SceneTransform applyTo(const SceneTransform& before) const;
-    };
-
-    struct BatchEdit {
-        Change change;
-        std::optional<Change> expected;
-    };
-
     struct Step {
         int frame;
         Operation operation;
-        Change change;
-        std::vector<BatchEdit> batch;
+        SceneTransformChange change;
+        std::vector<SceneTransformBatchEdit> batch;
     };
-    static Change readChange(const nlohmann::json& value, std::string_view operation, bool usesFields);
 
     std::string projectId_;
     std::string sceneId_;

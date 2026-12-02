@@ -336,6 +336,12 @@ When every selected object supports visibility edits, the Inspector's
 checkbox enables the group on the first click. Undo restores each object's
 previous state.
 
+Use **Edit > Review Transform Plan…** to open a JSON plan from the scene MCP
+bridge. Qt checks the project, active scene, and every expected transform. The
+review shows saved and proposed values. Projects with the matching preview
+capability also show the draft in the Scene viewport. **Cancel** discards the
+draft. **Save Changes** writes the whole plan as one undoable scene edit.
+
 Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
 preselect a scenario offered by that scene. Add `--play-game-preview` to start
 Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game
@@ -405,6 +411,8 @@ their capabilities and transforms, and any scripted observations.
 
 Pass `--scene=<id>` to select the startup scene and `--script=<path>` to run
 the same steps as a Qt launch. Frame numbers specify order in the terminal.
+Use `--plan=<path>` to check a prepared JSON plan and read each proposed
+transform in `scene_transform_plan`. Add `--write` to save the checked plan.
 Pass `--assets` to include the Qt Asset Browser catalog, including mounted
 prefabs and project runtime assets. Prefab dependency counts and content hashes
 come from the cooked file header.

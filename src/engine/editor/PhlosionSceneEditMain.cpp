@@ -25,11 +25,12 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--script=<path> [--write]]";
+                        "[--asset=<id-or-path>] [--script=<path> | --plan=<path>] [--write]";
 
 struct Options {
     std::filesystem::path project;
     std::filesystem::path script;
+    std::filesystem::path plan;
     std::string scene;
     std::string asset;
     std::string assetQuery;
@@ -61,6 +62,8 @@ Options parseOptions(int argc, char** argv) {
             options.project = value;
         } else if (name == "--script" && options.script.empty()) {
             options.script = value;
+        } else if (name == "--plan" && options.plan.empty()) {
+            options.plan = value;
         } else if (name == "--scene" && options.scene.empty()) {
             options.scene = value;
         } else if (name == "--asset" && options.asset.empty()) {
@@ -83,7 +86,8 @@ Options parseOptions(int argc, char** argv) {
             throw std::runtime_error("Unknown or repeated scene edit option " + std::string(name));
         }
     }
-    if (options.project.empty() || (options.write && options.script.empty())) {
+    if (options.project.empty() || (options.write && options.script.empty() && options.plan.empty()) ||
+        (!options.script.empty() && !options.plan.empty())) {
         throw std::runtime_error(kUsage);
     }
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
@@ -143,6 +147,10 @@ void editScene(const Options& options) {
         script->checkWriteAccess(options.write);
         script->checkContext(descriptor.projectId, descriptor.startupSceneId);
     }
+    std::optional<GuardedSceneTransformPlan> plan;
+    if (!options.plan.empty()) {
+        plan = GuardedSceneTransformPlan::read(options.plan);
+    }
     if (!descriptor.editorPackages.empty()) {
         throw std::runtime_error("This scene tool cannot open projects that require desktop editor packages.");
     }
@@ -193,6 +201,20 @@ void editScene(const Options& options) {
         script->run(commands);
         commands.cancel();
     }
+    json proposal;
+    if (plan) {
+        const auto edits = plan->resolve(descriptor.projectId, descriptor.startupSceneId, commands);
+        const bool valid = options.write ? commands.applyBatch(edits, error) : commands.validateBatch(edits, error);
+        if (!valid) {
+            throw std::runtime_error(error.empty() ? "The project rejected the scene transform plan." : error);
+        }
+        proposal = json::array();
+        for (const auto& edit : edits) {
+            auto after = edit.before;
+            after.transform = edit.after;
+            proposal.push_back({{"before", describeSceneTransform(edit.before)}, {"after", describeSceneTransform(after)}});
+        }
+    }
     json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
@@ -201,6 +223,9 @@ void editScene(const Options& options) {
     }
     if (!assetReport.is_null()) {
         report["asset"] = std::move(assetReport);
+    }
+    if (plan) {
+        report["scene_transform_plan"] = std::move(proposal);
     }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
 }

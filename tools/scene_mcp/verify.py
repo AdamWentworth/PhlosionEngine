@@ -145,6 +145,21 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert any(item["id"] == selected["id"] for item in matches["assets"])
         assert (await call(client, "list_assets", {"category": "fixture/no-such-category"}))["total"] == 0
         plan = await call(client, "prepare_transforms", {"edits": requested})
+        plan_path = root / "prepared plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        review_command = [tool, f"--project={descriptor}", "--scene=fixture/scene", f"--plan={plan_path}"]
+        examined = subprocess.run(review_command, check=True, capture_output=True, text=True, timeout=30)
+        prefix = "[PhlosionSceneEdit] "
+        report_line, = (line[len(prefix):] for line in examined.stdout.splitlines() if line.startswith(prefix))
+        proposal = json.loads(report_line)["scene_transform_plan"]
+        assert [entry["before"]["id"] for entry in proposal] == ids
+        assert [entry["after"]["translation"] for entry in proposal] == [edit["update"]["translation"] for edit in requested]
+        invalid_review = copy.deepcopy(plan)
+        invalid_review["edits"][1]["expected"].pop("scale")
+        plan_path.write_text(json.dumps(invalid_review), encoding="utf-8")
+        rejected = subprocess.run(review_command, capture_output=True, text=True, timeout=30)
+        assert rejected.returncode == 1 and "full expected transform" in rejected.stderr, rejected.stderr
+        assert authored.read_bytes() == original
         if qt_editor is not None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
             single = await call(client, "prepare_transforms", {"edits": requested[:1]})

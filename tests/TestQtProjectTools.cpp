@@ -1,5 +1,6 @@
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/editor/ProjectDescriptor.h"
+#include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
@@ -7,6 +8,7 @@
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
+#include "engine/editor/qt/QtScenePlanReview.h"
 
 #include <QAction>
 #include <QApplication>
@@ -40,6 +42,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 
 namespace {
 
@@ -184,6 +187,68 @@ bool groupTranslation(bool save, bool previewSupport) {
         {true, false, true}, edits, commands);
     return inspected && saved == save && !commands.hasPreview() && !runtime.draft &&
         runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? moved : GroupRuntime::original);
+}
+
+bool reviewTransformPlan(bool save) {
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        return false;
+    }
+    QFile input(folder.filePath(QStringLiteral("proposed edits.json")));
+    const QByteArray planJson = R"({
+        "project_id":"fixture-project", "scene_id":"fixture/scene",
+        "edits":[
+            {"object_id":"first", "expected":{"translation":[0,2,-3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false},
+             "update":{"translation":[0.5,2,-4],"rotation_degrees":null}},
+            {"object_id":"second", "expected":{"translation":[1,2,3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false},
+             "update":{"translation":[1.5,2,2]}}
+        ]
+    })";
+    if (!input.open(QIODevice::WriteOnly) || input.write(planJson) != planJson.size()) {
+        return false;
+    }
+    input.close();
+
+    GroupRuntime runtime;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage);
+    const auto plan = GuardedSceneTransformPlan::read(QFileInfo(input).filesystemFilePath());
+    const auto edits = plan.resolve("fixture-project", "fixture/scene", commands);
+    constexpr GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    QMainWindow window;
+    bool inspected = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto* table = dialog->findChild<QTreeWidget*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!table || table->topLevelItemCount() != 2 || !buttons) {
+            dialog->reject();
+            return;
+        }
+        const auto* object = table->topLevelItem(0);
+        inspected = runtime.saved == GroupRuntime::original && runtime.draft == moved && runtime.saves == 0 &&
+            object->text(0) == QStringLiteral("first") && object->childCount() == 1 &&
+            object->child(0)->text(1) == QStringLiteral("0, 2, -3") && object->child(0)->text(2) == QStringLiteral("0.5, 2, -4");
+        buttons->button(save ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    QString error;
+    const bool accepted = qt::reviewSceneTransformPlan(window, edits, commands, error);
+    if (!inspected || accepted != save || !error.isEmpty() || commands.hasPreview() || runtime.draft ||
+        runtime.saved != (save ? moved : GroupRuntime::original) || runtime.saves != static_cast<unsigned>(save)) {
+        return false;
+    }
+    if (save) {
+        try {
+            plan.resolve("fixture-project", "fixture/scene", commands);
+        } catch (const std::runtime_error& stale) {
+            return std::string_view(stale.what()).find("transform changed") != std::string_view::npos;
+        }
+        return false;
+    }
+    return true;
 }
 
 bool assetBrowser() {
@@ -755,6 +820,10 @@ int main(int argc, char** argv) {
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
+        return 1;
+    }
+    if (!reviewTransformPlan(false) || !reviewTransformPlan(true)) {
+        std::cerr << "Qt failed to review, cancel, or save a guarded scene transform plan.\n";
         return 1;
     }
     if (!projectBrowser(app.arguments().value(1))) {

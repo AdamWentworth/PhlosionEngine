@@ -6,6 +6,7 @@
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 namespace engine::editor {
@@ -32,16 +33,8 @@ bool transformField(std::string_view name) {
     return name == "translation" || name == "rotation_degrees" || name == "scale" || name == "suppressed";
 }
 
-} // namespace
-
-SceneTransform EditorSceneTransformScript::Change::applyTo(const SceneTransform& before) const {
-    return {translation.value_or(before.translation), rotationDegrees.value_or(before.rotationDegrees),
-            scale.value_or(before.scale), suppressed.value_or(before.suppressed)};
-}
-
-EditorSceneTransformScript::Change EditorSceneTransformScript::readChange(
-    const json& value, std::string_view operation, bool usesFields) {
-    Change change;
+SceneTransformChange readChange(const json& value, std::string_view operation, bool usesFields) {
+    SceneTransformChange change;
     change.object = value.value("object", "");
     if (usesFields) {
         change.translation = readVector(value, "translation");
@@ -57,15 +50,117 @@ EditorSceneTransformScript::Change EditorSceneTransformScript::readChange(
     return change;
 }
 
+json readTransformDocument(const std::filesystem::path& path, std::string_view kind) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        throw std::runtime_error("Could not read scene transform " + std::string(kind) + " " + path.generic_string());
+    }
+    return json::parse(stream);
+}
+
+std::vector<SceneTransformEdit> resolveBatch(std::span<const SceneTransformBatchEdit> batch,
+    const EditorSceneTransforms& commands, std::string_view errorPrefix = {}) {
+    std::vector<std::string_view> ids;
+    ids.reserve(batch.size());
+    for (const auto& edit : batch) {
+        ids.emplace_back(edit.change.object);
+    }
+    auto current = commands.inspectBatch(ids);
+    std::vector<SceneTransformEdit> edits;
+    edits.reserve(batch.size());
+    for (std::size_t index = 0; index < batch.size(); ++index) {
+        const auto& edit = batch[index];
+        auto& before = current[index];
+        if (!before) {
+            throw std::runtime_error(std::string(errorPrefix) + "Could not find a unique scene object named " + edit.change.object);
+        }
+        if (edit.expected && edit.expected->applyTo(before->transform) != before->transform) {
+            throw std::runtime_error(std::string(errorPrefix) + "The scene transform changed for " + edit.change.object +
+                ". Inspect it again before editing.");
+        }
+        const auto after = edit.change.applyTo(before->transform);
+        edits.push_back({std::move(*before), after});
+    }
+    return edits;
+}
+
+} // namespace
+
+SceneTransform SceneTransformChange::applyTo(const SceneTransform& before) const {
+    return {translation.value_or(before.translation), rotationDegrees.value_or(before.rotationDegrees),
+            scale.value_or(before.scale), suppressed.value_or(before.suppressed)};
+}
+
+GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem::path& path) {
+    const auto document = readTransformDocument(path, "plan");
+    if (!document.is_object() || document.value("schema", "phlosion-scene-transform-plan-v1") != "phlosion-scene-transform-plan-v1") {
+        throw std::runtime_error("Use the phlosion-scene-transform-plan-v1 schema.");
+    }
+    for (const auto& field : document.items()) {
+        if (field.key() != "schema" && field.key() != "project_id" && field.key() != "scene_id" && field.key() != "edits") {
+            throw std::runtime_error("Unexpected scene transform plan field " + field.key() + '.');
+        }
+    }
+    GuardedSceneTransformPlan plan;
+    plan.projectId_ = document.value("project_id", "");
+    plan.sceneId_ = document.value("scene_id", "");
+    if (plan.projectId_.empty() || plan.sceneId_.empty()) {
+        throw std::runtime_error("Scene transform plans require project_id and scene_id.");
+    }
+    const auto& edits = document.at("edits");
+    if (!edits.is_array() || edits.empty() || edits.size() > 128) {
+        throw std::runtime_error("Scene transform plans require 1 to 128 edits.");
+    }
+    plan.edits_.reserve(edits.size());
+    const auto fields = [](json value, bool optional) {
+        if (!value.is_object()) {
+            throw std::runtime_error("Scene transform expectations and updates must be objects.");
+        }
+        for (auto field = value.begin(); field != value.end();) {
+            if (!transformField(field.key())) {
+                throw std::runtime_error("Unexpected scene transform field " + field.key() + '.');
+            }
+            if (optional && field.value().is_null()) {
+                field = value.erase(field);
+            } else {
+                ++field;
+            }
+        }
+        return readChange(value, optional ? "plan update" : "plan expectation", true);
+    };
+    std::unordered_set<std::string> objects;
+    for (const auto& item : edits) {
+        if (!item.is_object() || item.size() != 3 || !item.contains("object_id") || !item.contains("expected") || !item.contains("update")) {
+            throw std::runtime_error("Each scene transform plan edit requires object_id, expected, and update.");
+        }
+        auto object = item.at("object_id").get<std::string>();
+        if (object.empty() || !objects.insert(object).second) {
+            throw std::runtime_error("Scene transform plans require nonempty, distinct object IDs.");
+        }
+        auto expected = fields(item.at("expected"), false);
+        if (!expected.translation || !expected.rotationDegrees || !expected.scale || !expected.suppressed) {
+            throw std::runtime_error("Every scene transform plan edit requires the full expected transform.");
+        }
+        auto change = fields(item.at("update"), true);
+        change.object = std::move(object);
+        plan.edits_.push_back({std::move(change), std::move(expected)});
+    }
+    return plan;
+}
+
+std::vector<SceneTransformEdit> GuardedSceneTransformPlan::resolve(std::string_view projectId, std::string_view sceneId,
+    const EditorSceneTransforms& commands) const {
+    if (projectId_ != projectId || sceneId_ != sceneId) {
+        throw std::runtime_error("The plan belongs to a different project or scene.");
+    }
+    return resolveBatch(edits_, commands);
+}
+
 EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesystem::path& path, int frameLimit) {
     if (frameLimit < 1) {
         throw std::runtime_error("A scene transform script requires a positive frame limit.");
     }
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) {
-        throw std::runtime_error("Could not read scene transform script " + path.generic_string());
-    }
-    const auto document = json::parse(stream);
+    const auto document = readTransformDocument(path, "script");
     if (document.value("schema", "") != "phlosion-scene-transform-script-v1") {
         throw std::runtime_error("Use the phlosion-scene-transform-script-v1 schema.");
     }
@@ -128,7 +223,7 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
                 if (change.object.empty()) {
                     throw std::runtime_error("Each scene transform batch edit requires an object's stable ID.");
                 }
-                std::optional<Change> guard;
+                std::optional<SceneTransformChange> guard;
                 if (const auto expected = edit.find("expect"); expected != edit.end()) {
                     if (!expected->is_object()) {
                         throw std::runtime_error("A scene transform batch guard must be an object.");
@@ -228,28 +323,14 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
     }
     case Operation::ApplyBatch:
     case Operation::PreviewBatch: {
-        std::vector<std::string_view> ids;
-        ids.reserve(step.batch.size());
-        for (const auto& edit : step.batch) {
-            ids.emplace_back(edit.change.object);
-        }
-        auto current = commands.inspectBatch(ids);
-        std::vector<SceneTransformEdit> edits;
-        edits.reserve(step.batch.size());
-        for (std::size_t index = 0; index < step.batch.size(); ++index) {
-            const auto& edit = step.batch[index];
-            auto& before = current[index];
-            if (!before) {
-                fail("Could not find a unique scene object named " + edit.change.object);
-            }
-            if (edit.expected && edit.expected->applyTo(before->transform) != before->transform) {
-                fail("The scene transform changed for " + edit.change.object + ". Inspect it again before editing.");
-            }
-            const auto after = edit.change.applyTo(before->transform);
-            edits.push_back({std::move(*before), after});
-        }
+        const auto edits = resolveBatch(step.batch, commands, "Scene transform script frame " + std::to_string(frame) + " failed. ");
         if (step.operation == Operation::PreviewBatch) {
             if (!commands.previewBatch(edits, error)) fail(error);
+            std::vector<std::string_view> ids;
+            ids.reserve(edits.size());
+            for (const auto& edit : edits) {
+                ids.emplace_back(edit.before.stableId);
+            }
             auto previewed = commands.inspectBatch(ids);
             for (std::size_t index = 0; index < ids.size(); ++index) {
                 if (!previewed[index]) {

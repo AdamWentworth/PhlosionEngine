@@ -85,8 +85,8 @@ class EditPlan(BaseModel):
             raise ValueError("A scene transform plan requires distinct object IDs.")
         return self
 
-    def scene_script(self, *, preview: bool = False) -> dict[str, Any]:
-        if preview and len(self.edits) == 1:
+    def preview_script(self) -> dict[str, Any]:
+        if len(self.edits) == 1:
             edit = self.edits[0]
             # The single-object operation also works with older editor plugins.
             target = {"object": edit.object_id}
@@ -98,13 +98,12 @@ class EditPlan(BaseModel):
         else:
             steps = [{
                 "frame": 0,
-                "op": "preview_batch" if preview else "apply_batch",
+                "op": "preview_batch",
                 "edits": [{"object": edit.object_id, "expect": edit.expected.model_dump(mode="json"),
                            **edit.update.model_dump(mode="json", exclude_none=True)}
                           for edit in self.edits],
             }]
-        if preview:
-            steps.append({"frame": 10, "op": "cancel"})
+        steps.append({"frame": 10, "op": "cancel"})
         return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
                 "scene_id": self.scene_id, "steps": steps}
 
@@ -161,8 +160,8 @@ class SceneCommand:
         self.check_plan(plan)
         with TemporaryDirectory(prefix="phlosion-scene-mcp-") as directory:
             source = Path(directory, "edit.json")
-            source.write_text(json.dumps(plan.scene_script(), allow_nan=False), encoding="utf-8")
-            report = self.run(f"--script={source}", "--write")
+            source.write_text(plan.model_dump_json(), encoding="utf-8")
+            report = self.run(f"--plan={source}", "--write")
         items = {item["id"]: item for item in report["layout_objects"]}
         updated = {edit.object_id: Transform.from_report(items[edit.object_id]) for edit in plan.edits}
         reverse = EditPlan(project_id=plan.project_id, scene_id=plan.scene_id, edits=[
@@ -201,7 +200,7 @@ class SceneCommand:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
             if plan is not None:
                 script = temp / "preview.json"
-                script.write_text(json.dumps(plan.scene_script(preview=True), allow_nan=False), encoding="utf-8")
+                script.write_text(json.dumps(plan.preview_script(), allow_nan=False), encoding="utf-8")
                 command += [f"--scene-transform-script={script}"]
             label = "Cooked scene capture" if cooked else "Qt capture"
             run_native(command, self.working_directory, timeout,

@@ -48,6 +48,11 @@ directory. Use a project and plugin you trust to run locally.
   contains an `object_id` and an `update` with any of `translation`,
   `rotation_degrees`, `scale`, or `suppressed`.
 
+Save the structured result from `prepare_transforms` as a JSON file and open
+it from **Edit > Review Transform Plan…** in Qt. The editor checks its guards
+and shows which values would change. You can preview and save a plan from a
+read-only bridge through this explicit review. Cancel keeps the saved scene.
+
 Start the bridge with `--allow-write` to add `apply_transforms`. Pass the
 prepared plan as `plan`. The engine checks the project, scene, and full
 expected transforms before calling the project's batch save. A stale plan

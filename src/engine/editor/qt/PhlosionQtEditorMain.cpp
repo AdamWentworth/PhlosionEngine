@@ -25,6 +25,7 @@
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
+#include "QtScenePlanReview.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -42,6 +43,7 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -816,13 +818,15 @@ public:
         refreshPlacementControls();
     }
 
-    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection) {
+    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& reviewPlan) {
         duplicate_ = &duplicate;
         remove_ = &remove;
         translateSelection_ = &translateSelection;
+        reviewPlan_ = &reviewPlan;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
         connect(&translateSelection, &QAction::triggered, this, &SceneViewport::translateSelectedObjects);
+        connect(&reviewPlan, &QAction::triggered, this, &SceneViewport::reviewTransformPlan);
         refreshPlacementControls();
     }
 
@@ -1934,6 +1938,32 @@ private:
         }
     }
 
+    void reviewTransformPlan() {
+        cancelDrag();
+        if (!editingScene()) {
+            return;
+        }
+        const auto path = QFileDialog::getOpenFileName(workspace_, QStringLiteral("Open Scene Transform Plan"),
+            QFileInfo(project_.path).absolutePath(), QStringLiteral("JSON plans (*.json)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        try {
+            const auto plan = GuardedSceneTransformPlan::read(QFileInfo(path).filesystemFilePath());
+            const auto edits = plan.resolve(project_.descriptor.projectId, sceneId_, sceneTransforms_);
+            QString error;
+            if (qt::reviewSceneTransformPlan(*workspace_, edits, sceneTransforms_, error)) {
+                refreshHierarchy();
+                refreshPlacementControls();
+                showMessage(QStringLiteral("Scene transform plan saved."), 5000);
+            } else if (!error.isEmpty()) {
+                showMessage(error, 10000);
+            }
+        } catch (const std::exception& error) {
+            showMessage(QString::fromUtf8(error.what()), 10000);
+        }
+    }
+
     bool canDeleteSelection() const {
         if (selectedIds_.size() <= 1) {
             return (selectedObject().capabilities & EditorProjectLayoutDelete) != 0;
@@ -2031,6 +2061,9 @@ private:
         }
         if (translateSelection_) {
             translateSelection_->setEnabled(editing && translationSelection().has_value());
+        }
+        if (reviewPlan_) {
+            reviewPlan_->setEnabled(editing && runtime_.layoutObjectCount() > 0);
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
@@ -2517,6 +2550,7 @@ private:
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
+    QPointer<QAction> reviewPlan_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2656,6 +2690,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* duplicate = edit->addAction(QStringLiteral("&Duplicate Object"));
     auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
     auto* translateSelection = edit->addAction(QStringLiteral("&Translate Selected Objects…"));
+    auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
@@ -2699,7 +2734,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection);
+    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
