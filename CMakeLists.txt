@@ -1467,6 +1467,21 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
     )
     phlosion_apply_settings(PublicAssetFixtureRuntime)
 
+    if (WIN32 AND PROJECT_IS_TOP_LEVEL)
+        install(TARGETS PublicAssetFixtureRuntime
+            RUNTIME_DEPENDENCY_SET PublicAssetFixtureRuntimeDependencies
+            RUNTIME DESTINATION "." COMPONENT FixtureRuntime)
+        install(RUNTIME_DEPENDENCY_SET PublicAssetFixtureRuntimeDependencies
+            PRE_EXCLUDE_REGEXES "^(api-ms-|ext-ms-)"
+            POST_EXCLUDE_REGEXES "[/\\\\]([Ss]ystem32|[Ss]ys[Ww][Oo][Ww]64)[/\\\\]"
+            RUNTIME DESTINATION "." COMPONENT FixtureRuntime)
+        install(FILES LICENSE
+            "${_phlosion_dxc_dir}/dxcompiler.dll" "${_phlosion_dxc_dir}/dxil.dll"
+            DESTINATION "." COMPONENT FixtureRuntime)
+        install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS}
+            DESTINATION "shaders/vulkan" COMPONENT FixtureRuntime)
+    endif()
+
     add_executable(PublicAssetFixtureGuard
         tools/public_asset_fixture/FixtureGuardMain.cpp
     )
@@ -2448,6 +2463,20 @@ if (PHLOSION_BUILD_TESTS)
     endif()
     add_test(NAME PhlosionEngineContracts COMMAND PhlosionEngineTests)
     set_tests_properties(PhlosionEngineContracts PROPERTIES TIMEOUT 120)
+    if (WIN32 AND PROJECT_IS_TOP_LEVEL AND TARGET PublicAssetFixtureRuntime)
+        add_test(NAME PhlosionFixtureRuntimePackage COMMAND "${CMAKE_COMMAND}"
+            "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DCONFIGURATION=$<CONFIG>"
+            "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
+            "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
+            "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/fixture-package-test/$<CONFIG>"
+            "-DCHECK_RENDERS=${PHLOSION_BUILD_GPU_TESTS}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckFixtureRuntimePackage.cmake")
+        set_tests_properties(PhlosionFixtureRuntimePackage PROPERTIES TIMEOUT 120)
+        if (PHLOSION_BUILD_GPU_TESTS)
+            set_tests_properties(PhlosionFixtureRuntimePackage PROPERTIES LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE)
+        endif()
+    endif()
     add_test(
         NAME PhlosionEngineSemanticBoundary
         COMMAND ${CMAKE_COMMAND}

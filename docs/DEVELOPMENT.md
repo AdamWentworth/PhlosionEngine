@@ -418,6 +418,21 @@ archive from that resource directory. Use
 stage the runtime executable and its DLLs, and set `PHLOSION_VULKAN_SHADER_DIR`
 to the staged copy of `build/generated/vulkan` when using Vulkan.
 
+On Windows, the `FixtureRuntime` install component stages the standalone
+executable, its runtime DLLs, and Vulkan shaders. You can build it without an
+editor. It uses the normal Microsoft C++ runtime installed on the machine.
+
+```powershell
+cmake --build build --config RelWithDebInfo --target PublicAssetFixtureCook PublicAssetFixtureRuntime
+cmake --install build --config RelWithDebInfo --component FixtureRuntime --prefix build/fixture-package
+.\build\RelWithDebInfo\PublicAssetFixtureCook.exe .\examples\public_asset_fixture\phlosion.project.json .\build\fixture-package\content
+.\build\fixture-package\PublicAssetFixtureRuntime.exe --cooked-root=.\build\fixture-package\content --api=vulkan --play
+```
+
+The package check cooks two independent source copies and compares SHA-256
+for each output file. The native check runs the relocated package from a
+separate working directory with the Windows system PATH on D3D12 and Vulkan.
+
 ### Legacy Dear ImGui editor
 
 Use the legacy build for existing capture tools and project packages that

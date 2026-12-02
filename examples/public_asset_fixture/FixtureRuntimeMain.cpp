@@ -264,6 +264,11 @@ void playFixture(Graphics& graphics, const engine::fixture::FixtureContent& cont
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << "Usage: PublicAssetFixtureRuntime [--cooked-root=<directory>] [--scene=<id>] "
+                     "[--api=auto|d3d12|vulkan] [--play]\n";
+        return 0;
+    }
     try {
         Arguments arguments = parseArguments(argc, argv);
         arguments.api = engine::render::rendererCandidates(engine::render::defaultRendererPolicy(), arguments.api).front();
