@@ -86,6 +86,8 @@ namespace {
 
 using namespace engine::editor;
 
+constexpr int kReturnToProjectBrowser = 24;
+
 struct ScheduledSceneOpen {
     int frame;
     std::string sceneId;
@@ -2203,6 +2205,7 @@ private:
 struct ProjectView {
     SceneViewport& viewport;
     QMenu& edit;
+    QMenu& view;
     qt::ProjectPlayControls play;
 };
 
@@ -2359,7 +2362,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
             }
             return true;
         }, launch.sceneOpens);
-    return {*sceneWindow, *edit, std::move(play)};
+    return {*sceneWindow, *edit, *view, std::move(play)};
 }
 
 struct GameplayControls {
@@ -2475,7 +2478,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
         std::string activationError;
         try {
             qt::ProjectWindow window(descriptorPath, QString::fromStdString(project->descriptor.displayName), paths, interactive);
-            auto [viewport, edit, play] = configureWindow(window, *project, launch, showOpenError && !previous);
+            auto [viewport, edit, view, play] = configureWindow(window, *project, launch, showOpenError && !previous);
             QActionGroup* rendererMenu = interactive ? &addRendererPreferences(edit, *project,
                 previous && !previous->newRendererPreference.empty() ? previous->newRendererPreference : rendererPreference,
                 requestedSwitch) : nullptr;
@@ -2486,6 +2489,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             } else if (!reload.status().empty()) {
                 window.statusBar()->showMessage(QString::fromStdString(reload.status()), 8000);
             }
+            window.addResetDockLayoutAction(view);
             if (workspace) {
                 viewport.restoreSnapshot(*workspace);
             } else {
@@ -2652,6 +2656,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             }
             if ((exitCode == 0 || exitCode == replaceWorkspace) && !viewport.recordingComplete()) {
                 throw std::runtime_error("The editor exited before completing its performance recording.");
+            }
+            if (exitCode == 0 && window.returnsToProjectBrowser()) {
+                return kReturnToProjectBrowser;
             }
             activationError = viewport.renderError();
         } catch (const std::exception& error) {
@@ -2982,13 +2989,15 @@ int main(int argc, char** argv) {
         if (!interactive && !parser.isSet(projectOption)) {
             descriptorPath = browserPaths.sampleDescriptor;
         }
+        bool returningToBrowser = false;
         for (;;) {
-            if (chooseAtStartup) {
+            const bool choosingProject = chooseAtStartup || returningToBrowser;
+            if (choosingProject) {
                 descriptorPath = qt::chooseProject(nullptr, browserPaths);
                 if (descriptorPath.isEmpty()) {
                     return 0;
                 }
-                if (useProjectSetup) {
+                if (useProjectSetup || returningToBrowser) {
                     const auto setup = qt::launchProjectSetup(nullptr, descriptorPath, browserPaths);
                     if (setup == qt::ProjectSetupResult::Launched) {
                         return 0;
@@ -3000,14 +3009,20 @@ int main(int argc, char** argv) {
             }
             descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());
             try {
-                return runProject(application, descriptorPath, browserPaths, renderer,
-                                  startupScene.toStdString(), launch, showOpenError || chooseAtStartup);
+                const auto outcome = returningToBrowser
+                    ? runProject(application, descriptorPath, browserPaths, {}, {}, {}, true)
+                    : runProject(application, descriptorPath, browserPaths, renderer,
+                                 startupScene.toStdString(), launch, showOpenError || choosingProject);
+                if (outcome != kReturnToProjectBrowser) {
+                    return outcome;
+                }
+                returningToBrowser = true;
             } catch (const std::exception& error) {
                 std::cerr << "[Phlosion Qt Editor] " << error.what() << '\n';
-                if (showOpenError || chooseAtStartup) {
+                if (showOpenError || choosingProject) {
                     qt::showProjectOpenError(nullptr, descriptorPath, QString::fromUtf8(error.what()));
                 }
-                if (!chooseAtStartup) {
+                if (!choosingProject) {
                     return 1;
                 }
             }

@@ -82,6 +82,9 @@ The project browser shows recently opened projects and the built sample. Use
 **Browse** to open another descriptor. Pass `--projects-directory=<path>` to
 list `phlosion.project.json` files in that directory and its immediate
 subdirectories. **File > Open Project** uses the same browser.
+**File > Close Project** saves the workspace and returns to the browser.
+Use **View > Reset Dock Layout** to restore the original panel placement
+and visibility for the current window.
 
 Run `tools/Install-EditorPicker.ps1` to add **Phlosion Editor** shortcuts
 on the Desktop and Start menu. The Qt picker discovers projects in the

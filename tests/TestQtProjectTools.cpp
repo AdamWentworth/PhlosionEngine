@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -370,6 +371,59 @@ bool rendererPreferences(const QString& fixture) {
         qt::savedRendererPreference(second, state) == QStringLiteral("auto");
 }
 
+bool workspaceNavigation(const QString& fixture) {
+    QTemporaryDir state;
+    if (!state.isValid()) {
+        return false;
+    }
+    const qt::ProjectBrowserPaths paths{state.path(), {}, {}};
+    const auto addHierarchy = [](qt::ProjectWindow& workspace) {
+        workspace.setAttribute(Qt::WA_DontShowOnScreen);
+        auto* dock = new QDockWidget(QStringLiteral("Hierarchy"), &workspace);
+        dock->setObjectName(QStringLiteral("HierarchyDock"));
+        dock->setWidget(new QWidget(dock));
+        workspace.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        dock->show();
+        return dock;
+    };
+    qt::ProjectWindow first(fixture, QStringLiteral("Fixture"), paths, true);
+    auto* hierarchy = addHierarchy(first);
+    auto* view = first.menuBar()->addMenu(QStringLiteral("View"));
+    auto& resetLayout = first.addResetDockLayoutAction(*view);
+    first.show();
+    first.recordProjectOpened();
+    first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
+    hierarchy->hide();
+    resetLayout.trigger();
+    if (first.dockWidgetArea(hierarchy) != Qt::LeftDockWidgetArea || hierarchy->isHidden()) {
+        return false;
+    }
+
+    first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
+    bool closed = false;
+    first.setBeforeClose([&] { closed = true; });
+    auto* closeProject = first.findChild<QAction*>(QStringLiteral("CloseProjectAction"));
+    if (!closeProject) {
+        return false;
+    }
+    closeProject->trigger();
+    if (!closed || first.isVisible() || !first.returnsToProjectBrowser()) {
+        return false;
+    }
+
+    qt::ProjectWindow reopened(fixture, QStringLiteral("Fixture"), paths, true);
+    auto* reopenedHierarchy = addHierarchy(reopened);
+    auto* reopenedView = reopened.menuBar()->addMenu(QStringLiteral("View"));
+    auto& reopenedReset = reopened.addResetDockLayoutAction(*reopenedView);
+    reopened.restoreWorkspace();
+    if (reopened.dockWidgetArea(reopenedHierarchy) != Qt::RightDockWidgetArea) {
+        return false;
+    }
+    reopenedReset.trigger();
+    return reopened.dockWidgetArea(reopenedHierarchy) == Qt::LeftDockWidgetArea &&
+        !reopened.returnsToProjectBrowser();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -396,6 +450,10 @@ int main(int argc, char** argv) {
     }
     if (!rendererPreferences(app.arguments().value(1))) {
         std::cerr << "Qt renderer preferences did not stay scoped to the interactive project's workspace.\n";
+        return 1;
+    }
+    if (!workspaceNavigation(app.arguments().value(1))) {
+        std::cerr << "Qt failed to save a closed project or restore the default dock layout.\n";
         return 1;
     }
     return 0;

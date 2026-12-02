@@ -127,9 +127,27 @@ ProjectWindow::ProjectWindow(QString descriptor, QString projectName, ProjectBro
     recentProjects_->setToolTipsVisible(true);
     connect(recentProjects_, &QMenu::aboutToShow, this, &ProjectWindow::populateRecentProjects);
     file->addSeparator();
+    auto* closeProject = file->addAction(QStringLiteral("Close &Project"));
+    closeProject->setObjectName(QStringLiteral("CloseProjectAction"));
+    closeProject->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")));
+    connect(closeProject, &QAction::triggered, this, [this] {
+        returnToProjectBrowser_ = true;
+        if (!close()) {
+            returnToProjectBrowser_ = false;
+        }
+    });
     auto* close = file->addAction(QStringLiteral("&Close Window"));
     close->setShortcuts(QKeySequence::Close);
     connect(close, &QAction::triggered, this, &QWidget::close);
+}
+
+QAction& ProjectWindow::addResetDockLayoutAction(QMenu& view) {
+    view.addSeparator();
+    auto* reset = view.addAction(QStringLiteral("Reset &Dock Layout"));
+    connect(reset, &QAction::triggered, this, [this, initialLayout = saveState(1)] {
+        restoreState(initialLayout, 1);
+    });
+    return *reset;
 }
 
 void ProjectWindow::restoreWorkspace() {
