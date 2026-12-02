@@ -1,0 +1,67 @@
+# Phlosion scene MCP bridge
+
+The bridge exposes a single saved project scene over stdio. It uses
+`PhlosionSceneEdit` for scene inspection, cooked asset metadata, and compatible
+project plugin commands. It runs separately from Qt and from shipping games.
+[MCP Python SDK](https://py.sdk.modelcontextprotocol.io/)
+
+## Start the bridge
+
+Build the scene tool and the chosen project's editor plugin. The public asset
+fixture is one way to try the bridge on Windows. From the repository root,
+create a Python 3.11 or newer virtual environment and install the dependencies.
+
+```powershell
+py -3.13 -m venv build/scene-mcp-venv
+.\build\scene-mcp-venv\Scripts\python.exe -m pip install -r tools/scene_mcp/requirements.txt
+```
+
+Configure your stdio client to run the virtual environment's Python executable
+with the following arguments. Use absolute paths when the client starts outside
+the engine checkout.
+
+```text
+tools/scene_mcp/server.py
+--tool
+build/RelWithDebInfo/PhlosionSceneEdit.exe
+--project
+build/RelWithDebInfo/PublicAssetFixture.phlosion.project.json
+--scene
+fixture/scene
+```
+
+The bridge uses the project directory as the scene tool's working directory.
+Set `--working-directory` if the project uses a separate content working
+directory. Use a project and plugin you trust to run locally.
+
+## Inspect and edit
+
+- `inspect_scene` lists stable object IDs, transform values, coordinate systems,
+  and editable fields. Pass `object_ids` to focus on particular objects.
+- `list_assets` pages through the scene's catalog. `inspect_asset` reads one
+  entry and checks its cooked dependencies where supported.
+- `prepare_transforms` reads current values and returns a plan with the
+  destination values and the expected transform of each object. Each edit
+  contains an `object_id` and an `update` with any of `translation`,
+  `rotation_degrees`, `scale`, or `suppressed`.
+
+Start the bridge with `--allow-write` to add `apply_transforms`. Pass the
+prepared plan as `plan`. The engine checks the project, scene, and full
+expected transforms before calling the project's batch save. A stale plan
+returns the relevant rejection and leaves the file as it was. Use Qt's
+**File > Reload Scene** to see edits saved from another process.
+
+A successful save returns the actual transforms and a `reverse` plan. Apply
+that plan through the same tool to restore the previous transforms if they are
+still current. Keep the reverse plan if you want a record after the server
+closes.
+
+## Verify
+
+Build `PhlosionSceneEdit`, `PhlosionEditorSceneTransformTests`,
+and `PublicAssetFixtureEditorPlugin`. Run the SDK's stdio client against a
+disposable copy of the fixture.
+
+```powershell
+.\build\scene-mcp-venv\Scripts\python.exe tools/scene_mcp/verify.py build/RelWithDebInfo
+```

@@ -1,0 +1,102 @@
+"""Verify the MCP bridge with the real PhlosionSceneEdit executable and a disposable scene."""
+
+import argparse
+import asyncio
+import copy
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+
+from mcp import Client, StdioServerParameters
+
+
+async def call(client: Client, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    result = await client.call_tool(name, arguments)
+    if result.is_error or result.structured_content is None:
+        raise AssertionError(result.content)
+    return result.structured_content
+
+
+async def rejects(client: Client, name: str, arguments: dict[str, Any], message: str) -> None:
+    result = await client.call_tool(name, arguments)
+    assert result.is_error and any(message in getattr(item, "text", "") for item in result.content), result.content
+
+
+async def verify(binary: Path, root: Path) -> None:
+    executable_suffix = ".exe" if sys.platform == "win32" else ""
+    plugin_suffix = ".dll" if sys.platform == "win32" else ".so"
+    plugin = binary / f"PublicAssetFixtureEditorPlugin{plugin_suffix}"
+    subprocess.run([binary / f"PhlosionEditorSceneTransformTests{executable_suffix}", plugin, root / "seed"],
+                   check=True, timeout=30)
+    descriptor = root / "phlosion.project.json"
+    shutil.copyfile(binary / "PublicAssetFixture.phlosion.project.json", descriptor)
+    shutil.copy(plugin, root)
+    authored = root / "scenes" / "fixture.scene.json"
+    authored.parent.mkdir()
+    seed, = (root / "seed").glob("scene edit */fixture.scene.json")
+    shutil.copyfile(seed, authored)
+    original = authored.read_bytes()
+    nodes = json.loads(original)["nodes"]
+    ids = [node["id"] for node in nodes]
+    assert len(ids) == 2
+    requested = [{"object_id": object_id, "update": {"translation": [x, 0.25, 0]}}
+                 for object_id, x in zip(ids, (1.625, 2.5), strict=True)]
+    tool = binary / f"PhlosionSceneEdit{executable_suffix}"
+    arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
+                 "--project", str(descriptor), "--scene", "fixture/scene"]
+    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "prepare_transforms"}
+    read_only = StdioServerParameters(command=sys.executable, args=arguments)
+    async with Client(read_only, read_timeout_seconds=30) as client:
+        assert client.protocol_version == "2026-07-28"
+        tools = (await client.list_tools()).tools
+        assert {tool.name for tool in tools} == read_tools
+        assert all(tool.annotations.read_only_hint for tool in tools)
+        report = await call(client, "inspect_scene", {"object_ids": ids})
+        assert [item["id"] for item in report["layout_objects"]] == ids
+        assert all(item["coordinate_system"] and item["editable"]["translation"] for item in report["layout_objects"])
+        page = await call(client, "list_assets", {"limit": 1})
+        assert page["total"] > 0 and len(page["assets"]) == 1
+        asset_id = page["assets"][0]["id"]
+        assert (await call(client, "inspect_asset", {"asset_id": asset_id}))["id"] == asset_id
+        await rejects(client, "inspect_asset", {"asset_id": "fixture/missing"}, "No asset with ID or path")
+        plan = await call(client, "prepare_transforms", {"edits": requested})
+        assert authored.read_bytes() == original
+
+    writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"])
+    async with Client(writer, read_timeout_seconds=30, mode="legacy") as client:
+        assert client.protocol_version.startswith("2025-")
+        tools = (await client.list_tools()).tools
+        assert {tool.name for tool in tools} == read_tools | {"apply_transforms"}
+        wrong_scene = copy.deepcopy(plan)
+        wrong_scene["scene_id"] = "fixture/alternate"
+        await rejects(client, "apply_transforms", {"plan": wrong_scene}, "different project or scene")
+        stale = copy.deepcopy(plan)
+        stale["edits"][1]["expected"]["translation"][0] += 0.5
+        await rejects(client, "apply_transforms", {"plan": stale}, "transform changed")
+        repeated = [requested[0], requested[0]]
+        await rejects(client, "prepare_transforms", {"edits": repeated}, "distinct object IDs")
+        assert authored.read_bytes() == original
+
+        applied = await call(client, "apply_transforms", {"plan": plan})
+        for edit in requested:
+            assert applied["objects"][edit["object_id"]]["translation"] == edit["update"]["translation"]
+        saved = authored.read_bytes()
+        assert saved != original
+        await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
+        assert authored.read_bytes() == saved
+        await call(client, "apply_transforms", {"plan": applied["reverse"]})
+        assert authored.read_bytes() == original
+
+    print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bin_directory", type=Path, help="Directory with the built scene tool and public fixture.")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="phlosion mcp fixture ") as directory:
+        asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory)))

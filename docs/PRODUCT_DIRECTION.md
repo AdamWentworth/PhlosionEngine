@@ -147,6 +147,11 @@ inspect a cooked model's geometry, clips, and declared dependencies. Qt can
 reload the active scene and restore its camera and surviving selections after
 another tool saves it.
 
+The optional stdio MCP bridge exposes scene and asset inspection to a local
+client. A client can prepare a transform batch against saved values. When
+editing is enabled, it can apply the batch and receive a guarded reverse plan.
+[Scene MCP bridge](../tools/scene_mcp/README.md)
+
 An installed Qt editor can cook the active saved scene and capture its
 standalone playback on either Windows renderer. The public fixture also has a
 runtime-only Windows package. Its verification cooks two separate source

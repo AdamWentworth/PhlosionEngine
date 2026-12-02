@@ -86,6 +86,13 @@ json layoutObjects(const IEditorProjectRuntime& runtime) {
         entry["name"] = object.displayName ? object.displayName : "";
         entry["type"] = object.typeName ? object.typeName : "";
         entry["category"] = object.categoryPath ? object.categoryPath : "";
+        entry["coordinate_system"] = object.coordinateSystem ? object.coordinateSystem : "";
+        entry["editable"] = {
+            {"translation", (object.capabilities & EditorProjectLayoutTranslate) != 0},
+            {"rotation_degrees", (object.capabilities & EditorProjectLayoutRotate) != 0},
+            {"scale", (object.capabilities & EditorProjectLayoutScale) != 0},
+            {"suppressed", (object.capabilities & EditorProjectLayoutSuppress) != 0}
+        };
         objects.push_back(std::move(entry));
     }
     return objects;
