@@ -148,14 +148,20 @@ reload the active scene and restore its camera and surviving selections after
 another tool saves it.
 
 The optional stdio MCP bridge exposes scene and asset inspection to a local
-client. A client can prepare a guarded transform plan and render a draft in
-Qt before saving it. When editing is enabled, it can apply the plan and
-receive a guarded reverse plan. The bridge can also capture the saved scene,
-a previewable asset, or a temporary Cook & Play build with its runtime report.
+client. A client can prepare a guarded transform or asset placement plan for
+review in Qt. Transform plans can render a draft before saving and are
+undoable as one edit. When the bridge enables editing, it can save a transform
+plan and return a guarded reverse plan. The client can capture Scene, Asset
+Preview, a registered Game scenario, or a temporary Cook & Play build. Game
+captures report fixed simulation ticks and can replay keyboard input when the
+project supplies the SDL input adapter. Scene captures and performance records
+can share a camera pose copied from Qt.
 [Scene MCP bridge](../tools/scene_mcp/README.md)
 
 An installed Qt editor can cook the active saved scene and capture its
-standalone playback on either Windows renderer. The public fixture also has a
+standalone playback on either Windows renderer. The Play toolbar can export
+the cook to a new folder with a SHA-256 inventory, then verify that inventory
+through the workspace or the headless command. The public fixture also has a
 runtime-only Windows package. Its verification cooks two separate source
 copies, compares every cooked file by SHA-256, and renders the relocated
 package on D3D12 and Vulkan. The Linux runtime-only package validates both its
@@ -169,7 +175,9 @@ The Qt host builds on Windows x64 and Linux X11. Local Ubuntu software Vulkan
 checks cover hidden Scene and Game viewports, physical sizing at fractional
 scale, transform editing, and cooking and capturing the active scene. The
 visible Qt fixture checks the Scene size after Game closes and verifies asset
-preview. The local Linux editor install bundles the configured Qt libraries
+preview. The Linux host builds configured gameplay targets, restores a previous
+module if prewarm fails, and builds a standalone target before launch. The
+local Linux editor install bundles the configured Qt libraries
 and platform plugins, with a separate component for the public sample. Linux
 hardware drivers and desktop environments still need qualification. The
 legacy editor build remains available for Dear ImGui packages and legacy
@@ -316,10 +324,10 @@ Complete a vertical workflow: import a source asset, inspect/edit it, resolve de
 ## 8. Cross-platform and lightweight policy
 
 Distinguish renderer API availability from actual platform qualification.
-Windows is primary. The Ubuntu 24.04 x64 engine and headless scene tools
-passed 73 CPU checks, including scene and asset contracts. Start with Windows,
-Linux and Steam Deck, including CI, physical input, drivers, editor, runtime and
-packaging. macOS (Metal or validated portability path), Android/iOS and
+Windows is primary. The local Ubuntu 24.04 x64 engine, Qt editor, and headless
+scene tools passed 81 CPU checks, including scene and asset contracts. Start
+with Windows, Linux and Steam Deck, including CI, physical input, drivers,
+editor, runtime and packaging. macOS (Metal or validated portability path), Android/iOS and
 consoles follow real product needs. Console SDK access, platform-holder
 programs and certification are distinct from PC API compatibility.
 [Ubuntu CPU contracts](DEVELOPMENT.md#ubuntu-cpu-contracts)
@@ -335,6 +343,7 @@ Use opt-in modules rather than mandatory monolithic tiers:
 These are packaging concepts, not rigid product editions. A game should select the modules it needs rather than inherit every feature. Shipping targets must not link or load Qt, inference workers, model weights or development tools. Enforce feature boundaries through CMake/project manifests and tests.
 
 Measure binary/package size, idle memory, startup, cold/warm build and shader time, VRAM, frame p50/p95/p99, asset-load latency, editor responsiveness and dependency count. Establish budgets from representative games and detect regressions automatically.
+[Cyberpunk Outskirt Stand viewport baseline](EDITOR_PERFORMANCE.md#cyberpunk-outskirt-stand-baseline)
 
 ## 9. Dependency-aware roadmap
 

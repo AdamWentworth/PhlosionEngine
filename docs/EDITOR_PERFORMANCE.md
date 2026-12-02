@@ -23,6 +23,25 @@ saved. The frame count then sets an upper limit. Reports include nearest-rank
 p50, p95, and p99 for frame, CPU, GPU, and present timings.
 Use separate output paths when also requesting `--metrics-output`.
 
+### Cyberpunk Outskirt Stand baseline
+
+On December 2, 2026, the `fixture/scene` Scene view and `exploration` Game
+scenario were recorded on ADAM-PC with a GeForce GTX 1070. The RelWithDebInfo
+editor used a hidden 1280 × 720 viewport, clear noon lighting and fixed 60 Hz
+Game updates.
+Audio output was disabled. Each configuration ran twice, with two seconds of
+warmup and eight seconds of recording per run.
+
+| Renderer | View | Frame p50 (ms) | Frame p95 (ms) | Frame p99 (ms) | GPU p95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Direct3D 12 | Scene | 6.41–6.48 | 7.04–10.01 | 10.68–12.17 | 5.98–5.99 |
+| Direct3D 12 | Game | 6.65–6.67 | 7.25–7.30 | 10.12–10.54 | 6.00 |
+| Vulkan | Scene | 5.69–5.71 | 9.13–9.26 | 9.99–10.24 | 5.29–5.32 |
+| Vulkan | Game | 5.79–5.82 | 9.98–10.06 | 10.54–10.58 | 5.33–5.34 |
+
+Repeat the same project, scene, Game scenario, viewport size, lighting and
+build configuration when comparing a change.
+
 ## Legacy live viewport statistics
 
 Enable **Stats** next to Play in the viewport toolbar, or launch with `--stats`.
