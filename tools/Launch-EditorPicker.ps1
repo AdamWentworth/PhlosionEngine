@@ -22,7 +22,7 @@ if (!$LegacyPicker -and !$ListProjects) {
             -WorkingDirectory $engineRoot -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Qt editor exited with code $($process.ExitCode)" }
     } else {
-        Start-Process -FilePath $editor -ArgumentList $arguments -WorkingDirectory $engineRoot -WindowStyle Hidden
+        Start-Process -FilePath $editor -ArgumentList $arguments -WorkingDirectory $engineRoot -NoNewWindow
     }
     return
 }
