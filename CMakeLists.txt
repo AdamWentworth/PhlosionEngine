@@ -1955,6 +1955,22 @@ if (PHLOSION_BUILD_TESTS)
                     ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
             endif()
             foreach(api IN LISTS _phlosion_qt_apis)
+                add_test(NAME PhlosionQtCookExport-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                    "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
+                    "-DRUNTIME=$<TARGET_FILE:PublicAssetFixtureRuntime>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-cook-export-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtCookExport.cmake")
+                set_tests_properties(PhlosionQtCookExport-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 155
+                    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:PublicAssetFixtureCook>")
+                if (NOT WIN32)
+                    set_tests_properties(PhlosionQtCookExport-${api} PROPERTIES
+                        ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                endif()
                 add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"

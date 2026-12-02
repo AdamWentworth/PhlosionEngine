@@ -481,6 +481,13 @@ Click the scene or press Space in the runtime to pause or resume. Press Escape
 to close the runtime or use **Stop** in the editor. **View > Play Output** shows
 the cook and runtime logs.
 
+**Cook to Folder…** exports the saved scene and its dependencies into a new
+folder. Choose a name inside an existing directory. The export includes
+`phlosion-cook.json`, which records the cooked paths, sizes, and hashes for
+verifying the package or launching it with the project's standalone runtime.
+Use `--cook-scene-to=<directory>` with `--hidden --frames=<count>` for the same
+workflow in an automated run.
+
 The optional `cook_and_play` entry declares portable project-relative
 `cooker` and `runtime` executable paths. The cooker receives the project
 descriptor and an output directory. The runtime receives `--cooked-root`,

@@ -138,6 +138,7 @@ struct LaunchOptions {
     QString cookedCaptureOutput;
     std::optional<std::chrono::steady_clock::time_point> cookedCaptureDeadline;
     bool cookedCaptureManifest = false;
+    QString cookedExportDirectory;
 
     bool interactive() const { return frameLimit == 0 && !exitAfterPlayLaunch; }
 };
@@ -2870,6 +2871,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     if (!launch.cookedCaptureOutput.isEmpty() && (!project->cookAndPlay || !project->cookAndPlay->supportsCapture)) {
         throw std::runtime_error("The project does not configure Cook & Play capture.");
     }
+    if (!launch.cookedExportDirectory.isEmpty() && !project->cookAndPlay) {
+        throw std::runtime_error("The project does not configure a scene cooker.");
+    }
     std::optional<WorkspaceSnapshot> workspace;
     std::optional<PreviousWorkspace> previous;
     std::string rendererPreference = project->rendererPreference;
@@ -2909,6 +2913,10 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                     play.captureCooked({launch.cookedCaptureOutput, launch.hiddenViewport,
                         launch.cookedCaptureDeadline, launch.cookedCaptureManifest},
                         [](bool success) { QCoreApplication::exit(success ? 0 : 1); });
+                });
+            } else if (!launch.cookedExportDirectory.isEmpty()) {
+                viewport.setFrameLimitComplete([&] {
+                    play.exportCooked(launch.cookedExportDirectory, [](bool success) { QCoreApplication::exit(success ? 0 : 1); });
                 });
             }
             viewport.holdFrameLimit((verifyRebuild && launch.rebuildGameplay) || !launch.standalonePlayId.isEmpty());
@@ -3169,6 +3177,8 @@ int main(int argc, char** argv) {
         QStringLiteral("Stop an unfinished cook and capture at this deadline from editor startup"), QStringLiteral("ms"));
     const QCommandLineOption cookedCaptureManifestOption(QStringLiteral("cook-manifest"),
         QStringLiteral("Write the cooked file inventory as <output-prefix>.cook.json"));
+    const QCommandLineOption cookedExportOption(QStringLiteral("cook-scene-to"),
+        QStringLiteral("Cook the saved scene into a new directory"), QStringLiteral("directory"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
@@ -3179,7 +3189,7 @@ int main(int argc, char** argv) {
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
-                       cookedCaptureManifestOption, showOpenErrorOption});
+                       cookedCaptureManifestOption, cookedExportOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
@@ -3260,6 +3270,14 @@ int main(int argc, char** argv) {
         launch.cookedCaptureManifest = parser.isSet(cookedCaptureManifestOption);
         if (launch.cookedCaptureManifest && launch.cookedCaptureOutput.isEmpty()) {
             throw std::runtime_error("--cook-manifest requires --cook-and-capture.");
+        }
+        if (parser.isSet(cookedExportOption)) {
+            const auto destination = parser.value(cookedExportOption);
+            if (destination.isEmpty() || launch.hiddenViewport.isEmpty() || launch.rebuildGameplay ||
+                !launch.standalonePlayId.isEmpty() || !launch.cookedCaptureOutput.isEmpty()) {
+                throw std::runtime_error("--cook-scene-to requires a new folder and a bounded hidden cook-only run.");
+            }
+            launch.cookedExportDirectory = QFileInfo(destination).absoluteFilePath();
         }
         if (parser.isSet(metricsOption)) {
             launch.metricsOutput = parser.value(metricsOption);

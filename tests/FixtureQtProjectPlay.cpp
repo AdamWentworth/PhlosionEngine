@@ -75,6 +75,15 @@ int main(int argc, char** argv) {
         }
         std::ofstream scene(std::filesystem::path(argv[2]) / "scene.txt");
         scene << argv[3] << '\n';
+        if (const auto destination = engine::env::get("PHLOSION_PLAY_TEST_EXPORT_COLLISION")) {
+            std::error_code error;
+            if (!std::filesystem::create_directory(*destination, error)) {
+                return 1;
+            }
+        }
+        if (engine::env::get("PHLOSION_PLAY_TEST_CAPTURE") == "cook-failed") {
+            return 1;
+        }
         std::cout << "Cooked " << argv[3] << '\n';
         return scene ? 0 : 1;
     }

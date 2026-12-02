@@ -47,6 +47,7 @@ struct ProjectPlayControls {
     std::function<void(const QString&)> setRenderer;
     std::function<void(const QString&, PlayLaunchResult)> launch;
     std::function<void(CookedPlayCapture, PlayLaunchResult)> captureCooked;
+    std::function<void(const QString&, PlayLaunchResult)> exportCooked;
 };
 
 ProjectPlayControls addProjectPlayControls(

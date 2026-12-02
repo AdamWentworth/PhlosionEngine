@@ -577,17 +577,23 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     const auto png = prefix + QStringLiteral(".png");
     const auto json = prefix + QStringLiteral(".json");
     const auto manifestPath = prefix + QStringLiteral(".cook.json");
-    const auto capture = [&](const QByteArray& behavior = {}, const QByteArray& collision = {}) {
-        qputenv("PHLOSION_PLAY_TEST_CAPTURE", behavior);
-        if (!collision.isEmpty()) qputenv("PHLOSION_PLAY_TEST_COLLISION", collision);
+    const auto resultOf = [](const auto& start) {
         std::optional<bool> result;
         QEventLoop completed;
         QTimer::singleShot(8000, &completed, &QEventLoop::quit);
-        play.captureCooked({prefix, QSize(128, 72), std::nullopt, true}, [&](bool success) {
+        start([&](bool success) {
             result = success;
             completed.quit();
         });
         if (!result) completed.exec();
+        return result;
+    };
+    const auto capture = [&](const QByteArray& behavior = {}, const QByteArray& collision = {}) {
+        qputenv("PHLOSION_PLAY_TEST_CAPTURE", behavior);
+        if (!collision.isEmpty()) qputenv("PHLOSION_PLAY_TEST_COLLISION", collision);
+        const auto result = resultOf([&](qt::PlayLaunchResult done) {
+            play.captureCooked({prefix, QSize(128, 72), std::nullopt, true}, std::move(done));
+        });
         qunsetenv("PHLOSION_PLAY_TEST_CAPTURE");
         qunsetenv("PHLOSION_PLAY_TEST_COLLISION");
         return result;
@@ -611,16 +617,44 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
         !manifest.open(QIODevice::ReadOnly) || !cleaned() || standaloneStarts != 1) {
         return false;
     }
-    const auto inventory = QJsonDocument::fromJson(manifest.readAll()).object();
+    const auto manifestBytes = manifest.readAll();
+    const auto inventory = QJsonDocument::fromJson(manifestBytes).object();
     const auto files = inventory.value(QStringLiteral("files")).toArray();
     if (files.size() != 1) {
         return false;
     }
     const auto first = files.first().toObject();
-    return inventory.value(QStringLiteral("schema")).toString() == QStringLiteral("phlosion-cook-manifest-v1") &&
-        inventory.value(QStringLiteral("scene_id")).toString() == QStringLiteral("fixture/alternate") &&
-        first.value(QStringLiteral("path")).toString() == QStringLiteral("scene.txt") &&
-        first.value(QStringLiteral("bytes")).toInt() > 0 && first.value(QStringLiteral("sha256")).toString().size() == 64;
+    if (inventory.value(QStringLiteral("schema")).toString() != QStringLiteral("phlosion-cook-manifest-v1") ||
+        inventory.value(QStringLiteral("scene_id")).toString() != QStringLiteral("fixture/alternate") ||
+        first.value(QStringLiteral("path")).toString() != QStringLiteral("scene.txt") ||
+        first.value(QStringLiteral("bytes")).toInt() <= 0 || first.value(QStringLiteral("sha256")).toString().size() != 64) {
+        return false;
+    }
+
+    const auto package = destination.filePath(QStringLiteral("exported scene"));
+    const auto exportPackage = [&] {
+        return resultOf([&](qt::PlayLaunchResult done) { play.exportCooked(package, std::move(done)); });
+    };
+    qputenv("PHLOSION_PLAY_TEST_CAPTURE", "cook-failed");
+    const auto failedCook = exportPackage();
+    qunsetenv("PHLOSION_PLAY_TEST_CAPTURE");
+    if (failedCook != false || QFileInfo::exists(package)) {
+        return false;
+    }
+    qputenv("PHLOSION_PLAY_TEST_EXPORT_COLLISION", package.toLocal8Bit());
+    const auto collision = exportPackage();
+    qunsetenv("PHLOSION_PLAY_TEST_EXPORT_COLLISION");
+    const QDir existingFolder(package);
+    if (collision != false || !existingFolder.exists() || !existingFolder.isEmpty() || !QDir().rmdir(package)) {
+        return false;
+    }
+    if (exportPackage() != true || exportPackage() != false || standaloneStarts != 1 ||
+        !QDir(destination.path()).entryList({QStringLiteral(".phlosion-cook-*")}, QDir::Dirs | QDir::Hidden).isEmpty()) {
+        return false;
+    }
+    QFile exportedInventory(existingFolder.filePath(QStringLiteral("phlosion-cook.json")));
+    return QFileInfo::exists(existingFolder.filePath(QStringLiteral("scene.txt"))) &&
+        exportedInventory.open(QIODevice::ReadOnly) && exportedInventory.readAll() == manifestBytes;
 }
 
 bool rendererPreferences(const QString& fixture) {

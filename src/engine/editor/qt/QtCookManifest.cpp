@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QThread>
 
 #include <cstdint>
 #include <filesystem>
@@ -17,8 +18,13 @@ namespace engine::editor::qt {
 
 QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, const QString& output,
                           std::optional<std::chrono::steady_clock::time_point> deadline) {
-    const auto expired = [&] { return deadline && std::chrono::steady_clock::now() >= *deadline; };
-    const auto timeout = QStringLiteral("Cooked scene capture exceeded its deadline.");
+    const auto interrupted = [&]() -> QString {
+        if (QThread::currentThread()->isInterruptionRequested()) {
+            return QStringLiteral("Cook manifest preparation stopped.");
+        }
+        return deadline && std::chrono::steady_clock::now() >= *deadline
+            ? QStringLiteral("Cooked scene capture exceeded its deadline.") : QString{};
+    };
     const QDir root(cookedRoot);
     std::error_code error;
     std::filesystem::recursive_directory_iterator file(root.filesystemPath(), error);
@@ -26,8 +32,8 @@ QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, c
     std::map<std::string, nlohmann::json> records;
     QByteArray buffer(256 * 1024, Qt::Uninitialized);
     for (; !error && file != end; file.increment(error)) {
-        if (expired()) {
-            return timeout;
+        if (const auto stop = interrupted(); !stop.isEmpty()) {
+            return stop;
         }
         const auto status = file->symlink_status(error);
         if (error) {
@@ -58,8 +64,8 @@ QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, c
                 if (length < 0) {
                     return QStringLiteral("Could not read cooked file %1. %2").arg(relative, input.errorString());
                 }
-                if (expired()) {
-                    return timeout;
+                if (const auto stop = interrupted(); !stop.isEmpty()) {
+                    return stop;
                 }
                 sha256.addData(QByteArrayView(buffer.constData(), length));
                 bytes += static_cast<std::uint64_t>(length);
@@ -77,8 +83,8 @@ QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, c
     if (error) {
         return QStringLiteral("Could not inventory the cooked directory. %1").arg(QString::fromStdString(error.message()));
     }
-    if (expired()) {
-        return timeout;
+    if (const auto stop = interrupted(); !stop.isEmpty()) {
+        return stop;
     }
     auto files = nlohmann::json::array();
     for (auto& entry : records) {
