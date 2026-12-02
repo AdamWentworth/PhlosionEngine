@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QTemporaryFile>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -193,19 +194,77 @@ void controllerInput(Runtime& runtime, qt::SdlGamePreviewInput& input, EditorSdl
         "Removed controller was still selected or held");
 }
 
+void scriptedInput() {
+    QTemporaryFile script;
+    require(script.open(), "Could not create a replay script");
+    const QByteArray json = R"({"schema":"phlosion-sdl-replay-v1","events":[
+        {"frame":1,"type":"attach"},
+        {"frame":1,"type":"button","index":6,"value":1},
+        {"frame":1,"type":"key","key":"W","down":true},
+        {"frame":1,"type":"mouse","down":true},
+        {"frame":1,"type":"motion","x":12,"y":-4},
+        {"frame":2,"type":"state","focus":false,"playing":false,"paused":true},
+        {"frame":2,"type":"key","key":"W","down":false},
+        {"frame":3,"type":"state","focus":true,"playing":true,"paused":false},
+        {"frame":4,"type":"button","index":0,"value":1},
+        {"frame":5,"type":"detach"}
+    ]})";
+    require(script.write(json) == json.size(), "Could not write the replay script");
+    script.close();
+
+    Runtime runtime;
+    qt::SdlGamePreviewInput input(runtime, extension, script.fileName().toStdWString());
+    const EditorSdlGameInputContext inactive{.viewport = {10, 20, 960, 540}};
+    const QKeyEvent liveKey(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+    require(input.key(liveKey, true), "Qt replay did not consume a live key");
+    SDL_Event unrelated{};
+    unrelated.type = SDL_USEREVENT;
+    require(SDL_PushEvent(&unrelated) == 1, "Could not queue a non-replay event");
+
+    auto context = input.frame(inactive);
+    require(context.synthetic && gameInputEnabled(context) && runtime.tick("move").pressed,
+        "Replay did not enable Game or deliver its scripted key");
+    const auto start = std::ranges::find(runtime.events, static_cast<Uint32>(SDL_CONTROLLERBUTTONDOWN), &SDL_Event::type);
+    const auto key = std::ranges::find(runtime.events, static_cast<Uint32>(SDL_KEYDOWN), &SDL_Event::type);
+    require(start < key && key != runtime.events.end() && key->key.keysym.sym == SDLK_w &&
+        std::ranges::count(runtime.events, static_cast<Uint32>(SDL_KEYDOWN), &SDL_Event::type) == 1,
+        "Replay reordered inputs or forwarded a live Qt key");
+    require(runtime.actions.selectedController().has_value(), "Replay did not select its virtual controller");
+    const auto motion = std::ranges::find(runtime.events, static_cast<Uint32>(SDL_MOUSEMOTION), &SDL_Event::type);
+    require(motion != runtime.events.end() && motion->motion.x == 490 && motion->motion.y == 290 &&
+        motion->motion.xrel == 12 && motion->motion.yrel == -4, "Replay motion did not use the Game rectangle");
+
+    context = input.frame(inactive);
+    require(context.paused && !context.windowFocused && !runtime.tick("move").down,
+        "A scripted pause or focus loss did not gate Game input");
+    context = input.frame(inactive);
+    require(context.playing && !context.paused && gameInputEnabled(context),
+        "Replay did not reopen the input gate after the pause");
+    input.frame(inactive);
+    require(runtime.tick("confirm").pressed, "Replay did not deliver its scripted controller button");
+    input.frame(inactive);
+    require(!runtime.actions.selectedController().has_value() && !runtime.tick("confirm").down,
+        "Scripted detach left a controller selected or its action held");
+    require(SDL_PeepEvents(&unrelated, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_USEREVENT) == 1 &&
+        SDL_WasInit(SDL_INIT_VIDEO) == 0, "Replay consumed a foreign user event or initialized SDL video");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QGuiApplication application(argc, argv);
     try {
-        Runtime runtime;
-        qt::SdlGamePreviewInput input(runtime, extension);
-        const EditorSdlGameInputContext context{
-            .windowFocused = true, .activeGameViewport = true, .playing = true,
-            .viewportFocused = true, .viewportHovered = true, .viewport = {0, 0, 960, 540}
-        };
-        desktopInput(runtime, input, context);
-        controllerInput(runtime, input, context);
+        {
+            Runtime runtime;
+            qt::SdlGamePreviewInput input(runtime, extension);
+            const EditorSdlGameInputContext context{
+                .windowFocused = true, .activeGameViewport = true, .playing = true,
+                .viewportFocused = true, .viewportHovered = true, .viewport = {0, 0, 960, 540}
+            };
+            desktopInput(runtime, input, context);
+            controllerInput(runtime, input, context);
+        }
+        scriptedInput();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace engine::editor::qt {
@@ -76,7 +77,30 @@ SDL_Scancode scancode(SDL_Keycode code) {
     return SDL_GetScancodeFromName(SDL_GetKeyName(code));
 }
 
+bool isReplayInput(const SDL_Event& event, Uint32 windowId) {
+    switch (event.type) {
+    case SDL_WINDOWEVENT: return event.window.windowID == windowId;
+    case SDL_KEYDOWN:
+    case SDL_KEYUP: return event.key.windowID == windowId;
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP: return event.button.windowID == windowId;
+    case SDL_MOUSEMOTION: return event.motion.windowID == windowId;
+    case SDL_MOUSEWHEEL: return event.wheel.windowID == windowId;
+    default: return false;
+    }
+}
+
 } // namespace
+
+SdlGamePreviewInput::SdlGamePreviewInput(IEditorProjectRuntime& runtime,
+                                       const EditorSdlGameInputExtension& extension,
+                                       const std::filesystem::path& replayScript)
+    : runtime_(runtime), extension_(extension) {
+    if (!replayScript.empty()) {
+        SDL_SetMainReady();
+        replay_.emplace(replayScript);
+    }
+}
 
 SdlGamePreviewInput::~SdlGamePreviewInput() {
     if (controllersInitialized_) {
@@ -85,6 +109,9 @@ SdlGamePreviewInput::~SdlGamePreviewInput() {
 }
 
 bool SdlGamePreviewInput::key(const QKeyEvent& event, bool pressed) {
+    if (replay_) {
+        return true;
+    }
     const auto code = keycode(event);
     const auto nativeScan = event.nativeScanCode();
     const Uint64 identity = nativeScan ? (Uint64{1} << 32) | nativeScan : static_cast<Uint32>(code);
@@ -116,6 +143,9 @@ bool SdlGamePreviewInput::key(const QKeyEvent& event, bool pressed) {
 }
 
 void SdlGamePreviewInput::pointer(const QMouseEvent& event, double scale) {
+    if (replay_) {
+        return;
+    }
     const auto x = qRound(event.position().x() * scale);
     const auto y = qRound(event.position().y() * scale);
     SDL_Event mapped{};
@@ -155,6 +185,9 @@ void SdlGamePreviewInput::pointer(const QMouseEvent& event, double scale) {
 }
 
 void SdlGamePreviewInput::wheel(const QWheelEvent& event, double scale) {
+    if (replay_) {
+        return;
+    }
     const auto delta = event.angleDelta();
     if (delta.isNull()) {
         return;
@@ -185,38 +218,48 @@ void SdlGamePreviewInput::beginControllers() {
     }
 }
 
-void SdlGamePreviewInput::dispatchControllers(const EditorSdlGameInputContext& context) {
-    SDL_GameControllerUpdate();
+void SdlGamePreviewInput::dispatchSdlEvents(const EditorSdlGameInputContext& context) {
     std::array<SDL_Event, 32> events;
-    // Consume the joystick stream which SDL also emits for mapped controllers.
-    // Qt remains the only consumer of native keyboard, pointer and window input.
+    // A single queue read keeps scripted desktop and virtual-controller events in order.
+    // Live frames only consume the joystick and mapped controller stream.
+    const Uint32 firstEvent = replay_ ? SDL_WINDOWEVENT : SDL_JOYAXISMOTION;
     int count;
     do {
         count = SDL_PeepEvents(events.data(), static_cast<int>(events.size()), SDL_GETEVENT,
-                               SDL_JOYAXISMOTION, SDL_CONTROLLERSENSORUPDATE);
+                               firstEvent, SDL_CONTROLLERSENSORUPDATE);
         if (count < 0) {
-            throw std::runtime_error(std::string("SDL controller event read failed: ") + SDL_GetError());
+            throw std::runtime_error(std::string("SDL Game input event read failed: ") + SDL_GetError());
         }
         for (int index = 0; index < count; ++index) {
             const auto& event = events[static_cast<std::size_t>(index)];
-            if (event.type >= SDL_CONTROLLERAXISMOTION) {
+            const bool accepted = event.type >= SDL_CONTROLLERAXISMOTION
+                ? !replay_ || replay_->acceptsEvent(event)
+                : replay_ && isReplayInput(event, context.windowId);
+            if (accepted) {
                 extension_.event(&runtime_, &context, &event);
             }
         }
     } while (count == static_cast<int>(events.size()));
 }
 
-void SdlGamePreviewInput::frame(EditorSdlGameInputContext context) {
-    beginControllers();
-    context.windowId = windowId;
+EditorSdlGameInputContext SdlGamePreviewInput::frame(EditorSdlGameInputContext context) {
+    if (replay_) {
+        context.windowId = (std::numeric_limits<Uint32>::max)();
+        replay_->frame(context);
+    } else {
+        beginControllers();
+        context.windowId = windowId;
+    }
     extension_.beginFrame(&runtime_, &context);
-    dispatchControllers(context);
+    SDL_GameControllerUpdate();
+    dispatchSdlEvents(context);
     for (const auto& event : events_) {
         extension_.event(&runtime_, &context, &event);
     }
     events_.clear();
     extension_.endFrame(&runtime_, &context);
     previousContext_ = context;
+    return context;
 }
 
 void SdlGamePreviewInput::suspend() noexcept {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/editor/EditorSdlGameInput.h"
+#include "engine/input/SdlInputReplay.h"
 
 #include <map>
 #include <optional>
@@ -16,8 +17,8 @@ namespace engine::editor::qt {
 // The extension uses a logical window ID. Qt owns the native window and pump.
 class SdlGamePreviewInput {
 public:
-    SdlGamePreviewInput(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension& extension)
-        : runtime_(runtime), extension_(extension) {}
+    SdlGamePreviewInput(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension& extension,
+                        const std::filesystem::path& replayScript = {});
     ~SdlGamePreviewInput();
     SdlGamePreviewInput(const SdlGamePreviewInput&) = delete;
     SdlGamePreviewInput& operator=(const SdlGamePreviewInput&) = delete;
@@ -25,16 +26,18 @@ public:
     bool key(const QKeyEvent& event, bool pressed);
     void pointer(const QMouseEvent& event, double scale);
     void wheel(const QWheelEvent& event, double scale);
-    void frame(EditorSdlGameInputContext context);
+    EditorSdlGameInputContext frame(EditorSdlGameInputContext context);
     void suspend() noexcept;
+    bool replaying() const { return replay_.has_value(); }
 
 private:
     void beginControllers();
-    void dispatchControllers(const EditorSdlGameInputContext& context);
+    void dispatchSdlEvents(const EditorSdlGameInputContext& context);
 
     static constexpr Uint32 windowId = 1;
     IEditorProjectRuntime& runtime_;
     const EditorSdlGameInputExtension& extension_;
+    std::optional<input::SdlInputReplay> replay_;
     std::optional<EditorSdlGameInputContext> previousContext_;
     std::vector<SDL_Event> events_;
     std::map<Uint64, SDL_Keysym> heldKeys_;

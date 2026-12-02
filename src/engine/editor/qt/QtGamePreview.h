@@ -23,7 +23,7 @@ namespace qt {
 class GamePreview {
 public:
     GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
-                std::optional<float> fixedFrameSeconds);
+                std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript);
 
     bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error);
     void stop();

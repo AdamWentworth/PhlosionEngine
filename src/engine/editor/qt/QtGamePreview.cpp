@@ -57,10 +57,10 @@ InputEvent::MouseButton gameButton(Qt::MouseButton button) {
 } // namespace
 
 GamePreview::GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
-                         std::optional<float> fixedFrameSeconds)
+                         std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript)
     : runtime_(runtime), fixedFrameSeconds_(fixedFrameSeconds) {
     if (inputExtension) {
-        sdlInput_.emplace(runtime, *inputExtension);
+        sdlInput_.emplace(runtime, *inputExtension, replayScript);
     }
 }
 
@@ -88,6 +88,9 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
 void GamePreview::stop() {
     if (active()) {
         suspend();
+        if (sdlInput_ && sdlInput_->replaying()) {
+            sdlInput_->suspend();
+        }
         runtime_.resetGamePreview();
         runtime_.update(0.0f);
         state_ = State::Stopped;
@@ -115,14 +118,18 @@ bool GamePreview::step() {
 }
 
 void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
+    bool playRequested = playing();
     if (sdlInput_ && runtime_.gamePreviewReady()) {
-        sdlInput_->frame(inputContext);
+        const auto context = sdlInput_->frame(inputContext);
+        if (context.synthetic) {
+            playRequested = context.playing && !context.paused;
+        }
     }
     const auto reset = runtime_.consumeGamePreviewTimeReset();
     if (reset) {
         accumulator_ = 0.0;
     }
-    const bool running = playing() && runtime_.gamePreviewReady();
+    const bool running = playRequested && runtime_.gamePreviewReady();
     const auto delta = clock_.beginFrame(EditorGamePreviewClock::Clock::now(), running, fixedFrameSeconds_, reset);
     accumulator_ += delta;
     simulationSeconds_ += static_cast<float>(delta);
@@ -229,7 +236,7 @@ void GamePreview::wheel(const QWheelEvent& event, double scale) {
 
 void GamePreview::releaseInput() {
     if (sdlInput_) {
-        if (active()) {
+        if (active() && !sdlInput_->replaying()) {
             sdlInput_->suspend();
         }
         return;

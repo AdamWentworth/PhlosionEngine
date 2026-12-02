@@ -761,7 +761,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtSceneHierarchy.cpp
         src/engine/editor/qt/QtSdlGameInput.cpp
     )
-    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core Qt6::Widgets SDL2::SDL2)
+    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_sdl_replay Qt6::Widgets SDL2::SDL2)
     target_compile_definitions(PhlosionQtEditor PRIVATE SDL_MAIN_HANDLED PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
     set_target_properties(PhlosionQtEditor PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/qt-editor"
@@ -1851,7 +1851,7 @@ if (PHLOSION_BUILD_TESTS)
         add_executable(PhlosionQtGameInputTests
             tests/TestQtSdlGameInput.cpp
             src/engine/editor/qt/QtSdlGameInput.cpp)
-        target_link_libraries(PhlosionQtGameInputTests PRIVATE Qt6::Gui engine_platform)
+        target_link_libraries(PhlosionQtGameInputTests PRIVATE Qt6::Gui engine_sdl_replay)
         target_compile_definitions(PhlosionQtGameInputTests PRIVATE SDL_MAIN_HANDLED)
         phlosion_apply_settings(PhlosionQtGameInputTests)
         add_test(NAME PhlosionQtGameInputContracts COMMAND PhlosionQtGameInputTests)

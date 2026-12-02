@@ -34,11 +34,16 @@ struct SdlInputReplay::Impl {
                   {"viewport_focus", true}, {"hover", true}, {"text", false}};
     int frame = 0;
     std::size_t next = 0;
+    SDL_GameController* controller = nullptr;
     SDL_Joystick* pad = nullptr;
     SDL_JoystickID instance = -1;
     bool reference = false;
     void detach() {
-        if (pad) { SDL_JoystickClose(pad); pad = nullptr; }
+        if (controller) {
+            SDL_GameControllerClose(controller);
+            controller = nullptr;
+            pad = nullptr;
+        }
         for (int i = 0; i < SDL_NumJoysticks(); ++i)
             if (SDL_JoystickGetDeviceInstanceID(i) == instance && SDL_JoystickIsVirtual(i)) {
                 check(SDL_JoystickDetachVirtual(i) == 0, "detach failed"); break;
@@ -55,7 +60,10 @@ struct SdlInputReplay::Impl {
         const int index = SDL_JoystickAttachVirtualEx(&d); check(index >= 0, "attach failed");
         instance = SDL_JoystickGetDeviceInstanceID(index);
         if (instance < 0) { SDL_JoystickDetachVirtual(index); throw std::runtime_error("SDL replay: virtual instance lookup failed"); }
-        pad = SDL_JoystickOpen(index); check(pad != nullptr, "open virtual device failed");
+        // Generate mapped events even when attach and input share a script frame.
+        controller = SDL_GameControllerOpen(index);
+        check(controller != nullptr, "open virtual controller failed");
+        pad = SDL_GameControllerGetJoystick(controller);
         for (int a = 0; a < 6; ++a) check(SDL_JoystickSetVirtualAxis(pad, a, a >= 4 ? -32768 : 0) == 0, "neutral axis failed");
         SDL_JoystickUpdate();
     }

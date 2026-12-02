@@ -94,6 +94,7 @@ struct LaunchOptions {
     bool playGamePreview = false;
     QSize gameAspect;
     std::optional<float> fixedDelta;
+    std::filesystem::path inputReplay;
     std::vector<ScheduledSceneOpen> sceneOpens;
     bool rebuildGameplay = false;
     QString standalonePlayId;
@@ -511,7 +512,8 @@ public:
     SceneViewport(Project& project, QLabel& status,
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
-        : project_(project), runtime_(project.runtime()), game_(runtime_, project.sdlGameInput(), launch.fixedDelta),
+        : project_(project), runtime_(project.runtime()),
+          game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
@@ -2193,6 +2195,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     }
     auto project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
                                              ProjectModuleCopies{}, readPreference);
+    if (!launch.inputReplay.empty() && !project->sdlGameInput()) {
+        throw std::runtime_error("--input-replay requires a project with the SDL Game input extension.");
+    }
     if (!launch.standalonePlayId.isEmpty() &&
         std::ranges::find(project->descriptor.playConfigurations, launch.standalonePlayId.toStdString(),
                           &PlayConfiguration::id) == project->descriptor.playConfigurations.end()) {
@@ -2416,6 +2421,7 @@ int main(int argc, char** argv) {
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
     const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance Game by a fixed time per frame"), QStringLiteral("seconds"));
+    const QCommandLineOption replayOption(QStringLiteral("input-replay"), QStringLiteral("Replay scripted SDL Game input in a bounded launch"), QStringLiteral("path"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
@@ -2426,7 +2432,7 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
-                       aspectOption, deltaOption, framesOption, switchOption, stateOption, projectsOption, rebuildOption,
+                       aspectOption, deltaOption, replayOption, framesOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
 
@@ -2489,6 +2495,17 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--fixed-delta must be a positive finite number of seconds.");
             }
             launch.fixedDelta = std::clamp(seconds, 0.0001f, 1.0f);
+        }
+        if (parser.isSet(replayOption)) {
+            launch.inputReplay = parser.value(replayOption).toStdWString();
+            if (launch.inputReplay.empty() || launch.frameLimit < 1 || launch.frameLimit > 10'000) {
+                throw std::runtime_error("--input-replay requires a script path and --frames between 1 and 10000.");
+            }
+            if (!launch.sceneOpens.empty() || launch.rebuildGameplay || !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--input-replay runs one Game preview for the entire launch.");
+            }
+            launch.playGamePreview = true;
+            launch.fixedDelta = launch.fixedDelta.value_or(1.0f / 60.0f);
         }
         if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {
             throw std::runtime_error("--project requires a project descriptor path.");

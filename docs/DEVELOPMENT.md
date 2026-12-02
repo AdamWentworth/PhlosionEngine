@@ -268,6 +268,14 @@ Projects that expose the SDL Game input extension receive keyboard, mouse,
 and controller events in Qt. Click Game to give it focus. The game owns
 Escape for its menus, while **Shift+Escape** or **Stop Game** returns to Scene.
 
+Use `--input-replay=<path>` to run a `phlosion-sdl-replay-v1` script in Qt.
+The project must expose the SDL Game input extension. Set `--frames` to a
+count from 1 to 10000. Replay starts Game automatically and uses a 60 Hz
+frame cadence by default. Set `--game-preview=<id>` to select a scenario
+and `--fixed-delta=<seconds>` to override the cadence. Script frame 1 is
+the first presented Game frame. Scripted play and pause control simulation,
+while scripted focus and pointer state drive the Game input gate.
+
 Projects with `play_configurations` have a **Play** menu for their standalone
 launch profiles. A profile can build a CMake target first. **Play Output**
 shows the compiler output, and **Stop** cancels an in-progress build.
