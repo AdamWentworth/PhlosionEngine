@@ -141,14 +141,16 @@ bool test_project_descriptor_contract(std::string& outFail) {
         return false;
     }
 
+    const auto projectRoot = std::filesystem::current_path() / "Test Game";
+    const auto descriptorPath = projectRoot / "phlosion.project.json";
+    const auto cookedScenePath = projectRoot / "content/phlosion/scenes/test.phscene";
     std::filesystem::path authoredScenePath;
     if (!engine::editor::resolveAuthoredScenePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project.scenes.front(),
             authoredScenePath,
             &error) ||
-        authoredScenePath.generic_string() !=
-            "D:/Projects/TestGame/scenes/test.scene.json") {
+        authoredScenePath != projectRoot / "scenes/test.scene.json") {
         outFail =
             "authored scene path resolution failed: " + error +
             " path=" + authoredScenePath.generic_string();
@@ -157,13 +159,12 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path catalogScenePath;
     if (!engine::editor::resolveScenePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project,
             project.scenes.front(),
             catalogScenePath,
             &error) ||
-        catalogScenePath.generic_string() !=
-            "D:/Projects/TestGame/content/phlosion/scenes/test.phscene") {
+        catalogScenePath != cookedScenePath) {
         outFail =
             "scene catalog path resolution failed: " + error +
             " path=" + catalogScenePath.generic_string();
@@ -172,7 +173,7 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path sharedScenePath;
     if (!engine::editor::resolveScenePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project,
             project.scenes[1],
             sharedScenePath,
@@ -186,7 +187,7 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path proceduralScenePath;
     if (!engine::editor::resolveScenePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project,
             project.scenes[2],
             proceduralScenePath,
@@ -200,12 +201,11 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path scenePath;
     if (!engine::editor::resolveStartupScenePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project,
             scenePath,
             &error) ||
-        scenePath.generic_string() !=
-            "D:/Projects/TestGame/content/phlosion/scenes/test.phscene") {
+        scenePath != cookedScenePath) {
         outFail = "startup scene resolution failed: " + error +
                   " path=" + scenePath.generic_string();
         return false;
@@ -213,7 +213,7 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path pluginPath;
     if (!engine::editor::resolveEditorPluginPath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project,
             "Debug",
             pluginPath,
@@ -222,16 +222,13 @@ bool test_project_descriptor_contract(std::string& outFail) {
         return false;
     }
 #if defined(_WIN32)
-    const std::string expectedPluginPath =
-        "D:/Projects/TestGame/.phlosion/editor/Debug/TestGameEditorProject.dll";
+    constexpr auto expectedPluginName = "TestGameEditorProject.dll";
 #elif defined(__APPLE__)
-    const std::string expectedPluginPath =
-        "D:/Projects/TestGame/.phlosion/editor/Debug/libTestGameEditorProject.dylib";
+    constexpr auto expectedPluginName = "libTestGameEditorProject.dylib";
 #else
-    const std::string expectedPluginPath =
-        "D:/Projects/TestGame/.phlosion/editor/Debug/libTestGameEditorProject.so";
+    constexpr auto expectedPluginName = "libTestGameEditorProject.so";
 #endif
-    if (pluginPath.generic_string() != expectedPluginPath) {
+    if (pluginPath != projectRoot / ".phlosion/editor/Debug" / expectedPluginName) {
         outFail =
             "unexpected editor plugin path: " +
             pluginPath.generic_string();
@@ -240,7 +237,7 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path packagePath;
     if (!engine::editor::resolveEditorPackagePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project.editorPackages.front(),
             "Debug",
             packagePath,
@@ -249,16 +246,13 @@ bool test_project_descriptor_contract(std::string& outFail) {
         return false;
     }
 #if defined(_WIN32)
-    const std::string expectedPackagePath =
-        "D:/Projects/TestGame/.phlosion/packages/Debug/phlosion.tile-tools/PhlosionTileTools.dll";
+    constexpr auto expectedPackageName = "PhlosionTileTools.dll";
 #elif defined(__APPLE__)
-    const std::string expectedPackagePath =
-        "D:/Projects/TestGame/.phlosion/packages/Debug/phlosion.tile-tools/libPhlosionTileTools.dylib";
+    constexpr auto expectedPackageName = "libPhlosionTileTools.dylib";
 #else
-    const std::string expectedPackagePath =
-        "D:/Projects/TestGame/.phlosion/packages/Debug/phlosion.tile-tools/libPhlosionTileTools.so";
+    constexpr auto expectedPackageName = "libPhlosionTileTools.so";
 #endif
-    if (packagePath.generic_string() != expectedPackagePath) {
+    if (packagePath != projectRoot / ".phlosion/packages/Debug/phlosion.tile-tools" / expectedPackageName) {
         outFail =
             "unexpected editor package path: " +
             packagePath.generic_string();
@@ -267,13 +261,12 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path executablePath;
     if (!engine::editor::resolvePlayExecutablePath(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project.playConfigurations.front(),
             "Debug",
             executablePath,
             &error) ||
-        executablePath.generic_string() !=
-            "D:/Projects/TestGame/build/Debug/TestGame.exe") {
+        executablePath != projectRoot / "build/Debug/TestGame.exe") {
         outFail =
             "play executable resolution failed: " + error +
             " path=" + executablePath.generic_string();
@@ -282,13 +275,12 @@ bool test_project_descriptor_contract(std::string& outFail) {
 
     std::filesystem::path workingDirectory;
     if (!engine::editor::resolvePlayWorkingDirectory(
-            "D:/Projects/TestGame/phlosion.project.json",
+            descriptorPath,
             project.playConfigurations.front(),
             "Debug",
             workingDirectory,
             &error) ||
-        workingDirectory.generic_string() !=
-            "D:/Projects/TestGame/") {
+        workingDirectory != (projectRoot / ".").lexically_normal()) {
         outFail =
             "play working directory resolution failed: " + error +
             " path=" + workingDirectory.generic_string();

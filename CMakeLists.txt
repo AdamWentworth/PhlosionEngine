@@ -483,32 +483,6 @@ target_link_libraries(engine_sdl_replay PUBLIC engine_platform nlohmann_json::nl
 phlosion_apply_settings(engine_sdl_replay)
 
 add_library(engine_render STATIC
-    src/engine/render/D3D12RenderBackend.cpp
-    src/engine/render/d3d12/D3D12RenderBackendPipelineCompile.cpp
-    src/engine/render/d3d12/D3D12PipelinePreparation.cpp
-    src/engine/render/d3d12/D3D12RenderBackendDebugPipeline.cpp
-    src/engine/render/d3d12/D3D12RenderBackendEditor.cpp
-    src/engine/render/d3d12/D3D12RenderBackendSpritePipeline.cpp
-    src/engine/render/d3d12/D3D12RenderBackendWorldPipeline.cpp
-    src/engine/render/d3d12/D3D12RenderBackendDebugDraw.cpp
-    src/engine/render/d3d12/D3D12RenderBackendTextures.cpp
-    src/engine/render/d3d12/D3D12RenderBackendCachedWorldMeshes.cpp
-    src/engine/render/d3d12/D3D12RenderBackendWorldScene.cpp
-    src/engine/render/d3d12/D3D12RenderBackendWorldDraw.cpp
-    src/engine/render/d3d12/D3D12RenderBackendWorldDrawEntryPoints.cpp
-    src/engine/render/d3d12/D3D12RenderBackendLifecycle.cpp
-    src/engine/render/d3d12/D3D12RenderBackendSceneColor.cpp
-    src/engine/render/d3d12/D3D12RenderBackendTemporal.cpp
-    src/engine/render/d3d12/D3D12RenderBackendIndirectLighting.cpp
-    src/engine/render/d3d12/D3D12RenderBackendRainMap.cpp
-    src/engine/render/d3d12/D3D12RenderBackendPrecipitation.cpp
-    src/engine/render/d3d12/D3D12RenderBackendClouds.cpp
-    src/engine/render/d3d12/D3D12RenderBackendWind.cpp
-    src/engine/render/d3d12/D3D12RenderBackendLayered.cpp
-    src/engine/render/d3d12/D3D12RenderBackendParticles.cpp
-    src/engine/render/d3d12/D3D12RenderBackendClustered.cpp
-    src/engine/render/d3d12/D3D12RenderBackendDirectionalShadow.cpp
-    src/engine/render/d3d12/D3D12TextureUpload.cpp
     src/engine/render/VulkanRenderBackend.cpp
     src/engine/render/vulkan/VulkanRenderBackendLifecycle.cpp
     src/engine/render/vulkan/VulkanRenderBackendSceneColor.cpp
@@ -571,7 +545,6 @@ add_library(engine_render STATIC
     src/engine/render/gltf/GltfSceneAsset.cpp
     src/engine/render/gltf/GltfSceneSession.cpp
     src/engine/render/vulkan/VulkanRenderBackendResourceScopes.cpp
-    src/engine/render/d3d12/D3D12RenderBackendResourceScopes.cpp
     src/engine/render/gltf/GltfSceneRenderer.cpp
     src/engine/render/gltf/GltfSceneDrawPlan.cpp
     src/engine/ui/UIManager.cpp
@@ -623,6 +596,35 @@ target_compile_definitions(engine_render
         PHLOSION_VULKAN_SHADER_DIR="${PHLOSION_VULKAN_SHADER_OUTPUT_DIR}"
 )
 if (WIN32)
+    target_sources(engine_render PRIVATE
+        src/engine/render/D3D12RenderBackend.cpp
+        src/engine/render/d3d12/D3D12RenderBackendPipelineCompile.cpp
+        src/engine/render/d3d12/D3D12PipelinePreparation.cpp
+        src/engine/render/d3d12/D3D12RenderBackendDebugPipeline.cpp
+        src/engine/render/d3d12/D3D12RenderBackendEditor.cpp
+        src/engine/render/d3d12/D3D12RenderBackendSpritePipeline.cpp
+        src/engine/render/d3d12/D3D12RenderBackendWorldPipeline.cpp
+        src/engine/render/d3d12/D3D12RenderBackendDebugDraw.cpp
+        src/engine/render/d3d12/D3D12RenderBackendTextures.cpp
+        src/engine/render/d3d12/D3D12RenderBackendCachedWorldMeshes.cpp
+        src/engine/render/d3d12/D3D12RenderBackendWorldScene.cpp
+        src/engine/render/d3d12/D3D12RenderBackendWorldDraw.cpp
+        src/engine/render/d3d12/D3D12RenderBackendWorldDrawEntryPoints.cpp
+        src/engine/render/d3d12/D3D12RenderBackendLifecycle.cpp
+        src/engine/render/d3d12/D3D12RenderBackendSceneColor.cpp
+        src/engine/render/d3d12/D3D12RenderBackendTemporal.cpp
+        src/engine/render/d3d12/D3D12RenderBackendIndirectLighting.cpp
+        src/engine/render/d3d12/D3D12RenderBackendRainMap.cpp
+        src/engine/render/d3d12/D3D12RenderBackendPrecipitation.cpp
+        src/engine/render/d3d12/D3D12RenderBackendClouds.cpp
+        src/engine/render/d3d12/D3D12RenderBackendWind.cpp
+        src/engine/render/d3d12/D3D12RenderBackendLayered.cpp
+        src/engine/render/d3d12/D3D12RenderBackendParticles.cpp
+        src/engine/render/d3d12/D3D12RenderBackendClustered.cpp
+        src/engine/render/d3d12/D3D12RenderBackendDirectionalShadow.cpp
+        src/engine/render/d3d12/D3D12TextureUpload.cpp
+        src/engine/render/d3d12/D3D12RenderBackendResourceScopes.cpp
+    )
     target_link_libraries(engine_render PUBLIC d3d12 dxgi d3dcompiler)
     add_dependencies(engine_render PhlosionShaderCompilerRuntime)
 endif()

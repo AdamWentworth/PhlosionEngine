@@ -70,7 +70,6 @@ struct ID3D12PipelineState;
 struct ID3D12QueryHeap;
 struct ID3D12Resource;
 struct ID3D12RootSignature;
-#endif
 
 class D3D12RenderBackend final : public IRenderBackend, public IWorldResourceScope, public IWorldDepthControl, public engine::render::IWorldContactVisibility, public engine::render::IWorldScreenReflection, public engine::render::IWorldLocalReflection, public engine::render::IWorldProbeScheduling, public IWorldDirectionalShadow, public IWorldLocalShadow, public engine::render::IWorldBloom, public engine::render::IWorldSceneRadiance, public engine::render::IWorldDiffuseProbes, public engine::render::IWorldIndirectLighting, public engine::render::IWorldPlanarReflection, public engine::render::IWorldLocalHaze, public engine::render::IWorldPrecipitationLighting, public engine::render::IWorldClouds, public engine::render::IWorldWindField, public engine::render::IWorldParticleLighting,
                              public engine::render::IWorldLayeredMaterials, public engine::render::IWorldWetSurfaces, public engine::render::IWorldRainMap, public engine::render::IWorldSurfaceBuffer, public engine::render::IWorldLocalShadowCache, public engine::render::IWorldLocalShadowPlan, public engine::render::IWorldShadowScheduling, public engine::render::IRenderPhaseProfile, public engine::render::IRenderCpuPhaseProfile, public engine::render::IWorldPreparedResources, public engine::render::IWorldDeformationPreparation {
@@ -995,3 +994,27 @@ private:
     std::unordered_map<std::string, CachedWorldMesh> cachedWorldMeshes_;
 #endif
 };
+#else
+// Keep the shared launchers source-compatible on platforms without D3D12.
+class D3D12RenderBackend final : public IRenderBackend {
+public:
+    D3D12RenderBackend(SDL_Window*, int width, int height, bool vsync,
+                       const std::string& adapter = {},
+                       const engine::render::WorldMaterialProfile& profile = {})
+        : D3D12RenderBackend(engine::render::Win32RenderWindow{}, width, height, vsync, adapter, profile) {}
+
+    D3D12RenderBackend(engine::render::Win32RenderWindow, int, int, bool,
+                       const std::string& = {},
+                       const engine::render::WorldMaterialProfile& = {}) {
+        throw std::runtime_error("D3D12RenderBackend is only available on Windows.");
+    }
+
+    const char* backendId() const override { return "d3d12"; }
+    void beginFrame(float, float, float, float) override {}
+    void endFrame() override {}
+    void onResize(int, int) override {}
+    bool requiresOpenGLContext() const override { return false; }
+    bool handlesPresentation() const override { return true; }
+    void shutdown() override {}
+};
+#endif
