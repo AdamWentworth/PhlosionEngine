@@ -11,6 +11,7 @@
 #include <optional>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -24,11 +25,26 @@ struct WorkspaceAsset;
 
 namespace engine::editor::qt {
 
+struct StartupTimings {
+    double projectOpenMs = 0.0;
+    double projectRuntimeOpenMs = 0.0;
+    std::optional<double> assetRuntimeOpenMs;
+    double workspaceSetupMs = 0.0;
+    double rendererInitMs = 0.0;
+    double scenePrewarmMs = 0.0;
+    std::optional<double> gamePreviewStartMs;
+    double firstPresentMs = 0.0;
+    QSize firstViewport;
+    std::string firstScene;
+    std::string_view firstView;
+};
+
 struct AutomationMetricsContext {
     QSize viewport;
     bool hidden = false;
     const Camera3D& camera;
     std::string_view view;
+    const StartupTimings& startup;
     const QList<QByteArray>& selection;
     const ProjectDescriptor& project;
     const IEditorProjectRuntime& runtime;

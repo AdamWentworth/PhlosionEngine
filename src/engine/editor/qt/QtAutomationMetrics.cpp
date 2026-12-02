@@ -124,6 +124,22 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"scene", context.sceneId}, {"game_preview", context.gamePreview.toStdString()},
             {"requested_asset", context.requestedAsset}
         }},
+        {"startup", {
+            {"project_open_ms", context.startup.projectOpenMs},
+            {"project_runtime_open_ms", context.startup.projectRuntimeOpenMs},
+            {"asset_runtime_open_ms", context.startup.assetRuntimeOpenMs
+                ? json(*context.startup.assetRuntimeOpenMs) : json(nullptr)},
+            {"workspace_setup_ms", context.startup.workspaceSetupMs},
+            {"renderer_init_ms", context.startup.rendererInitMs},
+            {"scene_prewarm_ms", context.startup.scenePrewarmMs},
+            {"game_preview_start_ms", context.startup.gamePreviewStartMs
+                ? json(*context.startup.gamePreviewStartMs) : json(nullptr)},
+            {"first_present", {
+                {"elapsed_ms", context.startup.firstPresentMs}, {"view", context.startup.firstView},
+                {"scene", context.startup.firstScene}, {"width", context.startup.firstViewport.width()},
+                {"height", context.startup.firstViewport.height()}
+            }}
+        }},
         {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
     auto& selection = document["capture"]["selection"] = json::array();

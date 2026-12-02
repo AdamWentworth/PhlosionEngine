@@ -106,6 +106,12 @@ using namespace engine::editor;
 
 constexpr int kReturnToProjectBrowser = 24;
 
+using EditorClock = std::chrono::steady_clock;
+
+double elapsedMilliseconds(EditorClock::time_point started) {
+    return std::chrono::duration<double, std::milli>(EditorClock::now() - started).count();
+}
+
 struct ScheduledSceneOpen {
     int frame;
     std::string sceneId;
@@ -267,9 +273,11 @@ public:
             .projectRoot = projectRoot_.c_str(),
             .startupScenePath = scenePath_.c_str()
         };
+        const auto runtimeStarted = EditorClock::now();
         if (!runtime_->open(context, &error)) {
             throw std::runtime_error(error);
         }
+        startup.projectRuntimeOpenMs = elapsedMilliseconds(runtimeStarted);
         if (!descriptor.assetPreviewPlugin.library.empty()) {
             auto previewDescriptor = descriptor;
             previewDescriptor.editorPlugin = descriptor.assetPreviewPlugin;
@@ -280,10 +288,13 @@ public:
             }
             assetRuntime_ = createEditorProjectRuntime(assetLibrary_, modulePath(previewPath, moduleCopies_.assetPreview, copyModules),
                                                        PHLOSION_EDITOR_BUILD_CONFIGURATION);
+            const auto previewStarted = EditorClock::now();
             if (!assetRuntime_->open(context, &error)) {
                 throw std::runtime_error(error.empty() ? "The asset-preview plugin could not open the project." : error);
             }
+            startup.assetRuntimeOpenMs = elapsedMilliseconds(previewStarted);
         }
+        startup.projectOpenMs = elapsedMilliseconds(startupBegan);
     }
 
     void releaseRuntimes() {
@@ -344,6 +355,8 @@ public:
         return runtime_->openScene(context, &error);
     }
 
+    const EditorClock::time_point startupBegan = EditorClock::now();
+    qt::StartupTimings startup;
     ProjectDescriptor descriptor;
     std::string defaultSceneId;
     std::filesystem::path path;
@@ -2417,7 +2430,11 @@ private:
                 return;
             }
             if (!renderer_) {
+                const auto rendererStarted = EditorClock::now();
                 initializeRenderer(nativeId, size);
+                if (!presented_) {
+                    project_.startup.rendererInitMs = elapsedMilliseconds(rendererStarted);
+                }
                 sceneNeedsPrewarm_ = true;
                 updateGameControls();
             } else if (size != pixelSize_) {
@@ -2447,14 +2464,22 @@ private:
                 const auto position = camera_.view().getPosition();
                 const auto direction = camera_.view().getDirection();
                 const auto target = camera_.view().getTarget();
+                const auto prewarmStarted = EditorClock::now();
                 runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
+                if (!presented_) {
+                    project_.startup.scenePrewarmMs += elapsedMilliseconds(prewarmStarted);
+                }
                 sceneNeedsPrewarm_ = false;
             }
             if (startOnFirstFrame_) {
                 startOnFirstFrame_ = false;
                 std::string error;
+                const auto gameStarted = EditorClock::now();
                 if (!startGame(size, error)) {
                     throw std::runtime_error(error);
+                }
+                if (!presented_) {
+                    project_.startup.gamePreviewStartMs = elapsedMilliseconds(gameStarted);
                 }
                 updateGameControls();
                 updateStatus();
@@ -2545,6 +2570,13 @@ private:
             }
             const auto viewportEnd = timestamp();
             renderer_->endFrame();
+            if (!presented_) {
+                auto& startup = project_.startup;
+                startup.firstPresentMs = elapsedMilliseconds(project_.startupBegan);
+                startup.firstViewport = size;
+                startup.firstScene = sceneId_;
+                startup.firstView = viewName();
+            }
             if (sampleTimings) {
                 const auto presentedAt = PerformanceClock::now();
                 observePerformance({.frameMs = milliseconds(frameStart, presentedAt),
@@ -2594,7 +2626,7 @@ private:
                 if (metrics_) {
                     metrics_->write(*renderer_, {
                         .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
-                        .camera = activeCamera, .view = viewName(),
+                        .camera = activeCamera, .view = viewName(), .startup = project_.startup,
                         .selection = selectedIds_,
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
@@ -3017,6 +3049,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
         int exitCode = 1;
         std::string activationError;
         try {
+            const auto workspaceStarted = EditorClock::now();
             qt::ProjectWindow window(descriptorPath, QString::fromStdString(project->descriptor.displayName), paths, interactive);
             auto [viewport, edit, view, play] = configureWindow(window, *project, launch, showOpenError && !previous);
             QActionGroup* rendererMenu = interactive ? &addRendererPreferences(edit, *project,
@@ -3199,6 +3232,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 });
                 buildTimer.start(120);
             }
+            project->startup.workspaceSetupMs = elapsedMilliseconds(workspaceStarted);
             if (launch.hiddenViewport.isEmpty()) {
                 window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive || (workspace && !workspace->activeWindow));
                 window.show();
