@@ -413,6 +413,16 @@ project artifacts when the corresponding ABI or material interface changes.
 
 ## Verify a change
 
+On a Windows workstation with D3D12 and Vulkan, use the Qt verification presets
+to build and run the editor, its plugin and input contracts, and native
+viewport, gameplay reload, standalone launch, and staging tests.
+
+```powershell
+cmake --preset vs2026-qt-checks -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build --preset qt-checks
+ctest --preset qt-checks
+```
+
 ```powershell
 cmake --build --preset debug
 ctest --preset debug

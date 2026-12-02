@@ -22,6 +22,17 @@
       }
     },
     {
+      "name": "vs2026-qt-checks",
+      "displayName": "Visual Studio 18 2026 x64 with Qt editor verification",
+      "inherits": "vs2026-qt",
+      "cacheVariables": {
+        "PHLOSION_BUILD_TESTS": "ON",
+        "PHLOSION_BUILD_GPU_TESTS": "ON",
+        "PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE": "ON",
+        "PHLOSION_BUILD_SCENE_FIXTURE": "ON"
+      }
+    },
+    {
       "name": "vs2026-legacy",
       "displayName": "Visual Studio 18 2026 x64 with legacy Dear ImGui editor",
       "inherits": "vs2026",
@@ -55,6 +66,27 @@
   "buildPresets": [
     { "name": "editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor", "PhlosionEditorPluginProbe"] },
     { "name": "qt-editor", "inherits": "editor" },
+    {
+      "name": "qt-checks",
+      "displayName": "Build the Qt editor contract and renderer fixtures",
+      "configurePreset": "vs2026-qt-checks",
+      "configuration": "RelWithDebInfo",
+      "targets": [
+        "PhlosionQtEditor",
+        "PhlosionQtSceneCameraTests",
+        "PhlosionQtSceneGizmoTests",
+        "PhlosionQtSceneHierarchyTests",
+        "PhlosionQtProjectToolsTests",
+        "PhlosionQtGameInputTests",
+        "PhlosionQtRejectedGameplayFixture",
+        "PhlosionEditorPluginProbe",
+        "PhlosionInputTests",
+        "PhlosionSdlInputTests",
+        "ValidSdlExtensionPlugin",
+        "MalformedSdlExtensionPlugin",
+        "SceneFixtureEditorPlugin"
+      ]
+    },
     { "name": "legacy-editor", "displayName": "Development legacy Dear ImGui editor", "configurePreset": "vs2026-legacy", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionEditorPluginProbe"] },
     { "name": "development", "configurePreset": "vs2026", "configuration": "RelWithDebInfo" },
     { "name": "debug", "configurePreset": "vs2026", "configuration": "Debug" },
@@ -65,6 +97,15 @@
     { "name": "ninja-release", "configurePreset": "ninja-msvc", "configuration": "Release" }
   ],
   "testPresets": [
+    {
+      "name": "qt-checks",
+      "displayName": "Run Qt editor and input checks on D3D12 and Vulkan",
+      "configurePreset": "vs2026-qt-checks",
+      "configuration": "RelWithDebInfo",
+      "filter": { "include": { "name": "^Phlosion(Qt|Sdl(Extension|InputContracts$)|InputContracts$)" } },
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
     {
       "name": "debug",
       "configurePreset": "vs2026",
