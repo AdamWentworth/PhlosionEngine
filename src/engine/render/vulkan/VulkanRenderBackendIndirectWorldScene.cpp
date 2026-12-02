@@ -338,8 +338,12 @@ bool VulkanRenderBackendImpl::submitWorldSceneIndirect(
         vulkan::buildWorldIndirectRuns(drawKeys);
     std::uint32_t apiCalls = 0u;
     for (const vulkan::WorldIndirectRun& run : runs) {
+        const bool capturesProbeGeometry=worldSceneColorPassActive &&
+            worldLocalReflection[0][3]==engine::render::worldLocalReflectionGeometryMode &&
+            run.key.pipelineIndex<localReflectionIndirectGeometryPipelines.size();
         bindGraphicsPipeline(
             commandBuffer,
+            capturesProbeGeometry ? localReflectionIndirectGeometryPipelines[run.key.pipelineIndex] :
             worldSceneColorPassActive && worldSurfaceReady && !worldSurfaceCompositionFinished && worldClusteredView[4][3]>.5f &&
                 viewTexture.environment.enabled && viewTexture.directionalShadowReceiver && run.key.pipelineIndex==0 &&
                 worldPlanarReflection[4][3]>=0 && worldLocalReflection[0][3]>=0 && worldScreenReflection[8][3]>=0 ?

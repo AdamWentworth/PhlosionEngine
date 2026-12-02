@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #if defined(_WIN32)
 #include <dxgiformat.h>
 #endif
@@ -23,6 +24,11 @@ inline constexpr std::array<DXGI_FORMAT,6> kWorldSurfaceFormats{
 inline constexpr std::size_t kDiffuseProbePacketStride=12544u; // diffuse probes, contact and screen reflection, aligned to 256
 // Prepared probes use 60 filter views, followed by contact/screen and final views.
 inline constexpr std::size_t kDiffuseProbePacketsPerFrame=96u;
+inline constexpr unsigned kWorldProbeDistanceAlpha = 1u << 12;
+
+inline constexpr std::uint64_t worldMaterialPipelineKey(float mode, unsigned variant) {
+    return (std::uint64_t(std::bit_cast<std::uint32_t>(mode)) << 32) | variant;
+}
 
 using DebugVertex = engine::render::debug::Vertex2D;
 

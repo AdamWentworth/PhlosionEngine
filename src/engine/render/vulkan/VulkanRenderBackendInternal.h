@@ -369,6 +369,8 @@ struct VulkanRenderBackendImpl {
         VkPipeline,
         engine::render::vulkan_backend::kWorldPipelineCount> worldPipelines{};
     decltype(worldPipelines) sceneWorldPipelines{};
+    std::array<VkPipeline,2> localReflectionGeometryPipelines{};
+    std::array<VkPipeline,2> localReflectionIndirectGeometryPipelines{};
     VkPipeline worldVolumePipeline = VK_NULL_HANDLE;
     VkPipeline sceneWorldVolumePipeline = VK_NULL_HANDLE;
     std::unordered_map<std::uint32_t,VkPipeline> worldMaterialPipelines;

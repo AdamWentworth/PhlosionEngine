@@ -1740,6 +1740,20 @@ void VulkanRenderBackendImpl::createPipelines() {
         if(indirectWorldBatchingSupported)
             preparation.add([=, &output = worldClusteredIndirectCompositionPipeline] { output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries,worldSceneColorRenderPass,indirectWorldPipelineLayout,
                 worldIndirectVs,worldIndirectFs,worldBinding,worldAttributes,false,0u,false,true,true,false,false,1,false,true,true); });
+        for (std::size_t index=0; index<localReflectionGeometryPipelines.size(); ++index) {
+            const bool depth=index==0;
+            // The geometry atlas stores radial distance in shader alpha.
+            preparation.add([=, &output=localReflectionGeometryPipelines[index]] {
+                output=createGraphicsPipeline(device,pipelineCache,pipelineLibraries,worldSceneColorRenderPass,texturedPipelineLayout,
+                    worldVs,worldFs,worldBinding,worldAttributes,false,0u,false,depth,depth);
+            });
+            if(indirectWorldBatchingSupported) {
+                preparation.add([=, &output=localReflectionIndirectGeometryPipelines[index]] {
+                    output=createGraphicsPipeline(device,pipelineCache,pipelineLibraries,worldSceneColorRenderPass,indirectWorldPipelineLayout,
+                        worldIndirectVs,worldIndirectFs,worldBinding,worldAttributes,false,0u,false,depth,depth);
+                });
+            }
+        }
         for (std::size_t family = 0; family < familyModules.size(); ++family) {
             const auto vertex = familyModules[family][2];
             for (bool sceneColor : {false, true}) {
@@ -1971,6 +1985,12 @@ void VulkanRenderBackendImpl::destroyPipelines() {
     if(worldClusteredIndirectCompositionPipeline)vkDestroyPipeline(device,worldClusteredIndirectCompositionPipeline,nullptr);
     worldClusteredIndirectCompositionPipeline=VK_NULL_HANDLE;
     for (auto* family : {&sceneWorldPipelines, &sceneIndirectWorldPipelines}) {
+        for (auto& pipeline : *family) {
+            if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
+            pipeline = VK_NULL_HANDLE;
+        }
+    }
+    for (auto* family : {&localReflectionGeometryPipelines, &localReflectionIndirectGeometryPipelines}) {
         for (auto& pipeline : *family) {
             if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
             pipeline = VK_NULL_HANDLE;

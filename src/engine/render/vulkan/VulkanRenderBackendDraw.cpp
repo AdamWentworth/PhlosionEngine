@@ -285,7 +285,9 @@ void VulkanRenderBackendImpl::drawWorldTriangles(
     }
     VkCommandBuffer commandBuffer = frames[currentFrame].commandBuffer;
     setViewportAndScissor(commandBuffer, surfaceWidth, surfaceHeight);
-    const VkPipeline pipeline = worldSurfaceComposing ? worldSurfaceCompositionPipeline : worldScreenReflection[8][3]==2.f ? (worldScreenReflection[10][3]==8.f ? worldProbeRelightPipeline : worldSurfaceReflectionPipeline) : worldSurfaceActive ? worldSurfacePipeline : (worldSceneColorPassActive ? sceneWorldPipelines : worldPipelines)[0u];
+    const VkPipeline pipeline = worldSurfaceComposing ? worldSurfaceCompositionPipeline : worldScreenReflection[8][3]==2.f ? (worldScreenReflection[10][3]==8.f ? worldProbeRelightPipeline : worldSurfaceReflectionPipeline) : worldSurfaceActive ? worldSurfacePipeline :
+        worldSceneColorPassActive && worldLocalReflection[0][3]==engine::render::worldLocalReflectionGeometryMode
+            ? localReflectionGeometryPipelines[0] : (worldSceneColorPassActive ? sceneWorldPipelines : worldPipelines)[0u];
     bindGraphicsPipeline(commandBuffer, pipeline);
     if (!bindWorldDescriptorSets(
             commandBuffer,
@@ -507,6 +509,10 @@ void VulkanRenderBackendImpl::drawWorldIndexedMeshBuffers(
         const auto key=static_cast<std::uint32_t>(textureData->materialMode)*32+
             static_cast<std::uint32_t>(pipelineIndex)+(worldSceneColorPassActive?8192u:0u);
         if(auto it=worldMaterialPipelines.find(key);it!=worldMaterialPipelines.end())ordinaryPipeline=it->second;
+    }
+    if(worldSceneColorPassActive && worldLocalReflection[0][3]==engine::render::worldLocalReflectionGeometryMode &&
+       pipelineIndex<localReflectionGeometryPipelines.size()) {
+        ordinaryPipeline=localReflectionGeometryPipelines[pipelineIndex];
     }
     auto clusteredPipeline=worldClusteredCompositionPipeline;
     if(clusteredComposition && textureData) {

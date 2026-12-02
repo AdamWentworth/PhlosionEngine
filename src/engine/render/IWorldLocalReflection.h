@@ -14,6 +14,7 @@
 namespace engine::render {
 using WorldLocalReflectionUniforms = std::array<std::array<float,4>,68>;
 inline constexpr int worldLocalReflectionViewCount=12;
+inline constexpr float worldLocalReflectionGeometryMode=-3.f;
 struct WorldProbeRadianceImage {
     unsigned width=0,height=0;
     std::vector<std::uint32_t> rgb111110;

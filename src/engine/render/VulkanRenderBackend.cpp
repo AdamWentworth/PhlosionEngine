@@ -198,7 +198,8 @@ bool VulkanRenderBackend::endWorldLocalReflectionFace() {
     if(!impl_ || impl_->worldLocalReflection[0][3]>=0)return false;
     const int size=int(impl_->worldLocalReflection[2][3]);
     if(!impl_->captureWorldRadianceSnapshot("local-reflection",size,size,impl_->worldLocalReflectionDescriptor,impl_->worldLocalReflection[3],impl_->worldLocalReflectionFace))return false;
-    if(++impl_->worldLocalReflectionFace==6 && !impl_->worldLocalReflectionPrepared)impl_->worldLocalReflection[0][3]=-3;
+    if(++impl_->worldLocalReflectionFace==6 && !impl_->worldLocalReflectionPrepared)
+        impl_->worldLocalReflection[0][3]=engine::render::worldLocalReflectionGeometryMode;
     if(impl_->worldLocalReflectionFace==(impl_->worldLocalReflectionPrepared?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,impl_->worldLocalReflection,impl_->worldLocalReflectionPrepared,[&](const engine::render::WorldReflectionFilterRegion& region){
         std::array<float,4> sampling{};
         return impl_->captureWorldRadianceSnapshot("local-reflection",region.width,region.height,impl_->worldLocalReflectionDescriptor,

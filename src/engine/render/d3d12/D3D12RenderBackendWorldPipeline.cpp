@@ -1729,6 +1729,7 @@ float3 applyCharacterInking(PSIn i, float3 linearColor, float3 n, float3 cameraP
             const bool hazeStencil = (variant & 2048u) != 0;
             const bool surfaceComposition = (variant & 1024u) != 0;
             const bool sceneColor = (variant & 16u) != 0;
+            const bool probeDistanceAlpha = (variant & kWorldProbeDistanceAlpha) != 0;
             const bool sourceOnly = (variant & 32u) != 0;
             const bool surface = (variant & 64u) != 0;
             const bool surfaceReflection = (variant & 128u) != 0;
@@ -1808,7 +1809,7 @@ float3 applyCharacterInking(PSIn i, float3 linearColor, float3 n, float3 cameraP
                     mode==248.f?D3D12_COMPARISON_FUNC_ALWAYS:D3D12_COMPARISON_FUNC_EQUAL};
                 stencil.BackFace=stencil.FrontFace;
             }
-            if(sceneColor&&!surface&&!surfaceReflection&&!surfaceComposition) {
+            if(sceneColor&&!probeDistanceAlpha&&!surface&&!surfaceReflection&&!surfaceComposition) {
                 temporalReactiveAlpha(desc);
                 // Haze composition adds radiance with alpha=1 as a color
                 // multiplier. That value is not transparent coverage.
@@ -1853,7 +1854,7 @@ float3 applyCharacterInking(PSIn i, float3 linearColor, float3 n, float3 cameraP
         preparation.run(4);
         for(std::size_t i=0;i<pipelines.size();++i) {
             const auto request=worldMaterialProfile_.d3d12PipelineWarmup[i];
-            const auto key=std::uint64_t(std::bit_cast<std::uint32_t>(static_cast<float>(request.mode)))*4096+request.variant;
+            const auto key=worldMaterialPipelineKey(static_cast<float>(request.mode),request.variant);
             worldPointLightPipelines_.insert_or_assign(key,std::move(pipelines[i]));
         }
     }

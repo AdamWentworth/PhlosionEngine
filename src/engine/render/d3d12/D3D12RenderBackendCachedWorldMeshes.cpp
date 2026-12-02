@@ -461,7 +461,8 @@ void D3D12RenderBackend::drawWorldIndexedMeshCachedInternal(const CachedWorldMes
     displacementHandle.ptr += static_cast<SIZE_T>(srvDescriptorSize_);
     commandList_->SetGraphicsRootDescriptorTable(5, displacementHandle);
     frameIndexedD3d12DescriptorTableSets_ += 1u;
-    commandList_->SetPipelineState(worldPipelineState_.Get());
+    commandList_->SetPipelineState(worldLocalReflection_[0][3]==engine::render::worldLocalReflectionGeometryMode
+        ? ensureWorldPointLightPipeline(worldPs.materialMode, 0) : worldPipelineState_.Get());
     ++frameIndexedD3d12PsoSets_;
     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 

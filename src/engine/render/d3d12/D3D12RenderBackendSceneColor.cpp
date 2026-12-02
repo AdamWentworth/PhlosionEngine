@@ -469,7 +469,8 @@ bool D3D12RenderBackend::endWorldLocalReflectionFace() {
     if(worldLocalReflection_[0][3]>=0)return false;
     const int size=int(worldLocalReflection_[2][3]);
     if(!captureWorldRadianceSnapshot("local-reflection",size,size,worldLocalReflectionDescriptor_,worldLocalReflection_[3],worldLocalReflectionFace_))return false;
-    if(++worldLocalReflectionFace_==6 && !worldLocalReflectionPrepared_)worldLocalReflection_[0][3]=-3;
+    if(++worldLocalReflectionFace_==6 && !worldLocalReflectionPrepared_)
+        worldLocalReflection_[0][3]=engine::render::worldLocalReflectionGeometryMode;
     if(worldLocalReflectionFace_==(worldLocalReflectionPrepared_?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,worldLocalReflection_,worldLocalReflectionPrepared_,[&](const engine::render::WorldReflectionFilterRegion& region){
         std::array<float,4> sampling{};
         return captureWorldRadianceSnapshot("local-reflection",region.width,region.height,worldLocalReflectionDescriptor_,

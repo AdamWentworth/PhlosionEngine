@@ -565,9 +565,12 @@ ID3D12PipelineState* D3D12RenderBackend::ensureWorldPointLightPipeline(
     if (worldSurfaceActive_) variant = 64u;
     const bool sceneColor = sceneColorPass.value_or(worldSceneColorPassActive_);
     if (sceneColor) variant |= 16u;
+    if (sceneColor && !worldSurfaceActive_ &&
+        worldLocalReflection_[0][3]==engine::render::worldLocalReflectionGeometryMode)
+        variant |= kWorldProbeDistanceAlpha;
     if (mode == 2.f && sceneColor && screenSourceSpecialization_ &&
         worldScreenReflection_[8][3] == -1.f) variant |= 32u;
-    const auto key = std::uint64_t(std::bit_cast<std::uint32_t>(mode)) * 4096 + variant;
+    const auto key = worldMaterialPipelineKey(mode, variant);
     const auto found = worldPointLightPipelines_.find(key);
     if (found != worldPointLightPipelines_.end()) return found->second.Get();
     if (!worldPointLightPipelineFactory_)
