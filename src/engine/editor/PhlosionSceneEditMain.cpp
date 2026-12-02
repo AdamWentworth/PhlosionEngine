@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -20,12 +21,14 @@ namespace {
 using namespace engine::editor;
 using nlohmann::json;
 
-constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--assets] [--script=<path> [--write]]";
+constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--assets] "
+                        "[--asset=<id-or-path>] [--script=<path> [--write]]";
 
 struct Options {
     std::filesystem::path project;
     std::filesystem::path script;
     std::string scene;
+    std::string asset;
     bool write = false;
     bool assets = false;
 };
@@ -54,6 +57,8 @@ Options parseOptions(int argc, char** argv) {
             options.script = value;
         } else if (name == "--scene" && options.scene.empty()) {
             options.scene = value;
+        } else if (name == "--asset" && options.asset.empty()) {
+            options.asset = value;
         } else {
             throw std::runtime_error("Unknown or repeated scene edit option " + std::string(name));
         }
@@ -122,6 +127,27 @@ void editScene(const Options& options) {
         throw std::runtime_error(error.empty() ? "The editor plugin could not open the scene." : error);
     }
 
+    json assetReport;
+    json catalog;
+    if (options.assets || !options.asset.empty()) {
+        auto assets = discoverCookedAssets(path.parent_path(), descriptor);
+        appendProjectAssets(*runtime, assets);
+        if (!options.asset.empty()) {
+            const auto match = std::ranges::find_if(assets, [&](const WorkspaceAsset& asset) {
+                return asset.id == options.asset || asset.path == options.asset;
+            });
+            if (match == assets.end()) {
+                throw std::runtime_error("No asset with ID or path " + options.asset + ".");
+            }
+            assetReport = inspectWorkspaceAsset(path.parent_path(), *match);
+        }
+        if (options.assets) {
+            catalog = json::array();
+            for (const auto& asset : assets) {
+                catalog.push_back(describeWorkspaceAsset(asset));
+            }
+        }
+    }
     EditorSceneTransforms commands(*runtime);
     if (script) {
         script->run(commands);
@@ -131,12 +157,10 @@ void editScene(const Options& options) {
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
     if (options.assets) {
-        auto assets = discoverCookedAssets(path.parent_path(), descriptor);
-        appendProjectAssets(*runtime, assets);
-        auto& catalog = report["assets"] = json::array();
-        for (const auto& asset : assets) {
-            catalog.push_back(describeWorkspaceAsset(asset));
-        }
+        report["assets"] = std::move(catalog);
+    }
+    if (!assetReport.is_null()) {
+        report["asset"] = std::move(assetReport);
     }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
 }

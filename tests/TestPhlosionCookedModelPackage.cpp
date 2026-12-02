@@ -1,5 +1,8 @@
 #include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
 #include "engine/assets/phlosion/PhlosionBinaryCodec.h"
+#include "engine/editor/EditorAssetBrowser.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -112,6 +115,21 @@ bool test_phlosion_cooked_model_package_contract(std::string& outFail) {
         loaded.clips[1].name != "Run" ||
         loaded.materials.magic != phrc::magic("PHMT")) {
         outFail = "Engine package loader lost the typed model graph: " + error;
+        return false;
+    }
+    const engine::editor::WorkspaceAsset asset{.id = "sample.phlo", .path = "sample.phlo"};
+    try {
+        const auto report = engine::editor::inspectWorkspaceAsset(temporary.directory, asset);
+        const auto& model = report.at("cooked_model");
+        if (model.at("object_id") != "test/model" || model.at("vertex_count") != 3u ||
+            model.at("clips").at(1).at("name") != "Run" || model.at("dependencies").size() != 4u ||
+            model.at("dependencies").at(0).at("id") != "model.phmesh" ||
+            model.at("dependencies").at(0).at("required") != true) {
+            outFail = "Asset inspection lost the model's validated graph or animation metadata.";
+            return false;
+        }
+    } catch (const std::exception& exception) {
+        outFail = "Asset inspection rejected a valid cooked model: " + std::string(exception.what());
         return false;
     }
     root.dependencies[0].expectedContentHash ^= 1u;

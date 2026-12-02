@@ -1,12 +1,14 @@
 #include "EditorAssetBrowser.h"
 
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
+#include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
 #include "EditorProjectPlugin.h"
 
 #include <nlohmann/json.hpp>
 
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 
 namespace engine::editor {
 namespace {
@@ -131,6 +133,12 @@ struct PrefabMetadata {
     std::uint64_t contentHash;
     std::uint32_t dependencyCount;
 };
+
+std::string cookedHashText(std::uint64_t contentHash) {
+    std::ostringstream output;
+    output << std::hex << contentHash;
+    return output.str();
+}
 
 std::optional<PrefabMetadata> inspectCookedPrefab(
     const std::filesystem::path& path) {
@@ -349,11 +357,9 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
-                std::ostringstream hash;
-                hash << std::hex << metadata->contentHash;
                 properties.push_back({"Prefab kind", metadata->kind.empty() ? "Unspecified" : metadata->kind});
                 properties.push_back({"Declared dependencies", std::to_string(metadata->dependencyCount)});
-                properties.push_back({"Declared content hash", hash.str()});
+                properties.push_back({"Declared content hash", cookedHashText(metadata->contentHash)});
             } else if (prefab) {
                 properties.push_back({"Prefab metadata", "Unavailable"});
             } else {
@@ -435,6 +441,40 @@ nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset) {
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
     return asset.path.find("://") != std::string::npos
         ? asset.path : (projectRoot / asset.path).lexically_normal().string();
+}
+
+nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
+    auto result = describeWorkspaceAsset(asset);
+    if (asset.projectRuntimeAsset || std::filesystem::path(asset.path).extension() != ".phlo") {
+        return result;
+    }
+    assets::phlosion::CookedModelPackage package;
+    std::string error;
+    if (!assets::phlosion::loadCookedModelPackage(projectRoot / asset.path, package, &error)) {
+        throw std::runtime_error(error);
+    }
+    auto clips = nlohmann::json::array();
+    for (const auto& clip : package.clips) {
+        clips.push_back({{"name", clip.name}, {"duration_seconds", clip.durationSeconds}});
+    }
+    const auto references = [](const std::vector<assets::phrc::Dependency>& dependencies) {
+        auto records = nlohmann::json::array();
+        for (const auto& dependency : dependencies) {
+            records.push_back({{"id", dependency.assetId},
+                {"expected_content_hash", cookedHashText(dependency.expectedContentHash)},
+                {"required", (dependency.flags & assets::phrc::kDependencyRequired) != 0}});
+        }
+        return records;
+    };
+    result["cooked_model"] = {
+        {"object_id", package.objectId}, {"prefab_kind", package.prefabKind},
+        {"schema_version", package.root.schemaVersion}, {"content_hash", cookedHashText(package.root.contentHash)},
+        {"vertex_count", package.vertexCount}, {"index_count", package.indexCount},
+        {"submesh_count", package.submeshCount}, {"node_count", package.nodeCount}, {"skin_count", package.skinCount},
+        {"clips", std::move(clips)}, {"dependencies", references(package.root.dependencies)},
+        {"material_references", references(package.materials.dependencies)}
+    };
+    return result;
 }
 
 } // namespace engine::editor

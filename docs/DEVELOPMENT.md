@@ -328,6 +328,10 @@ the same steps as a Qt launch. Frame numbers specify order in the terminal.
 Pass `--assets` to include the Qt Asset Browser catalog, including mounted
 prefabs and project runtime assets. Prefab dependency counts and content hashes
 come from the cooked file header.
+Use `--asset=<id-or-path>` to inspect one catalog entry. For a mounted PHLO
+model, the tool verifies the prefab and its mesh, material, skeleton, and
+animation containers. The report includes geometry counts, clips, dependency
+hashes, and the references declared by its material container.
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

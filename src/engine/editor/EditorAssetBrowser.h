@@ -35,6 +35,7 @@ struct WorkspaceAsset {
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
 nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset);
+nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
 std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,
                                                  const ProjectDescriptor& descriptor);
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
