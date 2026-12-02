@@ -22,6 +22,7 @@ cache/
 
 # Local diagnostics
 artifacts/
+**/.phlosion/write-locks/
 *.log
 .codex/
 __pycache__/

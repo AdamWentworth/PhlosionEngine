@@ -195,6 +195,11 @@ context. Scripts can check the open project and scene IDs and verify an object's
 current transform before saving changes. The project adapter owns persistence
 and undo history in both hosts.
 
+The public fixture compares its saved scene bytes under a file lock before
+replacing the document. Editor instances opening the same file share a lock
+under the adjacent `.phlosion/write-locks` directory. A completed save
+invalidates older snapshots, and an overlapping save returns a retry message.
+
 ## Local AI Boundary
 
 Local AI operates out of process and calls the same typed editor commands as a

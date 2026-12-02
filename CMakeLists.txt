@@ -381,6 +381,7 @@ phlosion_apply_settings(engine_narrative)
 add_library(Phlosion::Narrative ALIAS engine_narrative)
 
 add_library(engine_core STATIC
+    src/engine/core/ConditionalFileWrite.cpp
     src/engine/render/RendererPolicy.cpp
     src/engine/core/SystemRegistry.cpp
     src/engine/core/StdoutLogger.cpp
@@ -1782,6 +1783,13 @@ endif()
 
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
+    add_executable(PhlosionConditionalFileWriteTests tests/TestConditionalFileWrite.cpp)
+    target_link_libraries(PhlosionConditionalFileWriteTests PRIVATE Phlosion::Core)
+    phlosion_apply_settings(PhlosionConditionalFileWriteTests)
+    add_test(NAME PhlosionConditionalFileWrite COMMAND PhlosionConditionalFileWriteTests
+        "${CMAKE_CURRENT_BINARY_DIR}/conditional-file-write-test/$<CONFIG>")
+    set_tests_properties(PhlosionConditionalFileWrite PROPERTIES TIMEOUT 15)
+
     add_executable(PhlosionEditorSceneTransformTests tests/TestEditorSceneTransforms.cpp)
     target_link_libraries(PhlosionEditorSceneTransformTests PRIVATE Phlosion::EditorCore)
     target_compile_definitions(PhlosionEditorSceneTransformTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")

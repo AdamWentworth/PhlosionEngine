@@ -86,6 +86,7 @@
         "PhlosionQtSceneHierarchyTests",
         "PhlosionQtProjectToolsTests",
         "PhlosionQtGameInputTests",
+        "PhlosionConditionalFileWriteTests",
         "PhlosionSceneEdit",
         "PhlosionEditorSceneTransformTests",
         "PhlosionEditorPluginProbe",
@@ -117,7 +118,7 @@
       "displayName": "Run Qt editor and input contracts without a GPU context",
       "configurePreset": "vs2026-qt-contracts",
       "configuration": "RelWithDebInfo",
-      "filter": { "include": { "name": "^Phlosion(Qt|SceneEdit$|EditorSceneTransform|Sdl(Extension|InputContracts$)|InputContracts$)" } },
+      "filter": { "include": { "name": "^Phlosion(Qt|ConditionalFileWrite$|SceneEdit$|EditorSceneTransform|Sdl(Extension|InputContracts$)|InputContracts$)" } },
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
     },

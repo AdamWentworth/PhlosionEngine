@@ -1,6 +1,6 @@
 #include "FixtureScenePlacement.h"
 
-#include "engine/core/AtomicFile.h"
+#include "engine/core/ConditionalFileWrite.h"
 
 #include <algorithm>
 #include <fstream>
@@ -400,15 +400,15 @@ bool FixtureScenePlacement::save(const Edits& next, std::string* error) {
     } catch (const std::exception& exception) {
         return fail(error, "Could not serialize the fixture scene: " + std::string(exception.what()));
     }
-    std::optional<std::string> currentContents;
-    if (!readSceneContents(path_, currentContents, error)) {
-        return false;
-    }
-    if (currentContents != savedContents_) {
+    using engine::files::ConditionalWriteResult;
+    const auto saved = engine::files::writeTextFileIfUnchanged(path_, savedContents_, contents);
+    if (saved == ConditionalWriteResult::Changed) {
         return fail(error, "The fixture scene changed on disk. Reopen it before editing.");
     }
-    if (!engine::files::atomicWrite(path_, {
-            reinterpret_cast<const std::uint8_t*>(contents.data()), contents.size()})) {
+    if (saved == ConditionalWriteResult::Busy) {
+        return fail(error, "Another editor is saving the fixture scene. Try again.");
+    }
+    if (saved != ConditionalWriteResult::Saved) {
         return fail(error, "Could not save fixture placement to " + path_.generic_string());
     }
     savedContents_ = std::move(contents);
