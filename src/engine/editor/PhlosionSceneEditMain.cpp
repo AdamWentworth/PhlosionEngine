@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -87,8 +88,13 @@ json layoutObjects(const IEditorProjectRuntime& runtime) {
         entry["type"] = object.typeName ? object.typeName : "";
         entry["category"] = object.categoryPath ? object.categoryPath : "";
         entry["coordinate_system"] = object.coordinateSystem ? object.coordinateSystem : "";
+        const std::array translationAxes{
+            editorProjectLayoutCanTranslateAxis(object.capabilities, 0),
+            editorProjectLayoutCanTranslateAxis(object.capabilities, 1),
+            editorProjectLayoutCanTranslateAxis(object.capabilities, 2)};
         entry["editable"] = {
-            {"translation", (object.capabilities & EditorProjectLayoutTranslate) != 0},
+            {"translation", std::ranges::any_of(translationAxes, [](bool writable) { return writable; })},
+            {"translation_axes", translationAxes},
             {"rotation_degrees", (object.capabilities & EditorProjectLayoutRotate) != 0},
             {"scale", (object.capabilities & EditorProjectLayoutScale) != 0},
             {"suppressed", (object.capabilities & EditorProjectLayoutSuppress) != 0}

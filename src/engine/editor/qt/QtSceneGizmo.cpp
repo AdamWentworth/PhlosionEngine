@@ -91,6 +91,9 @@ std::optional<TransformGizmo> TransformGizmo::project(const EditorProjectLayoutO
     gizmo.pixels_ = pixels;
     gizmo.scale_ = scale;
     for (std::size_t index = 0; index < gizmo.axes_.size(); ++index) {
+        if (tool == TransformTool::Move && !editorProjectLayoutCanTranslateAxis(object.capabilities, index)) {
+            continue;
+        }
         const auto& values = object.viewportAxisDirections;
         const QPointF projected(values[index * 2], values[index * 2 + 1]);
         const qreal length = std::hypot(projected.x(), projected.y());
@@ -113,7 +116,19 @@ std::optional<TransformGizmo> TransformGizmo::project(const EditorProjectLayoutO
             }
         }
     }
-    gizmo.planeDeterminant_ = cross(gizmo.axes_[0].direction, gizmo.axes_[1].direction);
+    if (tool == TransformTool::Move) {
+        constexpr std::array planes{std::array<std::size_t, 2>{0, 1},
+                                     std::array<std::size_t, 2>{0, 2},
+                                     std::array<std::size_t, 2>{1, 2}};
+        for (const auto& plane : planes) {
+            const auto determinant = cross(gizmo.axes_[plane[0]].direction, gizmo.axes_[plane[1]].direction);
+            if (std::abs(determinant) > 1.0e-5) {
+                gizmo.planeAxes_ = plane;
+                gizmo.planeDeterminant_ = determinant;
+                break;
+            }
+        }
+    }
     if (tool == TransformTool::Rotate) {
         for (std::size_t axis = 0; axis < gizmo.rings_.size(); ++axis) {
             const auto first = gizmo.axes_[(axis + 1) % 3].direction;
@@ -178,15 +193,19 @@ std::array<qreal, 3> TransformGizmo::moveDelta(TransformHandle handle, QPointF d
     if (delta.isNull()) {
         return {};
     }
+    std::array<qreal, 3> translation{};
     if (handle == TransformHandle::Center) {
+        if (planeDeterminant_ == 0.0) {
+            return translation;
+        }
         const auto position = center_ + delta;
         delta = QPointF(std::clamp(position.x(), 0.0, (pixels_.width() - 1.0) / scale_),
                         std::clamp(position.y(), 0.0, (pixels_.height() - 1.0) / scale_)) - center_;
-        return {cross(delta, axes_[1].direction) / planeDeterminant_ * axes_[0].unitsPerPixel,
-                cross(axes_[0].direction, delta) / planeDeterminant_ * axes_[1].unitsPerPixel,
-                0.0f};
+        const auto [first, second] = planeAxes_;
+        translation[first] = cross(delta, axes_[second].direction) / planeDeterminant_ * axes_[first].unitsPerPixel;
+        translation[second] = cross(axes_[first].direction, delta) / planeDeterminant_ * axes_[second].unitsPerPixel;
+        return translation;
     }
-    std::array<qreal, 3> translation{};
     const auto index = static_cast<std::size_t>(handle);
     const auto& axis = axes_[index];
     translation[index] = QPointF::dotProduct(delta, axis.direction) * axis.unitsPerPixel;
@@ -297,9 +316,11 @@ void TransformGizmo::draw(IRenderBackend& renderer, std::optional<TransformHandl
     }
     constexpr std::array corners{QPointF(0, -7), QPointF(7, 0), QPointF(0, 7), QPointF(-7, 0)};
     constexpr std::array neutral{0.96f, 0.96f, 0.96f};
-    for (std::size_t index = 0; index < corners.size(); ++index) {
-        stroke(center_ + corners[index], center_ + corners[(index + 1) % corners.size()],
-               active == TransformHandle::Center ? highlight : neutral);
+    if (tool_ != TransformTool::Move || planeDeterminant_ != 0.0) {
+        for (std::size_t index = 0; index < corners.size(); ++index) {
+            stroke(center_ + corners[index], center_ + corners[(index + 1) % corners.size()],
+                   active == TransformHandle::Center ? highlight : neutral);
+        }
     }
     std::move_backward(lines.begin(), lines.begin() + count, lines.begin() + count * 2);
     for (std::size_t index = 0; index < count; ++index) {

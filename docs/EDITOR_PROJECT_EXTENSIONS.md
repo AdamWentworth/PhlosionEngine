@@ -101,6 +101,12 @@ keeps generic transform code in Phlosion while policy remains with the game.
 Terrain-following metadata and the optional grid-coordinate translation editor
 are separate declarations: grounding an object never changes its Inspector UI.
 
+Use `EditorProjectLayoutLockTranslationX`, `EditorProjectLayoutLockTranslationY`,
+or `EditorProjectLayoutLockTranslationZ` for fixed axes on an otherwise movable
+object. The Inspector and gizmo expose the writable axes. A group offset uses
+the axes shared by all selected objects. The terminal reports them in
+`editable.translation_axes` in X, Y, Z order.
+
 Set `EditorProjectLayoutBatchDelete` alongside `EditorProjectLayoutDelete` on
 objects that can participate in an atomic `deleteLayoutObjects` transaction.
 The Qt editor enables deletion for a multi-selection when every selected

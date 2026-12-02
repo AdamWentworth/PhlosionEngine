@@ -158,7 +158,17 @@ enum EditorProjectLayoutCapability : std::uint32_t {
     EditorProjectLayoutReset = 1u << 8u,
     // This object may participate in an atomic project-owned deleteLayoutObjects call.
     EditorProjectLayoutBatchDelete = 1u << 9u,
+    EditorProjectLayoutLockTranslationX = 1u << 10u,
+    EditorProjectLayoutLockTranslationY = 1u << 11u,
+    EditorProjectLayoutLockTranslationZ = 1u << 12u,
 };
+
+inline constexpr bool editorProjectLayoutCanTranslateAxis(std::uint32_t capabilities,
+                                                          std::size_t axis) noexcept {
+    constexpr std::array locks{EditorProjectLayoutLockTranslationX, EditorProjectLayoutLockTranslationY,
+                               EditorProjectLayoutLockTranslationZ};
+    return axis < locks.size() && (capabilities & EditorProjectLayoutTranslate) && !(capabilities & locks[axis]);
+}
 
 inline constexpr std::uint32_t kEditorProjectLayoutDefaultCapabilities =
     EditorProjectLayoutTranslate |

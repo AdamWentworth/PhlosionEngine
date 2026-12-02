@@ -477,7 +477,10 @@ public:
                 form_->setRowVisible(field, !multiple);
                 const QSignalBlocker block(field);
                 field->setValue(values[axis]);
-                field->setEnabled((object.capabilities & definition.capability) != 0);
+                const bool editable = definition.capability == EditorProjectLayoutTranslate
+                    ? editorProjectLayoutCanTranslateAxis(object.capabilities, axis)
+                    : (object.capabilities & definition.capability) != 0;
+                field->setEnabled(editable);
             }
         }
     }
@@ -1688,11 +1691,17 @@ private:
         showMessage(saved ? QStringLiteral("Object duplicated and saved.") : QString::fromStdString(error), 5000);
     }
 
-    QString translationCoordinateSystem() const {
+    struct TranslationSelection {
+        QString coordinateSystem;
+        std::array<bool, 3> editableAxes{true, true, true};
+    };
+
+    std::optional<TranslationSelection> translationSelection() const {
         if (!project_.applySceneTransforms || selectedIds_.size() < 2) {
-            return {};
+            return std::nullopt;
         }
         std::string coordinateSystem;
+        TranslationSelection selection;
         qsizetype eligible = 0;
         const auto count = runtime_.layoutObjectCount();
         for (std::size_t index = 0; index < count; ++index) {
@@ -1703,19 +1712,28 @@ private:
             if (!(object.capabilities & EditorProjectLayoutTranslate) || object.useGridTranslationEditor ||
                 !object.coordinateSystem || !*object.coordinateSystem ||
                 (!coordinateSystem.empty() && coordinateSystem != object.coordinateSystem)) {
-                return {};
+                return std::nullopt;
             }
             if (coordinateSystem.empty()) {
                 coordinateSystem = object.coordinateSystem;
             }
+            for (std::size_t axis = 0; axis < selection.editableAxes.size(); ++axis) {
+                selection.editableAxes[axis] = selection.editableAxes[axis] &&
+                    editorProjectLayoutCanTranslateAxis(object.capabilities, axis);
+            }
             ++eligible;
         }
-        return eligible == selectedIds_.size() ? QString::fromStdString(coordinateSystem) : QString{};
+        if (eligible != selectedIds_.size() ||
+            std::ranges::none_of(selection.editableAxes, [](bool editable) { return editable; })) {
+            return std::nullopt;
+        }
+        selection.coordinateSystem = QString::fromStdString(coordinateSystem);
+        return selection;
     }
 
     void translateSelectedObjects() {
-        const auto coordinateSystem = translationCoordinateSystem();
-        if (!editingScene() || coordinateSystem.isEmpty()) {
+        const auto selection = translationSelection();
+        if (!editingScene() || !selection) {
             return;
         }
         std::vector<SceneTransformEdit> edits;
@@ -1732,7 +1750,7 @@ private:
         QDialog dialog(workspace_);
         dialog.setWindowTitle(QStringLiteral("Translate Selected Objects"));
         QFormLayout form(&dialog);
-        QLabel coordinates(QStringLiteral("%1 objects · %2").arg(selectedIds_.size()).arg(coordinateSystem), &dialog);
+        QLabel coordinates(QStringLiteral("%1 objects · %2").arg(selectedIds_.size()).arg(selection->coordinateSystem), &dialog);
         coordinates.setTextFormat(Qt::PlainText);
         form.addRow(&coordinates);
         std::array<QDoubleSpinBox*, 3> fields{};
@@ -1743,6 +1761,7 @@ private:
             field->setRange(-kTransformLimit, kTransformLimit);
             field->setSingleStep(0.1);
             field->setAccessibleName(axes[axis]);
+            field->setEnabled(selection->editableAxes[axis]);
             form.addRow(axes[axis], field);
             fields[axis] = field;
         }
@@ -1876,7 +1895,7 @@ private:
             remove_->setEnabled(editing && canDeleteSelection());
         }
         if (translateSelection_) {
-            translateSelection_->setEnabled(editing && !translationCoordinateSystem().isEmpty());
+            translateSelection_->setEnabled(editing && translationSelection().has_value());
         }
         if (inspector_) {
             inspector_->setEnabled(editing);

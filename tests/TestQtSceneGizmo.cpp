@@ -57,6 +57,20 @@ bool testMove() {
     return edit.translation[0] == 0.5f && near(edit.translation[1], 0.8f) && edit.translation[2] == 0.34f;
 }
 
+bool testPlanarMove() {
+    auto object = kObject;
+    object.capabilities |= EditorProjectLayoutLockTranslationY;
+    const auto gizmo = TransformGizmo::project(object, TransformTool::Move, kPixels, kScale);
+    if (!gizmo || gizmo->hit(kCenter + QPointF(0, -40)) || gizmo->hit(kCenter) != TransformHandle::Center) {
+        return false;
+    }
+    auto edit = originalEdit();
+    auto drag = gizmo->beginDrag(TransformHandle::Center, kCenter);
+    gizmo->apply(drag, kCenter + QPointF(55, 20), false, object, edit);
+    return edit.translation[0] == 0.5f && edit.translation[1] == object.translation[1] &&
+        near(edit.translation[2], 1.84f);
+}
+
 bool testRotate() {
     const auto gizmo = TransformGizmo::project(kObject, TransformTool::Rotate, kPixels, kScale);
     const auto onRing = [](qreal degrees) {
@@ -110,6 +124,10 @@ bool testScale() {
 int main() {
     if (!testMove()) {
         std::cerr << "Move handles must respect high-DPI projection and project snapping.\n";
+        return 1;
+    }
+    if (!testPlanarMove()) {
+        std::cerr << "Center drag must use the allowed X/Z plane when Y is locked.\n";
         return 1;
     }
     if (!testRotate()) {

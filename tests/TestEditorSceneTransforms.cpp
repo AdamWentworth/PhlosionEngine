@@ -34,7 +34,7 @@ public:
     std::size_t layoutObjectCount() const noexcept override { return 2; }
     EditorProjectLayoutObject layoutObject(std::size_t index) const noexcept override {
         return {.stableId = index == 0 || duplicateIds ? "moving" : "locked",
-                .capabilities = index == 0 ? EditorProjectLayoutTranslate : 0u, .translation = position};
+                .capabilities = index == 0 ? movingCapabilities : 0u, .translation = position};
     }
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string*) override {
         check(std::string_view(edit.stableId) == "moving", "preview edited the wrong object");
@@ -49,6 +49,7 @@ public:
     void cancelLayoutObjectOverride(const char*) override { position = {}; }
 
     std::array<float, 3> position{};
+    std::uint32_t movingCapabilities = EditorProjectLayoutTranslate;
     int previewCalls = 0;
     bool duplicateIds = false;
 };
@@ -90,6 +91,14 @@ void testValidation() {
     moving = commands.inspect("moving").value();
     commands.sceneOpened();
     check(!commands.validate(moving, proposal, error), "snapshot remained valid after a scene opened");
+    runtime.movingCapabilities |= EditorProjectLayoutLockTranslationY;
+    moving = commands.inspect("moving").value();
+    const std::array rejected{SceneTransformEdit{moving, proposal}};
+    check(!commands.applyBatch(rejected, error) && error.find("read-only") != std::string::npos &&
+          runtime.position == moving.transform.translation,
+          "a batch moved a locked translation axis");
+    proposal.translation[1] = moving.transform.translation[1];
+    check(commands.validate(moving, proposal, error), "locking Y also rejected the editable translation axes");
     runtime.duplicateIds = true;
     check(!commands.inspect("moving"), "ambiguous stable ID was inspected");
 }

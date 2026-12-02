@@ -64,6 +64,7 @@ private:
     qreal scale_ = 1.0;
     std::array<Axis, 3> axes_{};
     std::array<Ring, 3> rings_{};
+    std::array<std::size_t, 2> planeAxes_{0, 1};
     qreal planeDeterminant_ = 0.0;
 };
 

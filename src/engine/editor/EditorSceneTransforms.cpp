@@ -20,8 +20,13 @@ bool finite(const std::array<float, 3>& vector) {
 }
 
 bool permits(const SceneTransformTarget& before, const SceneTransform& after) {
-    return (before.transform.translation == after.translation || (before.capabilities & EditorProjectLayoutTranslate)) &&
-        (before.transform.rotationDegrees == after.rotationDegrees || (before.capabilities & EditorProjectLayoutRotate)) &&
+    for (std::size_t axis = 0; axis < after.translation.size(); ++axis) {
+        if (before.transform.translation[axis] != after.translation[axis] &&
+            !editorProjectLayoutCanTranslateAxis(before.capabilities, axis)) {
+            return false;
+        }
+    }
+    return (before.transform.rotationDegrees == after.rotationDegrees || (before.capabilities & EditorProjectLayoutRotate)) &&
         (before.transform.scale == after.scale || (before.capabilities & EditorProjectLayoutScale)) &&
         (before.transform.suppressed == after.suppressed || (before.capabilities & EditorProjectLayoutSuppress));
 }
