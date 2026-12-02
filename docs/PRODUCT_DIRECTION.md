@@ -128,11 +128,18 @@ The editor supports Scene and Game workflows, input replay, gameplay reload,
 asset inspection, and live performance recording. The desktop build stages
 its Qt runtime and Vulkan shaders for local use from a separate directory.
 
-The Windows verification preset covers both renderers, project plugins, input,
-reload, standalone play, and packaged startup. The public asset, animation,
-material, and glTF scene matrices now use hidden Qt viewports at fixed physical
-sizes. The glTF lifecycle matrix also checks resource release. [Development
-guide](DEVELOPMENT.md#verify-a-change)
+Windows CI builds the Qt editor with a pinned SDK and checks the relocated
+editor and its sample cooker. The workstation verification preset covers both
+renderers, project plugins, input, reload, and relocated standalone playback.
+The public asset, animation, material, and glTF scene matrices use hidden Qt
+viewports at fixed physical sizes. The glTF lifecycle matrix also checks
+resource release. [Development guide](DEVELOPMENT.md#verify-a-change)
+
+Qt's gizmo, Inspector, and hidden scene scripts share the EditorCore transform
+service. The public fixture verifies preview, cancel, save, undo, redo, reopen,
+cook, and standalone rendering. Cyberpunk's station fixture exercises the
+editing sequence on disposable layout copies on D3D12 and Vulkan.
+[Editor architecture](EDITOR_ARCHITECTURE.md#first-vertical-slice)
 
 The Qt host currently targets Windows x64. The legacy editor build remains
 available for Dear ImGui packages and legacy OpenGL capture work. Engine-only
