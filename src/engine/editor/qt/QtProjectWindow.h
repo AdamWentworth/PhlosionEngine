@@ -24,6 +24,7 @@ class ProjectWindow final : public QMainWindow {
 public:
     ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace);
 
+    QAction& reloadSceneAction() const { return *reloadScene_; }
     QAction& addResetDockLayoutAction(QMenu& view);
     void restoreWorkspace();
     void recordProjectOpened();
@@ -48,6 +49,7 @@ private:
     QString settingsPath_;
     QString projectKey_;
     QMenu* recentProjects_ = nullptr;
+    QAction* reloadScene_ = nullptr;
     std::function<void()> beforeClose_;
     bool rememberWorkspace_;
     bool projectOpened_ = false;

@@ -132,6 +132,7 @@ ProjectWindow::ProjectWindow(QString descriptor, QString projectName, ProjectBro
     recentProjects_ = file->addMenu(QStringLiteral("Open &Recent"));
     recentProjects_->setToolTipsVisible(true);
     connect(recentProjects_, &QMenu::aboutToShow, this, &ProjectWindow::populateRecentProjects);
+    reloadScene_ = file->addAction(QStringLiteral("&Reload Scene"));
     file->addSeparator();
     auto* closeProject = file->addAction(QStringLiteral("Close &Project"));
     closeProject->setObjectName(QStringLiteral("CloseProjectAction"));

@@ -788,10 +788,16 @@ public:
         connect(&resetPreview, &QPushButton::clicked, this, &SceneViewport::resetAssetView);
     }
 
-    void bindScenePicker(QComboBox& picker, std::function<bool(int)> openScene,
+    void bindScenePicker(QComboBox& picker, QAction& reload, std::function<bool(int)> openScene,
                          const std::vector<ScheduledSceneOpen>& schedule) {
         openScene_ = std::move(openScene);
-        connect(&picker, &QComboBox::activated, this, [this](int index) { openScene_(index); });
+        connect(&picker, &QComboBox::activated, this, [this](int index) {
+            const auto& scene = project_.descriptor.scenes[static_cast<std::size_t>(index)];
+            if (scene.sceneId != sceneId_) {
+                openScene_(index);
+            }
+        });
+        connect(&reload, &QAction::triggered, this, [this, &picker] { openScene_(picker.currentIndex()); });
         const auto& scenes = project_.descriptor.scenes;
         for (const auto& [frame, sceneId] : schedule) {
             const auto scene = std::ranges::find(scenes, sceneId, &ProjectScene::sceneId);
@@ -837,6 +843,8 @@ public:
     }
 
     bool switchScene(const ProjectScene& scene) {
+        const bool reopen = scene.sceneId == sceneId_;
+        const auto previousCamera = camera_.viewPose();
         cancelDrag();
         releasePointer();
         game_.suspend();
@@ -852,16 +860,25 @@ public:
         sceneId_ = scene.sceneId;
         beginSceneView();
         closeAssetPreview();
-        selectedIds_.clear();
         hoveredHandle_.reset();
-        runtime_.selectLayoutObject(nullptr);
+        if (reopen) {
+            camera_.restoreView(previousCamera);
+            if (hierarchy_) {
+                selectedIds_ = hierarchy_->refresh(selectedIds_);
+            }
+        } else {
+            selectedIds_.clear();
+        }
+        runtime_.selectLayoutObject(singleSelectedId());
         heading_->setText(QStringLiteral("Scene"));
         back_->hide();
         unsetCursor();
         sceneNeedsPrewarm_ = true;
         refreshGameScenarios(scene.sceneId);
+        refreshPlacementControls();
         updateStatus();
-        showMessage(QStringLiteral("Opened %1.").arg(QString::fromStdString(scene.displayName)), 5000);
+        showMessage((reopen ? QStringLiteral("Reloaded %1.") : QStringLiteral("Opened %1."))
+            .arg(QString::fromStdString(scene.displayName)), 5000);
         return true;
     }
 
@@ -2141,11 +2158,13 @@ private:
             if (nextSceneOpen_ < sceneOpens_.size()) {
                 const auto [frame, index] = sceneOpens_[nextSceneOpen_];
                 if (frame == framesRendered_) {
+                    const auto& scheduledScene = project_.descriptor.scenes[static_cast<std::size_t>(index)].sceneId;
+                    const bool reopened = sceneId_ == scheduledScene;
                     if (!openScene_(index)) {
                         throw std::runtime_error(statusBar_->currentMessage().toStdString());
                     }
                     showScene();
-                    std::cout << "[Qt Scene] opened=" << project_.descriptor.scenes[static_cast<std::size_t>(index)].sceneId
+                    std::cout << "[Qt Scene] " << (reopened ? "reloaded=" : "opened=") << scheduledScene
                               << " after-frame=" << frame << '\n' << std::flush;
                     ++nextSceneOpen_;
                 }
@@ -2408,12 +2427,10 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         [sceneWindow] { sceneWindow->pauseForStandalone(); });
     sceneWindow->setStandaloneBusy(std::move(play.busy));
     sceneWindow->setRendererChanged(std::move(play.setRenderer));
-    sceneWindow->bindScenePicker(*scenePicker,
+    sceneWindow->bindScenePicker(*scenePicker, window.reloadSceneAction(),
         [&, scenePicker, sceneWindow, sceneHierarchy, assets, commands, activeIndex = startupIndex,
             setCookScene = std::move(play.selectScene)](int index) mutable {
-            if (index == activeIndex) {
-                return true;
-            }
+            const bool reopen = index == activeIndex;
             const auto& scene = project.descriptor.scenes[static_cast<std::size_t>(index)];
             if (!sceneWindow->switchScene(scene)) {
                 scenePicker->setCurrentIndex(activeIndex);
@@ -2421,7 +2438,9 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
             }
             activeIndex = index;
             scenePicker->setCurrentIndex(index);
-            sceneHierarchy->setScene(QString::fromStdString(scene.displayName));
+            if (!reopen) {
+                sceneHierarchy->setScene(QString::fromStdString(scene.displayName));
+            }
             qt::reloadAssetBrowser(*assets);
             qt::reloadProjectCommands(*commands);
             if (setCookScene) {

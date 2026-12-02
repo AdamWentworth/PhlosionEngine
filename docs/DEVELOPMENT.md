@@ -84,6 +84,8 @@ The project browser shows recently opened projects and the built sample. Use
 list `phlosion.project.json` files in that directory and its immediate
 subdirectories. **File > Open Project** uses the same browser.
 **File > Close Project** saves the workspace and returns to the browser.
+**File > Reload Scene** rereads the active scene and restores its camera and
+the selection of any objects that are still present.
 Use **View > Reset Dock Layout** to restore the original panel placement
 and visibility for the current window.
 
