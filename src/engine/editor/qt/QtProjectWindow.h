@@ -1,8 +1,11 @@
 #pragma once
 
+#include "engine/editor/EditorSceneView.h"
+
 #include <QMainWindow>
 
 #include <functional>
+#include <optional>
 
 class QAction;
 class QMenu;
@@ -24,6 +27,8 @@ public:
     QAction& addResetDockLayoutAction(QMenu& view);
     void restoreWorkspace();
     void recordProjectOpened();
+    std::optional<EditorSceneCameraPose> sceneCamera(const QString& scene) const;
+    void saveSceneCamera(const QString& scene, const EditorSceneCameraPose& pose);
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);

@@ -622,6 +622,12 @@ public:
     bool presented() const { return presented_; }
     const std::string& renderError() const { return renderError_; }
 
+    void saveSceneCamera() {
+        if (workspace_) {
+            workspace_->saveSceneCamera(QString::fromStdString(sceneId_), camera_.viewPose());
+        }
+    }
+
     bool canReload() const {
         return presented_ && isExposed() && !closed_ && !drag_ && !cameraDrag_ &&
             (!standaloneBusy_ || !standaloneBusy_()) && !QApplication::activeModalWidget() &&
@@ -809,6 +815,7 @@ public:
                 .arg(QString::fromStdString(scene.displayName), QString::fromStdString(error)), 10000);
             return false;
         }
+        saveSceneCamera();
         game_.sceneChanged();
         sceneId_ = scene.sceneId;
         beginSceneView();
@@ -1366,6 +1373,11 @@ private:
     void beginSceneView() {
         if (!camera_.setHome(project_.beginSceneView())) {
             std::cerr << "[Qt Scene] Invalid project camera pose. Using the default camera.\n";
+        }
+        if (workspace_) {
+            if (const auto remembered = workspace_->sceneCamera(QString::fromStdString(sceneId_))) {
+                camera_.restoreView(*remembered);
+            }
         }
     }
 
@@ -2311,7 +2323,12 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     view->addAction(performanceDock->toggleViewAction());
     sceneWindow->bindPerformance(*performancePanel, *performanceDock);
     auto* viewport = new ViewportFrame(std::move(surface), !launch.hiddenViewport.isEmpty(), *central);
-    window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] { if (viewport) viewport->closeProject(); });
+    window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] {
+        if (viewport) {
+            viewport->saveSceneCamera();
+            viewport->closeProject();
+        }
+    });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, sceneWindow, &SceneViewport::closeProject);
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);

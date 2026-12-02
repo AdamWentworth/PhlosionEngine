@@ -21,6 +21,8 @@ EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsR
 class SceneCamera {
 public:
     bool setHome(const EditorSceneCameraPose& pose);
+    bool restoreView(const EditorSceneCameraPose& pose);
+    EditorSceneCameraPose viewPose() const;
     void reset();
     void setAspectRatio(float aspect);
     void orbit(float dx, float dy);

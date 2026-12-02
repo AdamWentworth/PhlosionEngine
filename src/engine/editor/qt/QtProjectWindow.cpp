@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -54,6 +55,11 @@ QString workspaceSettingsPath(const QString& directory) {
 QString projectKey(const QString& path) {
     const auto hash = QCryptographicHash::hash(path.toCaseFolded().toUtf8(), QCryptographicHash::Sha256);
     return QStringLiteral("projects/") + QString::fromLatin1(hash.toHex());
+}
+
+QString sceneCameraKey(const QString& scene) {
+    const auto hash = QCryptographicHash::hash(scene.toUtf8(), QCryptographicHash::Sha256);
+    return QStringLiteral("sceneCamera/") + QString::fromLatin1(hash.toHex());
 }
 
 std::vector<ProjectEntry> recentProjects(const QString& directory) {
@@ -176,6 +182,41 @@ void ProjectWindow::recordProjectOpened() {
     settings.setValue(QStringLiteral("descriptor"), descriptor_);
     settings.setValue(QStringLiteral("name"), projectName_);
     settings.setValue(QStringLiteral("lastOpened"), QDateTime::currentMSecsSinceEpoch());
+    settings.sync();
+}
+
+std::optional<EditorSceneCameraPose> ProjectWindow::sceneCamera(const QString& scene) const {
+    if (!rememberWorkspace_ || scene.isEmpty()) {
+        return std::nullopt;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    const auto coordinates = settings.value(sceneCameraKey(scene)).toList();
+    if (coordinates.size() != 6) {
+        return std::nullopt;
+    }
+    EditorSceneCameraPose pose;
+    for (qsizetype axis = 0; axis < 3; ++axis) {
+        bool positionValid = false;
+        bool targetValid = false;
+        pose.position[axis] = coordinates[axis].toFloat(&positionValid);
+        pose.target[axis] = coordinates[axis + 3].toFloat(&targetValid);
+        if (!positionValid || !targetValid || !std::isfinite(pose.position[axis]) || !std::isfinite(pose.target[axis])) {
+            return std::nullopt;
+        }
+    }
+    return pose;
+}
+
+void ProjectWindow::saveSceneCamera(const QString& scene, const EditorSceneCameraPose& pose) {
+    if (!projectOpened_ || scene.isEmpty()) {
+        return;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    settings.setValue(sceneCameraKey(scene), QVariantList{
+        pose.position[0], pose.position[1], pose.position[2], pose.target[0], pose.target[1], pose.target[2]
+    });
     settings.sync();
 }
 

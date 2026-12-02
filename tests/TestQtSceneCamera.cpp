@@ -84,6 +84,28 @@ bool testFrame() {
         && near(saved, camera.view().getPosition());
 }
 
+bool testRememberedView() {
+    SceneCamera camera;
+    const EditorSceneCameraPose home{.position = {0, 0, 8}, .verticalFovDegrees = 35};
+    if (!camera.setHome(home)) {
+        return false;
+    }
+    camera.setAspectRatio(1.6f);
+    const auto projection = camera.view().getProjectionMatrix();
+    const EditorSceneCameraPose saved{.position = {4, 8, 12}, .target = {1, 2, 3}, .verticalFovDegrees = 75};
+    if (!camera.restoreView(saved) || camera.viewPose().position != saved.position ||
+        camera.viewPose().target != saved.target || camera.view().getProjectionMatrix() != projection) {
+        return false;
+    }
+    auto invalid = saved;
+    invalid.position = invalid.target;
+    if (camera.restoreView(invalid) || camera.viewPose().position != saved.position) {
+        return false;
+    }
+    camera.reset();
+    return camera.viewPose().position == home.position && camera.viewPose().target == home.target;
+}
+
 bool testAssetFraming() {
     using engine::editor::qt::assetPreviewHome;
     const EditorSceneCameraPose lens{.verticalFovDegrees = 37, .farPlane = 100};
@@ -121,6 +143,10 @@ int main() {
     }
     if (!testFrame()) {
         std::cerr << "Frame must fit valid bounds in portrait and landscape while preserving view direction.\n";
+        return 1;
+    }
+    if (!testRememberedView()) {
+        std::cerr << "A remembered Scene camera must preserve the authored lens and reset pose.\n";
         return 1;
     }
     if (!testAssetFraming()) {

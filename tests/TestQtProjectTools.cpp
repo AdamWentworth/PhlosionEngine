@@ -392,6 +392,8 @@ bool workspaceNavigation(const QString& fixture) {
     auto& resetLayout = first.addResetDockLayoutAction(*view);
     first.show();
     first.recordProjectOpened();
+    const engine::editor::EditorSceneCameraPose camera{.position = {2.0f, 4.0f, 6.0f}, .target = {1.0f, -2.0f, 3.0f}};
+    first.saveSceneCamera(QStringLiteral("fixture/scene"), camera);
     first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
     hierarchy->hide();
     resetLayout.trigger();
@@ -420,8 +422,12 @@ bool workspaceNavigation(const QString& fixture) {
         return false;
     }
     reopenedReset.trigger();
+    const auto restored = reopened.sceneCamera(QStringLiteral("fixture/scene"));
+    qt::ProjectWindow bounded(fixture, QStringLiteral("Fixture"), paths, false);
     return reopened.dockWidgetArea(reopenedHierarchy) == Qt::LeftDockWidgetArea &&
-        !reopened.returnsToProjectBrowser();
+        !reopened.returnsToProjectBrowser() && restored && restored->position == camera.position &&
+        restored->target == camera.target && !reopened.sceneCamera(QStringLiteral("fixture/Scene")) &&
+        !bounded.sceneCamera(QStringLiteral("fixture/scene"));
 }
 
 } // namespace

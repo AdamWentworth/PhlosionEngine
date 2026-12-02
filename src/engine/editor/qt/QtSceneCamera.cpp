@@ -12,6 +12,11 @@ bool finite(const glm::vec3& value) {
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
+bool validView(const glm::vec3& position, const glm::vec3& target) {
+    const auto distance = glm::distance(position, target);
+    return finite(position) && finite(target) && std::isfinite(distance) && distance > 1.0e-4f;
+}
+
 } // namespace
 
 EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,
@@ -37,8 +42,7 @@ EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsR
 bool SceneCamera::setHome(const EditorSceneCameraPose& pose) {
     const auto position = glm::make_vec3(pose.position.data());
     const auto target = glm::make_vec3(pose.target.data());
-    const auto distance = glm::distance(position, target);
-    const bool valid = finite(position) && finite(target) && std::isfinite(distance) && distance > 1.0e-4f
+    const bool valid = validView(position, target)
         && pose.verticalFovDegrees > 0.0f && pose.verticalFovDegrees < 179.0f
         && std::isfinite(pose.farPlane) && pose.nearPlane > 0.0f && pose.farPlane > pose.nearPlane;
     home_ = valid ? pose : EditorSceneCameraPose{};
@@ -48,12 +52,31 @@ bool SceneCamera::setHome(const EditorSceneCameraPose& pose) {
 
 void SceneCamera::reset() {
     camera_ = Camera3D(home_.verticalFovDegrees, aspect_, home_.nearPlane, home_.farPlane);
-    camera_.setPosition(glm::make_vec3(home_.position.data()));
-    camera_.lookAt(glm::make_vec3(home_.target.data()));
-    const auto offset = camera_.getPosition() - camera_.getTarget();
+    restoreView(home_);
+}
+
+bool SceneCamera::restoreView(const EditorSceneCameraPose& pose) {
+    const auto position = glm::make_vec3(pose.position.data());
+    const auto target = glm::make_vec3(pose.target.data());
+    if (!validView(position, target)) {
+        return false;
+    }
+    camera_.setPosition(position);
+    camera_.lookAt(target);
+    const auto offset = position - target;
     if (glm::length(glm::vec2(offset.x, offset.z)) <= 1.0e-5f) {
         camera_.orbit(0.0f, 0.0f);
     }
+    return true;
+}
+
+EditorSceneCameraPose SceneCamera::viewPose() const {
+    auto pose = home_;
+    const auto position = camera_.getPosition();
+    const auto target = camera_.getTarget();
+    pose.position = {position.x, position.y, position.z};
+    pose.target = {target.x, target.y, target.z};
+    return pose;
 }
 
 void SceneCamera::setAspectRatio(float aspect) {

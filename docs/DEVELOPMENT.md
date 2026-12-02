@@ -178,8 +178,8 @@ Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project
 provides world bounds. **Reset View** or **Home** restores the scene's starting
-camera. The camera is local to the editor and returns to the starting pose when
-you open a scene.
+camera. Qt remembers the last view of each scene in the local project workspace.
+Bounded runs use the project's starting camera.
 
 For a bounded run, pass `--frames=10`. The default launch uses the generated
 fixture descriptor when
