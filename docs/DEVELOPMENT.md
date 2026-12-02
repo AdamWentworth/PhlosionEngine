@@ -406,6 +406,10 @@ the same steps as a Qt launch. Frame numbers specify order in the terminal.
 Pass `--assets` to include the Qt Asset Browser catalog, including mounted
 prefabs and project runtime assets. Prefab dependency counts and content hashes
 come from the cooked file header.
+Use `--asset-query=<text>` to search names, IDs, types, categories, and paths.
+`--asset-category=<path>` includes that category and its descendants.
+Combine these with `--asset-source=cooked|project` and
+`--asset-use=previewable|placeable` to match the corresponding Qt filters.
 Use `--asset=<id-or-path>` to inspect one catalog entry. For a mounted PHLO
 model, the tool verifies the prefab and its mesh, material, skeleton, and
 animation containers. The report includes geometry counts, clips, dependency
@@ -413,6 +417,9 @@ hashes, and the references declared by its material container.
 For a PHSC scene or a PHLO prefab archive, the tool verifies the embedded file
 table and reports each file's path, size, and hash. It also reports the hashes
 declared for external dependencies.
+In Qt, select a mounted asset and choose **Inspect Cooked File** to read the
+same archive or model report. Inspection runs in the background. **Refresh**
+rescans mounted assets and retains the selected asset when it is still listed.
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

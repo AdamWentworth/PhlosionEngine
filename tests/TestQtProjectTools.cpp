@@ -1,3 +1,6 @@
+#include "engine/assets/phlosion/PhlosionSceneArchive.h"
+#include "engine/editor/ProjectDescriptor.h"
+#include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
@@ -16,6 +19,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -45,6 +49,13 @@ public:
     EditorProjectStats stats() const override { return {}; }
     const char* status() const noexcept override { return ""; }
 
+    std::size_t assetCount() const noexcept override { return 1; }
+    EditorProjectAsset asset(std::size_t index) const noexcept override {
+        return index == 0 ? EditorProjectAsset{.id = "fixture/marker", .displayName = "Runtime Marker", .typeName = "Mesh",
+            .category = "Markers/Runtime", .path = "fixture://marker", .previewable = true, .sceneInstantiable = true}
+            : EditorProjectAsset{};
+    }
+
     std::size_t projectCommandCount() const noexcept override { return enabled ? 2 : 0; }
     EditorProjectCommand projectCommand(std::size_t index) const noexcept override {
         static constexpr std::array fields{
@@ -72,6 +83,92 @@ public:
     bool enabled = true;
     EditorProjectAssetPreviewOptions options{.animationIndex = 0};
 };
+
+bool assetBrowser() {
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        return false;
+    }
+    std::vector<std::uint8_t> bytes;
+    if (!engine::assets::phlosion::encodePrefabArchive("fixture/marker-prop", "Object", R"({"source":"marker.glb"})",
+            {}, {{"marker.phmesh", 134u}}, bytes)) {
+        return false;
+    }
+    QFile prefab(folder.filePath(QStringLiteral("marker_prop.phlo")));
+    QFile invalid(folder.filePath(QStringLiteral("broken.phscene")));
+    if (!prefab.open(QIODevice::WriteOnly) || !invalid.open(QIODevice::WriteOnly) ||
+        prefab.write(reinterpret_cast<const char*>(bytes.data()), static_cast<qint64>(bytes.size())) != static_cast<qint64>(bytes.size()) ||
+        invalid.write("bad header") != 10) {
+        return false;
+    }
+    prefab.close();
+    invalid.close();
+
+    Runtime runtime;
+    ProjectDescriptor descriptor;
+    descriptor.contentMounts.push_back({.id = "fixture", .root = "."});
+    QMainWindow window;
+    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
+    auto* results = dock->findChild<QTreeWidget*>();
+    auto* search = dock->findChild<QLineEdit*>();
+    auto* details = dock->findChild<QPlainTextEdit*>();
+    auto* inspect = dock->findChild<QPushButton*>(QStringLiteral("InspectCookedAsset"));
+    QComboBox* source = nullptr;
+    QComboBox* use = nullptr;
+    for (auto* filter : dock->findChildren<QComboBox*>()) {
+        if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
+        if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
+    }
+    if (!results || !search || !details || !inspect || !source || !use || results->topLevelItemCount() != 3) {
+        return false;
+    }
+    use->setCurrentIndex(2);
+    if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime Marker")) {
+        return false;
+    }
+    results->setCurrentItem(results->topLevelItem(0));
+    if (inspect->isEnabled()) {
+        return false;
+    }
+    source->setCurrentIndex(1);
+    if (results->topLevelItemCount() != 0) {
+        return false;
+    }
+    use->setCurrentIndex(1);
+    search->setText(QStringLiteral("MARKER_PROP.PHLO"));
+    if (results->topLevelItemCount() != 1) {
+        return false;
+    }
+    results->setCurrentItem(results->topLevelItem(0));
+    qt::reloadAssetBrowser(*dock, true);
+    if (!inspect->isEnabled() || !results->currentItem()) {
+        return false;
+    }
+    const auto inspectFile = [&] {
+        QEventLoop wait;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+            if (inspect->isEnabled()) wait.quit();
+        });
+        QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+        inspect->click();
+        poll.start(10);
+        wait.exec();
+        return details->toPlainText();
+    };
+    const auto manifest = inspectFile();
+    if (!manifest.contains(QStringLiteral("Cooked archive\n")) || !manifest.contains(QStringLiteral("marker.phmesh")) ||
+        !manifest.contains(QStringLiteral("marker.glb"))) {
+        return false;
+    }
+    use->setCurrentIndex(0);
+    search->setText(QStringLiteral("broken"));
+    if (results->topLevelItemCount() != 1) {
+        return false;
+    }
+    results->setCurrentItem(results->topLevelItem(0));
+    return inspectFile().contains(QStringLiteral("Cooked file inspection failed"));
+}
 
 bool commands() {
     Runtime runtime;
@@ -459,6 +556,10 @@ int main(int argc, char** argv) {
     }
     if (!assetPreview()) {
         std::cerr << "Qt asset preview did not deliver the selected playback or display options.\n";
+        return 1;
+    }
+    if (!assetBrowser()) {
+        std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
         return 1;
     }
     if (!projectBrowser(app.arguments().value(1))) {

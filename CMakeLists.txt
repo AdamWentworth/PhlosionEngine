@@ -2063,6 +2063,7 @@ if (PHLOSION_BUILD_TESTS)
 
         add_executable(PhlosionQtProjectToolsTests
             tests/TestQtProjectTools.cpp
+            src/engine/editor/qt/QtAssetBrowser.cpp
             src/engine/editor/qt/QtAssetPreview.cpp
             src/engine/editor/qt/QtProjectCommands.cpp
             src/engine/editor/qt/QtProjectPlay.cpp

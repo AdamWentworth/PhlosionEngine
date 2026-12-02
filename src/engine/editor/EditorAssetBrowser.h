@@ -47,6 +47,14 @@ struct AssetBrowserCategory {
     std::size_t count = 0;
 };
 
+enum class AssetBrowserSource { All, Cooked, Project };
+enum class AssetBrowserUse { All, Previewable, Placeable };
+
+struct AssetBrowserFilters {
+    AssetBrowserSource source = AssetBrowserSource::All;
+    AssetBrowserUse use = AssetBrowserUse::All;
+};
+
 inline std::string_view assetCategory(const WorkspaceAsset& asset) {
     return asset.category.empty() ? std::string_view("Other") : asset.category;
 }
@@ -89,10 +97,14 @@ inline std::vector<AssetBrowserCategory> assetBrowserCategories(std::span<const 
 }
 
 inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsset> assets,
-    std::string_view category, std::string_view query, char letter = 0) {
+    std::string_view category, std::string_view query, char letter = 0, AssetBrowserFilters filters = {}) {
     std::vector<std::size_t> indices;
     for (std::size_t i = 0; i < assets.size(); ++i) {
         const auto& asset = assets[i];
+        if ((filters.source == AssetBrowserSource::Cooked && asset.projectRuntimeAsset) ||
+            (filters.source == AssetBrowserSource::Project && !asset.projectRuntimeAsset) ||
+            (filters.use == AssetBrowserUse::Previewable && !asset.previewable3d) ||
+            (filters.use == AssetBrowserUse::Placeable && !asset.sceneInstantiable)) continue;
         if (!assetInCategory(asset, category) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
         if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
             assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||

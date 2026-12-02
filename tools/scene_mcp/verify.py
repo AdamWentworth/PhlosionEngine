@@ -121,6 +121,20 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         asset_id = page["assets"][0]["id"]
         assert (await call(client, "inspect_asset", {"asset_id": asset_id}))["id"] == asset_id
         await rejects(client, "inspect_asset", {"asset_id": "fixture/missing"}, "No asset with ID or path")
+        catalog = await call(client, "list_assets", {"limit": 200})
+        assets = catalog["assets"]
+        previewable = [item for item in assets if item["project_runtime"] and item["previewable"]]
+        assert len(previewable) >= 2
+        filters = {"source": "project", "use": "previewable", "limit": 1}
+        for offset, asset in enumerate(previewable):
+            filtered = await call(client, "list_assets", {**filters, "offset": offset})
+            assert filtered == {"offset": offset, "total": len(previewable), "assets": [asset]}
+        assert (await call(client, "list_assets", {**filters, "offset": len(previewable)}))["assets"] == []
+        selected = previewable[0]
+        matches = await call(client, "list_assets", {"query": f" {selected['id'].upper()} ",
+                                                    "category": selected["category"].split("/")[0]})
+        assert any(item["id"] == selected["id"] for item in matches["assets"])
+        assert (await call(client, "list_assets", {"category": "fixture/no-such-category"}))["total"] == 0
         plan = await call(client, "prepare_transforms", {"edits": requested})
         if qt_editor is not None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
@@ -142,8 +156,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             invalid_preview["edits"][1]["update"]["scale"] = [1, -1, 1]
             await rejects(client, "preview_transforms", {"renderer": "vulkan", "plan": invalid_preview}, "positive scale")
             assert (await viewport(client, "vulkan")) == baseline["vulkan"]
-            catalog = await call(client, "list_assets")
-            marker = next(item["id"] for item in catalog["assets"] if item["id"].startswith("fixture/mesh/marker-"))
+            marker = next(item["id"] for item in assets if item["id"].startswith("fixture/mesh/marker-"))
             assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
         assert authored.read_bytes() == original
 

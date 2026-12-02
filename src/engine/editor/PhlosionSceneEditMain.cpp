@@ -22,7 +22,9 @@ namespace {
 using namespace engine::editor;
 using nlohmann::json;
 
-constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--assets] "
+constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
+                        "[--assets [--asset-query=<text>] [--asset-category=<path>] "
+                        "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--script=<path> [--write]]";
 
 struct Options {
@@ -30,6 +32,9 @@ struct Options {
     std::filesystem::path script;
     std::string scene;
     std::string asset;
+    std::string assetQuery;
+    std::string assetCategory;
+    AssetBrowserFilters assetFilters;
     bool write = false;
     bool assets = false;
 };
@@ -60,12 +65,30 @@ Options parseOptions(int argc, char** argv) {
             options.scene = value;
         } else if (name == "--asset" && options.asset.empty()) {
             options.asset = value;
+        } else if (name == "--asset-query" && options.assetQuery.empty()) {
+            options.assetQuery = value;
+        } else if (name == "--asset-category" && options.assetCategory.empty()) {
+            options.assetCategory = value;
+        } else if (name == "--asset-source" && options.assetFilters.source == AssetBrowserSource::All) {
+            if (value != "cooked" && value != "project") {
+                throw std::runtime_error("Choose --asset-source=cooked or --asset-source=project.");
+            }
+            options.assetFilters.source = value == "cooked" ? AssetBrowserSource::Cooked : AssetBrowserSource::Project;
+        } else if (name == "--asset-use" && options.assetFilters.use == AssetBrowserUse::All) {
+            if (value != "previewable" && value != "placeable") {
+                throw std::runtime_error("Choose --asset-use=previewable or --asset-use=placeable.");
+            }
+            options.assetFilters.use = value == "previewable" ? AssetBrowserUse::Previewable : AssetBrowserUse::Placeable;
         } else {
             throw std::runtime_error("Unknown or repeated scene edit option " + std::string(name));
         }
     }
     if (options.project.empty() || (options.write && options.script.empty())) {
         throw std::runtime_error(kUsage);
+    }
+    if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
+        options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
+        throw std::runtime_error("Asset catalog filters require --assets.");
     }
     return options;
 }
@@ -146,9 +169,10 @@ void editScene(const Options& options) {
         auto assets = discoverCookedAssets(path.parent_path(), descriptor);
         appendProjectAssets(*runtime, assets);
         if (!options.asset.empty()) {
-            const auto match = std::ranges::find_if(assets, [&](const WorkspaceAsset& asset) {
-                return asset.id == options.asset || asset.path == options.asset;
-            });
+            auto match = std::ranges::find(assets, options.asset, &WorkspaceAsset::id);
+            if (match == assets.end()) {
+                match = std::ranges::find(assets, options.asset, &WorkspaceAsset::path);
+            }
             if (match == assets.end()) {
                 throw std::runtime_error("No asset with ID or path " + options.asset + ".");
             }
@@ -156,8 +180,9 @@ void editScene(const Options& options) {
         }
         if (options.assets) {
             catalog = json::array();
-            for (const auto& asset : assets) {
-                catalog.push_back(describeWorkspaceAsset(asset));
+            for (const auto index : filterAssetBrowser(assets, options.assetCategory, options.assetQuery, 0,
+                                                        options.assetFilters)) {
+                catalog.push_back(describeWorkspaceAsset(assets[index]));
             }
         }
     }

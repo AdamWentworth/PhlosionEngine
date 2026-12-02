@@ -38,8 +38,11 @@ directory. Use a project and plugin you trust to run locally.
 
 - `inspect_scene` lists stable object IDs, transform values, coordinate systems,
   and editable fields. Pass `object_ids` to focus on particular objects.
-- `list_assets` pages through the scene's catalog. `inspect_asset` reads one
-  entry and checks its cooked dependencies where supported.
+- `list_assets` pages through the scene's catalog. Combine `query`, `category`,
+  `source`, and `use` to narrow the results before paging. `source` accepts
+  `cooked` or `project`. `use` accepts `previewable` or `placeable`. `total`
+  counts matches across all pages. `inspect_asset` reads one entry and checks
+  its cooked dependencies where supported.
 - `prepare_transforms` reads current values and returns a plan with the
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,

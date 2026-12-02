@@ -463,7 +463,10 @@ void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<Works
         if (left.displayName != right.displayName) {
             return left.displayName < right.displayName;
         }
-        return left.path < right.path;
+        if (left.path != right.path) {
+            return left.path < right.path;
+        }
+        return left.id < right.id;
     });
 }
 

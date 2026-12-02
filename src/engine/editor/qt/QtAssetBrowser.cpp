@@ -2,6 +2,7 @@
 
 #include "engine/editor/EditorAssetBrowser.h"
 
+#include <nlohmann/json.hpp>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QHBoxLayout>
@@ -12,9 +13,12 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QThread>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <cstdint>
+#include <memory>
 #include <utility>
 
 namespace engine::editor::qt {
@@ -37,6 +41,18 @@ public:
         category_ = new QComboBox(this);
         category_->setAccessibleName(QStringLiteral("Asset category"));
         filters->addWidget(category_);
+        source_ = new QComboBox(this);
+        source_->setAccessibleName(QStringLiteral("Asset source"));
+        source_->addItem(QStringLiteral("All sources"), static_cast<int>(AssetBrowserSource::All));
+        source_->addItem(QStringLiteral("Cooked files"), static_cast<int>(AssetBrowserSource::Cooked));
+        source_->addItem(QStringLiteral("Project assets"), static_cast<int>(AssetBrowserSource::Project));
+        filters->addWidget(source_);
+        use_ = new QComboBox(this);
+        use_->setAccessibleName(QStringLiteral("Asset use"));
+        use_->addItem(QStringLiteral("All uses"), static_cast<int>(AssetBrowserUse::All));
+        use_->addItem(QStringLiteral("3D preview"), static_cast<int>(AssetBrowserUse::Previewable));
+        use_->addItem(QStringLiteral("Placeable"), static_cast<int>(AssetBrowserUse::Placeable));
+        filters->addWidget(use_);
         auto* refresh = new QPushButton(QStringLiteral("Refresh"), this);
         filters->addWidget(refresh);
         layout->addLayout(filters);
@@ -58,10 +74,13 @@ public:
         details_->setReadOnly(true);
         details->addWidget(details_, 1);
         auto* actions = new QHBoxLayout;
+        inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
+        inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
         addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
         actions->addWidget(previewButton_);
         actions->addWidget(addButton_);
+        actions->addWidget(inspectButton_);
         actions->addStretch();
         details->addLayout(actions);
         body->addLayout(details, 2);
@@ -73,9 +92,12 @@ public:
         connect(refresh, &QPushButton::clicked, this, [this] { reload(true); });
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
         connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(source_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(use_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
         connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
         connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(results_->currentItem()); });
+        connect(inspectButton_, &QPushButton::clicked, this, &AssetBrowser::inspectCookedFile);
         connect(addButton_, &QPushButton::clicked, this, [this] {
             if (const auto* asset = assetFor(results_->currentItem()); placementEnabled_ && asset && asset->sceneInstantiable) {
                 place_(*asset);
@@ -86,6 +108,10 @@ public:
 
     void reload(bool rescanMounted) {
         const auto currentCategory = category_->currentData();
+        const auto selectedId = currentAssetId();
+        ++catalogRevision_;
+        inspectedId_.clear();
+        inspection_.clear();
         const QSignalBlocker block(category_);
         {
             const QSignalBlocker blockResults(results_);
@@ -98,6 +124,9 @@ public:
         }
         appendProjectAssets(runtime_, assets_);
         addButton_->setVisible(std::ranges::any_of(assets_, &WorkspaceAsset::sceneInstantiable));
+        inspectButton_->setVisible(std::ranges::any_of(assets_, [](const WorkspaceAsset& asset) {
+            return !asset.projectRuntimeAsset;
+        }));
         category_->clear();
         category_->addItem(QStringLiteral("All categories"), QString{});
         for (const auto& category : assetBrowserCategories(assets_)) {
@@ -105,7 +134,7 @@ public:
             category_->addItem(path, path);
         }
         category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
-        filter();
+        showFilteredAssets(selectedId);
     }
 
     void setPlacementEnabled(bool enabled) {
@@ -120,13 +149,20 @@ private:
         return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
     }
 
-    void filter() {
+    std::string currentAssetId() const {
         const auto* selected = assetFor(results_->currentItem());
-        const auto selectedId = selected ? selected->id : std::string{};
+        return selected ? selected->id : std::string{};
+    }
+
+    void filter() { showFilteredAssets(currentAssetId()); }
+
+    void showFilteredAssets(std::string_view selectedId) {
         const QSignalBlocker block(results_);
         results_->clear();
         const auto indices = filterAssetBrowser(assets_, category_->currentData().toString().toStdString(),
-                                                search_->text().trimmed().toStdString());
+            search_->text().trimmed().toStdString(), 0,
+            {static_cast<AssetBrowserSource>(source_->currentData().toInt()),
+             static_cast<AssetBrowserUse>(use_->currentData().toInt())});
         for (const auto index : indices) {
             const auto& asset = assets_[index];
             auto* item = new QTreeWidgetItem(results_, {
@@ -145,6 +181,7 @@ private:
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setEnabled(asset && asset->previewable3d);
+        inspectButton_->setEnabled(!inspectionBusy_ && asset && !asset->projectRuntimeAsset);
         updatePlacementButton(asset);
         if (!asset) {
             details_->setPlainText(QStringLiteral("Select an asset to see its details."));
@@ -156,7 +193,43 @@ private:
         for (const auto& property : asset->properties) {
             text += QStringLiteral("\n%1  %2").arg(QString::fromStdString(property.name), QString::fromStdString(property.value));
         }
+        if (asset->id == inspectedId_) {
+            text += QStringLiteral("\n\n") + inspection_;
+        }
         details_->setPlainText(text);
+    }
+
+    void inspectCookedFile() {
+        const auto* selected = assetFor(results_->currentItem());
+        if (inspectionBusy_ || !selected || selected->projectRuntimeAsset) {
+            return;
+        }
+        inspectionBusy_ = true;
+        inspectedId_ = selected->id;
+        inspection_ = QStringLiteral("Inspecting cooked file…");
+        showDetails();
+
+        auto result = std::make_shared<QString>();
+        auto* worker = QThread::create([root = projectRoot_, asset = *selected, result] {
+            try {
+                const auto report = inspectWorkspaceAsset(root, asset);
+                const bool archive = report.contains("cooked_archive");
+                const auto& details = report.at(archive ? "cooked_archive" : "cooked_model");
+                *result = (archive ? QStringLiteral("Cooked archive\n") : QStringLiteral("Cooked model\n")) +
+                    QString::fromStdString(details.dump(2));
+            } catch (const std::exception& error) {
+                *result = QStringLiteral("Cooked file inspection failed. %1").arg(QString::fromUtf8(error.what()));
+            }
+        });
+        connect(worker, &QThread::finished, this, [this, result, revision = catalogRevision_] {
+            inspectionBusy_ = false;
+            if (catalogRevision_ == revision) {
+                inspection_ = std::move(*result);
+            }
+            showDetails();
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
     }
 
     void updatePlacementButton(const WorkspaceAsset* asset) {
@@ -177,11 +250,18 @@ private:
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
     QComboBox* category_ = nullptr;
+    QComboBox* source_ = nullptr;
+    QComboBox* use_ = nullptr;
     QTreeWidget* results_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
+    QPushButton* inspectButton_ = nullptr;
     QPushButton* previewButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
+    std::uint64_t catalogRevision_ = 0;
+    std::string inspectedId_;
+    QString inspection_;
+    bool inspectionBusy_ = false;
     bool placementEnabled_ = true;
 };
 

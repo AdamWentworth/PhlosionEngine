@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, mode
 
 
 ObjectId = Annotated[str, Field(min_length=1)]
+AssetSearch = Annotated[str, Field(max_length=512)]
 Component = Annotated[FiniteFloat, Field(strict=True, ge=-3.4028234663852886e38, le=3.4028234663852886e38)]
 Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
@@ -259,9 +260,20 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
     @server.tool(annotations=read_only)
     def list_assets(offset: Annotated[int, Field(ge=0)] = 0,
-                    limit: Annotated[int, Field(ge=1, le=200)] = 50) -> dict[str, Any]:
-        """Read a page of the cooked and project runtime assets available to this project."""
-        assets = scene.run("--assets")["assets"]
+                    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+                    query: AssetSearch = "", category: AssetSearch = "",
+                    source: Literal["all", "cooked", "project"] = "all",
+                    use: Literal["all", "previewable", "placeable"] = "all") -> dict[str, Any]:
+        """Search available assets by text, category and descendants, source, and supported use. Return a page of matches."""
+        arguments = ["--assets"]
+        for flag, value in (("asset-query", query.strip()), ("asset-category", category.strip())):
+            if value:
+                arguments.append(f"--{flag}={value}")
+        if source != "all":
+            arguments.append(f"--asset-source={source}")
+        if use != "all":
+            arguments.append(f"--asset-use={use}")
+        assets = scene.run(*arguments)["assets"]
         return {"offset": offset, "total": len(assets), "assets": assets[offset:offset + limit]}
 
     @server.tool(annotations=read_only)
