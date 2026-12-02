@@ -222,7 +222,8 @@ public:
         renderer = rendererCandidates.front();
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
-        runtime_ = loadRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules));
+        runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
+                                              PHLOSION_EDITOR_BUILD_CONFIGURATION);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -255,7 +256,8 @@ public:
                 !resolveEditorPluginPath(path, previewDescriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, previewPath, &error)) {
                 throw std::runtime_error(error);
             }
-            assetRuntime_ = loadRuntime(assetLibrary_, modulePath(previewPath, moduleCopies_.assetPreview, copyModules));
+            assetRuntime_ = createEditorProjectRuntime(assetLibrary_, modulePath(previewPath, moduleCopies_.assetPreview, copyModules),
+                                                       PHLOSION_EDITOR_BUILD_CONFIGURATION);
             if (!assetRuntime_->open(context, &error)) {
                 throw std::runtime_error(error.empty() ? "The asset-preview plugin could not open the project." : error);
             }
@@ -330,8 +332,6 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
 
 private:
-    using Runtime = std::unique_ptr<IEditorProjectRuntime, DestroyEditorProjectRuntimeFn>;
-
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
                                                   std::shared_ptr<GameplayPluginCopy>& version, bool copy) {
         if (!version && copy) {
@@ -344,22 +344,6 @@ private:
         return version ? version->path() : original;
     }
 
-    static Runtime loadRuntime(DynamicLibrary& library, const std::filesystem::path& pluginPath) {
-        std::string error;
-        if (!library.open(pluginPath, error)) {
-            throw std::runtime_error(error);
-        }
-        const auto getContract = library.function<EditorProjectPluginContractFn>(kEditorProjectPluginContractSymbol);
-        const auto* contract = getContract ? getContract() : nullptr;
-        if (!validateEditorProjectPluginContract(contract, PHLOSION_EDITOR_BUILD_CONFIGURATION, error)) {
-            throw std::runtime_error(error + "\nPlugin: " + pluginPath.generic_string());
-        }
-        Runtime runtime(contract->createRuntime(), contract->destroyRuntime);
-        if (!runtime) {
-            throw std::runtime_error("The editor plugin failed to create a runtime: " + pluginPath.generic_string());
-        }
-        return runtime;
-    }
     ProjectModuleCopies moduleCopies_;
     DynamicLibrary library_;
     DynamicLibrary assetLibrary_;
@@ -368,8 +352,8 @@ private:
     std::string descriptorPath_;
     std::string projectRoot_;
     std::string scenePath_;
-    Runtime runtime_{nullptr, nullptr};
-    Runtime assetRuntime_{nullptr, nullptr};
+    EditorProjectRuntimePtr runtime_{nullptr, nullptr};
+    EditorProjectRuntimePtr assetRuntime_{nullptr, nullptr};
 };
 
 struct TransformChannel {
@@ -2184,8 +2168,7 @@ private:
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
                         .previewInfo = previewInfo,
-                        .sceneTransformInspections = sceneTransformScript_ ? sceneTransformScript_->inspections()
-                            : std::span<const EditorSceneTransformScript::Inspection>{}
+                        .sceneTransformScript = sceneTransformScript_ ? &*sceneTransformScript_ : nullptr
                     });
                     metricsWritten_ = true;
                 }
@@ -2540,6 +2523,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     }
     auto project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
                                              ProjectModuleCopies{}, readPreference);
+    if (launch.sceneTransformScript) {
+        launch.sceneTransformScript->checkContext(project->descriptor.projectId, project->descriptor.startupSceneId);
+    }
     if (!launch.inputReplay.empty() && !project->sdlGameInput()) {
         throw std::runtime_error("--input-replay requires a project with the SDL Game input extension.");
     }

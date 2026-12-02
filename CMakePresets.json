@@ -72,7 +72,7 @@
     }
   ],
   "buildPresets": [
-    { "name": "editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor", "PhlosionEditorPluginProbe"] },
+    { "name": "editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor", "PhlosionSceneEdit", "PhlosionEditorPluginProbe"] },
     { "name": "qt-editor", "inherits": "editor" },
     {
       "name": "qt-contracts",
@@ -86,6 +86,7 @@
         "PhlosionQtSceneHierarchyTests",
         "PhlosionQtProjectToolsTests",
         "PhlosionQtGameInputTests",
+        "PhlosionSceneEdit",
         "PhlosionEditorSceneTransformTests",
         "PhlosionEditorPluginProbe",
         "PhlosionInputTests",
@@ -101,7 +102,7 @@
       "displayName": "Build the Qt editor contract and renderer fixtures",
       "configurePreset": "vs2026-qt-checks"
     },
-    { "name": "legacy-editor", "displayName": "Development legacy Dear ImGui editor", "configurePreset": "vs2026-legacy", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionEditorPluginProbe"] },
+    { "name": "legacy-editor", "displayName": "Development legacy Dear ImGui editor", "configurePreset": "vs2026-legacy", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionSceneEdit", "PhlosionEditorPluginProbe"] },
     { "name": "development", "configurePreset": "vs2026", "configuration": "RelWithDebInfo" },
     { "name": "debug", "configurePreset": "vs2026", "configuration": "Debug" },
     { "name": "release", "configurePreset": "vs2026", "configuration": "Release" },
@@ -116,7 +117,7 @@
       "displayName": "Run Qt editor and input contracts without a GPU context",
       "configurePreset": "vs2026-qt-contracts",
       "configuration": "RelWithDebInfo",
-      "filter": { "include": { "name": "^Phlosion(Qt|EditorSceneTransform|Sdl(Extension|InputContracts$)|InputContracts$)" } },
+      "filter": { "include": { "name": "^Phlosion(Qt|SceneEdit$|EditorSceneTransform|Sdl(Extension|InputContracts$)|InputContracts$)" } },
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
     },

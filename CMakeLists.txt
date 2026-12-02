@@ -737,6 +737,11 @@ if (PHLOSION_BUILD_EDITOR)
 endif()
 
 if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+    add_executable(PhlosionSceneEdit src/engine/editor/PhlosionSceneEditMain.cpp)
+    target_link_libraries(PhlosionSceneEdit PRIVATE engine_editor_core)
+    target_compile_definitions(PhlosionSceneEdit PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+    phlosion_apply_settings(PhlosionSceneEdit)
+
     add_executable(PhlosionEditorPluginProbe
         src/engine/editor/EditorProjectPluginProbe.cpp
     )
@@ -789,7 +794,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     )
     phlosion_apply_settings(PhlosionQtEditor)
 
-    install(TARGETS PhlosionQtEditor RUNTIME DESTINATION "." COMPONENT QtEditor)
+    install(TARGETS PhlosionQtEditor PhlosionSceneEdit RUNTIME DESTINATION "." COMPONENT QtEditor)
     install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
         FILES_MATCHING PATTERN "*.dll")
     install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS} DESTINATION "shaders/vulkan" COMPONENT QtEditor)
@@ -1786,6 +1791,15 @@ if (PHLOSION_BUILD_TESTS)
         add_test(NAME PhlosionEditorSceneTransformFixture COMMAND PhlosionEditorSceneTransformTests
             "$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
             "${CMAKE_CURRENT_BINARY_DIR}/scene-transform-test/$<CONFIG>")
+        if (TARGET PhlosionSceneEdit)
+            add_test(NAME PhlosionSceneEdit COMMAND "${CMAKE_COMMAND}"
+                "-DTOOL=$<TARGET_FILE:PhlosionSceneEdit>"
+                "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/scene-edit-test/$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneEdit.cmake")
+            set_tests_properties(PhlosionSceneEdit PROPERTIES TIMEOUT 90)
+        endif()
     endif()
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         add_test(NAME PhlosionQtEditorPackages COMMAND "${CMAKE_COMMAND}"

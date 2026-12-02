@@ -39,7 +39,7 @@ struct AutomationMetricsContext {
     const WorkspaceAsset* previewAsset = nullptr;
     const Camera3D* previewCamera = nullptr;
     EditorProjectAssetPreviewInfo previewInfo;
-    std::span<const EditorSceneTransformScript::Inspection> sceneTransformInspections;
+    const EditorSceneTransformScript* sceneTransformScript = nullptr;
 };
 
 class AutomationMetrics {

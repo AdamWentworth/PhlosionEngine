@@ -1,6 +1,9 @@
 #include "engine/editor/EditorProjectPluginContract.h"
 
+#include "engine/editor/EditorDynamicLibrary.h"
+
 #include <cstring>
+#include <stdexcept>
 #include <string>
 
 namespace engine::editor {
@@ -75,6 +78,24 @@ bool validateEditorProjectPluginContract(
     }
     outError.clear();
     return true;
+}
+
+EditorProjectRuntimePtr createEditorProjectRuntime(DynamicLibrary& module, const std::filesystem::path& path,
+                                                  const char* buildConfiguration) {
+    std::string error;
+    if (!module.open(path, error)) {
+        throw std::runtime_error(error);
+    }
+    const auto getContract = module.function<EditorProjectPluginContractFn>(kEditorProjectPluginContractSymbol);
+    const auto* contract = getContract ? getContract() : nullptr;
+    if (!validateEditorProjectPluginContract(contract, buildConfiguration, error)) {
+        throw std::runtime_error(error + "\nPlugin: " + path.generic_string());
+    }
+    EditorProjectRuntimePtr runtime(contract->createRuntime(), contract->destroyRuntime);
+    if (!runtime) {
+        throw std::runtime_error("The editor plugin failed to create a runtime: " + path.generic_string());
+    }
+    return runtime;
 }
 
 } // namespace engine::editor

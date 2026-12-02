@@ -285,14 +285,18 @@ after specific frames. Each change returns to Scene using the same renderer.
 Use `--scene-transform-script=<path>` with `--hidden` and `--frames` to inspect
 and edit one Scene. Each step runs before its zero-based render frame. Frame
 numbers must increase and fit inside the launch. Use the object's stable ID for
-`inspect`, `preview`, or `apply`. The latter two take one or more of
-`translation`, `rotation_degrees`, `scale`, and `suppressed`.
+`inspect`, `expect`, `preview`, or `apply`. The last three take one or more of
+`translation`, `rotation_degrees`, `scale`, and `suppressed`. Optional
+`project_id` and `scene_id` fields check which document opened. Use `expect`
+before editing to compare the stated fields with the current values.
 
 ```json
 {
   "schema": "phlosion-scene-transform-script-v1",
+  "project_id": "phlosion-public-asset-fixture",
+  "scene_id": "fixture/scene",
   "steps": [
-    {"frame": 0, "op": "inspect", "object": "marker"},
+    {"frame": 0, "op": "expect", "object": "marker", "translation": [0, 0, 0]},
     {"frame": 1, "op": "preview", "object": "marker", "translation": [0.5, 0.25, 0]},
     {"frame": 2, "op": "inspect", "object": "marker"},
     {"frame": 3, "op": "cancel"}
@@ -306,6 +310,21 @@ the editor also drops any pending preview. `commit` saves a preview, `apply`
 saves an edit immediately, and `undo` and `redo` update the saved project via its
 scene history. Use a disposable project copy to test saving commands. A failed
 step stops the run. Edits saved by earlier steps are still on disk.
+
+`PhlosionSceneEdit` opens the same project plugin from a terminal without
+loading Qt or creating a renderer. It prints a JSON record prefixed with
+`[PhlosionSceneEdit]` containing the project and scene IDs, layout objects,
+their capabilities and transforms, and any scripted observations.
+
+```powershell
+.\build\RelWithDebInfo\PhlosionSceneEdit.exe --project=build/RelWithDebInfo/PublicAssetFixture.phlosion.project.json
+```
+
+Pass `--scene=<id>` to select the startup scene and `--script=<path>` to run
+the same steps as a Qt launch. Frame numbers specify order in the terminal.
+Pending previews are discarded before the final inventory. Saving, undo, and
+redo require `--write` and a script that identifies the project and scene.
+Use an `expect` step to check the source transform before saving an edit.
 
 Projects with a `gameplay_reload` configuration also have a **Gameplay** menu.
 Use **Rebuild Gameplay** to build the configured CMake target, or enable

@@ -82,7 +82,8 @@ if (EXISTS "${scene}")
 endif()
 
 run_editor(history 15 [=[
-{"schema":"phlosion-scene-transform-script-v1","steps":[
+{"schema":"phlosion-scene-transform-script-v1",
+ "project_id":"phlosion-public-asset-fixture","scene_id":"fixture/scene","steps":[
     {"frame":0,"op":"inspect","object":"marker"},
     {"frame":1,"op":"preview","object":"marker","translation":[0.5,0.25,0]},
     {"frame":2,"op":"preview","object":"marker","rotation_degrees":[0,45,0],"scale":[1,1,1.5]},
@@ -96,7 +97,8 @@ run_editor(history 15 [=[
     {"frame":10,"op":"redo"},
     {"frame":11,"op":"inspect","object":"marker"},
     {"frame":12,"op":"apply","object":"marker","suppressed":true},
-    {"frame":13,"op":"inspect","object":"marker"}
+    {"frame":13,"op":"inspect","object":"marker"},
+    {"frame":14,"op":"expect","object":"marker","scale":[1,1,1.5],"suppressed":true}
 ]}
 ]=])
 check_pose(0 0 0 0 1 OFF)
@@ -127,16 +129,33 @@ if (NOT source_marker STREQUAL "OBJECT" OR NOT marker_error MATCHES "not found" 
     message(FATAL_ERROR "The cooked edit did not hide its saved marker in the standalone runtime. See ${root}")
 endif()
 
-file(WRITE "${root}/invalid-steps.json" [=[
+function(reject_editor case error_pattern script)
+    file(WRITE "${root}/${case}-steps.json" "${script}")
+    execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --hidden --frames=3
+        "--state-directory=${root}/profile" "--scene-transform-script=${root}/${case}-steps.json"
+        TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/${case}.log" "${output}\n${errors}")
+    file(SHA256 "${scene}" after)
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "${error_pattern}" OR NOT after STREQUAL before)
+        message(FATAL_ERROR "${case} failed (${result}) or changed the scene. See ${root}/${case}.log")
+    endif()
+endfunction()
+
+set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "")
+reject_editor(invalid "Scene transform frames must increase" [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[
     {"frame":0,"op":"apply","object":"marker","translation":[0,0,0]},
     {"frame":0,"op":"inspect","object":"marker"}
 ]}
 ]=])
-execute_process(COMMAND "${EDITOR}" "--project=${project}" --hidden --frames=3
-    "--state-directory=${root}/profile" "--scene-transform-script=${root}/invalid-steps.json"
-    TIMEOUT 15 RESULT_VARIABLE result ERROR_VARIABLE errors)
-file(SHA256 "${scene}" after)
-if (NOT result STREQUAL "1" OR NOT errors MATCHES "Scene transform frames must increase" OR NOT after STREQUAL before)
-    message(FATAL_ERROR "The invalid script was not rejected before any edits.\n${errors}")
-endif()
+reject_editor(wrong_scene "expects scene fixture/alternate" [=[
+{"schema":"phlosion-scene-transform-script-v1","scene_id":"fixture/alternate","steps":[
+    {"frame":0,"op":"apply","object":"marker","translation":[0,0,0]}
+]}
+]=])
+reject_editor(stale "The scene transform changed for marker" [=[
+{"schema":"phlosion-scene-transform-script-v1","scene_id":"fixture/scene","steps":[
+    {"frame":0,"op":"expect","object":"marker","translation":[0,0,0]},
+    {"frame":1,"op":"apply","object":"marker","suppressed":false}
+]}
+]=])

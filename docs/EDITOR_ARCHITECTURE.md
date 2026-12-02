@@ -189,6 +189,12 @@ edit. A preview changes the live scene until it is cancelled or committed.
 Commit writes one edit to the project's undo history. Inspector changes can
 also apply in one step through the same validation path.
 
+The terminal `PhlosionSceneEdit` tool loads the same project plugin and exposes
+the Scene object inventory and transform script without a Qt or graphics
+context. Scripts can check the open project and scene IDs and verify an object's
+current transform before saving changes. The project adapter owns persistence
+and undo history in both hosts.
+
 ## Local AI Boundary
 
 Local AI operates out of process and calls the same typed editor commands as a

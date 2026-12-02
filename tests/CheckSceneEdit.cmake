@@ -1,0 +1,97 @@
+cmake_minimum_required(VERSION 3.22)
+
+string(RANDOM LENGTH 12 suffix)
+set(root "${TEST_ROOT}/scene edit ${suffix}")
+set(project "${root}/phlosion.project.json")
+set(scene "${root}/scenes/fixture.scene.json")
+file(MAKE_DIRECTORY "${root}" "${root}/cwd")
+file(COPY_FILE "${PROJECT}" "${project}")
+file(COPY "${MODULE}" DESTINATION "${root}")
+
+function(run_tool case error_pattern)
+    execute_process(COMMAND "${TOOL}" "--project=${project}" ${ARGN}
+        WORKING_DIRECTORY "${root}/cwd" TIMEOUT 12
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/${case}.log" "${output}\n${errors}")
+    if (error_pattern STREQUAL "")
+        if (NOT result STREQUAL "0" OR NOT output MATCHES "\\[PhlosionSceneEdit\\] ([^\r\n]+)")
+            message(FATAL_ERROR "${case} did not report scene edits (${result}). See ${root}/${case}.log")
+        endif()
+        set(report "${CMAKE_MATCH_1}" PARENT_SCOPE)
+    elseif (NOT result STREQUAL "1" OR NOT errors MATCHES "${error_pattern}" OR
+            output MATCHES "\\[PhlosionSceneEdit\\]")
+        message(FATAL_ERROR "${case} was not rejected (${result}). See ${root}/${case}.log")
+    endif()
+endfunction()
+
+function(check_marker report field index expected)
+    string(JSON value GET "${report}" "${field}" "${index}" translation 0)
+    string(JSON id GET "${report}" "${field}" "${index}" id)
+    if (NOT id STREQUAL "marker" OR NOT value EQUAL expected)
+        message(FATAL_ERROR "Unexpected marker pose in ${field}. See ${root}")
+    endif()
+endfunction()
+
+function(check_inventory expected)
+    string(JSON version GET "${report}" schema)
+    string(JSON project_id GET "${report}" project_id)
+    string(JSON scene_id GET "${report}" scene_id)
+    if (NOT version STREQUAL "phlosion-scene-edit-report-v1" OR
+        NOT project_id STREQUAL "phlosion-public-asset-fixture" OR NOT scene_id STREQUAL "fixture/scene")
+        message(FATAL_ERROR "The scene edit report did not identify the open project. See ${root}")
+    endif()
+    string(JSON count LENGTH "${report}" layout_objects)
+    foreach(index RANGE 0 "${count}")
+        string(JSON id ERROR_VARIABLE error GET "${report}" layout_objects "${index}" id)
+        if (id STREQUAL "marker")
+            check_marker("${report}" layout_objects "${index}" "${expected}")
+            return()
+        endif()
+    endforeach()
+    message(FATAL_ERROR "The scene edit inventory is missing the marker. See ${root}")
+endfunction()
+
+run_tool(inventory "")
+check_inventory(0)
+
+file(WRITE "${root}/preview.json" [=[
+{"schema":"phlosion-scene-transform-script-v1","steps":[
+    {"frame":12,"op":"preview","object":"marker","translation":[0.5,0.25,0]},
+    {"frame":35,"op":"inspect","object":"marker"}
+]}
+]=])
+run_tool(preview "" "--script=${root}/preview.json")
+check_marker("${report}" scene_transform_inspections 0 0.5)
+check_inventory(0)
+if (EXISTS "${scene}")
+    message(FATAL_ERROR "Inspecting the preview saved a scene. See ${root}")
+endif()
+
+file(WRITE "${root}/save.json" [=[
+{"schema":"phlosion-scene-transform-script-v1","project_id":"phlosion-public-asset-fixture","scene_id":"fixture/scene","steps":[
+    {"frame":0,"op":"expect","object":"marker","translation":[0,0,0]},
+    {"frame":1,"op":"apply","object":"marker","translation":[0.5,0.25,0]},
+    {"frame":2,"op":"undo"},
+    {"frame":3,"op":"inspect","object":"marker"},
+    {"frame":4,"op":"redo"},
+    {"frame":5,"op":"inspect","object":"marker"}
+]}
+]=])
+run_tool(no_write "requires --write" "--script=${root}/save.json")
+run_tool(wrong_scene "expects scene fixture/scene" --scene=fixture/alternate "--script=${root}/save.json" --write)
+if (EXISTS "${scene}" OR EXISTS "${root}/scenes/fixture-alt.scene.json")
+    message(FATAL_ERROR "Rejected commands saved a scene. See ${root}")
+endif()
+
+run_tool(save "" "--script=${root}/save.json" --write)
+check_marker("${report}" scene_transform_inspections 0 0)
+check_marker("${report}" scene_transform_inspections 1 0.5)
+check_inventory(0.5)
+file(SHA256 "${scene}" saved)
+run_tool(stale "The scene transform changed for marker" "--script=${root}/save.json" --write)
+file(SHA256 "${scene}" after)
+if (NOT after STREQUAL saved)
+    message(FATAL_ERROR "The stale script changed saved scene bytes. See ${root}")
+endif()
+run_tool(reopen "")
+check_inventory(0.5)

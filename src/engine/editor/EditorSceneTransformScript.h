@@ -2,26 +2,30 @@
 
 #include "engine/editor/EditorSceneTransforms.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <filesystem>
-#include <span>
 #include <vector>
 
 namespace engine::editor {
 
 class EditorSceneTransformScript {
 public:
+    static EditorSceneTransformScript read(const std::filesystem::path& path, int frameLimit);
+
+    void checkContext(std::string_view projectId, std::string_view sceneId) const;
+    void checkWriteAccess(bool allowWrite) const;
+    void runFrame(int frame, EditorSceneTransforms& commands);
+    void run(EditorSceneTransforms& commands);
+    nlohmann::json describeInspections() const;
+
+private:
     struct Inspection {
         int frame;
         SceneTransformTarget target;
     };
 
-    static EditorSceneTransformScript read(const std::filesystem::path& path, int frameLimit);
-
-    void runFrame(int frame, EditorSceneTransforms& commands);
-    std::span<const Inspection> inspections() const { return inspections_; }
-
-private:
-    enum class Operation { Inspect, Preview, Apply, Commit, Cancel, Undo, Redo };
+    enum class Operation { Inspect, Expect, Preview, Apply, Commit, Cancel, Undo, Redo };
 
     struct Step {
         int frame;
@@ -33,10 +37,14 @@ private:
         std::optional<bool> suppressed;
     };
 
+    std::string projectId_;
+    std::string sceneId_;
     std::vector<Step> steps_;
     std::vector<Inspection> inspections_;
     std::optional<SceneTransformTarget> previewOrigin_;
     std::size_t next_ = 0;
 };
+
+nlohmann::json describeSceneTransform(const SceneTransformTarget& target);
 
 } // namespace engine::editor

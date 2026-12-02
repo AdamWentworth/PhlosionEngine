@@ -1,0 +1,144 @@
+#include "engine/editor/EditorDynamicLibrary.h"
+#include "engine/editor/EditorProjectPluginContract.h"
+#include "engine/editor/EditorSceneTransformScript.h"
+#include "engine/editor/ProjectDescriptor.h"
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+namespace {
+
+using namespace engine::editor;
+using nlohmann::json;
+
+constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--script=<path> [--write]]";
+
+struct Options {
+    std::filesystem::path project;
+    std::filesystem::path script;
+    std::string scene;
+    bool write = false;
+};
+
+Options parseOptions(int argc, char** argv) {
+    Options options;
+    for (int index = 1; index < argc; ++index) {
+        const std::string_view arg(argv[index]);
+        const auto separator = arg.find('=');
+        if (arg == "--write" && !options.write) {
+            options.write = true;
+            continue;
+        }
+        if (separator == std::string_view::npos || separator + 1 == arg.size()) {
+            throw std::runtime_error("Invalid scene edit option " + std::string(arg));
+        }
+        const auto name = arg.substr(0, separator);
+        const auto value = arg.substr(separator + 1);
+        if (name == "--project" && options.project.empty()) {
+            options.project = value;
+        } else if (name == "--script" && options.script.empty()) {
+            options.script = value;
+        } else if (name == "--scene" && options.scene.empty()) {
+            options.scene = value;
+        } else {
+            throw std::runtime_error("Unknown or repeated scene edit option " + std::string(name));
+        }
+    }
+    if (options.project.empty() || (options.write && options.script.empty())) {
+        throw std::runtime_error(kUsage);
+    }
+    return options;
+}
+
+json layoutObjects(const IEditorProjectRuntime& runtime) {
+    auto objects = json::array();
+    std::unordered_set<std::string> ids;
+    const auto count = runtime.layoutObjectCount();
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto object = runtime.layoutObject(index);
+        if (!object.stableId || !*object.stableId) {
+            continue;
+        }
+        if (!ids.emplace(object.stableId).second) {
+            throw std::runtime_error("Duplicate scene object ID " + std::string(object.stableId));
+        }
+        auto entry = describeSceneTransform({object.stableId,
+            {object.translation, object.rotationDegrees, object.scale, object.suppressed}, object.capabilities});
+        entry["name"] = object.displayName ? object.displayName : "";
+        entry["type"] = object.typeName ? object.typeName : "";
+        entry["category"] = object.categoryPath ? object.categoryPath : "";
+        objects.push_back(std::move(entry));
+    }
+    return objects;
+}
+
+void editScene(const Options& options) {
+    const auto path = std::filesystem::absolute(options.project);
+    ProjectDescriptor descriptor;
+    std::string error;
+    if (!loadProjectDescriptor(path, descriptor, &error)) {
+        throw std::runtime_error(error);
+    }
+    if (!options.scene.empty()) {
+        descriptor.startupSceneId = options.scene;
+    }
+    std::optional<EditorSceneTransformScript> script;
+    if (!options.script.empty()) {
+        script = EditorSceneTransformScript::read(options.script, 10'000);
+        script->checkWriteAccess(options.write);
+        script->checkContext(descriptor.projectId, descriptor.startupSceneId);
+    }
+    if (!descriptor.editorPackages.empty()) {
+        throw std::runtime_error("This scene tool cannot open projects that require desktop editor packages.");
+    }
+
+    std::filesystem::path scenePath;
+    std::filesystem::path modulePath;
+    if (!resolveStartupScenePath(path, descriptor, scenePath, &error) ||
+        !resolveEditorPluginPath(path, descriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, modulePath, &error)) {
+        throw std::runtime_error(error);
+    }
+    const auto projectFile = path.generic_string();
+    const auto projectRoot = path.parent_path().generic_string();
+    const auto sceneFile = scenePath.generic_string();
+    DynamicLibrary module;
+    auto runtime = createEditorProjectRuntime(module, modulePath, PHLOSION_EDITOR_BUILD_CONFIGURATION);
+    const EditorProjectOpenContext context{&descriptor, projectFile.c_str(), projectRoot.c_str(), sceneFile.c_str()};
+    if (!runtime->open(context, &error)) {
+        throw std::runtime_error(error.empty() ? "The editor plugin could not open the scene." : error);
+    }
+
+    EditorSceneTransforms commands(*runtime);
+    if (script) {
+        script->run(commands);
+        commands.cancel();
+    }
+    const json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
+        {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
+        {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
+    std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << kUsage << '\n';
+        return 0;
+    }
+    try {
+        editScene(parseOptions(argc, argv));
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "[PhlosionSceneEdit] " << error.what() << '\n';
+        return 1;
+    }
+}

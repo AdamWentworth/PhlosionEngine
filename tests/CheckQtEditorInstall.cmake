@@ -35,6 +35,14 @@ if (NOT result STREQUAL "0" OR NOT output MATCHES "--viewport-size")
     message(FATAL_ERROR "The relocated Qt editor could not start (${result}).\n${output}\n${errors}")
 endif()
 
+execute_process(
+    COMMAND "${prefix}/PhlosionSceneEdit.exe" "--project=${prefix}/PublicAssetFixture.phlosion.project.json"
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT output MATCHES "phlosion-scene-edit-report-v1" OR NOT output MATCHES "\"id\":\"marker\"")
+    message(FATAL_ERROR "The relocated scene editor could not inspect the sample (${result}).\n${output}\n${errors}")
+endif()
+
 set(cooked "${TEST_ROOT}/cooked sample-${suffix}")
 execute_process(
     COMMAND "${prefix}/PublicAssetFixtureCook.exe" "${prefix}/PublicAssetFixture.phlosion.project.json" "${cooked}"

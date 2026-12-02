@@ -47,11 +47,17 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
         throw std::runtime_error("A scene transform script requires at least one step.");
     }
     const std::array operations{
-        std::pair{"inspect", Operation::Inspect}, std::pair{"preview", Operation::Preview},
+        std::pair{"inspect", Operation::Inspect}, std::pair{"expect", Operation::Expect}, std::pair{"preview", Operation::Preview},
         std::pair{"apply", Operation::Apply}, std::pair{"commit", Operation::Commit},
         std::pair{"cancel", Operation::Cancel}, std::pair{"undo", Operation::Undo}, std::pair{"redo", Operation::Redo}
     };
     EditorSceneTransformScript script;
+    script.projectId_ = document.value("project_id", "");
+    script.sceneId_ = document.value("scene_id", "");
+    if ((document.contains("project_id") && script.projectId_.empty()) ||
+        (document.contains("scene_id") && script.sceneId_.empty())) {
+        throw std::runtime_error("Scene transform project and scene IDs must be nonempty.");
+    }
     auto previousFrame = -1;
     for (const auto& step : steps) {
         const auto& frame = step.at("frame");
@@ -65,20 +71,21 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
             throw std::runtime_error("Unknown scene transform operation " + name);
         }
         Step entry{.frame = frame.get<int>(), .operation = operation->second, .object = step.value("object", "")};
-        const bool editsObject = entry.operation == Operation::Preview || entry.operation == Operation::Apply;
-        if ((editsObject || entry.operation == Operation::Inspect) != !entry.object.empty()) {
-            throw std::runtime_error("Inspect, preview and apply require the object's stable ID.");
+        const bool usesFields = entry.operation == Operation::Expect || entry.operation == Operation::Preview ||
+            entry.operation == Operation::Apply;
+        if ((usesFields || entry.operation == Operation::Inspect) != !entry.object.empty()) {
+            throw std::runtime_error("Inspect, expect, preview and apply require the object's stable ID.");
         }
         for (const auto& field : step.items()) {
             const auto& key = field.key();
             if (key == "frame" || key == "op" || key == "object") {
                 continue;
             }
-            if (!editsObject || (key != "translation" && key != "rotation_degrees" && key != "scale" && key != "suppressed")) {
+            if (!usesFields || (key != "translation" && key != "rotation_degrees" && key != "scale" && key != "suppressed")) {
                 throw std::runtime_error("Unexpected scene transform field " + key + " for " + name);
             }
         }
-        if (editsObject) {
+        if (usesFields) {
             entry.translation = readVector(step, "translation");
             entry.rotationDegrees = readVector(step, "rotation_degrees");
             entry.scale = readVector(step, "scale");
@@ -95,6 +102,28 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
     return script;
 }
 
+void EditorSceneTransformScript::checkContext(std::string_view projectId, std::string_view sceneId) const {
+    if (!projectId_.empty() && projectId_ != projectId) {
+        throw std::runtime_error("Scene transform script expects project " + projectId_ + ", opened " + std::string(projectId) + ".");
+    }
+    if (!sceneId_.empty() && sceneId_ != sceneId) {
+        throw std::runtime_error("Scene transform script expects scene " + sceneId_ + ", opened " + std::string(sceneId) + ".");
+    }
+}
+
+void EditorSceneTransformScript::checkWriteAccess(bool allowWrite) const {
+    const bool saves = std::ranges::any_of(steps_, [](const Step& step) {
+        return step.operation == Operation::Apply || step.operation == Operation::Commit ||
+            step.operation == Operation::Undo || step.operation == Operation::Redo;
+    });
+    if (saves && !allowWrite) {
+        throw std::runtime_error("Saving scene transform commands requires --write.");
+    }
+    if (saves && (projectId_.empty() || sceneId_.empty())) {
+        throw std::runtime_error("A script that saves scene transforms requires project_id and scene_id.");
+    }
+}
+
 void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& commands) {
     if (next_ == steps_.size() || steps_[next_].frame != frame) {
         return;
@@ -109,6 +138,7 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
     };
     switch (step.operation) {
     case Operation::Inspect:
+    case Operation::Expect:
     case Operation::Preview:
     case Operation::Apply: {
         const auto current = commands.inspect(step.object);
@@ -119,13 +149,19 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
             inspections_.push_back({frame, *current});
             return;
         }
-        const auto& before = previewOrigin_ && previewOrigin_->stableId == step.object ? *previewOrigin_ : *current;
         const SceneTransform after{
             step.translation.value_or(current->transform.translation),
             step.rotationDegrees.value_or(current->transform.rotationDegrees),
             step.scale.value_or(current->transform.scale),
             step.suppressed.value_or(current->transform.suppressed)
         };
+        if (step.operation == Operation::Expect) {
+            if (current->transform != after) {
+                fail("The scene transform changed for " + step.object + ". Inspect it again before editing.");
+            }
+            return;
+        }
+        const auto& before = previewOrigin_ && previewOrigin_->stableId == step.object ? *previewOrigin_ : *current;
         if (step.operation == Operation::Preview) {
             if (commands.preview(before, after, error) == SceneTransformPreview::Rejected) {
                 fail(error);
@@ -153,6 +189,28 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
         break;
     }
     previewOrigin_.reset();
+}
+
+void EditorSceneTransformScript::run(EditorSceneTransforms& commands) {
+    while (next_ < steps_.size()) {
+        runFrame(steps_[next_].frame, commands);
+    }
+}
+
+json describeSceneTransform(const SceneTransformTarget& target) {
+    return {{"id", target.stableId}, {"capabilities", target.capabilities},
+        {"translation", target.transform.translation}, {"rotation_degrees", target.transform.rotationDegrees},
+        {"scale", target.transform.scale}, {"suppressed", target.transform.suppressed}};
+}
+
+json EditorSceneTransformScript::describeInspections() const {
+    auto result = json::array();
+    for (const auto& inspection : inspections_) {
+        auto state = describeSceneTransform(inspection.target);
+        state["frame"] = inspection.frame;
+        result.push_back(std::move(state));
+    }
+    return result;
 }
 
 } // namespace engine::editor
