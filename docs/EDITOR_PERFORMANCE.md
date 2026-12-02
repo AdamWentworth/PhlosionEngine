@@ -47,6 +47,18 @@ Direct3D 12 viewport CPU p95 was 13.49–18.03 ms in the 30-second recordings.
 Use the same project, scene, Game scenario, viewport size, lighting, build
 configuration, and recording duration when comparing a change.
 
+Two hidden starts per renderer used the same 1280 × 720 Game settings and
+Cyberpunk's local staged project. These times start inside Qt, after launcher
+preparation, and end at the first submitted Game frame.
+
+| Renderer | First frame (s) | Project opening (s) | Scene prewarm (s) |
+| --- | ---: | ---: | ---: |
+| Direct3D 12 | 31.40–39.02 | 22.43–27.39 | 7.31–9.48 |
+| Vulkan | 22.55–26.74 | 15.54–18.97 | 6.11–6.64 |
+
+The main project plugin's open call accounted for most of project opening.
+Game preview setup itself took 0.10–0.14 ms in these runs.
+
 ## Legacy live viewport statistics
 
 Enable **Stats** next to Play in the viewport toolbar, or launch with `--stats`.
@@ -110,6 +122,22 @@ The editor logs each project-load phase as
 `[PhlosionEditor][ProjectLoad]` and the deferred gameplay cost as
 `[PhlosionEditor][GamePreviewWarmup]`. Project plugins should add their own
 phase logs around expensive source decoding and scene composition.
+
+In a bounded Qt run, `--metrics-output` includes a `startup` section with
+wall-clock times for project opening, workspace setup, renderer initialization,
+Scene prewarm, and startup Game preview setup. The plugin open times are
+included in project opening. The first-present elapsed time starts as the
+editor begins opening the project and ends when it submits the first frame.
+Its view, scene, and drawable size describe that frame, including when the
+rest of the run switches scenes. This measures in-editor startup after any
+launcher preparation. The optional Game and asset-preview plugin phases are
+`null` when they do not run.
+
+After **Cook to Folder** succeeds, **Play Output** shows the time spent
+running the cooker, building the checksum inventory, and publishing the folder.
+The same durations appear as JSON on the `[Qt Play] Cook export timing` log
+line from `--cook-scene-to`. The total runs from starting the cooker to
+publishing the folder. Timing data stays in the diagnostic log.
 
 Engine caches are content- and implementation-keyed rather than merely
 filename-keyed. OpenGL program binaries include GPU/driver and shader-source

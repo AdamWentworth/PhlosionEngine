@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -393,6 +394,7 @@ private:
             }
             captureTimer_.start(remaining);
         }
+        cookTimer_.start();
         process_.start(cook_->cooker, arguments);
     }
 
@@ -518,6 +520,7 @@ private:
                                          : QStringLiteral("The standalone runtime exited with an error."));
         } else if (phase_ == Phase::Cooking) {
             if (!exportDirectory_.isEmpty()) {
+                cookFinishedNs_ = cookTimer_.nsecsElapsed();
                 prepareExportManifest();
                 return;
             }
@@ -576,6 +579,7 @@ private:
         }
         status_->showMessage(QStringLiteral("Preparing cook manifest…"));
         auto error = std::make_shared<QString>();
+        inventoryStartedNs_ = cookTimer_.nsecsElapsed();
         runInventoryTask(Phase::Exporting, [root = stage_->path(), scene = cookedScene_, manifest, error] {
             try {
                 *error = writeCookManifest(root, scene, manifest, std::nullopt);
@@ -608,15 +612,30 @@ private:
     }
 
     void publishExport() {
+        const auto publishStarted = cookTimer_.nsecsElapsed();
         const QFileInfo destination(exportDirectory_);
         if (destination.exists() || destination.isSymbolicLink() || !QDir().rename(stage_->path(), exportDirectory_)) {
             fail(QStringLiteral("Could not publish the cooked scene to %1.").arg(exportDirectory_));
             return;
         }
         stage_->setAutoRemove(false);
+        const auto publishedAt = cookTimer_.nsecsElapsed();
+        const auto toMilliseconds = [](qint64 nanoseconds) { return static_cast<double>(nanoseconds) / 1'000'000.0; };
+        const auto cookMs = toMilliseconds(cookFinishedNs_);
+        const auto inventoryMs = toMilliseconds(publishStarted - inventoryStartedNs_);
+        const auto publishMs = toMilliseconds(publishedAt - publishStarted);
+        const auto totalMs = toMilliseconds(publishedAt);
+        const auto timings = QJsonDocument(QJsonObject{
+            {QStringLiteral("scene"), QString::fromStdString(cookedScene_)},
+            {QStringLiteral("cook_ms"), cookMs}, {QStringLiteral("inventory_ms"), inventoryMs},
+            {QStringLiteral("publish_ms"), publishMs}, {QStringLiteral("total_ms"), totalMs}
+        }).toJson(QJsonDocument::Compact);
         const auto message = QStringLiteral("Cooked scene exported to %1.").arg(exportDirectory_);
         output_->appendPlainText(message);
+        output_->appendPlainText(QStringLiteral("Cook %1 ms, inventory %2 ms, publish %3 ms. Total %4 ms.")
+            .arg(cookMs, 0, 'f', 1).arg(inventoryMs, 0, 'f', 1).arg(publishMs, 0, 'f', 1).arg(totalMs, 0, 'f', 1));
         std::cout << "[Qt Play] " << message.toStdString() << '\n';
+        std::cout << "[Qt Play] Cook export timing " << timings.constData() << '\n';
         complete(message, true);
     }
 
@@ -718,6 +737,9 @@ private:
     std::unique_ptr<QTemporaryDir> captureStage_;
     std::unique_ptr<QThread> inventoryWorker_;
     QProcess process_;
+    QElapsedTimer cookTimer_;
+    qint64 cookFinishedNs_ = 0;
+    qint64 inventoryStartedNs_ = 0;
     QTimer stopTimer_;
     QTimer captureTimer_;
 };
