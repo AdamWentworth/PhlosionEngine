@@ -82,7 +82,7 @@ Unreal Engine uses its own Slate UI framework; Unity uses UI Toolkit and its own
 | RmlUi | Potential lightweight in-game UI; a full desktop editor framework would require considerable additional tooling |
 | Custom Slate-like framework | Maximum control, but disproportionate work for a solo engine project |
 
-**Preferred long-term candidate: Qt 6 Widgets, subject to a successful prototype.** Keep Dear ImGui functional until a replacement proves itself; retain it as an optional runtime diagnostics layer. A carefully styled ImGui version is the control against a full migration. Prefer one primary UI technology and add QML only if concrete panels warrant it.
+**Qt 6 Widgets is the primary desktop editor.** Keep the legacy Dear ImGui host available while its workflows are still in use, and retain Dear ImGui as an optional runtime diagnostics layer. Add QML when a specific panel warrants it.
 
 | Technology | Potential role |
 | --- | --- |
@@ -99,7 +99,7 @@ Review Qt module-specific LGPL/GPL/commercial terms, redistribution obligations,
 
 ```mermaid
 flowchart TD
-    Shell[Qt Widgets candidate / existing ImGui shell] --> Core[EditorCore: typed queries, commands, transactions, undo]
+    Shell[Qt Widgets editor / legacy ImGui editor] --> Core[EditorCore: typed queries, commands, transactions, undo]
     Shell --> Views[Native Vulkan / D3D12 Scene and Game views]
     Shell --> Tools[Optional studio panels: AI, code, asset tools]
     Tools --> Core
@@ -110,7 +110,7 @@ flowchart TD
 
 The editor's document model, commands, stable object IDs, transactions and game/plugin contracts should remain toolkit-independent. The existing [editor architecture](EDITOR_ARCHITECTURE.md) treats ImGui as a replaceable presentation dependency; verify actual implementation boundaries rather than assuming every planned contract exists.
 
-Prototype one representative workspace in Qt and styled ImGui: hierarchy, inspector, asset library, Scene/Game surfaces, play/pause and a placeholder agent panel. Evaluate:
+Qualify the representative Qt workspace using the hierarchy, inspector, asset library, Scene and Game viewports, play controls, and guarded editing tools. Compare behavior and timings with the legacy host where both support the workflow.
 
 - Native Vulkan and D3D12 rendering, correct surface ownership, resize, DPI, multiple windows, focus, mouse capture and keyboard/controller input.
 - Device/queue/fence synchronization, swapchain lifecycle, graphics correctness and avoidance of unnecessary texture copies or competing devices.
@@ -120,7 +120,7 @@ Prototype one representative workspace in Qt and styled ImGui: hierarchy, inspec
 
 Only select a migration after the viewport and behavioral acceptance gates pass. Do not rewrite a working editor simply to change its appearance.
 
-### Windows Qt checkpoint
+### Qt editor checkpoint
 
 Qt Widgets is the standard Windows editor build. It uses the engine's native
 D3D12 and Vulkan viewports and the toolkit-independent project plugin contracts.
@@ -361,9 +361,9 @@ Percentages are illustrative milestones, not estimates of time or effort. Priori
 
 ### Suggested immediate sequence
 
-1. Define Phlosion's editor design system and a representative workspace.
-2. Compare styled ImGui and Qt Widgets prototypes with the existing native viewports.
-3. Instrument a representative game using Tracy and native graphics capture tools; record baseline budgets.
+1. Refine the Qt workspace design system and verify keyboard navigation, accessibility, and physical viewport sizing.
+2. Qualify daily Qt editing and build workflows on real projects and Linux hardware, including project plugins, input, and relocated packages.
+3. Expand the existing frame-time baseline to include editor startup, interaction latency, and cooked build times. Use Tracy and native graphics captures to investigate the slow paths.
 4. Pilot Slang on one independent shader family without broad migration.
 5. Strengthen toolkit-independent editor commands, transactions and undo.
 6. Expose a minimal MCP/editor tool interface and integrate one local coding agent.
