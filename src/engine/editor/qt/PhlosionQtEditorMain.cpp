@@ -12,9 +12,9 @@
 #include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
 #include "QtAssetPreview.h"
-#include "QtCookAndPlay.h"
 #include "QtGamePreview.h"
 #include "QtProjectCommands.h"
+#include "QtProjectPlay.h"
 #include "QtProjectWindow.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
@@ -92,6 +92,10 @@ struct LaunchOptions {
     std::optional<float> fixedDelta;
     std::vector<ScheduledSceneOpen> sceneOpens;
     bool rebuildGameplay = false;
+    QString standalonePlayId;
+    bool exitAfterPlayLaunch = false;
+
+    bool interactive() const { return frameLimit == 0 && !exitAfterPlayLaunch; }
 };
 
 struct ProjectModuleCopies {
@@ -513,6 +517,13 @@ public:
     }
 
     void setStandaloneBusy(std::function<bool()> busy) { standaloneBusy_ = std::move(busy); }
+    void pauseForStandalone() {
+        if (game_.playing()) {
+            game_.togglePause();
+            updateGameControls();
+            updateStatus();
+        }
+    }
     void setFirstPresent(std::function<void()> callback) { firstPresent_ = std::move(callback); }
     void holdFrameLimit(bool value) { holdFrameLimit_ = value; }
     bool presented() const { return presented_; }
@@ -1858,7 +1869,12 @@ private:
     bool startOnFirstFrame_;
 };
 
-SceneViewport& configureWindow(qt::ProjectWindow& window, Project& project, const LaunchOptions& launch, bool showOpenError) {
+struct ProjectView {
+    SceneViewport& viewport;
+    qt::ProjectPlayControls play;
+};
+
+ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const LaunchOptions& launch, bool showOpenError) {
     const bool useVulkan = project.renderer == "vulkan";
     window.setWindowTitle(QStringLiteral("Phlosion Editor — %1")
         .arg(QString::fromStdString(project.descriptor.displayName)));
@@ -1962,15 +1978,13 @@ SceneViewport& configureWindow(qt::ProjectWindow& window, Project& project, cons
         });
     sceneWindow->bindProjectCommands(*commands);
     view->addAction(commands->toggleViewAction());
-    qt::CookAndPlayControls cook;
-    if (project.cookAndPlay) {
-        cook = qt::addCookAndPlayControls(window, *view, *project.cookAndPlay,
-                                         project.path, useVulkan, descriptor.startupSceneId);
-        sceneWindow->setStandaloneBusy(std::move(cook.busy));
-    }
+    auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, descriptor.playConfigurations,
+        project.path, QString::fromStdString(project.renderer), descriptor.startupSceneId,
+        [sceneWindow] { sceneWindow->pauseForStandalone(); });
+    sceneWindow->setStandaloneBusy(std::move(play.busy));
     sceneWindow->bindScenePicker(*scenePicker,
         [&, scenePicker, sceneWindow, sceneHierarchy, assets, commands, activeIndex = startupIndex,
-            setCookScene = std::move(cook.selectScene)](int index) mutable {
+            setCookScene = std::move(play.selectScene)](int index) mutable {
             if (index == activeIndex) {
                 return true;
             }
@@ -1989,7 +2003,7 @@ SceneViewport& configureWindow(qt::ProjectWindow& window, Project& project, cons
             }
             return true;
         }, launch.sceneOpens);
-    return *sceneWindow;
+    return {*sceneWindow, std::move(play)};
 }
 
 struct GameplayControls {
@@ -1997,8 +2011,8 @@ struct GameplayControls {
     QLabel* status;
     QPlainTextEdit* output;
 
-    void update(const EditorGameplayReload& reload) const {
-        rebuild->setEnabled(!reload.building() && !reload.ready());
+    void update(const EditorGameplayReload& reload, bool standaloneBuilding = false) const {
+        rebuild->setEnabled(!reload.building() && !reload.ready() && !standaloneBuilding);
         status->setText(QString::fromStdString(reload.status()));
         const auto log = QString::fromStdString(reload.log());
         if (output->toPlainText() != log) {
@@ -2038,7 +2052,7 @@ GameplayControls addGameplayControls(qt::ProjectWindow& window, EditorGameplayRe
 
 int runProject(QApplication& application, const QString& descriptorPath, const qt::ProjectBrowserPaths& paths,
                std::string_view renderer, std::string_view startupScene, LaunchOptions launch, bool showOpenError) {
-    const bool interactive = launch.frameLimit == 0;
+    const bool interactive = launch.interactive();
     const bool verifyRebuild = launch.rebuildGameplay && !interactive;
     const std::filesystem::path path(descriptorPath.toStdWString());
     EditorGameplayReload reload;
@@ -2049,6 +2063,11 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
         throw std::runtime_error(reload.status().empty() ? "The project does not configure gameplay reload." : reload.status());
     }
     auto project = std::make_unique<Project>(path, renderer, startupScene, reload.available());
+    if (!launch.standalonePlayId.isEmpty() &&
+        std::ranges::find(project->descriptor.playConfigurations, launch.standalonePlayId.toStdString(),
+                          &PlayConfiguration::id) == project->descriptor.playConfigurations.end()) {
+        throw std::runtime_error("Unknown play configuration: " + launch.standalonePlayId.toStdString());
+    }
     std::optional<WorkspaceSnapshot> workspace;
     // Keep the previous module files until the new runtime presents a frame.
     std::optional<ProjectModuleCopies> previousModules;
@@ -2060,7 +2079,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
         std::string activationError;
         try {
             qt::ProjectWindow window(descriptorPath, QString::fromStdString(project->descriptor.displayName), paths, interactive);
-            auto& viewport = configureWindow(window, *project, launch, showOpenError && !previousModules);
+            auto [viewport, play] = configureWindow(window, *project, launch, showOpenError && !previousModules);
             std::optional<GameplayControls> controls;
             if (reload.available()) {
                 controls = addGameplayControls(window, reload);
@@ -2073,7 +2092,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             } else {
                 window.restoreWorkspace();
             }
-            viewport.holdFrameLimit(verifyRebuild && launch.rebuildGameplay);
+            viewport.holdFrameLimit((verifyRebuild && launch.rebuildGameplay) || !launch.standalonePlayId.isEmpty());
             if (previousModules) {
                 viewport.setFirstPresent([&] {
                     previousModules.reset();
@@ -2085,15 +2104,45 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 viewport.setFirstPresent([&] {
                     std::cout << "[Qt Gameplay] restored previous module scene=" << workspace->sceneId << '\n' << std::flush;
                     rebuildFailed = verifyRebuild;
+                    if (verifyRebuild && !launch.standalonePlayId.isEmpty()) {
+                        QCoreApplication::exit(1);
+                    }
                 });
             }
 
             bool startupBuildIssued = false;
             QString lastStatus;
             QTimer buildTimer;
-            if (controls) {
+            if (controls || !launch.standalonePlayId.isEmpty()) {
                 QObject::connect(&buildTimer, &QTimer::timeout, &window, [&] {
                     if (previousModules) {
+                        return;
+                    }
+                    if (play.setGameplayBuilding) {
+                        play.setGameplayBuilding(reload.building() || reload.ready() || launch.rebuildGameplay);
+                    }
+                    if (viewport.presented() && !launch.standalonePlayId.isEmpty() &&
+                        !reload.building() && !reload.ready() && !launch.rebuildGameplay) {
+                        const auto id = std::exchange(launch.standalonePlayId, {});
+                        if (!play.launch) {
+                            std::cerr << "[Qt Play] Unknown play configuration: " << id.toStdString() << '\n';
+                            QCoreApplication::exit(1);
+                            return;
+                        }
+                        play.launch(id, [&](bool success) {
+                            viewport.holdFrameLimit(false);
+                            if (launch.exitAfterPlayLaunch || (!success && !interactive)) {
+                                QCoreApplication::exit(success ? 0 : 1);
+                            }
+                        });
+                        return;
+                    }
+                    if (!controls) {
+                        return;
+                    }
+                    const bool standaloneBuilding = play.building && play.building();
+                    if (standaloneBuilding) {
+                        controls->update(reload, true);
                         return;
                     }
                     if (launch.rebuildGameplay && !startupBuildIssued && viewport.presented()) {
@@ -2102,6 +2151,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                     }
                     reload.tick();
                     controls->update(reload);
+                    if (play.setGameplayBuilding) {
+                        play.setGameplayBuilding(reload.building() || reload.ready() || launch.rebuildGameplay);
+                    }
                     const auto status = QString::fromStdString(reload.status());
                     if (status != lastStatus) {
                         lastStatus = status;
@@ -2183,10 +2235,13 @@ int main(int argc, char** argv) {
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
     const QCommandLineOption projectsOption(QStringLiteral("projects-directory"), QStringLiteral("Directory to discover projects in the project browser"), QStringLiteral("path"));
     const QCommandLineOption rebuildOption(QStringLiteral("rebuild-gameplay"), QStringLiteral("Build and reload the project gameplay module after opening"));
+    const QCommandLineOption launchPlayOption(QStringLiteral("launch-play"), QStringLiteral("Launch a standalone play configuration"), QStringLiteral("id"));
+    const QCommandLineOption exitAfterPlayOption(QStringLiteral("exit-after-play-launch"), QStringLiteral("Exit after starting the configured standalone game"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
-                       aspectOption, deltaOption, framesOption, switchOption, stateOption, projectsOption, rebuildOption, showOpenErrorOption});
+                       aspectOption, deltaOption, framesOption, switchOption, stateOption, projectsOption, rebuildOption,
+                       launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
@@ -2194,6 +2249,11 @@ int main(int argc, char** argv) {
     try {
         LaunchOptions launch;
         launch.rebuildGameplay = parser.isSet(rebuildOption);
+        launch.standalonePlayId = parser.value(launchPlayOption);
+        launch.exitAfterPlayLaunch = parser.isSet(exitAfterPlayOption);
+        if ((parser.isSet(launchPlayOption) || launch.exitAfterPlayLaunch) && launch.standalonePlayId.isEmpty()) {
+            throw std::runtime_error("Standalone play requires --launch-play=<id>.");
+        }
         if (parser.isSet(framesOption)) {
             bool parsed = false;
             launch.frameLimit = parser.value(framesOption).toInt(&parsed);
@@ -2268,11 +2328,11 @@ int main(int argc, char** argv) {
         palette.setColor(QPalette::HighlightedText, Qt::white);
         application.setPalette(palette);
 
-        const bool interactive = launch.frameLimit == 0;
+        const bool interactive = launch.interactive();
         const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
         const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
             !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
-            !launch.fixedDelta && launch.sceneOpens.empty() && !launch.rebuildGameplay;
+            !launch.fixedDelta && launch.sceneOpens.empty() && !launch.rebuildGameplay && launch.standalonePlayId.isEmpty();
         if (!interactive && !parser.isSet(projectOption)) {
             descriptorPath = browserPaths.sampleDescriptor;
         }

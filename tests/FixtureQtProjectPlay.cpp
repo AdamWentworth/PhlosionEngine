@@ -1,0 +1,55 @@
+#include "engine/core/Environment.h"
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <string_view>
+
+int main(int argc, char** argv) {
+    constexpr std::string_view cookedRoot = "--cooked-root=";
+    if (argc == 5 && std::string_view(argv[1]).starts_with(cookedRoot)) {
+        const auto stage = std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size()));
+        std::ifstream input(stage / "scene.txt");
+        std::string scene;
+        if (!std::getline(input, scene) || scene != argv[4] || std::string_view(argv[3]) != "--play") {
+            return 1;
+        }
+        std::cout << "Playing " << argv[2] << ' ' << scene << '\n';
+        return 0;
+    }
+    if (argc == 4 && std::string_view(argv[3]).starts_with("--scene=") &&
+        std::filesystem::is_regular_file(argv[1])) {
+        std::ofstream scene(std::filesystem::path(argv[2]) / "scene.txt");
+        scene << argv[3] << '\n';
+        std::cout << "Cooked " << argv[3] << '\n';
+        return scene ? 0 : 1;
+    }
+
+    constexpr std::array<std::string_view, 3> expected{
+        "--mode=fixture preview", "name=\"two words\"", ""
+    };
+    if (argc != static_cast<int>(expected.size()) + 1) {
+        return 1;
+    }
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        if (argv[index + 1] != expected[index]) {
+            return 1;
+        }
+    }
+    const auto renderer = engine::env::get("PHLOSION_PLAY_TEST_RENDERER");
+    const auto override = engine::env::get("PHLOSION_PLAY_TEST_OVERRIDE");
+    const auto inherited = engine::env::get("PHLOSION_PLAY_TEST_INHERITED");
+    if (!renderer || !override || !inherited) {
+        return 1;
+    }
+    {
+        std::ofstream report("launch-record.tmp");
+        report << *renderer << '\n' << *override << '\n' << *inherited << '\n';
+        if (!report) {
+            return 1;
+        }
+    }
+    std::filesystem::rename("launch-record.tmp", "launch-record.txt");
+}

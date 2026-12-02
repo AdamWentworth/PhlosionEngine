@@ -27,6 +27,7 @@ using SourceSnapshot = std::map<std::filesystem::path,
     std::pair<std::filesystem::file_time_type, std::uintmax_t>>;
 bool scanGameplaySources(const std::filesystem::path& root,
     const GameplayReloadConfig& config, SourceSnapshot& out, std::string& error);
+std::string readEditorBuildLogTail(const std::filesystem::path& path);
 
 // Separated from I/O so save bursts, failures and saves during compilation have
 // deterministic tests. A build only represents the revision at its start.

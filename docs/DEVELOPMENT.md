@@ -254,6 +254,18 @@ available until the replacement renders successfully. Use
 `--rebuild-gameplay --frames=<count>` to verify one build and reload in a
 bounded launch.
 
+Projects with `play_configurations` have a **Play** menu for their standalone
+launch profiles. A profile can build a CMake target first. **Play Output**
+shows the compiler output, and **Stop** cancels an in-progress build.
+Qt passes the configured arguments, working directory, and environment to the
+game, including the current renderer for a `{renderer}` environment value.
+Launching a standalone game pauses the embedded preview. The standalone game
+can keep running after the editor closes.
+
+Use `--launch-play=<id> --exit-after-play-launch` to build and start a
+standalone profile from a script. The editor exits with an error if the build
+or launch fails.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory

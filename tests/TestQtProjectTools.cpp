@@ -1,5 +1,6 @@
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtProjectCommands.h"
+#include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
 
 #include <QAction>
@@ -8,6 +9,7 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QEventLoop>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -15,7 +17,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
@@ -274,6 +278,42 @@ bool projectSetup() {
     return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
 }
 
+bool cookAndPlay(const QString& descriptor, const QString& fixture) {
+    QMainWindow window;
+    auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
+    const qt::CookAndPlayPrograms programs{fixture, fixture, true};
+    const auto play = qt::addProjectPlayControls(window, *view, programs, {},
+        std::filesystem::path(descriptor.toStdWString()), QStringLiteral("vulkan"), "fixture/scene", [] {});
+    play.selectScene("fixture/alternate");
+    QAction* cook = nullptr;
+    for (auto* action : window.findChildren<QAction*>()) {
+        if (action->text() == QStringLiteral("Cook && Play")) {
+            cook = action;
+            break;
+        }
+    }
+    auto* output = window.findChild<QPlainTextEdit*>();
+    if (!cook || !cook->isEnabled() || !output) {
+        return false;
+    }
+
+    QEventLoop wait;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+        if (!play.busy()) {
+            wait.quit();
+        }
+    });
+    QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+    cook->trigger();
+    poll.start(20);
+    wait.exec();
+    const auto log = output->toPlainText();
+    return !play.busy() && cook->isEnabled() &&
+        log.contains(QStringLiteral("Cooked --scene=fixture/alternate")) &&
+        log.contains(QStringLiteral("Playing --api=vulkan --scene=fixture/alternate"));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -292,6 +332,10 @@ int main(int argc, char** argv) {
     }
     if (!projectSetup()) {
         std::cerr << "Qt project setup did not forward launch settings or report the setup failure.\n";
+        return 1;
+    }
+    if (!cookAndPlay(app.arguments().value(1), app.arguments().value(2))) {
+        std::cerr << "Qt Cook & Play did not cook and play the selected scene.\n";
         return 1;
     }
     return 0;

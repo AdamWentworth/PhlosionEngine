@@ -752,7 +752,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/PhlosionQtEditorMain.cpp
         src/engine/editor/qt/QtAssetBrowser.cpp
         src/engine/editor/qt/QtAssetPreview.cpp
-        src/engine/editor/qt/QtCookAndPlay.cpp
+        src/engine/editor/qt/QtProjectPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
         src/engine/editor/qt/QtProjectCommands.cpp
         src/engine/editor/qt/QtProjectWindow.cpp
@@ -1752,6 +1752,9 @@ endif()
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+        add_executable(PhlosionQtPlayFixture tests/FixtureQtProjectPlay.cpp)
+        target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
+        phlosion_apply_settings(PhlosionQtPlayFixture)
         if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
             add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
             target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
@@ -1777,6 +1780,19 @@ if (PHLOSION_BUILD_TESTS)
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtGameplayReload.cmake")
                 set_tests_properties(PhlosionQtGameplayReload-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 180)
+                add_test(NAME PhlosionQtStandalonePlay-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DEDITOR_MODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DPLAY_FIXTURE=$<TARGET_FILE:PhlosionQtPlayFixture>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-standalone-test/$<CONFIG>/${api}"
+                    "-DCONFIG=$<CONFIG>"
+                    "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+                    "-DTEST_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtStandalonePlay.cmake")
+                set_tests_properties(PhlosionQtStandalonePlay-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 180)
             endforeach()
         endif()
@@ -1813,12 +1829,15 @@ if (PHLOSION_BUILD_TESTS)
             tests/TestQtProjectTools.cpp
             src/engine/editor/qt/QtAssetPreview.cpp
             src/engine/editor/qt/QtProjectCommands.cpp
+            src/engine/editor/qt/QtProjectPlay.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
+        add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture)
         target_link_libraries(PhlosionQtProjectToolsTests PRIVATE Qt6::Widgets engine_editor_core)
         target_compile_definitions(PhlosionQtProjectToolsTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
         add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests
-            "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
+            "$<TARGET_FILE:PhlosionQtPlayFixture>")
         set(_phlosion_qt_test_platform windows)
         if (TARGET Qt6::QOffscreenIntegrationPlugin)
             set(_phlosion_qt_test_platform offscreen)

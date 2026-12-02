@@ -1,0 +1,446 @@
+#include "QtProjectPlay.h"
+
+#include "engine/editor/EditorGameplayReload.h"
+#include "engine/editor/ProjectDescriptor.h"
+
+#include <nlohmann/json.hpp>
+
+#include <QAction>
+#include <QCoreApplication>
+#include <QDockWidget>
+#include <QFileInfo>
+#include <QMainWindow>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QStatusBar>
+#include <QTemporaryDir>
+#include <QTextCursor>
+#include <QTimer>
+#include <QToolBar>
+
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace engine::editor::qt {
+namespace {
+
+class ProjectPlay final : public QObject {
+public:
+    ProjectPlay(QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+                std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
+                const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted)
+        : QObject(&window), cook_(cook), projectRoot_(descriptor.parent_path()),
+          descriptor_(QString::fromStdWString(descriptor.wstring())), api_(renderer),
+          startupScene_(startupScene), currentScene_(startupScene), status_(window.statusBar()),
+          standaloneStarted_(std::move(standaloneStarted)) {
+        if (cook_ || std::ranges::any_of(configurations, [](const PlayConfiguration& configuration) {
+                return !configuration.buildTarget.empty();
+            })) {
+            auto* toolbar = window.addToolBar(QStringLiteral("Play"));
+            toolbar->setObjectName(QStringLiteral("CookAndPlayToolbar"));
+            toolbar->setMovable(false);
+            if (cook_) {
+                play_ = toolbar->addAction(QStringLiteral("Cook && Play"));
+                toolbar->widgetForAction(play_)->setFocusPolicy(Qt::StrongFocus);
+                connect(play_, &QAction::triggered, this, &ProjectPlay::startCook);
+            }
+            stop_ = toolbar->addAction(QStringLiteral("Stop"));
+            connect(stop_, &QAction::triggered, this, &ProjectPlay::stop);
+        }
+        if (!configurations.empty()) {
+            addProfiles(window, configurations, descriptor);
+        }
+        outputDock_ = new QDockWidget(QStringLiteral("Play Output"), &window);
+        outputDock_->setObjectName(QStringLiteral("PlayOutputDock"));
+        output_ = new QPlainTextEdit(outputDock_);
+        output_->setReadOnly(true);
+        output_->setMaximumBlockCount(300);
+        outputDock_->setWidget(output_);
+        window.addDockWidget(Qt::BottomDockWidgetArea, outputDock_);
+        outputDock_->hide();
+        view.addAction(outputDock_->toggleViewAction());
+
+        process_.setProcessChannelMode(QProcess::MergedChannels);
+        stopTimer_.setSingleShot(true);
+        connect(&stopTimer_, &QTimer::timeout, &process_, &QProcess::kill);
+        connect(&process_, &QProcess::readyReadStandardOutput, this, &ProjectPlay::readOutput);
+        connect(&process_, &QProcess::started, this, [this] {
+            if (phase_ == Phase::Stopping) {
+                process_.terminate();
+            } else if (phase_ == Phase::Playing) {
+                status_->showMessage(QStringLiteral("Standalone play is running."));
+            }
+        });
+        connect(&process_, &QProcess::finished, this, &ProjectPlay::finished);
+        connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                if (phase_ == Phase::Stopping) {
+                    complete(QStringLiteral("Play stopped."));
+                } else {
+                    fail(process_.errorString());
+                }
+            }
+        });
+        buildTimer_.setInterval(250);
+        connect(&buildTimer_, &QTimer::timeout, this, &ProjectPlay::pollBuild);
+        updateActions();
+    }
+
+    ~ProjectPlay() override {
+        disconnect(&process_, nullptr, this, nullptr);
+        if (process_.state() != QProcess::NotRunning) {
+            process_.kill();
+            process_.waitForFinished(1500);
+        }
+    }
+
+    void selectScene(std::string_view scene) {
+        currentScene_ = scene;
+        updateActions();
+    }
+
+    bool busy() const { return phase_ != Phase::Idle; }
+    bool building() const { return phase_ == Phase::Building; }
+
+    void setGameplayBuilding(bool building) {
+        if (gameplayBuilding_ != building) {
+            gameplayBuilding_ = building;
+            updateActions();
+        }
+    }
+
+    void launch(const QString& id, PlayLaunchResult result) {
+        const auto profile = std::ranges::find_if(profiles_, [&](const ResolvedProfile& entry) {
+            return QString::fromStdString(entry.config->id) == id;
+        });
+        if (profile == profiles_.end()) {
+            std::cerr << "[Qt Play] Unknown play configuration: " << id.toStdString() << '\n';
+            result(false);
+            return;
+        }
+        startProfile(*profile, std::move(result));
+    }
+
+private:
+    enum class Phase { Idle, Building, Cooking, Playing, Stopping };
+
+    struct ResolvedProfile {
+        const PlayConfiguration* config;
+        QString executable;
+        QString workingDirectory;
+        QAction* action;
+    };
+
+    void addProfiles(QMainWindow& window, std::span<const PlayConfiguration> configurations,
+                     const std::filesystem::path& descriptor) {
+        auto* menu = window.menuBar()->addMenu(QStringLiteral("&Play"));
+        std::map<std::string, QMenu*> groups;
+        for (const auto& config : configurations) {
+            std::filesystem::path executable;
+            std::filesystem::path workingDirectory;
+            std::string error;
+            if (!resolvePlayExecutablePath(descriptor, config, PHLOSION_EDITOR_BUILD_CONFIGURATION, executable, &error) ||
+                !resolvePlayWorkingDirectory(descriptor, config, PHLOSION_EDITOR_BUILD_CONFIGURATION, workingDirectory, &error)) {
+                throw std::runtime_error(error);
+            }
+            auto* group = menu;
+            if (!config.group.empty()) {
+                auto [item, inserted] = groups.try_emplace(config.group, nullptr);
+                if (inserted) {
+                    item->second = menu->addMenu(QString::fromStdString(config.group));
+                }
+                group = item->second;
+            }
+            auto* action = group->addAction(QString::fromStdString(config.displayName).replace('&', QStringLiteral("&&")));
+            action->setToolTip(QString::fromStdString(config.description));
+            const auto index = profiles_.size();
+            profiles_.push_back({&config, QString::fromStdWString(executable.wstring()),
+                QString::fromStdWString(workingDirectory.wstring()), action});
+            connect(action, &QAction::triggered, this, [this, index] { startProfile(profiles_[index], {}); });
+        }
+    }
+
+    void updateActions() {
+        if (play_) {
+            play_->setEnabled(!busy() && canCookCurrentScene());
+            play_->setToolTip(canCookCurrentScene() ? QStringLiteral("Cook and play the saved scene")
+                : QStringLiteral("These play tools support the startup scene only."));
+        }
+        if (stop_) {
+            stop_->setEnabled(busy() && phase_ != Phase::Stopping);
+        }
+        for (const auto& profile : profiles_) {
+            profile.action->setEnabled(!busy() && !gameplayBuilding_);
+        }
+    }
+
+    bool canCookCurrentScene() const {
+        return cook_->supportsSceneSelection || currentScene_ == startupScene_;
+    }
+
+    void startCook() {
+        if (phase_ != Phase::Idle || !canCookCurrentScene()) {
+            return;
+        }
+        output_->clear();
+        for (const auto& program : {cook_->cooker, cook_->runtime}) {
+            if (!QFileInfo(program).isFile()) {
+                fail(QStringLiteral("Missing play tool %1").arg(program));
+                return;
+            }
+        }
+        stage_ = std::make_unique<QTemporaryDir>();
+        if (!stage_->isValid()) {
+            fail(stage_->errorString());
+            return;
+        }
+        phase_ = Phase::Cooking;
+        updateActions();
+        status_->showMessage(QStringLiteral("Cooking saved scene…"));
+        output_->appendPlainText(QStringLiteral("Cooking %1\n").arg(descriptor_));
+        process_.setWorkingDirectory(QFileInfo(descriptor_).absolutePath());
+        QStringList arguments{descriptor_, stage_->path()};
+        sceneArgument_.clear();
+        if (cook_->supportsSceneSelection) {
+            sceneArgument_ = QStringLiteral("--scene=") + QString::fromStdString(currentScene_);
+            arguments.append(sceneArgument_);
+        }
+        process_.start(cook_->cooker, arguments);
+    }
+
+    void startProfile(const ResolvedProfile& profile, PlayLaunchResult result) {
+        if (busy() || gameplayBuilding_) {
+            status_->showMessage(QStringLiteral("Wait for the current play or gameplay build."), 6000);
+            if (result) {
+                result(false);
+            }
+            return;
+        }
+        result_ = std::move(result);
+        output_->clear();
+        if (profile.config->buildTarget.empty()) {
+            launchProfile(profile);
+            return;
+        }
+        logPath_ = projectRoot_ / ".phlosion" /
+            ("standalone-build-" + std::to_string(QCoreApplication::applicationPid()) + ".log");
+        auto build = std::make_unique<GameplayBuildProcess>();
+        std::string error;
+        if (!build->startCMake(projectRoot_ / profile.config->buildDirectory,
+                PHLOSION_EDITOR_BUILD_CONFIGURATION, profile.config->buildTarget, projectRoot_, logPath_, error)) {
+            fail(QStringLiteral("Standalone build could not start. %1").arg(QString::fromStdString(error)));
+            return;
+        }
+        build_ = std::move(build);
+        buildingProfile_ = &profile;
+        phase_ = Phase::Building;
+        updateActions();
+        status_->showMessage(QStringLiteral("Building standalone game…"));
+        if (!result_) {
+            outputDock_->show();
+        }
+        buildTimer_.start();
+    }
+
+    void pollBuild() {
+        const auto code = build_->poll();
+        const auto tail = QString::fromLocal8Bit(readEditorBuildLogTail(logPath_));
+        if (output_->toPlainText() != tail) {
+            output_->setPlainText(tail);
+            output_->moveCursor(QTextCursor::End);
+        }
+        if (!code) {
+            return;
+        }
+        buildTimer_.stop();
+        build_.reset();
+        if (*code != 0) {
+            fail(QStringLiteral("Standalone build failed with exit code %1. Log: %2")
+                .arg(*code).arg(QString::fromStdWString(logPath_.wstring())));
+        } else {
+            launchProfile(*buildingProfile_);
+        }
+    }
+
+    void launchProfile(const ResolvedProfile& profile) {
+        if (!QFileInfo(profile.executable).isFile()) {
+            fail(QStringLiteral("Standalone executable is missing. %1").arg(profile.executable));
+            return;
+        }
+        if (!QFileInfo(profile.workingDirectory).isDir()) {
+            fail(QStringLiteral("Standalone working directory is missing. %1").arg(profile.workingDirectory));
+            return;
+        }
+        auto environment = QProcessEnvironment::systemEnvironment();
+        for (const auto& variable : profile.config->environment) {
+            environment.insert(QString::fromStdString(variable.name),
+                variable.value == "{renderer}" ? api_ : QString::fromStdString(variable.value));
+        }
+        QStringList arguments;
+        for (const auto& argument : profile.config->arguments) {
+            arguments.append(QString::fromStdString(argument));
+        }
+        QProcess game;
+        game.setProgram(profile.executable);
+        game.setWorkingDirectory(profile.workingDirectory);
+        game.setArguments(arguments);
+        game.setProcessEnvironment(environment);
+        if (!game.startDetached()) {
+            fail(QStringLiteral("Standalone game could not start. %1").arg(game.errorString()));
+            return;
+        }
+        const auto message = QStringLiteral("Launched standalone: %1").arg(QString::fromStdString(profile.config->displayName));
+        std::cout << "[Qt Play] " << message.toStdString() << '\n' << std::flush;
+        output_->appendPlainText(message);
+        standaloneStarted_();
+        complete(message, true);
+    }
+
+    void stop() {
+        if (phase_ == Phase::Idle || phase_ == Phase::Stopping) {
+            return;
+        }
+        if (building()) {
+            buildTimer_.stop();
+            build_.reset();
+            complete(QStringLiteral("Standalone build stopped."));
+            return;
+        }
+        phase_ = Phase::Stopping;
+        updateActions();
+        status_->showMessage(QStringLiteral("Stopping…"));
+        stopTimer_.start(1500);
+        process_.terminate();
+    }
+
+    void finished(int code, QProcess::ExitStatus exitStatus) {
+        readOutput();
+        if (phase_ == Phase::Stopping) {
+            complete(QStringLiteral("Play stopped."));
+        } else if (code != 0 || exitStatus != QProcess::NormalExit) {
+            fail(phase_ == Phase::Cooking ? QStringLiteral("Scene cook failed.")
+                                         : QStringLiteral("The standalone runtime exited with an error."));
+        } else if (phase_ == Phase::Cooking) {
+            phase_ = Phase::Playing;
+            status_->showMessage(QStringLiteral("Starting standalone playback…"));
+            output_->appendPlainText(QStringLiteral("Launching standalone playback on %1\n").arg(api_));
+            process_.setWorkingDirectory(stage_->path());
+            QStringList arguments{
+                QStringLiteral("--cooked-root=") + stage_->path(),
+                QStringLiteral("--api=") + api_,
+                QStringLiteral("--play")
+            };
+            if (!sceneArgument_.isEmpty()) {
+                arguments.append(sceneArgument_);
+            }
+            process_.start(cook_->runtime, arguments);
+        } else {
+            complete(QStringLiteral("Play session ended."));
+        }
+    }
+
+    void readOutput() {
+        const auto bytes = process_.readAllStandardOutput();
+        if (!bytes.isEmpty()) {
+            output_->moveCursor(QTextCursor::End);
+            output_->insertPlainText(QString::fromLocal8Bit(bytes));
+            output_->ensureCursorVisible();
+        }
+    }
+
+    void fail(const QString& message) {
+        output_->appendPlainText(message);
+        std::cerr << "[Qt Play] " << message.toStdString() << '\n';
+        if (!result_) {
+            outputDock_->show();
+        }
+        complete(message);
+    }
+
+    void complete(const QString& message, bool launched = false) {
+        stopTimer_.stop();
+        stage_.reset();
+        phase_ = Phase::Idle;
+        buildingProfile_ = nullptr;
+        updateActions();
+        status_->showMessage(message, 6000);
+        if (auto result = std::exchange(result_, {})) {
+            result(launched);
+        }
+    }
+
+    std::optional<CookAndPlayPrograms> cook_;
+    std::filesystem::path projectRoot_;
+    QString descriptor_;
+    QString api_;
+    std::string startupScene_;
+    std::string currentScene_;
+    QString sceneArgument_;
+    QStatusBar* status_;
+    std::function<void()> standaloneStarted_;
+    std::vector<ResolvedProfile> profiles_;
+    QAction* play_ = nullptr;
+    QAction* stop_ = nullptr;
+    QDockWidget* outputDock_ = nullptr;
+    QPlainTextEdit* output_ = nullptr;
+    Phase phase_ = Phase::Idle;
+    bool gameplayBuilding_ = false;
+    PlayLaunchResult result_;
+    const ResolvedProfile* buildingProfile_ = nullptr;
+    std::unique_ptr<GameplayBuildProcess> build_;
+    std::filesystem::path logPath_;
+    QTimer buildTimer_;
+    std::unique_ptr<QTemporaryDir> stage_;
+    QProcess process_;
+    QTimer stopTimer_;
+};
+
+} // namespace
+
+std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
+    const std::string& projectJson, const std::filesystem::path& descriptor) {
+    const auto document = nlohmann::json::parse(projectJson);
+    const auto tools = document.find("cook_and_play");
+    if (tools == document.end()) {
+        return std::nullopt;
+    }
+    const auto resolve = [&](const char* field) {
+        PlayConfiguration target;
+        target.executable = tools->at(field).get<std::string>();
+        std::filesystem::path resolved;
+        std::string error;
+        if (!resolvePlayExecutablePath(descriptor, target, PHLOSION_EDITOR_BUILD_CONFIGURATION, resolved, &error)) {
+            throw std::runtime_error("Invalid cook_and_play." + std::string(field) + ". " + error);
+        }
+        return QString::fromStdWString(resolved.wstring());
+    };
+    return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"), tools->value("supports_scene_selection", false)};
+}
+
+ProjectPlayControls addProjectPlayControls(
+    QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
+    const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted) {
+    if (!cook && configurations.empty()) {
+        return {};
+    }
+    auto* controls = new ProjectPlay(window, view, cook, configurations, descriptor, renderer, startupScene,
+                                    std::move(standaloneStarted));
+    return {
+        [controls](std::string_view scene) { controls->selectScene(scene); },
+        [controls] { return controls->busy(); },
+        [controls] { return controls->building(); },
+        [controls](bool building) { controls->setGameplayBuilding(building); },
+        [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); }
+    };
+}
+
+} // namespace engine::editor::qt

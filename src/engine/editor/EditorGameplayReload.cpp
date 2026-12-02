@@ -27,7 +27,9 @@ bool relativePath(const std::filesystem::path& path) {
     return true;
 }
 
-std::string readLogTail(const std::filesystem::path& path) {
+} // namespace
+
+std::string readEditorBuildLogTail(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
     if (!stream) return {};
     const auto size = static_cast<std::streamoff>(stream.tellg());
@@ -37,6 +39,8 @@ std::string readLogTail(const std::filesystem::path& path) {
     if (start > 0) result = "[Earlier output is in the build log.]\n" + result;
     return result;
 }
+
+namespace {
 
 std::filesystem::path cmakeExecutable(const std::filesystem::path& build) {
     std::ifstream cache(build / "CMakeCache.txt");
@@ -321,12 +325,12 @@ void EditorGameplayReload::tick() {
                 "Gameplay changed. Enable Auto Reload or choose Rebuild Gameplay.";
         }
         nextScan_ = now + std::chrono::milliseconds(500);
-        if (schedule_.building()) log_ = readLogTail(logPath_);
+        if (schedule_.building()) log_ = readEditorBuildLogTail(logPath_);
     }
     if (schedule_.building()) {
         if (const auto exitCode = process_.poll()) {
             schedule_.finished(*exitCode == 0);
-            log_ = readLogTail(logPath_);
+            log_ = readEditorBuildLogTail(logPath_);
             status_ = *exitCode != 0 ? "Gameplay build failed. Current version kept; see compiler output below." :
                 schedule_.ready() ? "Reloading gameplay... The preview will reset." :
                 "Build finished; newer saves are queued.";

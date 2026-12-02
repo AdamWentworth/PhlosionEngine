@@ -1,0 +1,45 @@
+#pragma once
+
+#include <QString>
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+class QMainWindow;
+class QMenu;
+
+namespace engine::editor {
+struct PlayConfiguration;
+}
+
+namespace engine::editor::qt {
+
+struct CookAndPlayPrograms {
+    QString cooker;
+    QString runtime;
+    bool supportsSceneSelection = false;
+};
+
+std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
+    const std::string& projectJson, const std::filesystem::path& descriptor);
+
+using PlayLaunchResult = std::function<void(bool)>;
+
+struct ProjectPlayControls {
+    std::function<void(std::string_view)> selectScene;
+    std::function<bool()> busy;
+    std::function<bool()> building;
+    std::function<void(bool)> setGameplayBuilding;
+    std::function<void(const QString&, PlayLaunchResult)> launch;
+};
+
+ProjectPlayControls addProjectPlayControls(
+    QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
+    const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted);
+
+} // namespace engine::editor::qt
