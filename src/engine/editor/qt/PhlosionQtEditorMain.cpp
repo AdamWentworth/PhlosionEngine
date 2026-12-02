@@ -35,6 +35,8 @@
 #include <QCommandLineParser>
 #include <QComboBox>
 #include <QCursor>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -723,11 +725,13 @@ public:
         refreshPlacementControls();
     }
 
-    void bindObjectActions(QAction& duplicate, QAction& remove) {
+    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection) {
         duplicate_ = &duplicate;
         remove_ = &remove;
+        translateSelection_ = &translateSelection;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
+        connect(&translateSelection, &QAction::triggered, this, &SceneViewport::translateSelectedObjects);
         refreshPlacementControls();
     }
 
@@ -1684,6 +1688,98 @@ private:
         showMessage(saved ? QStringLiteral("Object duplicated and saved.") : QString::fromStdString(error), 5000);
     }
 
+    QString translationCoordinateSystem() const {
+        if (!project_.applySceneTransforms || selectedIds_.size() < 2) {
+            return {};
+        }
+        std::string coordinateSystem;
+        qsizetype eligible = 0;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (!object.stableId || !std::ranges::binary_search(selectedIds_, QByteArray(object.stableId))) {
+                continue;
+            }
+            if (!(object.capabilities & EditorProjectLayoutTranslate) || object.useGridTranslationEditor ||
+                !object.coordinateSystem || !*object.coordinateSystem ||
+                (!coordinateSystem.empty() && coordinateSystem != object.coordinateSystem)) {
+                return {};
+            }
+            if (coordinateSystem.empty()) {
+                coordinateSystem = object.coordinateSystem;
+            }
+            ++eligible;
+        }
+        return eligible == selectedIds_.size() ? QString::fromStdString(coordinateSystem) : QString{};
+    }
+
+    void translateSelectedObjects() {
+        const auto coordinateSystem = translationCoordinateSystem();
+        if (!editingScene() || coordinateSystem.isEmpty()) {
+            return;
+        }
+        std::vector<SceneTransformEdit> edits;
+        edits.reserve(static_cast<std::size_t>(selectedIds_.size()));
+        for (const auto& id : selectedIds_) {
+            auto target = sceneTransforms_.inspect(id.toStdString());
+            if (!target) {
+                showMessage(QStringLiteral("An object in the selection is no longer available."), 5000);
+                return;
+            }
+            edits.push_back({*target, target->transform});
+        }
+
+        QDialog dialog(workspace_);
+        dialog.setWindowTitle(QStringLiteral("Translate Selected Objects"));
+        QFormLayout form(&dialog);
+        QLabel coordinates(QStringLiteral("%1 objects · %2").arg(selectedIds_.size()).arg(coordinateSystem), &dialog);
+        coordinates.setTextFormat(Qt::PlainText);
+        form.addRow(&coordinates);
+        std::array<QDoubleSpinBox*, 3> fields{};
+        const std::array axes{QStringLiteral("X offset"), QStringLiteral("Y offset"), QStringLiteral("Z offset")};
+        for (std::size_t axis = 0; axis < fields.size(); ++axis) {
+            auto* field = new QDoubleSpinBox(&dialog);
+            field->setDecimals(6);
+            field->setRange(-kTransformLimit, kTransformLimit);
+            field->setSingleStep(0.1);
+            field->setAccessibleName(axes[axis]);
+            form.addRow(axes[axis], field);
+            fields[axis] = field;
+        }
+        QLabel errorLabel(&dialog);
+        errorLabel.setTextFormat(Qt::PlainText);
+        errorLabel.setWordWrap(true);
+        errorLabel.hide();
+        form.addRow(&errorLabel);
+        QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        buttons.button(QDialogButtonBox::Ok)->setText(QStringLiteral("Move Objects"));
+        form.addRow(&buttons);
+        connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+            for (auto& edit : edits) {
+                for (std::size_t axis = 0; axis < fields.size(); ++axis) {
+                    edit.after.translation[axis] = edit.before.transform.translation[axis] + static_cast<float>(fields[axis]->value());
+                }
+            }
+            if (std::ranges::none_of(edits, [](const auto& edit) { return edit.after != edit.before.transform; })) {
+                dialog.reject();
+                return;
+            }
+            std::string error;
+            if (!sceneTransforms_.applyBatch(edits, error)) {
+                errorLabel.setText(QString::fromStdString(error));
+                errorLabel.show();
+                return;
+            }
+            dialog.accept();
+        });
+        if (dialog.exec() == QDialog::Accepted) {
+            refreshHierarchy();
+            refreshPlacementControls();
+            showMessage(QStringLiteral("Moved %1 objects and saved the scene.").arg(edits.size()), 5000);
+        }
+    }
+
     bool canDeleteSelection() const {
         if (selectedIds_.size() <= 1) {
             return (selectedObject().capabilities & EditorProjectLayoutDelete) != 0;
@@ -1778,6 +1874,9 @@ private:
             remove_->setText(selectedIds_.size() > 1 ? QStringLiteral("De&lete %1 Selected Objects").arg(selectedIds_.size())
                                                     : QStringLiteral("De&lete Object"));
             remove_->setEnabled(editing && canDeleteSelection());
+        }
+        if (translateSelection_) {
+            translateSelection_->setEnabled(editing && !translationCoordinateSystem().isEmpty());
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
@@ -2223,6 +2322,7 @@ private:
     QPointer<QAction> redo_;
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
+    QPointer<QAction> translateSelection_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2356,6 +2456,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     edit->addSeparator();
     auto* duplicate = edit->addAction(QStringLiteral("&Duplicate Object"));
     auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
+    auto* translateSelection = edit->addAction(QStringLiteral("&Translate Selected Objects…"));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
@@ -2399,7 +2500,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove);
+    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);

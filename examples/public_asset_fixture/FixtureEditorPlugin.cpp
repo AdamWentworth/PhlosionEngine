@@ -475,6 +475,7 @@ public:
                 layout.capabilities |= EditorProjectLayoutDelete | EditorProjectLayoutBatchDelete;
             }
             layout.resetLabel = isCopy ? "Reset to Creation" : "Reset to Source";
+            layout.coordinateSystem = "Fixture world units";
             layout.displayName = marker.displayName.c_str();
             layout.categoryPath = marker.categoryPath.c_str();
             layout.translation = transform.translation;

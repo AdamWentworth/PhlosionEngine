@@ -268,6 +268,11 @@ Use the scene selector above **Hierarchy** to switch between project scenes.
 The viewport, hierarchy, asset catalog, and Game scenarios follow the open
 scene. The fixture includes two scenes with separate saved marker placements.
 
+Select multiple objects in **Hierarchy**, then use **Edit > Translate Selected
+Objects** to move them by the same X, Y, and Z offsets. The command is available
+when all selected objects support translation in the same coordinate system
+and the project supports saving a batch. One undo restores the whole selection.
+
 Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
 preselect a scenario offered by that scene. Add `--play-game-preview` to start
 Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game
