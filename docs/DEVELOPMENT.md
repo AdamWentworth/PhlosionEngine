@@ -206,6 +206,16 @@ by the preview kind. Animated previews can select a clip, pause, scrub, and
 change playback speed. Model previews also expose quality, lighting, and
 material views.
 
+Pass `--asset-preview=<id-or-path>` to open a preview by its exact catalog ID
+or path. `--asset-preview-animation=<index>` selects a zero-based clip and
+`--asset-preview-animation=bind` opens the bind pose. Use
+`--asset-preview-time=<seconds>` to seek and pause on a pose. Model previews
+accept `--asset-preview-quality`, `--asset-preview-lighting`, and
+`--asset-preview-material-view`. Pair `--frames` with `--metrics-output` to
+record the observed pose, asset statistics, and catalog entries alongside
+the timing report. Backend screenshots contain the preview's native
+drawable.
+
 Select the **Marker** mesh and click **Add to Scene** from Scene or Asset
 Preview. The editor saves and selects a new enabled instance using the asset's
 default transform and an open placement position. **Undo Scene Edit** removes
@@ -241,9 +251,9 @@ preselect a scenario offered by that scene. Add `--play-game-preview` to start
 Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game
 inside the viewport. Scene and asset previews still use the full viewport.
 
-For a repeatable capture, `--fixed-delta=<seconds>` drives Game simulation
-with a fixed time per frame. Use `--frames=<count>` to exit after that many
-presented frames without activating the editor window. A bounded run without
+For a repeatable capture, `--fixed-delta=<seconds>` gives Game simulation
+and asset preview playback a fixed time per frame. Use `--frames=<count>` to
+exit after that many presented frames without activating the editor window. A bounded run without
 `--project` opens the fixture directly. Repeat
 `--open-scene-at=<frame>:<id>` in ascending order to exercise scene changes
 after specific frames. Each change returns to Scene using the same renderer.

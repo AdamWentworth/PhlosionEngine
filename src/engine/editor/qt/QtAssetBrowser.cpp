@@ -113,6 +113,8 @@ public:
         updatePlacementButton(assetFor(results_->currentItem()));
     }
 
+    std::span<const WorkspaceAsset> assets() const { return assets_; }
+
 private:
     const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
         return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
@@ -202,6 +204,10 @@ void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted) {
 
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {
     static_cast<AssetBrowser*>(dock.widget())->setPlacementEnabled(enabled);
+}
+
+std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock) {
+    return static_cast<const AssetBrowser*>(dock.widget())->assets();
 }
 
 } // namespace engine::editor::qt

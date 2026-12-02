@@ -18,7 +18,8 @@ class AssetPreview final : public QWidget {
 public:
     explicit AssetPreview(QWidget* parent = nullptr);
 
-    void open(IEditorProjectRuntime& runtime, const QString& name);
+    void open(IEditorProjectRuntime& runtime, const QString& name,
+              const EditorProjectAssetPreviewOptions* startup = nullptr);
     void closePreview() { runtime_ = nullptr; }
     void updatePreview(const EditorProjectAssetPreviewInfo& info);
 

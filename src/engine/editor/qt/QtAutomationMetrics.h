@@ -1,24 +1,39 @@
 #pragma once
 
 #include "engine/editor/EditorPerformance.h"
+#include "engine/editor/EditorProjectPlugin.h"
 
 #include <QSize>
 #include <QString>
 
 #include <optional>
-#include <string>
+#include <span>
+#include <string_view>
 #include <vector>
 
 class IRenderBackendFrame;
 
+namespace engine::editor { struct WorkspaceAsset; }
+
 namespace engine::editor::qt {
+
+struct AutomationMetricsContext {
+    QSize viewport;
+    std::string_view projectId;
+    std::string_view sceneId;
+    QString gamePreview;
+    std::optional<float> fixedDelta;
+    std::span<const WorkspaceAsset> assets;
+    std::string_view requestedAsset;
+    const WorkspaceAsset* previewAsset = nullptr;
+    EditorProjectAssetPreviewInfo previewInfo;
+};
 
 class AutomationMetrics {
 public:
     AutomationMetrics(QString output, std::size_t warmupSamples);
     void add(EditorPerformanceSample sample, const IRenderBackendFrame& renderer);
-    void write(const IRenderBackendFrame& renderer, QSize viewport, const std::string& projectId,
-               const std::string& sceneId, const QString& previewId, std::optional<float> fixedDelta) const;
+    void write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const;
 
 private:
     struct Frame {

@@ -90,3 +90,53 @@ if (NOT schema STREQUAL "phlosion-editor-baseline-metrics-v1" OR NOT host STREQU
     NOT measured_width EQUAL initial_width OR NOT measured_height EQUAL initial_height)
     message(FATAL_ERROR "Qt reported incorrect metrics. See ${metrics}")
 endif()
+
+string(JSON asset_count LENGTH "${timings}" project editor_contents assets)
+set(marker_id "")
+if (asset_count GREATER 0)
+    math(EXPR last_asset "${asset_count} - 1")
+    foreach(index RANGE 0 ${last_asset})
+        string(JSON id GET "${timings}" project editor_contents assets ${index} id)
+        if (id MATCHES "^fixture/mesh/marker-")
+            set(marker_id "${id}")
+            string(JSON marker_path GET "${timings}" project editor_contents assets ${index} path)
+            break()
+        endif()
+    endforeach()
+endif()
+if (marker_id STREQUAL "")
+    message(FATAL_ERROR "Qt timing report did not include the public fixture marker")
+endif()
+set(asset_request "${marker_id}")
+if (API STREQUAL "vulkan")
+    set(asset_request "${marker_path}")
+endif()
+
+set(asset_metrics "${TEST_ROOT}/timing output/asset.json")
+set(asset_png "${TEST_ROOT}/asset.png")
+file(REMOVE "${asset_metrics}" "${asset_png}")
+set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${asset_png}")
+execute_process(
+    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" "--asset-preview=${asset_request}"
+        --asset-preview-animation=bind --asset-preview-time=0 --frames=3 "--state-directory=${profile}"
+        "--metrics-output=${asset_metrics}"
+    TIMEOUT 40 RESULT_VARIABLE asset_result OUTPUT_VARIABLE asset_log ERROR_VARIABLE asset_errors)
+if (NOT asset_result STREQUAL "0" OR NOT EXISTS "${asset_png}" OR NOT asset_log MATCHES "frame=2")
+    message(FATAL_ERROR "Qt asset capture failed (${asset_result}).\n${asset_log}\n${asset_errors}")
+endif()
+file(READ "${asset_metrics}" asset_document)
+string(JSON observed_asset GET "${asset_document}" asset_preview id)
+string(JSON observed_request GET "${asset_document}" capture requested_asset)
+string(JSON preview_ready GET "${asset_document}" asset_preview ready)
+string(JSON preview_triangles GET "${asset_document}" asset_preview triangle_count)
+if (NOT observed_asset STREQUAL marker_id OR NOT observed_request STREQUAL asset_request OR
+    NOT preview_ready OR preview_triangles LESS 1 OR EXISTS "${profile}")
+    message(FATAL_ERROR "Qt reported the wrong asset preview. See ${asset_metrics}")
+endif()
+
+execute_process(
+    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --asset-preview=missing/asset --frames=1
+    TIMEOUT 20 RESULT_VARIABLE missing_result ERROR_VARIABLE missing_errors)
+if (NOT missing_result STREQUAL "1" OR NOT missing_errors MATCHES "No previewable asset with ID or path missing/asset")
+    message(FATAL_ERROR "Qt did not reject the missing asset (${missing_result}).\n${missing_errors}")
+endif()

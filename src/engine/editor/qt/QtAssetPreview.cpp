@@ -87,13 +87,18 @@ AssetPreview::AssetPreview(QWidget* parent) : QWidget(parent) {
     layout->addStretch();
 }
 
-void AssetPreview::open(IEditorProjectRuntime& runtime, const QString& name) {
+void AssetPreview::open(IEditorProjectRuntime& runtime, const QString& name,
+                        const EditorProjectAssetPreviewOptions* startup) {
     runtime_ = nullptr;
     name_->setText(name);
     clip_->clear();
     clipCount_ = 0;
-    play_->setChecked(true);
+    play_->setChecked(!startup || startup->animationPlaying);
+    play_->setText(play_->isChecked() ? QStringLiteral("Pause") : QStringLiteral("Play"));
     speed_->setValue(1.0);
+    if (startup) {
+        runtime.setAssetPreviewOptions(*startup);
+    }
     const auto info = runtime.assetPreviewInfo();
     quality_->setCurrentIndex(std::clamp(info.graphicsQuality, 0, quality_->count() - 1));
     lighting_->setCurrentIndex(std::clamp(info.lightingProfile, 0, lighting_->count() - 1));
@@ -105,7 +110,9 @@ void AssetPreview::open(IEditorProjectRuntime& runtime, const QString& name) {
     skeleton_->setChecked(false);
     runtime_ = &runtime;
     updatePreview(info);
-    submitOptions();
+    if (!startup) {
+        submitOptions();
+    }
 }
 
 void AssetPreview::updatePreview(const EditorProjectAssetPreviewInfo& info) {

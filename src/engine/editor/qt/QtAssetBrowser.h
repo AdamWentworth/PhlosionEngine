@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <filesystem>
+#include <span>
 
 class QDockWidget;
 class QMainWindow;
@@ -20,6 +21,7 @@ QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& r
                              std::function<void(const WorkspaceAsset&)> place);
 void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted = false);
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled);
+std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock);
 
 } // namespace qt
 } // namespace engine::editor

@@ -1,5 +1,6 @@
 #include "QtAutomationMetrics.h"
 
+#include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorAutomationMetrics.h"
 #include "engine/render/IRenderBackendFrame.h"
 
@@ -25,9 +26,7 @@ void AutomationMetrics::add(EditorPerformanceSample sample, const IRenderBackend
     frames_.push_back({sample, hasTimings});
 }
 
-void AutomationMetrics::write(const IRenderBackendFrame& renderer, QSize viewport,
-                              const std::string& projectId, const std::string& sceneId,
-                              const QString& previewId, std::optional<float> fixedDelta) const {
+void AutomationMetrics::write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const {
     using nlohmann::json;
     IRenderBackendFrame::BackendFrameStats stats{};
     const bool statsValid = renderer.getLastFrameStats(stats);
@@ -66,19 +65,39 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, QSize viewpor
         rendering[std::string(name) + "_all"] = automationMetricSummary(samples);
         rendering[std::string(name) + "_steady"] = automationMetricSummary(samples, skip);
     }
-    const json document = {
+    json document = {
         {"schema", "phlosion-editor-baseline-metrics-v1"},
         {"capture", {
             {"host", "qt"}, {"hidden", false}, {"frames", frames_.size()},
-            {"width", viewport.width()}, {"height", viewport.height()},
-            {"viewport_width", viewport.width()}, {"viewport_height", viewport.height()},
+            {"width", context.viewport.width()}, {"height", context.viewport.height()},
+            {"viewport_width", context.viewport.width()}, {"viewport_height", context.viewport.height()},
             {"build_configuration", PHLOSION_EDITOR_BUILD_CONFIGURATION},
             {"metrics_warmup_samples", warmupSamples_},
-            {"fixed_delta_seconds", fixedDelta ? json(*fixedDelta) : json(nullptr)},
-            {"scene", sceneId}, {"game_preview", previewId.toStdString()}
+            {"fixed_delta_seconds", context.fixedDelta ? json(*context.fixedDelta) : json(nullptr)},
+            {"scene", context.sceneId}, {"game_preview", context.gamePreview.toStdString()},
+            {"requested_asset", context.requestedAsset}
         }},
-        {"renderer", std::move(rendering)}, {"project", {{"id", projectId}}}
+        {"renderer", std::move(rendering)}, {"project", {{"id", context.projectId}}}
     };
+    auto& assets = document["project"]["editor_contents"]["assets"];
+    assets = json::array();
+    for (const auto& asset : context.assets) {
+        assets.push_back({{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
+                          {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d}});
+    }
+    if (context.previewAsset) {
+        const auto& info = context.previewInfo;
+        document["asset_preview"] = {
+            {"id", context.previewAsset->id}, {"path", context.previewAsset->path},
+            {"kind", info.kind == EditorProjectAssetPreviewKind::VisualEffect ? "visual-effect" : "model"},
+            {"ready", info.ready}, {"animation_index", info.animationIndex}, {"graphics_quality", info.graphicsQuality},
+            {"lighting_profile", info.lightingProfile}, {"material_debug_view", info.materialDebugView},
+            {"animation_time_seconds", info.animationTimeSeconds}, {"animation_duration_seconds", info.animationDurationSeconds},
+            {"vertex_count", info.vertexCount}, {"triangle_count", info.triangleCount},
+            {"material_count", info.materialCount}, {"texture_count", info.textureCount},
+            {"bone_count", info.boneCount}, {"active_element_count", info.activeElementCount}
+        };
+    }
 
     if (!QDir().mkpath(QFileInfo(output_).absolutePath())) {
         throw std::runtime_error("Could not create metrics directory for " + output_.toStdString());

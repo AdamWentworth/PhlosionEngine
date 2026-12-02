@@ -90,6 +90,15 @@ struct ScheduledSceneOpen {
     std::string sceneId;
 };
 
+struct AssetPreviewLaunch {
+    std::string asset;
+    std::optional<int> animation;
+    std::optional<int> quality;
+    std::optional<int> material;
+    std::optional<int> lighting;
+    std::optional<float> time;
+};
+
 struct LaunchOptions {
     int frameLimit = 0;
     QString gamePreview;
@@ -97,6 +106,7 @@ struct LaunchOptions {
     QSize gameAspect;
     std::optional<float> fixedDelta;
     std::filesystem::path inputReplay;
+    std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     int metricsWarmupSamples = 10;
     std::vector<ScheduledSceneOpen> sceneOpens;
@@ -516,6 +526,7 @@ public:
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
+          requestedAsset_(launch.assetPreview ? launch.assetPreview->asset : std::string{}),
           showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
         if (!launch.metricsOutput.isEmpty()) {
@@ -767,7 +778,7 @@ public:
         return true;
     }
 
-    void previewAsset(const WorkspaceAsset& asset) {
+    void previewAsset(const WorkspaceAsset& asset, const AssetPreviewLaunch* launch = nullptr) {
         if (game_.active()) {
             showScene();
         }
@@ -778,13 +789,38 @@ public:
         auto& preview = project_.assetPreviewProvider(asset);
         if (!preview.selectAssetPreview(asset.id.c_str(), path.c_str(), &error)) {
             showScene();
-            showMessage(error.empty() ? QStringLiteral("The asset preview could not be opened.")
-                                      : QString::fromStdString(error), 8000);
+            if (error.empty()) {
+                error = "The asset preview could not be opened.";
+            }
+            if (launch) {
+                throw std::runtime_error(asset.id + ": " + error);
+            }
+            showMessage(QString::fromStdString(error), 8000);
             return;
         }
         previewRuntime_ = &preview;
+        previewAsset_ = asset;
+        std::optional<EditorProjectAssetPreviewOptions> startup;
+        if (launch) {
+            const auto info = preview.assetPreviewInfo();
+            if (launch->animation && *launch->animation >= 0 &&
+                static_cast<std::size_t>(*launch->animation) >= info.animationCount) {
+                throw std::runtime_error("Animation index is out of range for " + asset.id + ".");
+            }
+            startup = EditorProjectAssetPreviewOptions{
+                .animationIndex = launch->animation.value_or(info.animationIndex),
+                .graphicsQuality = launch->quality.value_or(info.graphicsQuality),
+                .materialDebugView = launch->material.value_or(info.materialDebugView),
+                .lightingProfile = launch->lighting.value_or(info.lightingProfile),
+                .seekTimeSeconds = launch->time.value_or(0.0f),
+                .seekRequested = launch->time.has_value(),
+                .animationPlaying = !launch->time.has_value()
+            };
+            std::cout << "[Qt Asset Preview] asset=" << asset.id << '\n' << std::flush;
+        }
         if (assetPreviewPanel_ && inspectorStack_) {
-            assetPreviewPanel_->open(preview, QString::fromStdString(asset.displayName));
+            assetPreviewPanel_->open(preview, QString::fromStdString(asset.displayName),
+                                     startup ? &*startup : nullptr);
             inspectorStack_->setCurrentWidget(assetPreviewPanel_);
         }
         refreshPlacementControls();
@@ -914,6 +950,7 @@ private:
 
     void closeAssetPreview() {
         previewRuntime_ = nullptr;
+        previewAsset_.reset();
         if (assetPreviewPanel_ && inspectorStack_) {
             assetPreviewPanel_->closePreview();
             inspectorStack_->setCurrentWidget(inspector_);
@@ -1829,7 +1866,7 @@ private:
                 gameStep_->setEnabled(game_.canStep());
             } else if (previewRuntime_) {
                 const auto elapsed = static_cast<float>(previewClock_.restart()) * 0.001f;
-                previewRuntime_->updateAssetPreview(std::min(elapsed, 0.1f));
+                previewRuntime_->updateAssetPreview(fixedDelta_.value_or(std::min(elapsed, 0.1f)));
                 const auto info = previewRuntime_->assetPreviewInfo();
                 assetReady = info.ready;
                 if (assetPreviewPanel_) {
@@ -1914,9 +1951,19 @@ private:
             }
             if (!holdFrameLimit_ && frameLimit_ > 0 && framesRendered_ >= frameLimit_) {
                 timer_.stop();
+                const auto previewInfo = previewRuntime_ ? previewRuntime_->assetPreviewInfo()
+                                                        : EditorProjectAssetPreviewInfo{};
+                if (!requestedAsset_.empty() && previewRuntime_ && !previewInfo.ready) {
+                    throw std::runtime_error("The requested asset preview did not become ready: " + requestedAsset_);
+                }
                 if (metrics_) {
-                    metrics_->write(*renderer_, size, project_.descriptor.projectId, sceneId_,
-                                    game_.active() ? scenario_->currentData().toString() : QString{}, fixedDelta_);
+                    metrics_->write(*renderer_, {
+                        .viewport = size, .projectId = project_.descriptor.projectId, .sceneId = sceneId_,
+                        .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
+                        .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
+                        .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
+                        .previewInfo = previewInfo
+                    });
                     metricsWritten_ = true;
                 }
                 QCoreApplication::quit();
@@ -1962,6 +2009,7 @@ private:
     const int frameLimit_;
     const QSize gameAspect_;
     const std::optional<float> fixedDelta_;
+    const std::string requestedAsset_;
     std::optional<qt::AutomationMetrics> metrics_;
     bool metricsWritten_ = false;
     const bool showOpenError_;
@@ -1989,6 +2037,7 @@ private:
     bool focused_ = false;
     bool closed_ = false;
     IEditorProjectRuntime* previewRuntime_ = nullptr;
+    std::optional<WorkspaceAsset> previewAsset_;
     bool presented_ = false;
     bool rendererInitialized_ = false;
     bool sceneNeedsPrewarm_ = true;
@@ -2097,6 +2146,17 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); });
     sceneWindow->bindAssetBrowser(*assets);
+    if (const auto& request = launch.assetPreview) {
+        const auto catalog = qt::assetBrowserAssets(*assets);
+        auto match = std::ranges::find(catalog, request->asset, &WorkspaceAsset::id);
+        if (match == catalog.end()) {
+            match = std::ranges::find(catalog, request->asset, &WorkspaceAsset::path);
+        }
+        if (match == catalog.end() || !match->previewable3d) {
+            throw std::runtime_error("No previewable asset with ID or path " + request->asset + ".");
+        }
+        sceneWindow->previewAsset(*match, &*request);
+    }
     view->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {235}, Qt::Vertical);
     auto* commands = qt::addProjectCommands(window, runtime,
@@ -2305,6 +2365,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 launch.rebuildGameplay = false;
                 launch.playGamePreview = false;
                 launch.gamePreview.clear();
+                launch.assetPreview.reset();
                 QCoreApplication::exit(replaceWorkspace);
             };
 
@@ -2455,6 +2516,12 @@ int main(int argc, char** argv) {
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
     const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance Game by a fixed time per frame"), QStringLiteral("seconds"));
     const QCommandLineOption replayOption(QStringLiteral("input-replay"), QStringLiteral("Replay scripted SDL Game input in a bounded launch"), QStringLiteral("path"));
+    const QCommandLineOption assetOption(QStringLiteral("asset-preview"), QStringLiteral("Open an asset preview by exact catalog ID or path"), QStringLiteral("asset"));
+    const QCommandLineOption animationOption(QStringLiteral("asset-preview-animation"), QStringLiteral("Select a zero-based animation clip or bind pose"), QStringLiteral("clip"));
+    const QCommandLineOption timeOption(QStringLiteral("asset-preview-time"), QStringLiteral("Seek to a time and pause the asset preview"), QStringLiteral("seconds"));
+    const QCommandLineOption qualityOption(QStringLiteral("asset-preview-quality"), QStringLiteral("Set model preview quality (low, medium, high, ultra)"), QStringLiteral("quality"));
+    const QCommandLineOption materialOption(QStringLiteral("asset-preview-material-view"), QStringLiteral("Choose a model preview material view"), QStringLiteral("view"));
+    const QCommandLineOption lightingOption(QStringLiteral("asset-preview-lighting"), QStringLiteral("Set model preview lighting (source, studio, albedo, grazing, za)"), QStringLiteral("lighting"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
@@ -2468,6 +2535,7 @@ int main(int argc, char** argv) {
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
+                       assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        framesOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
@@ -2557,6 +2625,55 @@ int main(int argc, char** argv) {
             launch.playGamePreview = true;
             launch.fixedDelta = launch.fixedDelta.value_or(1.0f / 60.0f);
         }
+        if (parser.isSet(assetOption)) {
+            auto& asset = launch.assetPreview.emplace();
+            asset.asset = parser.value(assetOption).toStdString();
+            if (asset.asset.empty() || launch.playGamePreview || !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--asset-preview requires an asset ID or path and opens its own viewport.");
+            }
+            if (parser.isSet(animationOption)) {
+                const auto value = parser.value(animationOption);
+                bool parsed = false;
+                const int clip = value.toInt(&parsed);
+                if (value.compare(QStringLiteral("bind"), Qt::CaseInsensitive) == 0) {
+                    asset.animation = -1;
+                } else if (parsed && clip >= -1) {
+                    asset.animation = clip;
+                } else {
+                    throw std::runtime_error("--asset-preview-animation requires a clip index or bind.");
+                }
+            }
+            if (parser.isSet(timeOption)) {
+                bool parsed = false;
+                const auto seconds = parser.value(timeOption).toFloat(&parsed);
+                if (!parsed || !std::isfinite(seconds) || seconds < 0.0f) {
+                    throw std::runtime_error("--asset-preview-time requires finite, non-negative seconds.");
+                }
+                asset.time = seconds;
+            }
+            const auto choice = [&](const QCommandLineOption& option, const QStringList& values) -> std::optional<int> {
+                if (!parser.isSet(option)) {
+                    return std::nullopt;
+                }
+                const auto value = parser.value(option).toLower();
+                const auto index = values.indexOf(value);
+                bool parsed = false;
+                const auto numeric = value.toInt(&parsed);
+                if (index >= 0) {
+                    return static_cast<int>(index);
+                }
+                if (parsed && numeric >= 0 && numeric < values.size()) {
+                    return numeric;
+                }
+                throw std::runtime_error("Invalid --" + option.names().front().toStdString() + " value.");
+            };
+            asset.quality = choice(qualityOption, {"low", "medium", "high", "ultra"});
+            asset.material = choice(materialOption, {"composite", "raw", "albedo", "normal", "roughness", "metallic", "ao", "emissive"});
+            asset.lighting = choice(lightingOption, {"source", "studio", "albedo", "grazing", "za"});
+        } else if (parser.isSet(animationOption) || parser.isSet(timeOption) || parser.isSet(qualityOption) ||
+                   parser.isSet(materialOption) || parser.isSet(lightingOption)) {
+            throw std::runtime_error("Asset preview settings require --asset-preview.");
+        }
         if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {
             throw std::runtime_error("--project requires a project descriptor path.");
         }
@@ -2589,7 +2706,8 @@ int main(int argc, char** argv) {
         const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
         const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
             !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
-            !launch.fixedDelta && launch.sceneOpens.empty() && !launch.rebuildGameplay && launch.standalonePlayId.isEmpty();
+            !launch.assetPreview && !launch.fixedDelta && launch.sceneOpens.empty() && !launch.rebuildGameplay &&
+            launch.standalonePlayId.isEmpty();
         if (!interactive && !parser.isSet(projectOption)) {
             descriptorPath = browserPaths.sampleDescriptor;
         }
