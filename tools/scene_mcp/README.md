@@ -58,11 +58,16 @@ closes.
 
 ## Review a viewport
 
-On Windows, pass `--qt-editor <path-to-PhlosionQtEditor.exe>` to expose
-`capture_viewport`. It returns a 640×360 PNG from the saved scene in a hidden
-Qt viewport. Choose `renderer` for Direct3D 12 or Vulkan, or leave the project
-default. Pass `asset_id` to capture a catalog entry with a 3D preview. The
-render uses a temporary workspace profile.
+Pass `--qt-editor <path-to-PhlosionQtEditor>` to expose `capture_viewport`.
+It returns a 640×360 PNG of the saved scene in a hidden Qt viewport. Choose
+`renderer` for Direct3D 12 or Vulkan on Windows, or Vulkan on Linux. `auto`
+uses the editor's project default. Pass `asset_id` to capture a catalog entry
+with a 3D preview. The render uses a temporary workspace profile.
+
+On Linux, the editor uses an X11 display. Pass `DISPLAY` and, when needed,
+`XAUTHORITY` through the stdio client's server environment. Set
+`QT_QPA_PLATFORM=xcb` and `SDL_VIDEODRIVER=x11`. Qt kits that require an
+external library search path also need `LD_LIBRARY_PATH` in that environment.
 
 ## Verify
 
@@ -77,3 +82,7 @@ disposable copy of the fixture.
 Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to also
 compare the rendered scene before the save, after the save, and after applying
 the reverse plan on Direct3D 12 and Vulkan.
+
+On Linux, use the build directory and Qt editor path for your shared Qt kit.
+Run from an X11 session or inside Xvfb. The script checks the same save and
+reverse sequence on Vulkan and forwards the display and library settings.

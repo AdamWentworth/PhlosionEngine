@@ -5,6 +5,7 @@ import asyncio
 import base64
 import copy
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -65,10 +66,15 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
     read_tools = {"inspect_scene", "list_assets", "inspect_asset", "prepare_transforms"}
+    environment = None
     if qt_editor is not None:
         arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
         read_tools.add("capture_viewport")
-    read_only = StdioServerParameters(command=sys.executable, args=arguments)
+        if sys.platform == "linux":
+            names = ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER",
+                     "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+            environment = {name: os.environ[name] for name in names if name in os.environ}
+    read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
     async with Client(read_only, read_timeout_seconds=30) as client:
         assert client.protocol_version == "2026-07-28"
@@ -85,14 +91,15 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         await rejects(client, "inspect_asset", {"asset_id": "fixture/missing"}, "No asset with ID or path")
         plan = await call(client, "prepare_transforms", {"edits": requested})
         if qt_editor is not None:
-            for renderer in ("d3d12", "vulkan"):
+            renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
+            for renderer in renderers:
                 baseline[renderer] = await viewport(client, renderer)
             catalog = await call(client, "list_assets")
             marker = next(item["id"] for item in catalog["assets"] if item["id"].startswith("fixture/mesh/marker-"))
             assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
         assert authored.read_bytes() == original
 
-    writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"])
+    writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"], env=environment)
     async with Client(writer, read_timeout_seconds=30, mode="legacy") as client:
         assert client.protocol_version.startswith("2025-")
         tools = (await client.list_tools()).tools
@@ -124,13 +131,13 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
 
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
     if qt_editor:
-        print("Verified hidden D3D12 and Vulkan captures before save, after save and after reversing it.")
+        print(f"Verified hidden Qt captures on {', '.join(baseline)} before save, after save and after reversing it.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_directory", type=Path, help="Directory with the built scene tool and public fixture.")
-    parser.add_argument("--qt-editor", type=Path, help="Also verify hidden Windows Qt captures.")
+    parser.add_argument("--qt-editor", type=Path, help="Also verify hidden Qt captures.")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="phlosion mcp fixture ") as directory:
         asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory), args.qt_editor))
