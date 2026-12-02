@@ -61,9 +61,10 @@ private:
     static FixtureMarkerPlacement* find(Edits& edits, std::string_view id) noexcept;
     bool addCopy(FixtureMarkerPlacement placement, std::string* createdId, std::string* error);
     bool apply(Edits next, std::string* error);
-    bool save(const Edits& next, std::string* error) const;
+    bool save(const Edits& next, std::string* error);
 
     std::filesystem::path path_;
+    std::optional<std::string> savedContents_;
     engine::assets::phlosion::AuthoredSceneDocument document_;
     std::vector<Edits> history_{Edits{}};
     std::size_t current_ = 0;

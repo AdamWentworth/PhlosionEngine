@@ -59,6 +59,29 @@ std::string_view folderName(std::string_view path) {
     return separator == std::string_view::npos ? path : path.substr(separator + 1);
 }
 
+bool readSceneContents(const std::filesystem::path& path, std::optional<std::string>& out, std::string* error) {
+    std::error_code statusError;
+    const bool exists = std::filesystem::exists(path, statusError);
+    if (statusError) {
+        return fail(error, "Could not inspect the fixture scene document: " + statusError.message());
+    }
+    if (!exists) {
+        out.reset();
+        return true;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return fail(error, "Could not open the fixture scene document: " + path.generic_string());
+    }
+    std::ostringstream contents;
+    contents << file.rdbuf();
+    if (!contents || file.bad()) {
+        return fail(error, "Could not read the fixture scene document: " + path.generic_string());
+    }
+    out = std::move(contents).str();
+    return true;
+}
+
 } // namespace
 
 bool FixtureScenePlacement::open(std::filesystem::path path,
@@ -73,20 +96,13 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
         .nodes = {}
     };
     Edits initial;
+    std::optional<std::string> savedContents;
     if (!path.empty()) {
-        std::error_code statusError;
-        const bool exists = std::filesystem::exists(path, statusError);
-        if (statusError) {
-            return fail(error, "Could not inspect the fixture scene document: " + statusError.message());
+        if (!readSceneContents(path, savedContents, error)) {
+            return false;
         }
-        if (exists) {
-            std::ifstream file(path, std::ios::binary);
-            if (!file) {
-                return fail(error, "Could not open the fixture scene document: " + path.generic_string());
-            }
-            std::ostringstream contents;
-            contents << file.rdbuf();
-            if (!parseAuthoredSceneDocument(contents.str(), document, error)) {
+        if (savedContents) {
+            if (!parseAuthoredSceneDocument(*savedContents, document, error)) {
                 return false;
             }
             if (document.sceneId != sceneId || document.baseEnvironmentAssetId != environmentId
@@ -144,6 +160,7 @@ bool FixtureScenePlacement::open(std::filesystem::path path,
         }
     }
     path_ = std::move(path);
+    savedContents_ = std::move(savedContents);
     document_ = std::move(document);
     history_.assign(1, initial);
     current_ = 0;
@@ -330,7 +347,7 @@ bool FixtureScenePlacement::redo(std::string* error) {
     return true;
 }
 
-bool FixtureScenePlacement::save(const Edits& next, std::string* error) const {
+bool FixtureScenePlacement::save(const Edits& next, std::string* error) {
     auto document = document_;
     document.nodes.assign(1, *std::ranges::find(document_.nodes, kFixtureMarkerId, &AuthoredSceneNode::id));
     std::set<std::string> folders;
@@ -383,10 +400,18 @@ bool FixtureScenePlacement::save(const Edits& next, std::string* error) const {
     } catch (const std::exception& exception) {
         return fail(error, "Could not serialize the fixture scene: " + std::string(exception.what()));
     }
+    std::optional<std::string> currentContents;
+    if (!readSceneContents(path_, currentContents, error)) {
+        return false;
+    }
+    if (currentContents != savedContents_) {
+        return fail(error, "The fixture scene changed on disk. Reopen it before editing.");
+    }
     if (!engine::files::atomicWrite(path_, {
             reinterpret_cast<const std::uint8_t*>(contents.data()), contents.size()})) {
         return fail(error, "Could not save fixture placement to " + path_.generic_string());
     }
+    savedContents_ = std::move(contents);
     return true;
 }
 

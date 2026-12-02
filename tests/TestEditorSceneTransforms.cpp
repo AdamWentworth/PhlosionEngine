@@ -139,10 +139,30 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     adjusted.suppressed = true;
     check(commands.apply(saved, adjusted, error) && commands.inspect("marker")->transform == adjusted,
           "fixture one-shot visibility edit failed");
+
+    std::unique_ptr<IEditorProjectRuntime, DestroyEditorProjectRuntimeFn> other(contract->createRuntime(), contract->destroyRuntime);
+    check(other && other->openScene(scene, &error), "second editor could not open the saved scene");
+    EditorSceneTransforms otherCommands(*other);
+    auto externalEdit = adjusted;
+    externalEdit.translation[2] = 0.5f;
+    const auto otherMarker = otherCommands.inspect("marker").value();
+    check(otherCommands.apply(otherMarker, externalEdit, error), "second editor could not save a new placement");
+
+    auto staleEdit = adjusted;
+    staleEdit.suppressed = false;
+    const auto staleMarker = commands.inspect("marker").value();
+    check(commands.preview(staleMarker, staleEdit, error) == SceneTransformPreview::Updated,
+          "stale editor could not stage an in-memory edit");
+    check(!commands.commit(error) && error.find("changed on disk") != std::string::npos &&
+          commands.inspect("marker")->transform == adjusted && !commands.hasPreview(),
+          "a stale commit overwrote the second editor's placement or retained its preview");
+    check(!commands.undo(error) && runtime->canUndoSceneEdit() && commands.inspect("marker")->transform == adjusted,
+          "a stale undo changed the live scene or consumed its history");
+
     check(runtime->openScene(scene, &error), "fixture could not reopen the saved scene");
     commands.sceneOpened();
-    check(commands.inspect("marker")->transform == adjusted && !runtime->canUndoSceneEdit(),
-          "reopened scene did not contain the saved transform and visibility");
+    check(commands.inspect("marker")->transform == externalEdit && !runtime->canUndoSceneEdit(),
+          "reopened scene did not contain the second editor's saved transform and visibility");
 }
 
 } // namespace
