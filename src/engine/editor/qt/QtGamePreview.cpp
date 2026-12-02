@@ -56,6 +56,14 @@ InputEvent::MouseButton gameButton(Qt::MouseButton button) {
 
 } // namespace
 
+GamePreview::GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
+                         std::optional<float> fixedFrameSeconds)
+    : runtime_(runtime), fixedFrameSeconds_(fixedFrameSeconds) {
+    if (inputExtension) {
+        sdlInput_.emplace(runtime, *inputExtension);
+    }
+}
+
 bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error) {
     if (!initialized_) {
         camera_.setPosition({0.0f, 2.0f, 6.0f});
@@ -106,7 +114,10 @@ bool GamePreview::step() {
     return true;
 }
 
-void GamePreview::update() {
+void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
+    if (sdlInput_ && runtime_.gamePreviewReady()) {
+        sdlInput_->frame(inputContext);
+    }
     const auto reset = runtime_.consumeGamePreviewTimeReset();
     if (reset) {
         accumulator_ = 0.0;
@@ -143,6 +154,9 @@ void GamePreview::rendererReleased() {
 }
 
 void GamePreview::sceneChanged() {
+    if (sdlInput_) {
+        state_ = State::Stopped;
+    }
     suspend();
     state_ = State::Stopped;
     initialized_ = runtime_.gamePreviewReady();
@@ -156,6 +170,9 @@ double GamePreview::remainder() const {
 }
 
 bool GamePreview::key(const QKeyEvent& event, bool pressed) {
+    if (sdlInput_) {
+        return active() && sdlInput_->key(event, pressed);
+    }
     const auto key = gameKey(event);
     if (!playing() || key == InputEvent::Key::Unknown) {
         return false;
@@ -170,6 +187,12 @@ bool GamePreview::key(const QKeyEvent& event, bool pressed) {
 }
 
 void GamePreview::pointer(const QMouseEvent& event, InputEvent::Type type, double scale) {
+    if (sdlInput_) {
+        if (active()) {
+            sdlInput_->pointer(event, scale);
+        }
+        return;
+    }
     if (!playing()) {
         return;
     }
@@ -191,7 +214,13 @@ void GamePreview::pointer(const QMouseEvent& event, InputEvent::Type type, doubl
     }
 }
 
-void GamePreview::wheel(const QWheelEvent& event) {
+void GamePreview::wheel(const QWheelEvent& event, double scale) {
+    if (sdlInput_) {
+        if (active()) {
+            sdlInput_->wheel(event, scale);
+        }
+        return;
+    }
     const auto delta = event.angleDelta() / 120;
     if (playing() && !delta.isNull()) {
         runtime_.handleGamePreviewInput(InputEvent::MouseWheelEvent(delta.x(), delta.y()));
@@ -199,6 +228,12 @@ void GamePreview::wheel(const QWheelEvent& event) {
 }
 
 void GamePreview::releaseInput() {
+    if (sdlInput_) {
+        if (active()) {
+            sdlInput_->suspend();
+        }
+        return;
+    }
     for (const auto key : heldKeys_) {
         runtime_.handleGamePreviewInput(InputEvent::KeyUpEvent(key));
     }

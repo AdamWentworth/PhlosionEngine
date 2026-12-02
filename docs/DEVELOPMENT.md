@@ -254,6 +254,10 @@ available until the replacement renders successfully. Use
 `--rebuild-gameplay --frames=<count>` to verify one build and reload in a
 bounded launch.
 
+Projects that expose the SDL Game input extension receive keyboard, mouse,
+and controller events in Qt. Click Game to give it focus. The game owns
+Escape for its menus, while **Shift+Escape** or **Stop Game** returns to Scene.
+
 Projects with `play_configurations` have a **Play** menu for their standalone
 launch profiles. A profile can build a CMake target first. **Play Output**
 shows the compiler output, and **Stop** cancels an in-progress build.

@@ -1,0 +1,214 @@
+#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/qt/QtSdlGameInput.h"
+#include "engine/input/SdlGameInput.h"
+
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+
+namespace {
+
+using namespace engine::editor;
+using namespace engine::input;
+
+void require(bool condition, const char* detail) {
+    if (!condition) {
+        throw std::runtime_error(detail);
+    }
+}
+
+class Runtime final : public IEditorProjectRuntime {
+public:
+    Runtime() {
+        require(actions.define({"move", ActionKind::Button, {KeyBinding{InputEvent::Key::W}}}), "Could not define keyboard action");
+        require(actions.define({"confirm", ActionKind::Button, {ButtonBinding{GamepadButton::South}}}), "Could not define pad action");
+        require(actions.define({"steer", ActionKind::Axis1D, {AxisBinding{GamepadAxis::LeftX}}}), "Could not define axis action");
+    }
+
+    bool open(const EditorProjectOpenContext&, std::string*) override { return true; }
+    void prewarm(IRenderBackend&, const EditorProjectCameraContext&) override {}
+    void update(float) override {}
+    void render(const EditorProjectRenderContext&) override {}
+    EditorProjectStats stats() const override { return {}; }
+    const char* status() const noexcept override { return ""; }
+
+    ActionState tick(std::string_view name) {
+        actions.advanceFrame();
+        ActionState state;
+        require(actions.state(name, state), "Could not inspect published input state");
+        return state;
+    }
+
+    InputActions actions;
+    std::optional<SdlGameInput> input;
+    EditorSdlGameInputContext current;
+    std::vector<SDL_Event> events;
+    bool dispatching = false;
+    int frames = 0;
+};
+
+const EditorSdlGameInputExtension extension{
+    1, sizeof(EditorSdlGameInputExtension), kEditorSdlGameInputFingerprint,
+    [](IEditorProjectRuntime* runtime, const EditorSdlGameInputContext* context) {
+        auto& probe = *static_cast<Runtime*>(runtime);
+        require(!probe.dispatching, "Input frame began twice");
+        probe.dispatching = true;
+        probe.current = *context;
+        probe.events.clear();
+        if (!probe.input) {
+            probe.input.emplace(probe.actions, context->windowId, false);
+        }
+        probe.input->begin(*context);
+    },
+    [](IEditorProjectRuntime* runtime, const EditorSdlGameInputContext* context, const SDL_Event* event) {
+        auto& probe = *static_cast<Runtime*>(runtime);
+        require(probe.dispatching && probe.current.windowId == context->windowId, "Event escaped its input frame");
+        probe.events.push_back(*event);
+        probe.input->event(*context, *event);
+    },
+    [](IEditorProjectRuntime* runtime, const EditorSdlGameInputContext* context) {
+        auto& probe = *static_cast<Runtime*>(runtime);
+        require(probe.dispatching, "Input frame ended before begin");
+        probe.input->end(*context);
+        probe.dispatching = false;
+        ++probe.frames;
+    }
+};
+
+void desktopInput(Runtime& runtime, qt::SdlGamePreviewInput& input, const EditorSdlGameInputContext& context) {
+    const QKeyEvent forward(QEvent::KeyPress, Qt::Key_W, Qt::NoModifier, QStringLiteral("w"));
+    require(input.key(forward, true), "Qt W was not translated");
+    const QMouseEvent press(QEvent::MouseButtonPress, {10, 20}, {10, 20}, {10, 20},
+        Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    const QMouseEvent motion(QEvent::MouseMove, {14, 23}, {14, 23}, {14, 23},
+        Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+    input.pointer(press, 1.5);
+    input.pointer(motion, 1.5);
+    const QWheelEvent wheel({14, 23}, {14, 23}, {}, {0, 60}, Qt::RightButton, Qt::NoModifier,
+        Qt::NoScrollPhase, false);
+    input.wheel(wheel, 1.5);
+    input.wheel(wheel, 1.5);
+    input.frame(context);
+    std::vector<SDL_Event> desktop;
+    std::ranges::copy_if(runtime.events, std::back_inserter(desktop),
+        [](const SDL_Event& event) { return event.type >= SDL_KEYDOWN && event.type <= SDL_MOUSEWHEEL; });
+    require(runtime.frames == 1 && desktop.size() == 5, "Qt input did not reach one Game frame");
+    require(desktop[0].key.keysym.sym == SDLK_w && desktop[0].key.keysym.scancode == SDL_SCANCODE_W &&
+        desktop[0].key.windowID == runtime.current.windowId &&
+        runtime.current.windowId != 0 && runtime.tick("move").pressed, "Keyboard did not reach project actions");
+    require(desktop[1].button.x == 15 && desktop[1].button.y == 30 &&
+        desktop[2].motion.xrel == 6 && desktop[2].motion.yrel == 5 &&
+        desktop[2].motion.state == SDL_BUTTON_RMASK, "Pointer was not translated to drawable pixels");
+    require(desktop[3].wheel.y == 0 && desktop[3].wheel.preciseY == 0.5f &&
+        desktop[4].wheel.y == 1, "Partial wheel steps were not retained");
+
+    input.suspend();
+    require(runtime.frames == 2 && !gameInputEnabled(runtime.current) &&
+        runtime.events.size() == 2 && runtime.events[0].type == SDL_KEYUP &&
+        runtime.events[1].type == SDL_MOUSEBUTTONUP && !runtime.tick("move").down,
+        "Focus loss did not release keyboard and pointer state");
+    const QKeyEvent held(QEvent::KeyPress, Qt::Key_W, Qt::NoModifier, QStringLiteral("w"), true);
+    require(input.key(held, true), "Held key was not consumed");
+    input.frame(context);
+    require(!runtime.tick("move").down, "Repeat rearmed a key across focus loss");
+    input.key(forward, true);
+    input.frame(context);
+    require(runtime.tick("move").pressed, "A new key press did not rearm");
+    const QKeyEvent shifted(QEvent::KeyPress, Qt::Key_Plus, Qt::ShiftModifier, 13, 0, 0, QStringLiteral("+"));
+    const QKeyEvent unshifted(QEvent::KeyRelease, Qt::Key_Equal, Qt::NoModifier, 13, 0, 0, QStringLiteral("="));
+    input.key(shifted, true);
+    input.key(unshifted, false);
+    input.frame(context);
+    require(std::ranges::any_of(runtime.events, [](const SDL_Event& event) {
+        return event.type == SDL_KEYUP && event.key.keysym.sym == SDLK_PLUS;
+    }), "Changing modifiers lost the release for the original key");
+}
+
+void controllerInput(Runtime& runtime, qt::SdlGamePreviewInput& input, EditorSdlGameInputContext context) {
+    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
+    require(index >= 0, "Virtual controller could not attach");
+    struct VirtualController {
+        int index;
+        SDL_Joystick* joystick = nullptr;
+        ~VirtualController() {
+            if (joystick) {
+                SDL_JoystickClose(joystick);
+            }
+            if (index >= 0) {
+                SDL_JoystickDetachVirtual(index);
+            }
+        }
+    } pad{index, SDL_JoystickOpen(index)};
+    require(pad.joystick != nullptr, "Virtual controller could not open");
+
+    SDL_Event unrelated{};
+    unrelated.type = SDL_USEREVENT;
+    require(SDL_PushEvent(&unrelated) == 1, "Could not queue a non-controller event");
+    input.frame(context);
+    const auto instance = SDL_JoystickInstanceID(pad.joystick);
+    const auto devices = runtime.input->devices();
+    const auto device = std::ranges::find(devices, instance, &SdlInputDevice::instanceId);
+    require(device != devices.end(), "Controller hotplug did not reach project");
+    require(SDL_PeepEvents(&unrelated, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_USEREVENT) == 1 &&
+        SDL_WasInit(SDL_INIT_VIDEO) == 0, "Controller sampling consumed a foreign event or initialized video");
+
+    const auto set = [&](int button, Uint8 down) {
+        require(SDL_JoystickSetVirtualButton(pad.joystick, button, down) == 0, "Virtual controller button failed");
+    };
+    set(SDL_CONTROLLER_BUTTON_START, 1);
+    input.frame(context);
+    require(runtime.actions.selectedController() == device->id, "The project did not select the controller");
+    auto paused = context;
+    paused.playing = false;
+    paused.paused = true;
+    set(SDL_CONTROLLER_BUTTON_A, 1);
+    input.frame(paused);
+    require(!runtime.tick("confirm").down, "A paused preview advanced a controller action");
+    input.frame(context);
+    require(!runtime.tick("confirm").down, "A held controller button rearmed after pause");
+    set(SDL_CONTROLLER_BUTTON_A, 0);
+    input.frame(context);
+    set(SDL_CONTROLLER_BUTTON_A, 1);
+    input.frame(context);
+    require(runtime.tick("confirm").pressed, "A fresh controller button did not reach the project");
+    require(SDL_JoystickSetVirtualAxis(pad.joystick, SDL_CONTROLLER_AXIS_LEFTX, 22000) == 0,
+        "Virtual controller axis failed");
+    input.frame(context);
+    require(runtime.tick("steer").value.x > 0.5f && std::ranges::any_of(runtime.events,
+        [instance](const SDL_Event& event) {
+            return event.type == SDL_CONTROLLERAXISMOTION && event.caxis.which == instance &&
+                event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX;
+        }), "Controller axis did not reach the project");
+    require(SDL_JoystickDetachVirtual(index) == 0, "Virtual controller could not detach");
+    pad.index = -1;
+    input.frame(context);
+    require(!runtime.actions.selectedController().has_value() && !runtime.tick("confirm").down,
+        "Removed controller was still selected or held");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QGuiApplication application(argc, argv);
+    try {
+        Runtime runtime;
+        qt::SdlGamePreviewInput input(runtime, extension);
+        const EditorSdlGameInputContext context{
+            .windowFocused = true, .activeGameViewport = true, .playing = true,
+            .viewportFocused = true, .viewportHovered = true, .viewport = {0, 0, 960, 540}
+        };
+        desktopInput(runtime, input, context);
+        controllerInput(runtime, input, context);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/editor/EditorGamePreviewClock.h"
+#include "QtSdlGameInput.h"
 #include "engine/input/InputEvent.h"
 #include "engine/render/Camera3D.h"
 
@@ -21,14 +22,14 @@ namespace qt {
 
 class GamePreview {
 public:
-    explicit GamePreview(IEditorProjectRuntime& runtime, std::optional<float> fixedFrameSeconds = {})
-        : runtime_(runtime), fixedFrameSeconds_(fixedFrameSeconds) {}
+    GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
+                std::optional<float> fixedFrameSeconds);
 
     bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error);
     void stop();
     void togglePause();
     bool step();
-    void update();
+    void update(const EditorSdlGameInputContext& inputContext);
     void presented();
     void suspend();
     void rendererReleased();
@@ -36,11 +37,12 @@ public:
 
     bool key(const QKeyEvent& event, bool pressed);
     void pointer(const QMouseEvent& event, InputEvent::Type type, double scale);
-    void wheel(const QWheelEvent& event);
+    void wheel(const QWheelEvent& event, double scale);
     void releaseInput();
 
     bool active() const { return state_ != State::Stopped; }
     bool playing() const { return state_ == State::Playing; }
+    bool usesSdlInput() const { return sdlInput_.has_value(); }
     bool canStep() const;
     double remainder() const;
     Camera3D& camera() { return camera_; }
@@ -50,6 +52,7 @@ private:
 
     IEditorProjectRuntime& runtime_;
     const std::optional<float> fixedFrameSeconds_;
+    std::optional<SdlGamePreviewInput> sdlInput_;
     EditorGamePreviewClock clock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     State state_ = State::Stopped;

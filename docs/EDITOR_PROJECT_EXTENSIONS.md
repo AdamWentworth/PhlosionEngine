@@ -48,8 +48,9 @@ declaration gets no tile toolbar, panel, or viewport interception.
 An SDL-based Game preview can export the separate version-1
 [`EditorSdlGameInput`](../src/engine/editor/EditorSdlGameInput.h) callback table.
 The host validates its size, layout and required callbacks after the main
-plugin contract, then supplies borrowed begin/event/end context around its
-existing SDL pump. The main plugin ABI remains 34; `InputEvent` is unchanged.
+plugin contract, then supplies borrowed begin/event/end context for each input
+frame. The extension has its own ABI separate from the runtime vtable and
+`InputEvent`.
 An absent export preserves legacy delivery, while a malformed present export
 fails loading. Opted-in previews receive the new route once, without duplicate
 legacy delivery.
@@ -60,6 +61,12 @@ publication and controller selection. `--game-aspect=16:9` or `21:9` optionally
 fits that image to an exact ratio; other layouts keep their existing behavior.
 The [exploration course](EXPLORATION_FIXTURE.md#sdl-editor-extension-and-scheduling)
 demonstrates gate/rearm policy and once-per-tick input delivery.
+
+Qt translates keyboard and pointer events to the extension's SDL event format
+and polls the SDL controller subsystem. The window ID is a logical input
+identifier in that host. Pointer coordinates and the viewport rectangle use
+physical pixels relative to the embedded Game surface. Plugins can use the
+borrowed context to gate input during pause, focus loss, and text editing.
 
 ## Optional Scene camera
 

@@ -28,6 +28,7 @@
 #include <QCheckBox>
 #include <QCommandLineParser>
 #include <QComboBox>
+#include <QCursor>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -148,6 +149,12 @@ public:
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = loadRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules));
+        if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
+            sdlGameInput_ = getGameInput();
+            if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
+                throw std::runtime_error(error);
+            }
+        }
         if (const auto getSceneView = library_.function<EditorSceneViewFn>(kEditorSceneViewSymbol)) {
             sceneView_ = getSceneView();
             if (!validEditorSceneView(sceneView_)) {
@@ -183,11 +190,13 @@ public:
 
     void releaseRuntimes() {
         sceneView_ = nullptr;
+        sdlGameInput_ = nullptr;
         assetRuntime_.reset();
         runtime_.reset();
     }
 
     IEditorProjectRuntime& runtime() { return *runtime_; }
+    const EditorSdlGameInputExtension* sdlGameInput() const { return sdlGameInput_; }
     const ProjectModuleCopies& moduleCopies() const { return moduleCopies_; }
     IEditorProjectRuntime& assetPreviewProvider(const WorkspaceAsset& asset) {
         return asset.projectRuntimeAsset || !assetRuntime_ ? *runtime_ : *assetRuntime_;
@@ -278,6 +287,7 @@ private:
     DynamicLibrary library_;
     DynamicLibrary assetLibrary_;
     const EditorSceneViewExtension* sceneView_ = nullptr;
+    const EditorSdlGameInputExtension* sdlGameInput_ = nullptr;
     std::string descriptorPath_;
     std::string projectRoot_;
     std::string scenePath_;
@@ -482,7 +492,7 @@ public:
     SceneViewport(Project& project, bool useVulkan, QLabel& status,
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
-        : project_(project), runtime_(project.runtime()), game_(runtime_, launch.fixedDelta), useVulkan_(useVulkan),
+        : project_(project), runtime_(project.runtime()), game_(runtime_, project.sdlGameInput(), launch.fixedDelta), useVulkan_(useVulkan),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
@@ -959,6 +969,9 @@ private:
     void exposeEvent(QExposeEvent*) override {
         if (isExposed()) {
             if (!timer_.isActive()) {
+                if (game_.usesSdlInput()) {
+                    game_.releaseInput();
+                }
                 previewClock_.start();
                 timer_.start();
             }
@@ -973,6 +986,13 @@ private:
     bool event(QEvent* event) override {
         if (closed_) {
             return QWindow::event(event);
+        }
+        if (event->type() == QEvent::ShortcutOverride && game_.active() && game_.usesSdlInput()) {
+            const auto* key = static_cast<const QKeyEvent*>(event);
+            if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab || key->key() == Qt::Key_Escape) {
+                event->accept();
+                return true;
+            }
         }
         if (event->type() == QEvent::PlatformSurface
             && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
@@ -996,6 +1016,9 @@ private:
     }
 
     void focusInEvent(QFocusEvent*) override {
+        if (game_.usesSdlInput()) {
+            game_.releaseInput();
+        }
         focused_ = true;
         updateStatus();
     }
@@ -1072,10 +1095,20 @@ private:
         }
     }
 
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if (game_.active() && game_.usesSdlInput()) {
+            game_.pointer(*event, InputEvent::Type::MouseDown, devicePixelRatio());
+        } else {
+            QWindow::mouseDoubleClickEvent(event);
+        }
+    }
+
     void keyPressEvent(QKeyEvent* event) override {
         if (workspace_ && event->matches(QKeySequence::Open)) {
             workspace_->openProjectDialog();
-        } else if (event->key() == Qt::Key_Escape && (previewRuntime_ || game_.active())) {
+        } else if (event->key() == Qt::Key_Escape &&
+                   (previewRuntime_ || (game_.active() &&
+                    (!game_.usesSdlInput() || event->modifiers().testFlag(Qt::ShiftModifier))))) {
             showScene();
         } else if (game_.key(*event, true)) {
             event->accept();
@@ -1122,7 +1155,7 @@ private:
 
     void wheelEvent(QWheelEvent* event) override {
         if (game_.active()) {
-            game_.wheel(*event);
+            game_.wheel(*event, devicePixelRatio());
         } else if (editingScene() && !drag_) {
             const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->pixelDelta().y();
             if (delta != 0) {
@@ -1713,7 +1746,20 @@ private:
             bool assetReady = false;
             if (game_.active()) {
                 game_.camera().setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
-                game_.update();
+                const auto* focus = QApplication::focusWidget();
+                const bool editingText = qobject_cast<const QLineEdit*>(focus) ||
+                    qobject_cast<const QDoubleSpinBox*>(focus);
+                const EditorSdlGameInputContext inputContext{
+                    .windowFocused = workspace_ && workspace_->isActiveWindow() && !QApplication::activeModalWidget(),
+                    .activeGameViewport = true,
+                    .playing = game_.playing(),
+                    .paused = !game_.playing(),
+                    .viewportFocused = focused_,
+                    .viewportHovered = QRect(QPoint{}, this->size()).contains(mapFromGlobal(QCursor::pos())),
+                    .textEditing = editingText,
+                    .viewport = {0, 0, size.width(), size.height()}
+                };
+                game_.update(inputContext);
                 activeCamera = game_.camera();
                 gameStep_->setEnabled(game_.canStep());
             } else if (previewRuntime_) {
