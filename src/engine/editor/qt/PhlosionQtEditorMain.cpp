@@ -97,6 +97,7 @@ struct AssetPreviewLaunch {
     std::optional<int> material;
     std::optional<int> lighting;
     std::optional<float> time;
+    qt::AssetPreviewFraming framing;
 };
 
 struct LaunchOptions {
@@ -696,11 +697,14 @@ public:
         refreshPlacementControls();
     }
 
-    void bindPreviewControls(QLabel& heading, QPushButton& back) {
+    void bindPreviewControls(QLabel& heading, QPushButton& back, QPushButton& resetPreview) {
         heading_ = &heading;
         back_ = &back;
+        resetPreview_ = &resetPreview;
         back.hide();
+        resetPreview.hide();
         connect(&back, &QPushButton::clicked, this, &SceneViewport::showScene);
+        connect(&resetPreview, &QPushButton::clicked, this, &SceneViewport::resetAssetView);
     }
 
     void bindScenePicker(QComboBox& picker, std::function<bool(int)> openScene,
@@ -800,6 +804,10 @@ public:
         }
         previewRuntime_ = &preview;
         previewAsset_ = asset;
+        previewFraming_ = launch ? launch->framing : qt::AssetPreviewFraming{};
+        previewCameraNeedsReset_ = true;
+        hoveredHandle_.reset();
+        unsetCursor();
         std::optional<EditorProjectAssetPreviewOptions> startup;
         if (launch) {
             const auto info = preview.assetPreviewInfo();
@@ -827,6 +835,7 @@ public:
         previewClock_.start();
         heading_->setText(QStringLiteral("Asset Preview — %1").arg(QString::fromStdString(asset.displayName)));
         back_->show();
+        resetPreview_->show();
         const auto info = preview.assetPreviewInfo();
         showMessage(info.ready && info.vertexCount != 0
             ? QStringLiteral("%1 vertices · %2 triangles").arg(info.vertexCount).arg(info.triangleCount)
@@ -951,6 +960,9 @@ private:
     void closeAssetPreview() {
         previewRuntime_ = nullptr;
         previewAsset_.reset();
+        if (resetPreview_) {
+            resetPreview_->hide();
+        }
         if (assetPreviewPanel_ && inspectorStack_) {
             assetPreviewPanel_->closePreview();
             inspectorStack_->setCurrentWidget(inspector_);
@@ -960,6 +972,7 @@ private:
     void showScene() {
         const bool wasPlaying = game_.active();
         if (previewRuntime_ || wasPlaying) {
+            releasePointer();
             game_.stop();
             closeAssetPreview();
             if (wasPlaying && commands_) {
@@ -1102,10 +1115,7 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseDown, devicePixelRatio());
             return;
         }
-        if (previewRuntime_) {
-            return;
-        }
-        if (event->button() == Qt::LeftButton && !cameraDrag_) {
+        if (event->button() == Qt::LeftButton && !previewRuntime_ && !cameraDrag_) {
             const bool toggle = event->modifiers().testFlag(Qt::ControlModifier);
             if (toggle || !beginDrag(event->position())) {
                 selectInScene(event->position(), toggle);
@@ -1125,9 +1135,6 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseMove, devicePixelRatio());
             return;
         }
-        if (previewRuntime_) {
-            return;
-        }
         if (drag_) {
             if (event->buttons() & Qt::LeftButton) {
                 previewDrag(event->position(), event->modifiers());
@@ -1138,7 +1145,7 @@ private:
             } else {
                 releasePointer();
             }
-        } else {
+        } else if (!previewRuntime_) {
             const auto gizmo = transformGizmo(selectedObject());
             hoveredHandle_ = gizmo ? gizmo->hit(event->position()) : std::nullopt;
             if (hoveredHandle_) {
@@ -1189,7 +1196,11 @@ private:
         } else if (remove_ && remove_->isEnabled() && event->matches(QKeySequence::Delete)) {
             remove_->trigger();
             event->accept();
-        } else if (editingScene() && !drag_ && !cameraDrag_ && nudgeCamera(*event)) {
+        } else if (!game_.active() && !drag_ && !cameraDrag_ && nudgeCamera(*event)) {
+            event->accept();
+        } else if (previewRuntime_ && !cameraDrag_ && event->modifiers() == Qt::NoModifier &&
+                   (event->key() == Qt::Key_Home || event->key() == Qt::Key_F)) {
+            resetAssetView();
             event->accept();
         } else if (editingScene() && !cameraDrag_ && event->modifiers() == Qt::NoModifier) {
             const auto tool = std::ranges::find(kTransformTools, static_cast<Qt::Key>(event->key()), &TransformToolControl::key);
@@ -1221,11 +1232,11 @@ private:
     void wheelEvent(QWheelEvent* event) override {
         if (game_.active()) {
             game_.wheel(*event, devicePixelRatio());
-        } else if (editingScene() && !drag_) {
+        } else if (!drag_) {
             const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->pixelDelta().y();
             if (delta != 0) {
                 hoveredHandle_.reset();
-                camera_.zoom(static_cast<float>(delta) / 120.0f);
+                navigationCamera().zoom(static_cast<float>(delta) / 120.0f);
                 event->accept();
             }
         } else {
@@ -1351,6 +1362,12 @@ private:
         hoveredHandle_.reset();
         requestActivate();
         showMessage(QStringLiteral("Scene camera reset."), 3000);
+    }
+
+    void resetAssetView() {
+        releasePointer();
+        previewCameraNeedsReset_ = true;
+        requestActivate();
     }
 
     void selectTransformTool(const TransformToolControl& control) {
@@ -1683,6 +1700,8 @@ private:
         }
     }
 
+    qt::SceneCamera& navigationCamera() { return previewRuntime_ ? previewCamera_ : camera_; }
+
     void moveCamera(QPointF position) {
         auto& drag = *cameraDrag_;
         const auto delta = position - drag.last;
@@ -1691,9 +1710,9 @@ private:
             return;
         }
         if (drag.pan) {
-            camera_.pan(static_cast<float>(delta.x()), static_cast<float>(delta.y()), static_cast<float>(height()));
+            navigationCamera().pan(static_cast<float>(delta.x()), static_cast<float>(delta.y()), static_cast<float>(height()));
         } else {
-            camera_.orbit(static_cast<float>(delta.x()), static_cast<float>(delta.y()));
+            navigationCamera().orbit(static_cast<float>(delta.x()), static_cast<float>(delta.y()));
         }
     }
 
@@ -1713,9 +1732,9 @@ private:
         }
         hoveredHandle_.reset();
         if (event.modifiers().testFlag(Qt::ShiftModifier)) {
-            camera_.pan(dx, dy, static_cast<float>(height()));
+            navigationCamera().pan(dx, dy, static_cast<float>(height()));
         } else {
-            camera_.orbit(dx, dy);
+            navigationCamera().orbit(dx, dy);
         }
         return true;
     }
@@ -1741,8 +1760,8 @@ private:
             return;
         }
         const auto input = game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
+            : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning") : QStringLiteral("Orbiting"))
             : previewRuntime_ ? QStringLiteral("Asset preview")
-            : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning Scene") : QStringLiteral("Orbiting Scene"))
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
             .arg(rendererName(project_.renderer))
@@ -1816,7 +1835,9 @@ private:
                 releasePointer();
                 pixelSize_ = size;
                 pixelRatio_ = devicePixelRatio();
-                camera_.setAspectRatio(static_cast<float>(size.width()) / static_cast<float>(size.height()));
+                const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
+                camera_.setAspectRatio(aspect);
+                previewCamera_.setAspectRatio(aspect);
                 updateStatus();
                 std::cout << "[Qt Scene] renderer=" << renderer_->backendId()
                           << " pixels=" << size.width() << 'x' << size.height()
@@ -1872,11 +1893,15 @@ private:
                 if (assetPreviewPanel_) {
                     assetPreviewPanel_->updatePreview(info);
                 }
-                const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
-                const auto target = glm::vec3(0.0f, info.boundsCenterY, 0.0f);
-                const auto distance = 3.5f * std::max(0.1f, info.boundsRadius) / std::min(aspect, 1.0f);
-                activeCamera.setPosition(target + glm::vec3(0.0f, 0.0f, distance));
-                activeCamera.lookAt(target);
+                if (assetReady) {
+                    if (previewCameraNeedsReset_) {
+                        const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
+                        previewCamera_.setHome(qt::assetPreviewHome(camera_.home(), info.boundsRadius,
+                                                                    info.boundsCenterY, aspect, previewFraming_));
+                        previewCameraNeedsReset_ = false;
+                    }
+                    activeCamera = previewCamera_.view();
+                }
             } else {
                 runtime_.update(0.0f);
             }
@@ -1962,6 +1987,7 @@ private:
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
+                        .previewCamera = assetReady ? &activeCamera : nullptr,
                         .previewInfo = previewInfo
                     });
                     metricsWritten_ = true;
@@ -1997,6 +2023,7 @@ private:
     QPointer<qt::AssetPreview> assetPreviewPanel_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
+    QPointer<QPushButton> resetPreview_;
     QPointer<QWidget> transformControls_;
     std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
     QPointer<QToolButton> snap_;
@@ -2022,6 +2049,9 @@ private:
     QTimer timer_;
     QElapsedTimer previewClock_;
     qt::SceneCamera camera_;
+    qt::SceneCamera previewCamera_;
+    qt::AssetPreviewFraming previewFraming_;
+    bool previewCameraNeedsReset_ = true;
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
     std::string sceneId_;
@@ -2128,6 +2158,9 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     heading->setTextFormat(Qt::PlainText);
     headingRow->addWidget(heading, 1);
     auto* back = new QPushButton(QStringLiteral("Back to Scene"), central);
+    auto* resetPreview = new QPushButton(QStringLiteral("Reset View"), central);
+    resetPreview->setToolTip(QStringLiteral("Frame the asset again (Home)"));
+    headingRow->addWidget(resetPreview);
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(project, *status, window, *undo, *redo, launch, showOpenError);
@@ -2138,7 +2171,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
     sceneWindow->bindObjectActions(*duplicate, *remove);
-    sceneWindow->bindPreviewControls(*heading, *back);
+    sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
     layout->addWidget(viewport, 1);
@@ -2522,6 +2555,12 @@ int main(int argc, char** argv) {
     const QCommandLineOption qualityOption(QStringLiteral("asset-preview-quality"), QStringLiteral("Set model preview quality (low, medium, high, ultra)"), QStringLiteral("quality"));
     const QCommandLineOption materialOption(QStringLiteral("asset-preview-material-view"), QStringLiteral("Choose a model preview material view"), QStringLiteral("view"));
     const QCommandLineOption lightingOption(QStringLiteral("asset-preview-lighting"), QStringLiteral("Set model preview lighting (source, studio, albedo, grazing, za)"), QStringLiteral("lighting"));
+    const QCommandLineOption frontOption(QStringLiteral("asset-preview-front"), QStringLiteral("Frame the asset from the front"));
+    const QCommandLineOption backOption(QStringLiteral("asset-preview-back"), QStringLiteral("Frame the asset from the back"));
+    const QCommandLineOption yawOption(QStringLiteral("asset-preview-yaw"), QStringLiteral("Set the preview camera yaw"), QStringLiteral("degrees"));
+    const QCommandLineOption elevationOption(QStringLiteral("asset-preview-elevation"), QStringLiteral("Set the preview camera elevation"), QStringLiteral("degrees"));
+    const QCommandLineOption zoomOption(QStringLiteral("asset-preview-zoom"), QStringLiteral("Move the preview camera closer"), QStringLiteral("amount"));
+    const QCommandLineOption offsetOption(QStringLiteral("asset-preview-target-offset-y"), QStringLiteral("Offset the preview target by asset radii"), QStringLiteral("radii"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
@@ -2536,6 +2575,7 @@ int main(int argc, char** argv) {
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
+                       frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption,
                        framesOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
@@ -2670,8 +2710,34 @@ int main(int argc, char** argv) {
             asset.quality = choice(qualityOption, {"low", "medium", "high", "ultra"});
             asset.material = choice(materialOption, {"composite", "raw", "albedo", "normal", "roughness", "metallic", "ao", "emissive"});
             asset.lighting = choice(lightingOption, {"source", "studio", "albedo", "grazing", "za"});
+            if (parser.isSet(frontOption) && parser.isSet(backOption)) {
+                throw std::runtime_error("Choose either --asset-preview-front or --asset-preview-back.");
+            }
+            const auto number = [&](const QCommandLineOption& option) {
+                bool parsed = false;
+                const auto value = parser.value(option).toFloat(&parsed);
+                if (!parsed || !std::isfinite(value)) {
+                    throw std::runtime_error("--" + option.names().front().toStdString() + " requires a finite number.");
+                }
+                return value;
+            };
+            asset.framing.back = parser.isSet(backOption);
+            if (parser.isSet(yawOption)) {
+                asset.framing.yawDegrees = std::remainder(number(yawOption), 360.0f);
+            }
+            if (parser.isSet(elevationOption)) {
+                asset.framing.elevationDegrees = std::clamp(number(elevationOption), -85.0f, 85.0f);
+            }
+            if (parser.isSet(zoomOption)) {
+                asset.framing.zoom = std::clamp(number(zoomOption), 0.0f, 20.0f);
+            }
+            if (parser.isSet(offsetOption)) {
+                asset.framing.targetOffsetY = std::clamp(number(offsetOption), -2.0f, 2.0f);
+            }
         } else if (parser.isSet(animationOption) || parser.isSet(timeOption) || parser.isSet(qualityOption) ||
-                   parser.isSet(materialOption) || parser.isSet(lightingOption)) {
+                   parser.isSet(materialOption) || parser.isSet(lightingOption) ||
+                   parser.isSet(frontOption) || parser.isSet(backOption) || parser.isSet(yawOption) ||
+                   parser.isSet(elevationOption) || parser.isSet(zoomOption) || parser.isSet(offsetOption)) {
             throw std::runtime_error("Asset preview settings require --asset-preview.");
         }
         if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {

@@ -2,6 +2,7 @@
 
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorAutomationMetrics.h"
+#include "engine/render/Camera3D.h"
 #include "engine/render/IRenderBackendFrame.h"
 
 #include <QDir>
@@ -97,6 +98,14 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"material_count", info.materialCount}, {"texture_count", info.textureCount},
             {"bone_count", info.boneCount}, {"active_element_count", info.activeElementCount}
         };
+        if (context.previewCamera) {
+            const auto position = context.previewCamera->getPosition();
+            const auto target = context.previewCamera->getTarget();
+            document["asset_preview"]["camera"] = {
+                {"position", {position.x, position.y, position.z}},
+                {"target", {target.x, target.y, target.z}}
+            };
+        }
     }
 
     if (!QDir().mkpath(QFileInfo(output_).absolutePath())) {

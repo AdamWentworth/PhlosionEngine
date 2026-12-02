@@ -14,6 +14,26 @@ bool finite(const glm::vec3& value) {
 
 } // namespace
 
+EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,
+                                      float aspect, const AssetPreviewFraming& framing) {
+    const float radius = std::isfinite(boundsRadius) ? std::max(boundsRadius, 0.1f) : 1.0f;
+    const float centerY = std::isfinite(boundsCenterY) ? boundsCenterY : 0.0f;
+    const float fit = std::isfinite(aspect) && aspect > 0.0f ? std::min(aspect, 1.0f) : 1.0f;
+    const float yaw = glm::radians(framing.yawDegrees.value_or(framing.back ? 180.0f : 0.0f));
+    const float elevation = glm::radians(framing.elevationDegrees);
+    const float maximum = lens.farPlane * 0.85f;
+    const float minimum = std::min(std::max(lens.nearPlane * 2.0f, radius * 0.06f), maximum);
+    const float distance = std::clamp(3.5f * radius / fit - framing.zoom * std::max(0.08f, radius * 0.34f),
+                                      minimum, maximum);
+    const glm::vec3 target(0, centerY + framing.targetOffsetY * radius, 0);
+    const glm::vec3 offset(distance * std::sin(yaw) * std::cos(elevation), distance * std::sin(elevation),
+                           distance * std::cos(yaw) * std::cos(elevation));
+    const auto position = target + offset;
+    lens.target = {target.x, target.y, target.z};
+    lens.position = {position.x, position.y, position.z};
+    return lens;
+}
+
 bool SceneCamera::setHome(const EditorSceneCameraPose& pose) {
     const auto position = glm::make_vec3(pose.position.data());
     const auto target = glm::make_vec3(pose.target.data());

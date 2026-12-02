@@ -209,6 +209,10 @@ by the preview kind. Animated previews can select a clip, pause, scrub, and
 change playback speed. Model previews also expose quality, lighting, and
 material views.
 
+Right-drag to orbit the asset. Middle-drag or Shift-right-drag pans, and
+scrolling zooms. With the viewport focused, the arrow keys orbit and
+Shift plus an arrow pans. **Reset View**, Home, or F frames the asset again.
+
 Pass `--asset-preview=<id-or-path>` to open a preview by its exact catalog ID
 or path. `--asset-preview-animation=<index>` selects a zero-based clip and
 `--asset-preview-animation=bind` opens the bind pose. Use
@@ -218,6 +222,12 @@ accept `--asset-preview-quality`, `--asset-preview-lighting`, and
 record the observed pose, asset statistics, and catalog entries alongside
 the timing report. Backend screenshots contain the preview's native
 drawable.
+
+For fixed capture framing, use `--asset-preview-front` or
+`--asset-preview-back` and optionally set `--asset-preview-yaw=<degrees>`,
+`--asset-preview-elevation=<degrees>`, `--asset-preview-zoom=<amount>`,
+and `--asset-preview-target-offset-y=<radii>`. The timing report records
+the camera position and target used to render the preview.
 
 Select the **Marker** mesh and click **Add to Scene** from Scene or Asset
 Preview. The editor saves and selects a new enabled instance using the asset's

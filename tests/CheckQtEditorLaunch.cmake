@@ -118,7 +118,8 @@ file(REMOVE "${asset_metrics}" "${asset_png}")
 set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${asset_png}")
 execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" "--asset-preview=${asset_request}"
-        --asset-preview-animation=bind --asset-preview-time=0 --frames=3 "--state-directory=${profile}"
+        --asset-preview-animation=bind --asset-preview-time=0 --asset-preview-back --asset-preview-elevation=30
+        --asset-preview-zoom=2 --asset-preview-target-offset-y=0.25 --frames=3 "--state-directory=${profile}"
         "--metrics-output=${asset_metrics}"
     TIMEOUT 40 RESULT_VARIABLE asset_result OUTPUT_VARIABLE asset_log ERROR_VARIABLE asset_errors)
 if (NOT asset_result STREQUAL "0" OR NOT EXISTS "${asset_png}" OR NOT asset_log MATCHES "frame=2")
@@ -129,8 +130,13 @@ string(JSON observed_asset GET "${asset_document}" asset_preview id)
 string(JSON observed_request GET "${asset_document}" capture requested_asset)
 string(JSON preview_ready GET "${asset_document}" asset_preview ready)
 string(JSON preview_triangles GET "${asset_document}" asset_preview triangle_count)
+string(JSON camera_y GET "${asset_document}" asset_preview camera position 1)
+string(JSON camera_z GET "${asset_document}" asset_preview camera position 2)
+string(JSON target_y GET "${asset_document}" asset_preview camera target 1)
 if (NOT observed_asset STREQUAL marker_id OR NOT observed_request STREQUAL asset_request OR
-    NOT preview_ready OR preview_triangles LESS 1 OR EXISTS "${profile}")
+    NOT preview_ready OR preview_triangles LESS 1 OR
+    camera_y LESS 1.659 OR camera_y GREATER 1.661 OR camera_z LESS -2.443 OR camera_z GREATER -2.442 OR
+    NOT target_y EQUAL 0.25 OR EXISTS "${profile}")
     message(FATAL_ERROR "Qt reported the wrong asset preview. See ${asset_metrics}")
 endif()
 

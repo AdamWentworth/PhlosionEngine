@@ -3,7 +3,20 @@
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
 
+#include <optional>
+
 namespace engine::editor::qt {
+
+struct AssetPreviewFraming {
+    bool back = false;
+    std::optional<float> yawDegrees;
+    float elevationDegrees = 0;
+    float zoom = 0;
+    float targetOffsetY = 0;
+};
+
+EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,
+                                      float aspect, const AssetPreviewFraming& framing);
 
 class SceneCamera {
 public:
@@ -16,6 +29,7 @@ public:
     bool frame(const EditorSceneWorldBounds& bounds);
 
     const Camera3D& view() const { return camera_; }
+    const EditorSceneCameraPose& home() const { return home_; }
 
 private:
     EditorSceneCameraPose home_;

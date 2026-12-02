@@ -12,6 +12,7 @@
 #include <vector>
 
 class IRenderBackendFrame;
+class Camera3D;
 
 namespace engine::editor { struct WorkspaceAsset; }
 
@@ -26,6 +27,7 @@ struct AutomationMetricsContext {
     std::span<const WorkspaceAsset> assets;
     std::string_view requestedAsset;
     const WorkspaceAsset* previewAsset = nullptr;
+    const Camera3D* previewCamera = nullptr;
     EditorProjectAssetPreviewInfo previewInfo;
 };
 

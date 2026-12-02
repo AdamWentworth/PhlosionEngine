@@ -84,6 +84,34 @@ bool testFrame() {
         && near(saved, camera.view().getPosition());
 }
 
+bool testAssetFraming() {
+    using engine::editor::qt::assetPreviewHome;
+    const EditorSceneCameraPose lens{.verticalFovDegrees = 37, .farPlane = 100};
+    SceneCamera preview;
+    preview.setAspectRatio(1.25f);
+    if (!preview.setHome(assetPreviewHome(lens, 2.0f, 3.0f, 1.25f, {})) ||
+        !near(preview.view().getPosition(), {0, 3, 7}) || preview.home().verticalFovDegrees != 37) {
+        return false;
+    }
+    if (!preview.setHome(assetPreviewHome(lens, 2.0f, 3.0f, 0.5f, {.back = true})) ||
+        !near(preview.view().getPosition(), {0, 3, -14})) {
+        return false;
+    }
+    const auto close = assetPreviewHome(lens, 2.0f, 3.0f, 1.25f, {
+        .back = true, .yawDegrees = 90.0f, .elevationDegrees = 30, .zoom = 5, .targetOffsetY = -0.5f
+    });
+    if (!preview.setHome(close) || !near(preview.view().getTarget(), {0, 2, 0}) ||
+        !near(preview.view().getPosition(), {3.6f * std::sqrt(0.75f), 3.8f, 0})) {
+        return false;
+    }
+    preview.orbit(25, -15);
+    preview.pan(10, 20, 400);
+    preview.zoom(3);
+    preview.reset();
+    return near(preview.view().getTarget(), {0, 2, 0}) &&
+        near(preview.view().getPosition(), {3.6f * std::sqrt(0.75f), 3.8f, 0});
+}
+
 } // namespace
 
 int main() {
@@ -93,6 +121,10 @@ int main() {
     }
     if (!testFrame()) {
         std::cerr << "Frame must fit valid bounds in portrait and landscape while preserving view direction.\n";
+        return 1;
+    }
+    if (!testAssetFraming()) {
+        std::cerr << "Asset framing must honor the requested orientation, zoom, and target.\n";
         return 1;
     }
     return 0;
