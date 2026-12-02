@@ -160,10 +160,30 @@ foreach(api IN LISTS apis)
     endif()
 endforeach()
 
+list(GET apis 0 renderer)
+set(export "${TEST_ROOT}/exported sample-${suffix}")
+execute_process(
+    COMMAND "${editor}" "--renderer=${renderer}" --scene=fixture/alternate --hidden --viewport-size=640x360
+        --frames=3 "--cook-scene-to=${export}" "--state-directory=${prefix}/profile"
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT "${cook_timeout}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${prefix}/export.log" "${output}\n${errors}")
+if (NOT result STREQUAL "0" OR NOT EXISTS "${export}/phlosion-cook.json")
+    message(FATAL_ERROR "The relocated editor could not export a package (${result}). See ${prefix}/export.log")
+endif()
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+        "QT_QPA_PLATFORM=unused-platform" "${editor}" "--verify-cook=${export}"
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT output MATCHES [["matches":true]] OR
+    NOT output MATCHES [["scene_id":"fixture/alternate"]])
+    message(FATAL_ERROR "Headless verification from the relocated editor failed (${result}).\n${output}\n${errors}")
+endif()
+
 file(READ "${project}" startup_only)
 string(JSON startup_only SET "${startup_only}" cook_and_play supports_scene_selection false)
 file(WRITE "${bin}/StartupOnly.phlosion.project.json" "${startup_only}")
-list(GET apis 0 renderer)
 execute_process(
     COMMAND "${editor}" "--project=${bin}/StartupOnly.phlosion.project.json"
         "--renderer=${renderer}" --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2

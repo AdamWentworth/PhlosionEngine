@@ -13,6 +13,9 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -58,6 +61,14 @@ public:
                 connect(play_, &QAction::triggered, this, [this] { startCook(); });
                 exportCook_ = toolbar->addAction(QStringLiteral("Cook to Folder…"));
                 connect(exportCook_, &QAction::triggered, this, [this, &window] { chooseCookFolder(window); });
+                verifyCook_ = toolbar->addAction(QStringLiteral("Verify Cooked Folder…"));
+                connect(verifyCook_, &QAction::triggered, this, [this, &window] {
+                    const auto folder = QFileDialog::getExistingDirectory(&window, QStringLiteral("Verify Cooked Folder"),
+                        QFileInfo(descriptor_).absolutePath());
+                    if (!folder.isEmpty()) {
+                        verifyCooked(folder, {});
+                    }
+                });
             }
             stop_ = toolbar->addAction(QStringLiteral("Stop"));
             connect(stop_, &QAction::triggered, this, &ProjectPlay::stop);
@@ -117,10 +128,10 @@ public:
     }
 
     ~ProjectPlay() override {
-        if (exportWorker_) {
-            disconnect(exportWorker_.get(), nullptr, this, nullptr);
-            exportWorker_->requestInterruption();
-            exportWorker_->wait();
+        if (inventoryWorker_) {
+            disconnect(inventoryWorker_.get(), nullptr, this, nullptr);
+            inventoryWorker_->requestInterruption();
+            inventoryWorker_->wait();
         }
         disconnect(&process_, nullptr, this, nullptr);
         if (process_.state() != QProcess::NotRunning) {
@@ -157,6 +168,55 @@ public:
         startCook({}, std::move(result), QFileInfo(outputDirectory).absoluteFilePath());
     }
 
+    void verifyCooked(const QString& directory, PlayLaunchResult result) {
+        if (busy() || directory.isEmpty()) {
+            if (result) result(false);
+            return;
+        }
+        result_ = std::move(result);
+        const auto root = QFileInfo(directory).absoluteFilePath();
+        output_->setPlainText(QStringLiteral("Verifying %1").arg(QDir::toNativeSeparators(root)));
+        if (!result_) {
+            outputDock_->show();
+        }
+        status_->showMessage(QStringLiteral("Checking cooked files…"));
+        auto verification = std::make_shared<CookVerification>();
+        runInventoryTask(Phase::Verifying, [root, verification] {
+            *verification = verifyCookManifest(root);
+        }, [this, verification] {
+            if (verification->matches) {
+                const auto message = QStringLiteral("Cooked files match the manifest.");
+                output_->appendPlainText(message);
+                complete(message, true);
+                return;
+            }
+            const auto data = QJsonDocument::fromJson(verification->report.toUtf8()).object();
+            const auto error = data.value(QStringLiteral("error")).toString();
+            if (!error.isEmpty()) {
+                fail(error);
+                return;
+            }
+            const auto appendPaths = [&](const QString& key, const QString& label) {
+                const auto paths = data.value(key).toArray();
+                if (paths.isEmpty()) {
+                    return;
+                }
+                output_->appendPlainText(QStringLiteral("%1 (%2)").arg(label).arg(paths.size()));
+                constexpr qsizetype limit = 75;
+                for (qsizetype index = 0; index < std::min(paths.size(), limit); ++index) {
+                    output_->appendPlainText(QStringLiteral("  %1").arg(paths.at(index).toString()));
+                }
+                if (paths.size() > limit) {
+                    output_->appendPlainText(QStringLiteral("  Run --verify-cook to list every path."));
+                }
+            };
+            appendPaths(QStringLiteral("changed"), QStringLiteral("Changed files"));
+            appendPaths(QStringLiteral("missing"), QStringLiteral("Missing files"));
+            appendPaths(QStringLiteral("unexpected"), QStringLiteral("Unexpected files"));
+            complete(QStringLiteral("Cooked files differ from the manifest."));
+        });
+    }
+
     void launch(const QString& id, PlayLaunchResult result) {
         const auto profile = std::ranges::find_if(profiles_, [&](const ResolvedProfile& entry) {
             return QString::fromStdString(entry.config->id) == id;
@@ -170,7 +230,7 @@ public:
     }
 
 private:
-    enum class Phase { Idle, Building, Cooking, Exporting, Playing, Stopping, CaptureTimedOut };
+    enum class Phase { Idle, Building, Cooking, Exporting, Verifying, Playing, Stopping, CaptureTimedOut };
 
     bool stopping() const { return phase_ == Phase::Stopping || phase_ == Phase::CaptureTimedOut; }
 
@@ -228,6 +288,9 @@ private:
             exportCook_->setEnabled(!busy() && canCookCurrentScene());
             exportCook_->setToolTip(canCookCurrentScene() ? QStringLiteral("Cook the saved scene to a new folder")
                 : QStringLiteral("These cook tools support the startup scene only."));
+        }
+        if (verifyCook_) {
+            verifyCook_->setEnabled(!busy());
         }
         if (stop_) {
             stop_->setEnabled(busy() && !stopping());
@@ -308,6 +371,7 @@ private:
             }
         }
         phase_ = Phase::Cooking;
+        cookedScene_ = currentScene_;
         updateActions();
         status_->showMessage(QStringLiteral("Cooking saved scene…"));
         output_->appendPlainText(QStringLiteral("Cooking %1\n").arg(descriptor_));
@@ -315,7 +379,7 @@ private:
         QStringList arguments{descriptor_, stage_->path()};
         sceneArgument_.clear();
         if (cook_->supportsSceneSelection) {
-            sceneArgument_ = QStringLiteral("--scene=") + QString::fromStdString(currentScene_);
+            sceneArgument_ = QStringLiteral("--scene=") + QString::fromStdString(cookedScene_);
             arguments.append(sceneArgument_);
         }
         process_.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
@@ -434,8 +498,8 @@ private:
         captureTimer_.stop();
         updateActions();
         status_->showMessage(QStringLiteral("Stopping…"));
-        if (exportWorker_) {
-            exportWorker_->requestInterruption();
+        if (inventoryWorker_) {
+            inventoryWorker_->requestInterruption();
             return;
         }
         stopTimer_.start(1500);
@@ -458,7 +522,7 @@ private:
                 return;
             }
             if (capture_ && capture_->manifest) {
-                const auto error = writeCookManifest(stage_->path(), currentScene_,
+                const auto error = writeCookManifest(stage_->path(), cookedScene_,
                     captureStage_->filePath(QStringLiteral("frame.cook.json")), capture_->deadline);
                 if (!error.isEmpty()) {
                     fail(error);
@@ -510,28 +574,37 @@ private:
             fail(QStringLiteral("The cooker already created phlosion-cook.json. The export did not replace it."));
             return;
         }
-        phase_ = Phase::Exporting;
         status_->showMessage(QStringLiteral("Preparing cook manifest…"));
         auto error = std::make_shared<QString>();
-        exportWorker_.reset(QThread::create([root = stage_->path(), scene = currentScene_, manifest, error] {
+        runInventoryTask(Phase::Exporting, [root = stage_->path(), scene = cookedScene_, manifest, error] {
             try {
                 *error = writeCookManifest(root, scene, manifest, std::nullopt);
             } catch (const std::exception& failure) {
                 *error = QString::fromUtf8(failure.what());
             }
-        }));
-        connect(exportWorker_.get(), &QThread::finished, this, [this, error] {
-            exportWorker_->wait();
-            exportWorker_.reset();
-            if (stopping()) {
-                finishStopping();
-            } else if (!error->isEmpty()) {
+        }, [this, error] {
+            if (!error->isEmpty()) {
                 fail(*error);
             } else {
                 publishExport();
             }
+        });
+    }
+
+    void runInventoryTask(Phase phase, std::function<void()> work, std::function<void()> finished) {
+        phase_ = phase;
+        updateActions();
+        inventoryWorker_.reset(QThread::create(std::move(work)));
+        connect(inventoryWorker_.get(), &QThread::finished, this, [this, finished = std::move(finished)] {
+            inventoryWorker_->wait();
+            inventoryWorker_.reset();
+            if (stopping()) {
+                finishStopping();
+            } else {
+                finished();
+            }
         }, Qt::QueuedConnection);
-        exportWorker_->start();
+        inventoryWorker_->start();
     }
 
     void publishExport() {
@@ -605,6 +678,7 @@ private:
         captureStage_.reset();
         capture_.reset();
         exportDirectory_.clear();
+        cookedScene_.clear();
         phase_ = Phase::Idle;
         buildingProfile_ = nullptr;
         updateActions();
@@ -620,12 +694,14 @@ private:
     QString api_;
     std::string startupScene_;
     std::string currentScene_;
+    std::string cookedScene_;
     QString sceneArgument_;
     QStatusBar* status_;
     std::function<void()> standaloneStarted_;
     std::vector<ResolvedProfile> profiles_;
     QAction* play_ = nullptr;
     QAction* exportCook_ = nullptr;
+    QAction* verifyCook_ = nullptr;
     QAction* stop_ = nullptr;
     QDockWidget* outputDock_ = nullptr;
     QPlainTextEdit* output_ = nullptr;
@@ -640,7 +716,7 @@ private:
     QTimer buildTimer_;
     std::unique_ptr<QTemporaryDir> stage_;
     std::unique_ptr<QTemporaryDir> captureStage_;
-    std::unique_ptr<QThread> exportWorker_;
+    std::unique_ptr<QThread> inventoryWorker_;
     QProcess process_;
     QTimer stopTimer_;
     QTimer captureTimer_;
@@ -686,7 +762,8 @@ ProjectPlayControls addProjectPlayControls(
         [controls](const QString& renderer) { controls->setRenderer(renderer); },
         [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); },
         [controls](CookedPlayCapture capture, PlayLaunchResult result) { controls->captureCooked(std::move(capture), std::move(result)); },
-        [controls](const QString& output, PlayLaunchResult result) { controls->exportCooked(output, std::move(result)); }
+        [controls](const QString& output, PlayLaunchResult result) { controls->exportCooked(output, std::move(result)); },
+        [controls](const QString& directory, PlayLaunchResult result) { controls->verifyCooked(directory, std::move(result)); }
     };
 }
 

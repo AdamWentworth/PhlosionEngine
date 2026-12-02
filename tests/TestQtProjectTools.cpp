@@ -605,14 +605,16 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
         [&] { ++standaloneStarts; });
     play.selectScene("fixture/alternate");
     QAction* cook = nullptr;
+    QAction* stop = nullptr;
     for (auto* action : window.findChildren<QAction*>()) {
         if (action->text() == QStringLiteral("Cook && Play")) {
             cook = action;
-            break;
+        } else if (action->text() == QStringLiteral("Stop")) {
+            stop = action;
         }
     }
     auto* output = window.findChild<QPlainTextEdit*>();
-    if (!cook || !cook->isEnabled() || !output) {
+    if (!cook || !cook->isEnabled() || !stop || !output) {
         return false;
     }
 
@@ -713,13 +715,47 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     if (collision != false || !existingFolder.exists() || !existingFolder.isEmpty() || !QDir().rmdir(package)) {
         return false;
     }
-    if (exportPackage() != true || exportPackage() != false || standaloneStarts != 1 ||
+    const auto exported = resultOf([&](qt::PlayLaunchResult done) {
+        play.exportCooked(package, std::move(done));
+        play.selectScene("fixture/scene");
+    });
+    if (exported != true || exportPackage() != false || standaloneStarts != 1 ||
         !QDir(destination.path()).entryList({QStringLiteral(".phlosion-cook-*")}, QDir::Dirs | QDir::Hidden).isEmpty()) {
         return false;
     }
     QFile exportedInventory(existingFolder.filePath(QStringLiteral("phlosion-cook.json")));
-    return QFileInfo::exists(existingFolder.filePath(QStringLiteral("scene.txt"))) &&
-        exportedInventory.open(QIODevice::ReadOnly) && exportedInventory.readAll() == manifestBytes;
+    if (!exportedInventory.open(QIODevice::ReadOnly) || exportedInventory.readAll() != manifestBytes) {
+        return false;
+    }
+    const auto verifyPackage = [&] {
+        return resultOf([&](qt::PlayLaunchResult done) { play.verifyCooked(package, std::move(done)); });
+    };
+    const auto cancelled = resultOf([&](qt::PlayLaunchResult done) {
+        play.verifyCooked(package, std::move(done));
+        stop->trigger();
+    });
+    if (cancelled != false || play.busy() || !cook->isEnabled()) {
+        return false;
+    }
+    if (verifyPackage() != true || !output->toPlainText().contains(QStringLiteral("Cooked files match the manifest."))) {
+        return false;
+    }
+    QFile sceneData(existingFolder.filePath(QStringLiteral("scene.txt")));
+    if (!sceneData.open(QIODevice::Append) || sceneData.write("changed") != 7) {
+        return false;
+    }
+    sceneData.close();
+    QFile extra(existingFolder.filePath(QStringLiteral("extra.txt")));
+    if (!extra.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    extra.close();
+    if (verifyPackage() != false || !output->toPlainText().contains(QStringLiteral("Changed files (1)\n  scene.txt")) ||
+        !output->toPlainText().contains(QStringLiteral("Unexpected files (1)\n  extra.txt"))) {
+        return false;
+    }
+    return sceneData.remove() && extra.remove() && verifyPackage() == false &&
+        output->toPlainText().contains(QStringLiteral("Missing files (1)\n  scene.txt")) && standaloneStarts == 1;
 }
 
 bool rendererPreferences(const QString& fixture) {
