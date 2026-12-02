@@ -98,7 +98,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     tool = binary / f"PhlosionSceneEdit{executable_suffix}"
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
-    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews", "prepare_transforms"}
+    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews",
+                  "prepare_transforms", "prepare_asset_placement"}
     environment = None
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
@@ -149,12 +150,33 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                                                     "category": selected["category"].split("/")[0]})
         assert any(item["id"] == selected["id"] for item in matches["assets"])
         assert (await call(client, "list_assets", {"category": "fixture/no-such-category"}))["total"] == 0
+        placeable = next(item for item in assets if item["scene_instantiable"])
+        placement = await call(client, "prepare_asset_placement", {"asset_id": placeable["id"]})
+        saved_scene = await call(client, "inspect_scene")
+        assert placement["expected_object_ids"] == sorted(item["id"] for item in saved_scene["layout_objects"])
+        await rejects(client, "prepare_asset_placement", {"asset_id": "fixture/missing"}, "unavailable for scene placement")
+        placement_path = root / "prepared placement.json"
+        placement_path.write_text(json.dumps(placement), encoding="utf-8")
+        placement_command = [tool, f"--project={descriptor}", "--scene=fixture/scene",
+                             f"--placement-plan={placement_path}"]
+        examined = subprocess.run(placement_command, check=True, capture_output=True, text=True, timeout=30)
+        prefix = "[PhlosionSceneEdit] "
+        report_line, = (line[len(prefix):] for line in examined.stdout.splitlines() if line.startswith(prefix))
+        assert json.loads(report_line)["scene_asset_placement"] == placeable
+        for change, diagnostic in (
+            ({"expected_object_ids": ids[:1]}, "object list changed"),
+            ({"asset_path": "fixture/changed-reference"}, "planned asset changed"),
+            ({"scene_id": "fixture/alternate"}, "different project or scene"),
+        ):
+            placement_path.write_text(json.dumps(placement | change), encoding="utf-8")
+            rejected = subprocess.run(placement_command, capture_output=True, text=True, timeout=30)
+            assert rejected.returncode == 1 and diagnostic in rejected.stderr, rejected.stderr
+        assert authored.read_bytes() == original
         plan = await call(client, "prepare_transforms", {"edits": requested})
         plan_path = root / "prepared plan.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         review_command = [tool, f"--project={descriptor}", "--scene=fixture/scene", f"--plan={plan_path}"]
         examined = subprocess.run(review_command, check=True, capture_output=True, text=True, timeout=30)
-        prefix = "[PhlosionSceneEdit] "
         report_line, = (line[len(prefix):] for line in examined.stdout.splitlines() if line.startswith(prefix))
         proposal = json.loads(report_line)["scene_transform_plan"]
         assert [entry["before"]["id"] for entry in proposal] == ids

@@ -677,6 +677,7 @@ target_link_libraries(engine_runtime PUBLIC Engine)
 phlosion_apply_settings(engine_runtime)
 
 add_library(engine_editor_core STATIC
+    src/engine/editor/EditorAssetPlacement.cpp
     src/engine/editor/EditorAssetBrowser.cpp
     src/engine/editor/EditorDynamicLibrary.cpp
     src/engine/editor/EditorGameplayReload.cpp

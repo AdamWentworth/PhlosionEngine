@@ -1,4 +1,5 @@
 #include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneTransformScript.h"
@@ -25,12 +26,14 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--game-previews] [--script=<path> | --plan=<path>] [--write]";
+                        "[--asset=<id-or-path>] [--game-previews] "
+                        "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]";
 
 struct Options {
     std::filesystem::path project;
     std::filesystem::path script;
     std::filesystem::path plan;
+    std::filesystem::path placementPlan;
     std::string scene;
     std::string asset;
     std::string assetQuery;
@@ -69,6 +72,8 @@ Options parseOptions(int argc, char** argv) {
             options.script = value;
         } else if (name == "--plan" && options.plan.empty()) {
             options.plan = value;
+        } else if (name == "--placement-plan" && options.placementPlan.empty()) {
+            options.placementPlan = value;
         } else if (name == "--scene" && options.scene.empty()) {
             options.scene = value;
         } else if (name == "--asset" && options.asset.empty()) {
@@ -92,7 +97,8 @@ Options parseOptions(int argc, char** argv) {
         }
     }
     if (options.project.empty() || (options.write && options.script.empty() && options.plan.empty()) ||
-        (!options.script.empty() && !options.plan.empty())) {
+        (!options.script.empty() && !options.plan.empty()) ||
+        (!options.placementPlan.empty() && (!options.script.empty() || !options.plan.empty()))) {
         throw std::runtime_error(kUsage);
     }
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
@@ -171,6 +177,10 @@ void editScene(const Options& options) {
     if (!options.plan.empty()) {
         plan = GuardedSceneTransformPlan::read(options.plan);
     }
+    std::optional<GuardedAssetPlacementPlan> placement;
+    if (!options.placementPlan.empty()) {
+        placement = GuardedAssetPlacementPlan::read(options.placementPlan);
+    }
     if (!descriptor.editorPackages.empty()) {
         throw std::runtime_error("This scene tool cannot open projects that require desktop editor packages.");
     }
@@ -193,9 +203,13 @@ void editScene(const Options& options) {
 
     json assetReport;
     json catalog;
-    if (options.assets || !options.asset.empty()) {
+    json placementReport;
+    if (options.assets || !options.asset.empty() || placement) {
         auto assets = discoverCookedAssets(path.parent_path(), descriptor);
         appendProjectAssets(*runtime, assets);
+        if (placement) {
+            placementReport = describeWorkspaceAsset(placement->resolve(descriptor.projectId, descriptor.startupSceneId, assets, *runtime));
+        }
         if (!options.asset.empty()) {
             auto match = std::ranges::find(assets, options.asset, &WorkspaceAsset::id);
             if (match == assets.end()) {
@@ -249,6 +263,9 @@ void editScene(const Options& options) {
     }
     if (options.gamePreviews) {
         report["game_previews"] = gamePreviews(*runtime, descriptor.startupSceneId);
+    }
+    if (placement) {
+        report["scene_asset_placement"] = std::move(placementReport);
     }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
 }

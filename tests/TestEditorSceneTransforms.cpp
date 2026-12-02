@@ -1,7 +1,11 @@
+#include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneTransforms.h"
+
+#include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -253,6 +257,47 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     check(!commands.applyBatch(staleGroup, error) && error.find("changed on disk") != std::string::npos &&
           sceneBytes() == externalBytes && commands.inspect("marker")->transform == group[0].after &&
           commands.inspect(copiedId)->transform == group[1].after, "stale batch replaced or partially changed the scene");
+
+    const auto placementScene = (folder / "placement.scene.json").generic_string();
+    auto placementContext = scene;
+    placementContext.authoredScenePath = placementScene.c_str();
+    check(other->openScene(placementContext, &error), "fixture could not open the placement scene");
+    otherCommands.sceneOpened();
+    std::vector<WorkspaceAsset> assets;
+    appendProjectAssets(*other, assets);
+    const auto asset = std::ranges::find(assets, true, &WorkspaceAsset::sceneInstantiable);
+    check(asset != assets.end(), "fixture has no placeable asset");
+    auto objects = nlohmann::json::array();
+    for (std::size_t index = 0; index < other->layoutObjectCount(); ++index) {
+        objects.push_back(other->layoutObject(index).stableId);
+    }
+    const auto planPath = folder / "placement plan.json";
+    {
+        const nlohmann::json payload{{"schema", "phlosion-asset-placement-plan-v1"},
+            {"project_id", "phlosion-public-asset-fixture"}, {"scene_id", scene.sceneId},
+            {"asset_id", asset->id}, {"asset_path", asset->path}, {"asset_type", asset->typeName},
+            {"expected_object_ids", objects}};
+        std::ofstream(planPath, std::ios::binary) << payload.dump();
+    }
+    const auto placement = GuardedAssetPlacementPlan::read(planPath);
+    const auto resolvePlacement = [&]() -> const WorkspaceAsset& {
+        return placement.resolve("phlosion-public-asset-fixture", scene.sceneId, assets, *other);
+    };
+    check(resolvePlacement().id == asset->id && !std::filesystem::exists(placementScene),
+          "placement review changed the authored scene");
+    std::string created;
+    check(other->instantiateAsset(resolvePlacement().id.c_str(), &created, &error) &&
+          otherCommands.inspect(created).has_value() && std::filesystem::is_regular_file(placementScene),
+          "approved placement was not saved");
+    bool stale = false;
+    try {
+        resolvePlacement();
+    } catch (const std::runtime_error& failure) {
+        stale = std::string_view(failure.what()).find("object list changed") != std::string_view::npos;
+    }
+    check(stale, "the approved placement plan was accepted again against a changed scene");
+    check(otherCommands.undo(error) && !otherCommands.inspect(created).has_value() &&
+          resolvePlacement().id == asset->id, "one undo did not restore the pre-placement scene");
 }
 
 } // namespace

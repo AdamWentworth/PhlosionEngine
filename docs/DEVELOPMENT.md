@@ -342,6 +342,13 @@ review shows saved and proposed values. Projects with the matching preview
 capability also show the draft in the Scene viewport. **Cancel** discards the
 draft. **Save Changes** writes the whole plan as one undoable scene edit.
 
+Use **Edit > Review Asset Placement…** to open a plan from
+`prepare_asset_placement`. Qt checks the project, scene, current object IDs,
+and asset reference. It shows the asset preview when available. **Add to
+Scene** uses the project's usual placement and undo commands.
+`PhlosionSceneEdit --placement-plan=<file>` checks the same plan from the
+command line and reports the resolved asset.
+
 Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
 preselect a scenario offered by that scene. Add `--play-game-preview` to start
 Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game

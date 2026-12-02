@@ -315,6 +315,24 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return scene.run(f"--asset={asset_id}")["asset"]
 
     @server.tool(annotations=read_only)
+    def prepare_asset_placement(asset_id: ObjectId) -> dict[str, Any]:
+        """Prepare a guarded placement plan for review in Qt without changing the saved scene."""
+        report = scene.run("--assets")
+        matches = [asset for asset in report["assets"] if asset["id"] == asset_id]
+        if len(matches) != 1 or not matches[0]["scene_instantiable"]:
+            raise ToolError(f"Asset {asset_id!r} is unavailable for scene placement.")
+        asset = matches[0]
+        return {
+            "schema": "phlosion-asset-placement-plan-v1",
+            "project_id": scene.project_id,
+            "scene_id": scene.scene_id,
+            "asset_id": asset_id,
+            "asset_path": asset["path"],
+            "asset_type": asset["type"],
+            "expected_object_ids": sorted(item["id"] for item in report["layout_objects"]),
+        }
+
+    @server.tool(annotations=read_only)
     def list_game_previews() -> dict[str, Any]:
         """Read the Game scenarios offered in the selected project scene."""
         return {"scene_id": scene.scene_id, "scenarios": scene.run("--game-previews")["game_previews"]}

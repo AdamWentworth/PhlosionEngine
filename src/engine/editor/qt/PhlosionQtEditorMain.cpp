@@ -1,4 +1,5 @@
 #include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorGamePreviewRouting.h"
@@ -52,6 +53,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPlainTextEdit>
@@ -819,15 +821,18 @@ public:
         refreshPlacementControls();
     }
 
-    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& reviewPlan) {
+    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& reviewPlan,
+                           QAction& reviewPlacement) {
         duplicate_ = &duplicate;
         remove_ = &remove;
         translateSelection_ = &translateSelection;
         reviewPlan_ = &reviewPlan;
+        reviewPlacement_ = &reviewPlacement;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
         connect(&translateSelection, &QAction::triggered, this, &SceneViewport::translateSelectedObjects);
         connect(&reviewPlan, &QAction::triggered, this, &SceneViewport::reviewTransformPlan);
+        connect(&reviewPlacement, &QAction::triggered, this, &SceneViewport::reviewAssetPlacement);
         refreshPlacementControls();
     }
 
@@ -1965,6 +1970,47 @@ private:
         }
     }
 
+    void reviewAssetPlacement() {
+        cancelDrag();
+        if (!editingScene() || !assets_) {
+            return;
+        }
+        const auto path = QFileDialog::getOpenFileName(workspace_, QStringLiteral("Open Asset Placement Plan"),
+            QFileInfo(project_.path).absolutePath(), QStringLiteral("JSON plans (*.json)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        try {
+            const auto plan = GuardedAssetPlacementPlan::read(QFileInfo(path).filesystemFilePath());
+            const auto resolve = [&]() -> const WorkspaceAsset& {
+                return plan.resolve(project_.descriptor.projectId, sceneId_, qt::assetBrowserAssets(*assets_), runtime_);
+            };
+            const auto asset = resolve();
+            if (asset.previewable3d) {
+                previewAsset(asset);
+            }
+            QMessageBox review(QMessageBox::Question, QStringLiteral("Review Asset Placement"),
+                QStringLiteral("Add %1 to the current scene?").arg(QString::fromStdString(asset.displayName)),
+                QMessageBox::Cancel, workspace_);
+            review.setTextFormat(Qt::PlainText);
+            review.setInformativeText(QString::fromStdString(asset.id));
+            auto* add = review.addButton(QStringLiteral("Add to Scene"), QMessageBox::AcceptRole);
+            review.setDefaultButton(QMessageBox::Cancel);
+            review.exec();
+            if (review.clickedButton() == add) {
+                const auto approved = resolve();
+                placeAsset(approved);
+            } else if (previewRuntime_) {
+                showScene();
+            }
+        } catch (const std::exception& error) {
+            if (previewRuntime_) {
+                showScene();
+            }
+            showMessage(QString::fromUtf8(error.what()), 10000);
+        }
+    }
+
     bool canDeleteSelection() const {
         if (selectedIds_.size() <= 1) {
             return (selectedObject().capabilities & EditorProjectLayoutDelete) != 0;
@@ -2065,6 +2111,9 @@ private:
         }
         if (reviewPlan_) {
             reviewPlan_->setEnabled(editing && runtime_.layoutObjectCount() > 0);
+        }
+        if (reviewPlacement_) {
+            reviewPlacement_->setEnabled(editing && assets_);
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
@@ -2553,6 +2602,7 @@ private:
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
     QPointer<QAction> reviewPlan_;
+    QPointer<QAction> reviewPlacement_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2693,6 +2743,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
     auto* translateSelection = edit->addAction(QStringLiteral("&Translate Selected Objects…"));
     auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
+    auto* reviewPlacement = edit->addAction(QStringLiteral("Review Asset &Placement…"));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
@@ -2736,7 +2787,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan);
+    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan, *reviewPlacement);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);

@@ -47,6 +47,8 @@ directory. Use a project and plugin you trust to run locally.
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,
   `rotation_degrees`, `scale`, or `suppressed`.
+- `prepare_asset_placement` returns a plan for a placeable asset ID. It
+  records the scene's existing object IDs and the asset reference.
 - `list_game_previews` returns the Game scenarios available in the selected
   scene, including their IDs and descriptions.
 
@@ -54,6 +56,11 @@ Save the structured result from `prepare_transforms` as a JSON file and open
 it from **Edit > Review Transform Plan…** in Qt. The editor checks its guards
 and shows which values would change. You can preview and save a plan from a
 read-only bridge through this explicit review. Cancel keeps the saved scene.
+
+Save the structured result from `prepare_asset_placement` as JSON and open
+it from **Edit > Review Asset Placement…**. Qt checks the plan, shows the
+asset preview when supported, and asks whether to add it to Scene. The
+project chooses the default placement and records its usual undo edit.
 
 Start the bridge with `--allow-write` to add `apply_transforms`. Pass the
 prepared plan as `plan`. The engine checks the project, scene, and full
