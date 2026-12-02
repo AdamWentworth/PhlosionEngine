@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 
+set(game_timeout 45)
+set(scene_timeout 30)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    # Software Vulkan needs a longer startup budget for hidden captures.
+    set(game_timeout 120)
+    set(scene_timeout 60)
+endif()
+
 file(MAKE_DIRECTORY "${TEST_ROOT}")
 set(screenshot "${TEST_ROOT}/game.png")
 set(metrics "${TEST_ROOT}/metrics.json")
@@ -17,7 +25,7 @@ execute_process(
         --game-preview=fixture/marker-playback --play-game-preview --fixed-delta=0.016666667
         --open-scene-at=5:fixture/alternate --frames=8
         "--state-directory=${profile}" "--metrics-output=${metrics}"
-    TIMEOUT 45 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    TIMEOUT ${game_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${TEST_ROOT}/editor.log" "${output}\n${errors}")
 if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}")
     message(FATAL_ERROR "Hidden Qt viewport failed (${result}). See ${TEST_ROOT}/editor.log")
@@ -56,7 +64,7 @@ execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=3
         --viewport-size=640x360 --scene-camera-position=3,4,6 --scene-camera-target=0,1,-2 --select-object=marker
         --reload-scene-at=1 "--metrics-output=${camera_metrics}"
-    TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    TIMEOUT ${scene_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${camera_metrics}" OR
     NOT output MATCHES "reloaded=fixture/scene after-frame=1")
     message(FATAL_ERROR "Reloading the Scene with an explicit camera failed (${result}).\n${output}\n${errors}")
@@ -89,7 +97,7 @@ file(REMOVE "${framed_metrics}")
 execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
         --viewport-size=640x360 --select-object=marker --select-object=board --frame-selection "--metrics-output=${framed_metrics}"
-    TIMEOUT 30 RESULT_VARIABLE result ERROR_VARIABLE errors)
+    TIMEOUT ${scene_timeout} RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${framed_metrics}")
     message(FATAL_ERROR "Could not frame the requested Scene object (${result}).\n${errors}")
 endif()

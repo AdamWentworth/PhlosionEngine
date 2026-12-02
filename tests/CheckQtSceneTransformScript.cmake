@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
+set(editor_timeout 30)
+set(runtime_timeout 20)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    set(editor_timeout 60)
+    set(runtime_timeout 75)
+endif()
+
 string(RANDOM LENGTH 12 suffix)
 set(root "${TEST_ROOT}/scene editing ${suffix}")
 set(project "${root}/phlosion.project.json")
@@ -18,7 +25,7 @@ function(run_editor case frame_count script)
         --hidden --viewport-size=640x360 "--frames=${frame_count}"
         "--state-directory=${root}/profile" "--metrics-output=${metrics}"
         "--scene-transform-script=${root}/steps.json"
-        TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+        TIMEOUT ${editor_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${root}/${case}.log" "${output}\n${errors}")
     if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${root}/${case}.png" OR
         NOT output MATCHES "size=640x360 frame=2")
@@ -55,7 +62,7 @@ function(cook_and_capture case)
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_DEFER} "0")
     execute_process(COMMAND "${RUNTIME}" "--api=${API}" "--cooked-root=${cooked}"
         "--handshake=${report}" --logical-frame=0 --screenshot-frame=2
-        TIMEOUT 20 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+        TIMEOUT ${runtime_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${root}/runtime-${case}.log" "${output}\n${errors}")
     if (NOT result STREQUAL "0" OR NOT EXISTS "${report}" OR NOT EXISTS "${root}/runtime-${case}.png")
         message(FATAL_ERROR "The standalone runtime did not render ${case} (${result}). See ${root}/runtime-${case}.log")
@@ -133,7 +140,7 @@ function(reject_editor case error_pattern script)
     file(WRITE "${root}/${case}-steps.json" "${script}")
     execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --hidden --frames=3
         "--state-directory=${root}/profile" "--scene-transform-script=${root}/${case}-steps.json"
-        TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+        TIMEOUT ${editor_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${root}/${case}.log" "${output}\n${errors}")
     file(SHA256 "${scene}" after)
     if (NOT result STREQUAL "1" OR NOT errors MATCHES "${error_pattern}" OR NOT after STREQUAL before)
