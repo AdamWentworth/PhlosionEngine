@@ -98,13 +98,13 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     tool = binary / f"PhlosionSceneEdit{executable_suffix}"
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
-    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "prepare_transforms"}
+    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews", "prepare_transforms"}
     environment = None
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
             shutil.copy2(binary / f"{name}{executable_suffix}", root)
         arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
-        read_tools.update({"capture_viewport", "capture_cooked_scene", "preview_transforms"})
+        read_tools.update({"capture_viewport", "capture_cooked_scene", "capture_game_preview", "preview_transforms"})
         if sys.platform == "win32":
             for name in ("dxcompiler.dll", "dxil.dll"):
                 shutil.copy2(binary / name, root)
@@ -116,12 +116,17 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
     cooked_baseline = {}
+    game_baseline = {}
     previews = {}
     async with Client(read_only, read_timeout_seconds=125) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools
         assert all(tool.annotations.read_only_hint for tool in tools)
+        games = await call(client, "list_game_previews")
+        assert games["scene_id"] == "fixture/scene"
+        scenario, = games["scenarios"]
+        assert scenario["id"] == "fixture/marker-playback" and scenario["scene_id"] == "fixture/scene"
         report = await call(client, "inspect_scene", {"object_ids": ids})
         assert [item["id"] for item in report["layout_objects"]] == ids
         assert all(item["coordinate_system"] and item["editable"]["translation"] for item in report["layout_objects"])
@@ -165,6 +170,10 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             single = await call(client, "prepare_transforms", {"edits": requested[:1]})
             for renderer in renderers:
                 baseline[renderer] = await viewport(client, renderer)
+                game, playback = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
+                assert playback["game_preview"] == scenario["id"] and playback["render_frame"] == 8
+                assert playback["game_ticks"] > 0, playback
+                game_baseline[renderer] = game
                 cooked_baseline[renderer] = await cooked_scene(client, renderer)
                 one_object = await preview(client, renderer, single)
                 previews[renderer] = await preview(client, renderer, plan)
@@ -182,6 +191,14 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             assert (await viewport(client, "vulkan")) == baseline["vulkan"]
             marker = next(item["id"] for item in assets if item["id"].startswith("fixture/mesh/marker-"))
             assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
+            game_args = {"preview_id": scenario["id"], "renderer": "vulkan"}
+            _, later = await capture(client, "capture_game_preview", {**game_args, "render_frame": 16})
+            assert later["render_frame"] == 16 and later["game_ticks"] > playback["game_ticks"]
+            await rejects(client, "capture_game_preview", {**game_args, "preview_id": "fixture/missing"}, "No unique Game scenario")
+            events = [{"frame": 30, "key": "Right", "down": True}]
+            await rejects(client, "capture_game_preview", {**game_args, "key_events": events}, "fit inside the capture")
+            events[0]["frame"] = 5
+            await rejects(client, "capture_game_preview", {**game_args, "key_events": events}, "SDL Game input extension")
         assert authored.read_bytes() == original
 
     writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"], env=environment)
@@ -207,6 +224,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert saved != original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == previews[renderer] != before
+            game, _ = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
+            assert game != game_baseline[renderer]
             image, objects, inventory = await cooked_scene(client, renderer)
             previous_image, previous_objects, previous_inventory = cooked_baseline[renderer]
             assert image != previous_image and inventory != previous_inventory
@@ -219,6 +238,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == before
             assert (await cooked_scene(client, renderer)) == cooked_baseline[renderer]
+            game, _ = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
+            assert game == game_baseline[renderer]
 
     if qt_editor is not None:
         startup_only = root / "startup-only.project.json"
@@ -235,6 +256,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
+        print("Verified bounded Game scenario captures and fixed tick counts through the save and reverse workflow.")
         print("Verified cooked standalone images, object poses and file inventories before save, after save and after reversing it.")
 
 

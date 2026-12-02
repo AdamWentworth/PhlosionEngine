@@ -6,6 +6,7 @@
 #include "engine/render/Camera3D.h"
 
 #include <optional>
+#include <cstdint>
 #include <set>
 #include <string>
 
@@ -45,6 +46,7 @@ public:
     bool usesSdlInput() const { return sdlInput_.has_value(); }
     bool canStep() const;
     double remainder() const;
+    std::uint64_t fixedTicks() const { return fixedTicks_; }
     Camera3D& camera() { return camera_; }
 
 private:
@@ -59,6 +61,7 @@ private:
     bool initialized_ = false;
     float simulationSeconds_ = 0.0f;
     double accumulator_ = 0.0;
+    std::uint64_t fixedTicks_ = 0;
     std::set<InputEvent::Key> heldKeys_;
     std::set<InputEvent::MouseButton> heldButtons_;
     int pointerX_ = 0;

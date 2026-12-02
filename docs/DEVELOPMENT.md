@@ -413,6 +413,9 @@ Pass `--scene=<id>` to select the startup scene and `--script=<path>` to run
 the same steps as a Qt launch. Frame numbers specify order in the terminal.
 Use `--plan=<path>` to check a prepared JSON plan and read each proposed
 transform in `scene_transform_plan`. Add `--write` to save the checked plan.
+Pass `--game-previews` to list the scenarios the project offers for the open
+scene. Hidden Qt metrics for a running Game scenario report `game_ticks`,
+which counts the fixed updates processed since that scenario started.
 Pass `--assets` to include the Qt Asset Browser catalog, including mounted
 prefabs and project runtime assets. Prefab dependency counts and content hashes
 come from the cooked file header.

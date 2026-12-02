@@ -25,7 +25,7 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--script=<path> | --plan=<path>] [--write]";
+                        "[--asset=<id-or-path>] [--game-previews] [--script=<path> | --plan=<path>] [--write]";
 
 struct Options {
     std::filesystem::path project;
@@ -38,6 +38,7 @@ struct Options {
     AssetBrowserFilters assetFilters;
     bool write = false;
     bool assets = false;
+    bool gamePreviews = false;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -51,6 +52,10 @@ Options parseOptions(int argc, char** argv) {
         }
         if (arg == "--assets" && !options.assets) {
             options.assets = true;
+            continue;
+        }
+        if (arg == "--game-previews" && !options.gamePreviews) {
+            options.gamePreviews = true;
             continue;
         }
         if (separator == std::string_view::npos || separator + 1 == arg.size()) {
@@ -129,6 +134,21 @@ json layoutObjects(const IEditorProjectRuntime& runtime) {
         objects.push_back(std::move(entry));
     }
     return objects;
+}
+
+json gamePreviews(const IEditorProjectRuntime& runtime, std::string_view sceneId) {
+    auto scenarios = json::array();
+    const auto count = runtime.gamePreviewCount();
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto preview = runtime.gamePreview(index);
+        if (!preview.id || !*preview.id || (preview.sceneId && *preview.sceneId && preview.sceneId != sceneId)) {
+            continue;
+        }
+        scenarios.push_back({{"id", preview.id}, {"display_name", preview.displayName ? preview.displayName : preview.id},
+            {"group", preview.group ? preview.group : ""}, {"description", preview.description ? preview.description : ""},
+            {"scene_id", preview.sceneId ? preview.sceneId : ""}});
+    }
+    return scenarios;
 }
 
 void editScene(const Options& options) {
@@ -226,6 +246,9 @@ void editScene(const Options& options) {
     }
     if (plan) {
         report["scene_transform_plan"] = std::move(proposal);
+    }
+    if (options.gamePreviews) {
+        report["game_previews"] = gamePreviews(*runtime, descriptor.startupSceneId);
     }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
 }

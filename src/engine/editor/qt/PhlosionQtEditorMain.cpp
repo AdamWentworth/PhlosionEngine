@@ -2512,6 +2512,7 @@ private:
                         .selection = selectedIds_,
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
+                        .gameTicks = game_.active() ? std::optional{game_.fixedTicks()} : std::nullopt,
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,

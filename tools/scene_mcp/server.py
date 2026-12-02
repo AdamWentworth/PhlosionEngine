@@ -23,6 +23,7 @@ Component = Annotated[FiniteFloat, Field(strict=True, ge=-3.4028234663852886e38,
 Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
 Renderer = Literal["auto", "d3d12", "vulkan"]
+GameRenderFrame = Annotated[int, Field(ge=2, le=9999)]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
 QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
@@ -113,6 +114,17 @@ class AppliedTransforms(BaseModel):
     reverse: EditPlan
 
 
+class GameKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    frame: Annotated[int, Field(ge=1, le=10000)]
+    key: Annotated[str, Field(min_length=1, max_length=32)]
+    down: StrictBool
+
+
+GameKeys = Annotated[list[GameKey], Field(max_length=4096)]
+
+
 def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[str, ...], label: str,
                environment: dict[str, str] | None = None) -> str:
     try:
@@ -171,10 +183,12 @@ class SceneCommand:
         ])
         return AppliedTransforms(objects=updated, reverse=reverse)
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
-                *, cooked: bool = False, plan: EditPlan | None = None) -> list[TextContent | ImageContent]:
+                *, cooked: bool = False, plan: EditPlan | None = None, game_preview: str | None = None,
+                render_frame: int = 8, key_events: list[GameKey] | None = None) -> list[TextContent | ImageContent]:
         if plan is not None:
             self.check_plan(plan)
         width, height = 640, 360
+        frames = render_frame + 1 if game_preview is not None else (3 if cooked else 12)
         with TemporaryDirectory(prefix="phlosion-viewport-") as directory:
             temp = Path(directory)
             snapshot = temp / "viewport.png"
@@ -182,7 +196,7 @@ class SceneCommand:
             command = [
                 str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
                 f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
-                "--frames=3" if cooked else "--frames=12", "--fixed-delta=0.016666667",
+                f"--frames={frames}", "--fixed-delta=0.016666667",
                 f"--state-directory={temp / 'state'}", f"--metrics-output={metrics}",
             ]
             timeout = self.timeout
@@ -195,13 +209,21 @@ class SceneCommand:
                 timeout += 2
             else:
                 environment.update(PHLOSION_BACKEND_SCREENSHOT_PATH=str(snapshot),
-                                   PHLOSION_BACKEND_SCREENSHOT_FRAME="8", PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
+                                   PHLOSION_BACKEND_SCREENSHOT_FRAME=str(render_frame), PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
             if asset_id is not None:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
             if plan is not None:
                 script = temp / "preview.json"
                 script.write_text(json.dumps(plan.preview_script(), allow_nan=False), encoding="utf-8")
                 command += [f"--scene-transform-script={script}"]
+            if game_preview is not None:
+                command += [f"--game-preview={game_preview}", "--game-aspect=16:9", "--play-game-preview"]
+                if key_events:
+                    replay = temp / "game-replay.json"
+                    replay.write_text(json.dumps({"schema": "phlosion-sdl-replay-v1", "events": [
+                        {"type": "key", **event.model_dump(mode="json")} for event in key_events
+                    ]}), encoding="utf-8")
+                    command += [f"--input-replay={replay}"]
             label = "Cooked scene capture" if cooked else "Qt capture"
             run_native(command, self.working_directory, timeout,
                        (QT_REPORT_PREFIX, QT_SCENE_REPORT_PREFIX, QT_PLAY_REPORT_PREFIX), label, environment)
@@ -216,9 +238,10 @@ class SceneCommand:
         capture = report.get("capture", {})
         project = report.get("project", {})
         backend = report.get("renderer", {}).get("backend")
+        expected_view = "Game" if game_preview is not None else ("Scene" if asset_id is None else "Asset Preview")
         if (capture.get("host") != "qt" or capture.get("hidden") is not True or
                 capture.get("scene") != self.scene_id or project.get("id") != self.project_id or
-                capture.get("view") != ("Scene" if asset_id is None else "Asset Preview") or
+                capture.get("view") != expected_view or
                 capture.get("requested_asset") != (asset_id or "") or
                 backend not in {"d3d12", "vulkan"} or (renderer != "auto" and renderer != backend)):
             raise ToolError("Qt returned a different project, scene, renderer, or viewport.")
@@ -240,6 +263,12 @@ class SceneCommand:
             if [item["id"] for item in observed] != [edit.object_id for edit in plan.edits]:
                 raise ToolError("Qt returned different scene transform preview objects.")
             result["objects"] = {item["id"]: Transform.from_report(item).model_dump(mode="json") for item in observed}
+        elif game_preview is not None:
+            ticks = capture.get("game_ticks")
+            if (capture.get("game_preview") != game_preview or capture.get("frames") != frames or
+                    type(ticks) is not int or ticks < 0):
+                raise ToolError("Qt returned a different Game scenario or frame count.")
+            result.update(game_preview=game_preview, render_frame=render_frame, game_ticks=ticks)
         else:
             result["asset_id"] = asset_id
         return [TextContent(type="text", text=json.dumps(result)),
@@ -286,6 +315,11 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return scene.run(f"--asset={asset_id}")["asset"]
 
     @server.tool(annotations=read_only)
+    def list_game_previews() -> dict[str, Any]:
+        """Read the Game scenarios offered in the selected project scene."""
+        return {"scene_id": scene.scene_id, "scenarios": scene.run("--game-previews")["game_previews"]}
+
+    @server.tool(annotations=read_only)
     def prepare_transforms(edits: Edits) -> EditPlan:
         """Capture current transforms and prepare a guarded plan for the requested changes."""
         if len({edit.object_id for edit in edits}) != len(edits):
@@ -313,6 +347,22 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             This leaves the project and scene history untouched. Multiple objects require project batch-preview support.
             """
             return scene.capture(qt_editor, renderer, plan=plan)
+
+        @server.tool(annotations=read_only, structured_output=False)
+        def capture_game_preview(preview_id: ObjectId, renderer: Renderer = "auto", render_frame: GameRenderFrame = 8,
+                                 key_events: GameKeys | None = None) -> list[ImageContent | TextContent]:
+            """Run a Game scenario in hidden Qt and return its PNG and fixed game tick count.
+
+            Render frames are zero-based. Optional one-based SDL key events require the project's SDL input adapter.
+            """
+            previews = list_game_previews()["scenarios"]
+            if sum(preview["id"] == preview_id for preview in previews) != 1:
+                raise ToolError(f"No unique Game scenario {preview_id!r} is available in this scene.")
+            event_frames = [event.frame for event in key_events or []]
+            if event_frames and (event_frames != sorted(event_frames) or event_frames[-1] > render_frame + 1):
+                raise ToolError("Game key events must be in frame order and fit inside the capture.")
+            return scene.capture(qt_editor, renderer, game_preview=preview_id, render_frame=render_frame,
+                                 key_events=key_events)
 
         if supports_cook:
             @server.tool(annotations=read_only, structured_output=False)

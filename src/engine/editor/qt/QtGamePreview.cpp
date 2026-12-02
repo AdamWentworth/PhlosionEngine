@@ -80,6 +80,7 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
     }
     simulationSeconds_ = 0.0f;
     accumulator_ = 0.0;
+    fixedTicks_ = 0;
     clock_.suspend();
     state_ = State::Playing;
     return true;
@@ -110,6 +111,7 @@ bool GamePreview::step() {
         return false;
     }
     runtime_.fixedUpdateGamePreview(static_cast<float>(fixedDelta));
+    ++fixedTicks_;
     simulationSeconds_ += static_cast<float>(fixedDelta);
     return true;
 }
@@ -132,6 +134,7 @@ void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
     simulationSeconds_ += static_cast<float>(delta);
     for (int ticks = 0; running && accumulator_ + 1.0e-12 >= fixedDelta && ticks < 120; ++ticks) {
         runtime_.fixedUpdateGamePreview(static_cast<float>(fixedDelta));
+        ++fixedTicks_;
         accumulator_ = std::max(0.0, accumulator_ - fixedDelta);
         if (runtime_.consumeGamePreviewTimeReset()) {
             accumulator_ = 0.0;

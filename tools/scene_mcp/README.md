@@ -47,6 +47,8 @@ directory. Use a project and plugin you trust to run locally.
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,
   `rotation_degrees`, `scale`, or `suppressed`.
+- `list_game_previews` returns the Game scenarios available in the selected
+  scene, including their IDs and descriptions.
 
 Save the structured result from `prepare_transforms` as a JSON file and open
 it from **Edit > Review Transform Plan…** in Qt. The editor checks its guards
@@ -71,6 +73,13 @@ It returns a 640×360 PNG of the saved scene in a hidden Qt viewport. Choose
 `renderer` for Direct3D 12 or Vulkan on Windows, or Vulkan on Linux. `auto`
 uses the editor's project default. Pass `asset_id` to capture a catalog entry
 with a 3D preview. The render uses a temporary workspace profile.
+
+Use `capture_game_preview` with a scenario ID from `list_game_previews` to
+capture the hidden Qt Game viewport. `render_frame` uses zero-based render
+frames and defaults to 8. The result includes the number of actual 60 Hz Game
+ticks processed since the scenario started. Projects with SDL Game input can
+also accept `key_events`, each with a one-based `frame`, SDL key name in `key`,
+and `down` state. Events at the same frame run in the order supplied.
 
 `preview_transforms` accepts a prepared plan and uses the same hidden Scene
 viewport to render it before saving. It checks the full expected transforms,

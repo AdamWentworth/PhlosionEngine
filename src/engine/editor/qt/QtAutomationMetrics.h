@@ -9,6 +9,7 @@
 #include <QList>
 
 #include <optional>
+#include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,7 @@ struct AutomationMetricsContext {
     const IEditorProjectRuntime& runtime;
     std::string_view sceneId;
     QString gamePreview;
+    std::optional<std::uint64_t> gameTicks;
     std::optional<float> fixedDelta;
     std::span<const WorkspaceAsset> assets;
     std::string_view requestedAsset;

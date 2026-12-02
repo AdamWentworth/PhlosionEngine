@@ -126,6 +126,9 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
     auto& selection = document["capture"]["selection"] = json::array();
+    if (context.gameTicks) {
+        document["capture"]["game_ticks"] = *context.gameTicks;
+    }
     for (const auto& id : context.selection) {
         selection.push_back(id.toStdString());
     }
