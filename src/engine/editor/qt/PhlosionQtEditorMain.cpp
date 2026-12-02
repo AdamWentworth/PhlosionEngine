@@ -2799,6 +2799,7 @@ int main(int argc, char** argv) {
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
     const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance Game by a fixed time per frame"), QStringLiteral("seconds"));
     const QCommandLineOption replayOption(QStringLiteral("input-replay"), QStringLiteral("Replay scripted SDL Game input in a bounded launch"), QStringLiteral("path"));
+    const QCommandLineOption realTimeReplayOption(QStringLiteral("real-time-replay"), QStringLiteral("Run the input replay with the Game preview's wall clock"));
     const QCommandLineOption assetOption(QStringLiteral("asset-preview"), QStringLiteral("Open an asset preview by exact catalog ID or path"), QStringLiteral("asset"));
     const QCommandLineOption animationOption(QStringLiteral("asset-preview-animation"), QStringLiteral("Select a zero-based animation clip or bind pose"), QStringLiteral("clip"));
     const QCommandLineOption timeOption(QStringLiteral("asset-preview-time"), QStringLiteral("Seek to a time and pause the asset preview"), QStringLiteral("seconds"));
@@ -2831,7 +2832,7 @@ int main(int argc, char** argv) {
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
                        selectObjectOption, frameSelectionOption, previewOption, playOption,
-                       aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
+                       aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption,
@@ -2981,6 +2982,10 @@ int main(int argc, char** argv) {
             }
             launch.fixedDelta = std::clamp(seconds, 0.0001f, 1.0f);
         }
+        const bool realTimeReplay = parser.isSet(realTimeReplayOption);
+        if (realTimeReplay && (!parser.isSet(replayOption) || parser.isSet(deltaOption))) {
+            throw std::runtime_error("--real-time-replay requires --input-replay and cannot be combined with --fixed-delta.");
+        }
         if (parser.isSet(replayOption)) {
             launch.inputReplay = parser.value(replayOption).toStdWString();
             if (launch.inputReplay.empty() || launch.frameLimit < 1 || launch.frameLimit > 10'000) {
@@ -2990,7 +2995,9 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--input-replay runs one Game preview for the entire launch.");
             }
             launch.playGamePreview = true;
-            launch.fixedDelta = launch.fixedDelta.value_or(1.0f / 60.0f);
+            if (!realTimeReplay) {
+                launch.fixedDelta = launch.fixedDelta.value_or(1.0f / 60.0f);
+            }
         }
         if (parser.isSet(assetOption)) {
             auto& asset = launch.assetPreview.emplace();

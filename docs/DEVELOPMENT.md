@@ -304,6 +304,8 @@ frame cadence by default. Set `--game-preview=<id>` to select a scenario
 and `--fixed-delta=<seconds>` to override the cadence. Script frame 1 is
 the first presented Game frame. Scripted play and pause control simulation,
 while scripted focus and pointer state drive the Game input gate.
+Use `--real-time-replay` with `--input-replay` to exercise the live Game
+clock, including cold startup, while replay events remain frame-indexed.
 
 Add `--metrics-output=<file.json>` to a bounded Qt run to record render
 callback, viewport, Game update, present wait, and available GPU timings.
