@@ -2,6 +2,7 @@
 
 #include "engine/editor/EditorPerformance.h"
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneTransformScript.h"
 
 #include <QSize>
 #include <QString>
@@ -38,6 +39,7 @@ struct AutomationMetricsContext {
     const WorkspaceAsset* previewAsset = nullptr;
     const Camera3D* previewCamera = nullptr;
     EditorProjectAssetPreviewInfo previewInfo;
+    std::span<const EditorSceneTransformScript::Inspection> sceneTransformInspections;
 };
 
 class AutomationMetrics {

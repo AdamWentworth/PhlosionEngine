@@ -4,6 +4,7 @@
 #include "engine/editor/EditorGamePreviewRouting.h"
 #include "engine/editor/EditorGameplayReload.h"
 #include "engine/editor/EditorProjectPluginContract.h"
+#include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
@@ -117,6 +118,7 @@ struct LaunchOptions {
     QSize gameAspect;
     std::optional<float> fixedDelta;
     std::filesystem::path inputReplay;
+    std::optional<EditorSceneTransformScript> sceneTransformScript;
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     int metricsWarmupSamples = 10;
@@ -568,6 +570,7 @@ public:
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
         : project_(project), runtime_(project.runtime()), sceneTransforms_(runtime_),
+          sceneTransformScript_(launch.sceneTransformScript),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), hiddenViewport_(launch.hiddenViewport),
@@ -686,6 +689,7 @@ public:
         timer_.stop();
         cancelPerformanceRecording(QStringLiteral("Recording cancelled because the project closed."));
         cancelDrag();
+        sceneTransforms_.cancel();
         releasePointer();
         game_.stop();
         closeAssetPreview();
@@ -2041,6 +2045,9 @@ private:
                           << " scene=" << project_.descriptor.startupSceneId << '\n' << std::flush;
                 return;
             }
+            if (sceneTransformScript_) {
+                sceneTransformScript_->runFrame(framesRendered_, sceneTransforms_);
+            }
             Camera3D activeCamera = camera_.view();
             bool assetReady = false;
             double simulationMs = 0;
@@ -2176,7 +2183,9 @@ private:
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
-                        .previewInfo = previewInfo
+                        .previewInfo = previewInfo,
+                        .sceneTransformInspections = sceneTransformScript_ ? sceneTransformScript_->inspections()
+                            : std::span<const EditorSceneTransformScript::Inspection>{}
                     });
                     metricsWritten_ = true;
                 }
@@ -2196,6 +2205,7 @@ private:
     Project& project_;
     IEditorProjectRuntime& runtime_;
     EditorSceneTransforms sceneTransforms_;
+    std::optional<EditorSceneTransformScript> sceneTransformScript_;
     qt::GamePreview game_;
     QPointer<QLabel> status_;
     QPointer<QStatusBar> statusBar_;
@@ -2782,6 +2792,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption cameraTargetOption(QStringLiteral("scene-camera-target"), QStringLiteral("Set the starting Scene camera target"), QStringLiteral("x,y,z"));
     const QCommandLineOption selectObjectOption(QStringLiteral("select-object"), QStringLiteral("Select a Scene object by stable ID. Repeat for a group."), QStringLiteral("id"));
     const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
+    const QCommandLineOption sceneTransformScriptOption(QStringLiteral("scene-transform-script"),
+        QStringLiteral("Run scene transform commands during a hidden launch"), QStringLiteral("path"));
     const QCommandLineOption previewOption(QStringLiteral("game-preview"), QStringLiteral("Select this Game preview at startup"), QStringLiteral("id"));
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
@@ -2819,7 +2831,7 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
-                       selectObjectOption, frameSelectionOption, previewOption, playOption,
+                       selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
@@ -2986,6 +2998,17 @@ int main(int argc, char** argv) {
             if (!realTimeReplay) {
                 launch.fixedDelta = launch.fixedDelta.value_or(1.0f / 60.0f);
             }
+        }
+        if (parser.isSet(sceneTransformScriptOption)) {
+            const auto script = parser.value(sceneTransformScriptOption).toStdWString();
+            if (script.empty() || launch.hiddenViewport.isEmpty()) {
+                throw std::runtime_error("--scene-transform-script requires a script path and a hidden launch with --frames.");
+            }
+            if (launch.playGamePreview || parser.isSet(assetOption) || !launch.sceneOpens.empty() || launch.rebuildGameplay ||
+                !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--scene-transform-script runs one Scene for the entire launch.");
+            }
+            launch.sceneTransformScript = EditorSceneTransformScript::read(script, launch.frameLimit);
         }
         if (parser.isSet(assetOption)) {
             auto& asset = launch.assetPreview.emplace();

@@ -281,6 +281,31 @@ after specific frames. Each change returns to Scene using the same renderer.
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview --game-aspect=16:9 --fixed-delta=0.016666667 --open-scene-at=6:fixture/scene --frames=12
 ```
 
+Use `--scene-transform-script=<path>` with `--hidden` and `--frames` to inspect
+and edit one Scene. Each step runs before its zero-based render frame. Frame
+numbers must increase and fit inside the launch. Use the object's stable ID for
+`inspect`, `preview`, or `apply`. The latter two take one or more of
+`translation`, `rotation_degrees`, `scale`, and `suppressed`.
+
+```json
+{
+  "schema": "phlosion-scene-transform-script-v1",
+  "steps": [
+    {"frame": 0, "op": "inspect", "object": "marker"},
+    {"frame": 1, "op": "preview", "object": "marker", "translation": [0.5, 0.25, 0]},
+    {"frame": 2, "op": "inspect", "object": "marker"},
+    {"frame": 3, "op": "cancel"}
+  ]
+}
+```
+
+Pass `--metrics-output=<file.json>` to read the observations in
+`capture.scene_transform_inspections`. `cancel` reverts a preview and closing
+the editor also drops any pending preview. `commit` saves a preview, `apply`
+saves an edit immediately, and `undo` and `redo` update the saved project via its
+scene history. Use a disposable project copy to test saving commands. A failed
+step stops the run. Edits saved by earlier steps are still on disk.
+
 Projects with a `gameplay_reload` configuration also have a **Gameplay** menu.
 Use **Rebuild Gameplay** to build the configured CMake target, or enable
 **Auto Reload** to build after source saves settle. **Gameplay Build** shows

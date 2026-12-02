@@ -658,6 +658,7 @@ add_library(engine_editor_core STATIC
     src/engine/editor/EditorGamePreviewRouting.cpp
     src/engine/editor/EditorRendererPreference.cpp
     src/engine/editor/EditorProjectPluginContract.cpp
+    src/engine/editor/EditorSceneTransformScript.cpp
     src/engine/editor/EditorSceneTransforms.cpp
     src/engine/editor/ProjectDescriptor.cpp
 )
@@ -1829,6 +1830,15 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtHiddenViewport.cmake")
                 set_tests_properties(PhlosionQtHiddenViewport-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 60)
+                add_test(NAME PhlosionQtSceneTransformScript-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-scene-transform-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtSceneTransformScript.cmake")
+                set_tests_properties(PhlosionQtSceneTransformScript-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 100)
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"

@@ -130,6 +130,16 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
     for (const auto& id : context.selection) {
         selection.push_back(id.toStdString());
     }
+    if (!context.sceneTransformInspections.empty()) {
+        auto& inspections = document["capture"]["scene_transform_inspections"] = json::array();
+        for (const auto& inspection : context.sceneTransformInspections) {
+            const auto& target = inspection.target;
+            inspections.push_back({{"frame", inspection.frame}, {"id", target.stableId},
+                {"capabilities", target.capabilities}, {"translation", target.transform.translation},
+                {"rotation_degrees", target.transform.rotationDegrees}, {"scale", target.transform.scale},
+                {"suppressed", target.transform.suppressed}});
+        }
+    }
     if (context.previewAsset) {
         const auto& info = context.previewInfo;
         document["asset_preview"] = {
