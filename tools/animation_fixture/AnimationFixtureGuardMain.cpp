@@ -425,7 +425,14 @@ void checkEntryProvenance(Entry& entry, const nlohmann::json& manifest) {
                     label +
                     " editor metrics backend does not match the requested API");
             }
-            const int frames = metrics.at("capture").at("frames").get<int>();
+            const auto& capture = metrics.at("capture");
+            if (manifest.value("editor_host", std::string{"legacy"}) == "qt" &&
+                (capture.value("host", std::string{}) != "qt" || !capture.value("hidden", false) ||
+                 capture.at("viewport_width").get<int>() != entry.full.width ||
+                 capture.at("viewport_height").get<int>() != entry.full.height)) {
+                entry.failures.push_back(label + " metrics do not describe the hidden Qt capture");
+            }
+            const int frames = capture.at("frames").get<int>();
             const int expectedFrames = manifest.value("editor_frames", 0);
             if (frames < expectedFrames) {
                 entry.failures.push_back(
@@ -865,6 +872,13 @@ int runMatrix(const std::vector<std::string>& arguments) {
     if (!manifest.contains("entries") || !manifest.at("entries").is_array()) {
         return fail("manifest is missing the entries array");
     }
+    const auto editorHost = manifest.value("editor_host", std::string{"legacy"});
+    if (editorHost != "qt" && editorHost != "legacy") {
+        return fail("manifest editor_host is unknown: " + editorHost);
+    }
+    const auto expectedApis = editorHost == "qt"
+        ? std::vector<std::string>{"vulkan", "d3d12"}
+        : std::vector<std::string>{"opengl", "vulkan", "d3d12"};
 
     std::vector<Entry> entries;
     std::set<std::string> seenTuples;
@@ -904,8 +918,7 @@ int runMatrix(const std::vector<std::string>& arguments) {
             if (entry.host != "runtime" && entry.host != "editor") {
                 return fail(label + " host is unknown: " + entry.host);
             }
-            if (entry.api != "opengl" && entry.api != "vulkan" &&
-                entry.api != "d3d12") {
+            if (std::find(expectedApis.begin(), expectedApis.end(), entry.api) == expectedApis.end()) {
                 return fail(label + " API is unknown: " + entry.api);
             }
             const std::optional<FixtureCase> parsedCase =
@@ -943,9 +956,10 @@ int runMatrix(const std::vector<std::string>& arguments) {
     if (entries.empty()) {
         return fail("manifest has no entries");
     }
-    if (requireComplete && entries.size() != 48u) {
+    const auto expectedEntries = 2 * expectedApis.size() * fixtureCaseCatalog().size();
+    if (requireComplete && entries.size() != expectedEntries) {
         return fail(
-            "complete matrix requires 48 unique entries but the manifest has " +
+            "complete matrix requires " + std::to_string(expectedEntries) + " unique entries but the manifest has " +
             std::to_string(entries.size()));
     }
 
@@ -958,7 +972,9 @@ int runMatrix(const std::vector<std::string>& arguments) {
             return fail(error);
         }
         FixtureCrop crop;
-        if (!detectFixtureViewport(entry.full, crop, &error)) {
+        if (entry.host == "editor" && editorHost == "qt") {
+            crop = {0, 0, entry.full.width, entry.full.height};
+        } else if (!detectFixtureViewport(entry.full, crop, &error)) {
             return fail(entry.pngPath + ": " + error);
         }
         const auto found = hostCrops.find(entry.host);
@@ -1038,21 +1054,16 @@ int runMatrix(const std::vector<std::string>& arguments) {
     };
 
     nlohmann::json pairwise = nlohmann::json::array();
-    const std::array<std::pair<std::string, std::string>, 3> apiPairs{{
-        {"opengl", "vulkan"},
-        {"opengl", "d3d12"},
-        {"vulkan", "d3d12"}}};
+    std::vector<std::pair<std::string, std::string>> apiPairs;
+    for (std::size_t left = 0; left < expectedApis.size(); ++left) {
+        for (std::size_t right = left + 1; right < expectedApis.size(); ++right) {
+            apiPairs.emplace_back(expectedApis[left], expectedApis[right]);
+        }
+    }
     for (const auto& [host, crop] : hostCrops) {
         (void)crop;
-        for (const FixtureCase fixtureCase : {
-                 FixtureCase::Bind,
-                 FixtureCase::LinearIntermediate,
-                 FixtureCase::LinearNearEndpoint,
-                 FixtureCase::StepState,
-                 FixtureCase::CubicMidpoint,
-                 FixtureCase::CubicEarly,
-                 FixtureCase::CrossfadeQuarter,
-                 FixtureCase::StateCrossfade}) {
+        for (const auto& info : fixtureCaseCatalog()) {
+            const auto fixtureCase = info.fixtureCase;
             for (const auto& [leftApi, rightApi] : apiPairs) {
                 const Entry* left = findEntry(host, leftApi, fixtureCase);
                 const Entry* right = findEntry(host, rightApi, fixtureCase);
@@ -1098,7 +1109,7 @@ int runMatrix(const std::vector<std::string>& arguments) {
     nlohmann::json crossCase = nlohmann::json::array();
     for (const auto& [host, crop] : hostCrops) {
         (void)crop;
-        for (const std::string& api : {"opengl", "vulkan", "d3d12"}) {
+        for (const auto& api : expectedApis) {
             const Entry* bind = findEntry(host, api, FixtureCase::Bind);
             const Entry* intermediate =
                 findEntry(host, api, FixtureCase::LinearIntermediate);

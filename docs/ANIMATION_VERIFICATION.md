@@ -177,8 +177,9 @@ or linearized sampler and the guard's synthetic defect is detectable.
 
 ## Capture matrix and guard
 
-`tools/animation_fixture/run_capture_matrix.ps1` captures six cases x three
-native APIs x two hosts (36 images), records the engine revision/baseline, dirty
+`tools/animation_fixture/run_capture_matrix.ps1` captures eight cases in Qt
+and the standalone runtime on D3D12 and Vulkan (32 images). The legacy editor
+matrix also includes OpenGL (48 images). The runner records the engine revision/baseline, dirty
 state, binary hashes, requested capture frames and parsed log provenance, and
 then runs `AnimationFixtureGuard matrix --require-complete`. The runner reuses
 the shared native process launcher from the public asset fixture. An omitted
@@ -187,12 +188,12 @@ resolved to a commit and must match HEAD.
 
 `AnimationFixtureGuard`:
 
-- loads PNGs, detects the green viewport (identity for standalone captures),
-  crops editor chrome away and compares API pairs with the approved limits
+- loads the full Qt and standalone viewport images and crops the legacy
+  editor's chrome. The guard compares API pairs with the approved limits
   (normalized MAE <= 0.01, RMSE <= 0.08, changed ratio <= 0.05 at channel
   tolerance 8) that cannot be loosened;
-- requires exactly the unique `{runtime, editor} x {opengl, vulkan, d3d12} x
-  six cases` Cartesian set, a zero exit code, exactly one matching
+- requires every case for both hosts on each API in the selected editor matrix,
+  a zero exit code and exactly one matching
   `[Screenshot][<Backend>] WROTE` record at the requested frame, a passing
   parity contract for that API and no OpenGL compatibility fallback;
 - re-hashes the runtime, editor, plugin and guard binaries and requires the

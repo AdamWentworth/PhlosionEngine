@@ -11,8 +11,9 @@
 [CmdletBinding()]
 param(
     [string]$EngineRoot = '',
-    [string]$BuildDirectory = 'build-presentation',
-    [string]$Configuration = 'Debug',
+    [string]$BuildDirectory = '',
+    [string]$Configuration = 'RelWithDebInfo',
+    [ValidateSet('qt', 'legacy')][string]$EditorHost = 'qt',
     [string]$ArtifactsRoot = 'artifacts/m1-h',
     [string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'),
     [string[]]$Apis = @(& (Join-Path $PSScriptRoot "../Get-ProjectRenderers.ps1")),
@@ -31,7 +32,7 @@ if ([string]::IsNullOrWhiteSpace($EngineRoot)) {
 $processModule = Join-Path $PSScriptRoot '..\public_asset_fixture\FixtureProcess.psm1'
 Import-Module (Resolve-Path -LiteralPath $processModule).Path -Force
 
-$allowedApis = @('opengl', 'vulkan', 'd3d12')
+$allowedApis = if ($EditorHost -eq 'qt') { @('vulkan', 'd3d12') } else { @('opengl', 'vulkan', 'd3d12') }
 $allowedHosts = @('runtime', 'editor')
 $approvedThresholds = @{
     mae = 0.01
@@ -78,9 +79,10 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedBaseline) -and
 }
 
 $engineRootPath = (Resolve-Path -LiteralPath $EngineRoot).Path
+if (!$BuildDirectory) { $BuildDirectory = if ($EditorHost -eq 'qt') { 'build' } else { 'build-presentation' } }
 $buildOutput = Join-Path $engineRootPath (Join-Path $BuildDirectory $Configuration)
 $runtimeExe = Join-Path $buildOutput 'AnimationFixtureRuntime.exe'
-$editorExe = Join-Path $buildOutput 'PhlosionEditor.exe'
+$editorExe = Join-Path $buildOutput $(if ($EditorHost -eq 'qt') { 'qt-editor/PhlosionQtEditor.exe' } else { 'PhlosionEditor.exe' })
 $guardExe = Join-Path $buildOutput 'AnimationFixtureGuard.exe'
 $pluginDll = Join-Path $buildOutput 'AnimationFixtureEditorPlugin.dll'
 
@@ -260,16 +262,18 @@ foreach ($hostName in $Hosts) {
                     -TimeoutSeconds $ProcessTimeoutSeconds
             } else {
                 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+                $arguments = @(
+                    "--project=$descriptorPath",
+                    "--renderer=$api",
+                    '--hidden',
+                    "--state-directory=$stateDirectory",
+                    '--fixed-delta=0.016666667',
+                    "--frames=$EditorFrames",
+                    "--metrics-output=$metricsPath")
+                if ($EditorHost -eq 'qt') { $arguments += '--viewport-size=640x360' }
                 $processResult = Invoke-FixtureProcess `
                     -FilePath $editorExe `
-                    -Arguments @(
-                        "--project=$descriptorPath",
-                        "--renderer=$api",
-                        '--hidden',
-                        "--state-directory=$stateDirectory",
-                        '--fixed-delta=0.016666667',
-                        "--frames=$EditorFrames",
-                        "--metrics-output=$metricsPath") `
+                    -Arguments $arguments `
                     -WorkingDirectory $engineRootPath `
                     -EnvironmentOverrides $environmentOverrides `
                     -TimeoutSeconds $ProcessTimeoutSeconds
@@ -386,6 +390,7 @@ $manifest = [ordered]@{
     engine_root = $engineRootPath
     build_directory = $BuildDirectory
     configuration = $Configuration
+    editor_host = $EditorHost
     generated_utc = (Get-Date).ToUniversalTime().ToString('o')
     powershell_version = $PSVersionTable.PSVersion.ToString()
     dotnet_version = [System.Environment]::Version.ToString()
