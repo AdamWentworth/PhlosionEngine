@@ -38,3 +38,13 @@ if (NOT hidden OR NOT host STREQUAL "qt" OR NOT frames EQUAL 8 OR
     NOT scene STREQUAL "fixture/alternate" OR NOT width EQUAL 756 OR NOT height EQUAL 480)
     message(FATAL_ERROR "Hidden viewport metrics report an unexpected scene or size. See ${metrics}")
 endif()
+
+string(JSON project_scene GET "${data}" project active_scene id)
+string(JSON scenes LENGTH "${data}" project editor_contents scenes)
+string(JSON objects LENGTH "${data}" project editor_contents layout_objects)
+string(JSON triangles GET "${data}" project visible_triangles)
+string(JSON indexed_draws GET "${data}" renderer last_frame_stats indexed_opaque_draws)
+if (NOT project_scene STREQUAL "fixture/alternate" OR NOT scenes EQUAL 2 OR
+    objects LESS 1 OR triangles LESS 1 OR indexed_draws LESS 0)
+    message(FATAL_ERROR "Hidden scene metrics did not include project and renderer details. See ${metrics}")
+endif()

@@ -2105,7 +2105,7 @@ private:
                 if (metrics_) {
                     metrics_->write(*renderer_, {
                         .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
-                        .projectId = project_.descriptor.projectId, .sceneId = sceneId_,
+                        .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,

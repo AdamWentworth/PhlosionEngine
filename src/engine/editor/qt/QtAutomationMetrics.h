@@ -14,14 +14,18 @@
 class IRenderBackendFrame;
 class Camera3D;
 
-namespace engine::editor { struct WorkspaceAsset; }
+namespace engine::editor {
+struct ProjectDescriptor;
+struct WorkspaceAsset;
+}
 
 namespace engine::editor::qt {
 
 struct AutomationMetricsContext {
     QSize viewport;
     bool hidden = false;
-    std::string_view projectId;
+    const ProjectDescriptor& project;
+    const IEditorProjectRuntime& runtime;
     std::string_view sceneId;
     QString gamePreview;
     std::optional<float> fixedDelta;

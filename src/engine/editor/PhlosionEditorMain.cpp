@@ -1258,37 +1258,7 @@ void writeAutomationMetrics(
                         {"gpu_valid",livePerformance.gpuValid}, {"gpu_ms",livePerformance.gpuMs},
                         {"samples",livePerformance.samples}}}};
 
-    IRenderBackend::BackendFrameStats backendStats{};
-    const bool backendStatsValid =
-        renderer.getLastFrameStats(backendStats);
-    document["renderer"]["last_frame_stats"] = {
-        {"valid", backendStatsValid},
-        {"draw_calls", backendStats.drawCalls},
-        {"triangles", backendStats.triangles},
-        {"indexed_opaque_draws",
-         backendStats.indexedOpaqueDraws},
-        {"indexed_blend_draws",
-         backendStats.indexedBlendDraws},
-        {"indexed_cached_draws",
-         backendStats.indexedCachedDraws},
-        {"indexed_dynamic_draws",
-         backendStats.indexedDynamicDraws},
-        {"indexed_instanced_draws",
-         backendStats.indexedInstancedDraws},
-        {"geometry_switches",
-         backendStats.indexedGeometrySwitches},
-        {"material_switches",
-         backendStats.indexedMaterialSwitches},
-        {"texture_switches",
-         backendStats.indexedTextureSwitches},
-        {"fast_scene_instances",
-         backendStats.fastSceneInstances},
-        {"fast_scene_draw_classes",
-         backendStats.fastSceneDrawClasses},
-        {"fast_scene_visible_skeletons",
-         backendStats.fastSceneVisibleSkeletons},
-        {"fast_scene_palette_upload_bytes",
-         backendStats.fastScenePaletteUploadBytes}};
+    document["renderer"]["last_frame_stats"] = engine::editor::automationFrameStats(renderer);
 
     if (project && project->runtime) {
         const auto projectStats = project->runtime->stats();

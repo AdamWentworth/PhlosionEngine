@@ -2,6 +2,7 @@
 
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorAutomationMetrics.h"
+#include "engine/editor/ProjectDescriptor.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/IRenderBackendFrame.h"
 
@@ -14,6 +15,51 @@
 #include <utility>
 
 namespace engine::editor::qt {
+namespace {
+
+nlohmann::json describeProject(const AutomationMetricsContext& context) {
+    using nlohmann::json;
+    const auto stats = context.runtime.stats();
+    json project{
+        {"id", context.project.projectId}, {"display_name", context.project.displayName},
+        {"scene_count", stats.sceneCount}, {"material_count", stats.materialCount},
+        {"draw_class_count", stats.drawClassCount}, {"visible_triangles", stats.visibleTriangleCount},
+        {"shadow_triangles", stats.shadowTriangleCount}, {"archive_file_count", stats.archiveFileCount}
+    };
+    auto& contents = project["editor_contents"];
+    auto& scenes = contents["scenes"] = json::array();
+    for (const auto& scene : context.project.scenes) {
+        scenes.push_back({{"id", scene.sceneId}, {"category", scene.category}});
+        if (scene.sceneId == context.sceneId) {
+            project["active_scene"] = {{"id", scene.sceneId}, {"display_name", scene.displayName},
+                                       {"path", scene.authoredScenePath.generic_string()}};
+        }
+    }
+    auto& scenarios = contents["scenarios"] = json::array();
+    for (std::size_t index = 0; index < context.runtime.gamePreviewCount(); ++index) {
+        const auto scenario = context.runtime.gamePreview(index);
+        if (scenario.id) {
+            scenarios.push_back({{"id", scenario.id}, {"scene_id", scenario.sceneId ? scenario.sceneId : ""},
+                                 {"group", scenario.group ? scenario.group : ""}});
+        }
+    }
+    auto& assets = contents["assets"] = json::array();
+    for (const auto& asset : context.assets) {
+        assets.push_back({{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
+                          {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d}});
+    }
+    auto& layout = contents["layout_objects"] = json::array();
+    for (std::size_t index = 0; index < context.runtime.layoutObjectCount(); ++index) {
+        const auto object = context.runtime.layoutObject(index);
+        if (object.stableId && object.displayName) {
+            layout.push_back({{"id", object.stableId}, {"capabilities", object.capabilities},
+                              {"viewport_mask", object.viewportMask}, {"viewport_visible", object.viewportVisible}});
+        }
+    }
+    return project;
+}
+
+} // namespace
 
 AutomationMetrics::AutomationMetrics(QString output, std::size_t warmupSamples)
     : output_(std::move(output)), warmupSamples_(warmupSamples) {}
@@ -24,12 +70,10 @@ void AutomationMetrics::add(const EditorPerformanceSample& sample, bool hasTimin
 
 void AutomationMetrics::write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const {
     using nlohmann::json;
-    IRenderBackendFrame::BackendFrameStats stats{};
-    const bool statsValid = renderer.getLastFrameStats(stats);
     json rendering = {
         {"backend", renderer.backendId()}, {"gpu_name", renderer.activeGpuName()},
         {"gpu_is_discrete", renderer.activeGpuIsDiscrete()},
-        {"last_frame_stats", {{"valid", statsValid}, {"draw_calls", stats.drawCalls}, {"triangles", stats.triangles}}}
+        {"last_frame_stats", automationFrameStats(renderer)}
     };
     struct Metric {
         const char* name;
@@ -73,14 +117,8 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"scene", context.sceneId}, {"game_preview", context.gamePreview.toStdString()},
             {"requested_asset", context.requestedAsset}
         }},
-        {"renderer", std::move(rendering)}, {"project", {{"id", context.projectId}}}
+        {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
-    auto& assets = document["project"]["editor_contents"]["assets"];
-    assets = json::array();
-    for (const auto& asset : context.assets) {
-        assets.push_back({{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
-                          {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d}});
-    }
     if (context.previewAsset) {
         const auto& info = context.previewInfo;
         document["asset_preview"] = {

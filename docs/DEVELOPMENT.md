@@ -173,6 +173,8 @@ The hidden drawable defaults to 1280 × 720 physical pixels. Set
 `--viewport-size=640x360` to choose an exact size independent of display scaling.
 `--game-aspect` still fits Game into that size. Hidden runs disable VSync and
 support the same backend screenshot and metrics outputs as other bounded runs.
+The timing JSON also includes the active scene, available scenes and scenarios,
+layout object IDs and viewport visibility, asset catalog, and renderer counters.
 
 The **Asset Browser** lists the assets published by the project's editor plugin.
 It also indexes cooked scenes and prefabs from the project's content mounts
