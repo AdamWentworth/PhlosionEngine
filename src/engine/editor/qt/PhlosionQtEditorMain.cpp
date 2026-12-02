@@ -1197,6 +1197,10 @@ private:
         }
         back_->hide();
         unsetCursor();
+        // Keep the Scene toolbar out of the layout before the Game title and controls expand.
+        if (transformControls_) {
+            transformControls_->hide();
+        }
         heading_->setText(QStringLiteral("Game — %1").arg(scenario_->currentText()));
         return true;
     }

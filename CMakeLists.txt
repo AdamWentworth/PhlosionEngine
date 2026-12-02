@@ -1940,16 +1940,14 @@ if (PHLOSION_BUILD_TESTS)
                     LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
             endif()
             foreach(api IN LISTS _phlosion_qt_apis)
-                if (WIN32)
-                    add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
-                        "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                        "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
-                        "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
-                        "-DAPI=${api}"
-                        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
-                    set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
-                        LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
-                endif()
+                add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
+                set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
                 add_test(NAME PhlosionQtHiddenViewport-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
@@ -1980,7 +1978,8 @@ if (PHLOSION_BUILD_TESTS)
                 set_tests_properties(PhlosionQtSceneTransformBatch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 90)
                 if (NOT WIN32)
-                    set_tests_properties(PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
+                    set_tests_properties(PhlosionQtEditorLaunch-${api}
+                        PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
                         PhlosionQtSceneTransformBatch-${api}
                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
                     continue()

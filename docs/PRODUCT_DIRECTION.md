@@ -168,12 +168,13 @@ captures its result from the separate cooked runtime.
 The Qt host builds on Windows x64 and Linux X11. Local Ubuntu software Vulkan
 checks cover hidden Scene and Game viewports, physical sizing at fractional
 scale, transform editing, and cooking and capturing the active scene. The
-local Linux editor install bundles the configured Qt libraries and platform
-plugins, with a separate component for the public sample. Linux hardware
-drivers and visible-window layout still need qualification. The legacy editor
-build remains available for Dear ImGui packages and legacy OpenGL capture
-work. Engine-only builds use the same runtime targets independently of the
-editor.
+visible Qt fixture checks the Scene size after Game closes and verifies asset
+preview. The local Linux editor install bundles the configured Qt libraries
+and platform plugins, with a separate component for the public sample. Linux
+hardware drivers and desktop environments still need qualification. The
+legacy editor build remains available for Dear ImGui packages and legacy
+OpenGL capture work. Engine-only builds use the same runtime targets
+independently of the editor.
 
 ## 4. Human authoring workspaces
 
