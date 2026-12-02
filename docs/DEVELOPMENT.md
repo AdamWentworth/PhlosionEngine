@@ -279,6 +279,7 @@ exit after that many presented frames without activating the editor window. A bo
 `--project` opens the fixture directly. Repeat
 `--open-scene-at=<frame>:<id>` in ascending order to exercise scene changes
 after specific frames. Each change returns to Scene using the same renderer.
+Use `--reload-scene-at=<frame>` to reread the active scene during a bounded run.
 
 ```powershell
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview --game-aspect=16:9 --fixed-delta=0.016666667 --open-scene-at=6:fixture/scene --frames=12

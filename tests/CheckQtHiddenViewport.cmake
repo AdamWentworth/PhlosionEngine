@@ -55,7 +55,7 @@ file(REMOVE "${camera_metrics}")
 execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=3
         --viewport-size=640x360 --scene-camera-position=3,4,6 --scene-camera-target=0,1,-2 --select-object=marker
-        --open-scene-at=1:fixture/scene "--metrics-output=${camera_metrics}"
+        --reload-scene-at=1 "--metrics-output=${camera_metrics}"
     TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${camera_metrics}" OR
     NOT output MATCHES "reloaded=fixture/scene after-frame=1")

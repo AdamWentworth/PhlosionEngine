@@ -788,18 +788,17 @@ public:
         connect(&resetPreview, &QPushButton::clicked, this, &SceneViewport::resetAssetView);
     }
 
-    void bindScenePicker(QComboBox& picker, QAction& reload, std::function<bool(int)> openScene,
+    void bindScenePicker(QComboBox& picker, QAction& reload, std::function<bool(std::optional<int>)> openScene,
                          const std::vector<ScheduledSceneOpen>& schedule) {
         openScene_ = std::move(openScene);
-        connect(&picker, &QComboBox::activated, this, [this](int index) {
-            const auto& scene = project_.descriptor.scenes[static_cast<std::size_t>(index)];
-            if (scene.sceneId != sceneId_) {
-                openScene_(index);
-            }
-        });
-        connect(&reload, &QAction::triggered, this, [this, &picker] { openScene_(picker.currentIndex()); });
+        connect(&picker, &QComboBox::activated, this, [this](int index) { openScene_(index); });
+        connect(&reload, &QAction::triggered, this, [this] { openScene_(std::nullopt); });
         const auto& scenes = project_.descriptor.scenes;
         for (const auto& [frame, sceneId] : schedule) {
+            if (sceneId.empty()) {
+                sceneOpens_.emplace_back(frame, std::nullopt);
+                continue;
+            }
             const auto scene = std::ranges::find(scenes, sceneId, &ProjectScene::sceneId);
             if (scene == scenes.end()) {
                 throw std::runtime_error("Unknown scheduled scene: " + sceneId);
@@ -2158,13 +2157,11 @@ private:
             if (nextSceneOpen_ < sceneOpens_.size()) {
                 const auto [frame, index] = sceneOpens_[nextSceneOpen_];
                 if (frame == framesRendered_) {
-                    const auto& scheduledScene = project_.descriptor.scenes[static_cast<std::size_t>(index)].sceneId;
-                    const bool reopened = sceneId_ == scheduledScene;
                     if (!openScene_(index)) {
                         throw std::runtime_error(statusBar_->currentMessage().toStdString());
                     }
                     showScene();
-                    std::cout << "[Qt Scene] " << (reopened ? "reloaded=" : "opened=") << scheduledScene
+                    std::cout << "[Qt Scene] " << (index ? "opened=" : "reloaded=") << sceneId_
                               << " after-frame=" << frame << '\n' << std::flush;
                     ++nextSceneOpen_;
                 }
@@ -2244,11 +2241,11 @@ private:
     std::optional<qt::AutomationMetrics> metrics_;
     bool metricsWritten_ = false;
     const bool showOpenError_;
-    std::function<bool(int)> openScene_;
+    std::function<bool(std::optional<int>)> openScene_;
     std::function<bool()> standaloneBusy_;
     std::function<void(const QString&)> rendererChanged_;
     std::function<void()> firstPresent_;
-    std::vector<std::pair<int, int>> sceneOpens_;
+    std::vector<std::pair<int, std::optional<int>>> sceneOpens_;
     std::size_t nextSceneOpen_ = 0;
     QTimer timer_;
     QElapsedTimer previewClock_;
@@ -2429,8 +2426,12 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->setRendererChanged(std::move(play.setRenderer));
     sceneWindow->bindScenePicker(*scenePicker, window.reloadSceneAction(),
         [&, scenePicker, sceneWindow, sceneHierarchy, assets, commands, activeIndex = startupIndex,
-            setCookScene = std::move(play.selectScene)](int index) mutable {
-            const bool reopen = index == activeIndex;
+            setCookScene = std::move(play.selectScene)](std::optional<int> selection) mutable {
+            if (selection == activeIndex) {
+                return true;
+            }
+            const bool reopen = !selection;
+            const int index = selection.value_or(activeIndex);
             const auto& scene = project.descriptor.scenes[static_cast<std::size_t>(index)];
             if (!sceneWindow->switchScene(scene)) {
                 scenePicker->setCurrentIndex(activeIndex);
@@ -2830,6 +2831,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption hiddenOption(QStringLiteral("hidden"), QStringLiteral("Run without showing the editor window"));
     const QCommandLineOption sizeOption(QStringLiteral("viewport-size"), QStringLiteral("Size of a hidden viewport in physical pixels"), QStringLiteral("widthxheight"), QStringLiteral("1280x720"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
+    const QCommandLineOption reloadSceneOption(QStringLiteral("reload-scene-at"),
+        QStringLiteral("Reload the active scene after this many frames. Repeat in ascending order."), QStringLiteral("frame"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
     const QCommandLineOption projectsOption(QStringLiteral("projects-directory"), QStringLiteral("Directory to discover projects in the project browser"), QStringLiteral("path"));
     const QCommandLineOption rebuildOption(QStringLiteral("rebuild-gameplay"), QStringLiteral("Build and reload the project gameplay module after opening"));
@@ -2843,7 +2846,7 @@ int main(int argc, char** argv) {
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
-                       framesOption, hiddenOption, sizeOption, switchOption, stateOption, projectsOption, rebuildOption,
+                       framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
 
@@ -2961,6 +2964,21 @@ int main(int argc, char** argv) {
             }
             launch.sceneOpens.push_back({frame, request.mid(separator + 1).toStdString()});
             previousFrame = frame;
+        }
+        previousFrame = 0;
+        for (const auto& request : parser.values(reloadSceneOption)) {
+            bool parsed = false;
+            const auto frame = request.toInt(&parsed);
+            if (!parsed || frame <= previousFrame || (launch.frameLimit > 0 && frame >= launch.frameLimit)) {
+                throw std::runtime_error("--reload-scene-at requires increasing positive frames before --frames.");
+            }
+            launch.sceneOpens.push_back({frame, {}});
+            previousFrame = frame;
+        }
+        std::ranges::sort(launch.sceneOpens, {}, &ScheduledSceneOpen::frame);
+        if (std::ranges::adjacent_find(launch.sceneOpens, std::ranges::equal_to{}, &ScheduledSceneOpen::frame)
+            != launch.sceneOpens.end()) {
+            throw std::runtime_error("Scene open and reload schedules cannot share a frame.");
         }
         const auto startupScene = parser.value(sceneOption);
         if (parser.isSet(sceneOption) && startupScene.isEmpty()) {
