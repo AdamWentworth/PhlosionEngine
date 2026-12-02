@@ -1936,13 +1936,15 @@ if (PHLOSION_BUILD_TESTS)
                 set(_phlosion_qt_apis d3d12 vulkan)
                 set_tests_properties(PhlosionQtEditorInstall PROPERTIES
                     LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
+            elseif (DEFINED _phlosion_qt_install_bin)
+                set_tests_properties(PhlosionQtEditorInstall PROPERTIES
+                    LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
+            endif()
+            if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
                 target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
                 target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
                 phlosion_apply_settings(PhlosionQtRejectedGameplayFixture)
-            elseif (DEFINED _phlosion_qt_install_bin)
-                set_tests_properties(PhlosionQtEditorInstall PROPERTIES
-                    LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
             endif()
             add_test(NAME PhlosionQtCookCaptureDeadline COMMAND "${CMAKE_COMMAND}"
                 "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
@@ -2023,6 +2025,8 @@ if (PHLOSION_BUILD_TESTS)
                         PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
                         PhlosionQtSceneTransformBatch-${api} PhlosionQtPerformanceRecording-${api}
                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                endif()
+                if (NOT TARGET PhlosionQtRejectedGameplayFixture)
                     continue()
                 endif()
                 add_test(NAME PhlosionQtGameplayReload-${api} COMMAND "${CMAKE_COMMAND}"
@@ -2050,6 +2054,13 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtStandalonePlay.cmake")
                 set_tests_properties(PhlosionQtStandalonePlay-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 180)
+                if (NOT WIN32)
+                    set_tests_properties(PhlosionQtGameplayReload-${api} PhlosionQtStandalonePlay-${api}
+                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                    # Software Vulkan initializes a new renderer for each workspace recovery.
+                    set_tests_properties(PhlosionQtGameplayReload-${api} PROPERTIES TIMEOUT 360)
+                    set_tests_properties(PhlosionQtStandalonePlay-${api} PROPERTIES TIMEOUT 480)
+                endif()
             endforeach()
         endif()
         add_executable(PhlosionQtSceneCameraTests

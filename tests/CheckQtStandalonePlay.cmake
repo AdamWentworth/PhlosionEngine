@@ -1,15 +1,24 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(root "${TEST_ROOT}/Project with spaces")
+string(RANDOM LENGTH 12 run_id)
+set(root "${TEST_ROOT}/Project with spaces ${run_id}")
 set(working_dir "${root}/working directory/${CONFIG}")
 set(exe_dir "${root}/standalone/${CONFIG}")
 set(record "${working_dir}/launch-record.txt")
 file(MAKE_DIRECTORY "${working_dir}" "${exe_dir}" "${root}/src" "${root}/modules")
 file(WRITE "${root}/src/game.cpp" "// Watched gameplay source\n")
-set(module "${root}/modules/PublicAssetFixtureEditorPlugin.dll")
+get_filename_component(module_name "${EDITOR_MODULE}" NAME)
+set(module "${root}/modules/${module_name}")
+set(suffix "")
+set(launch_timeout 105)
+if (CMAKE_HOST_WIN32)
+    set(suffix ".exe")
+    set(launch_timeout 55)
+endif()
+set(built_executable "${exe_dir}/built${suffix}")
 file(COPY_FILE "${EDITOR_MODULE}" "${module}")
-file(COPY_FILE "${PLAY_FIXTURE}" "${exe_dir}/direct.exe")
-file(REMOVE "${exe_dir}/built.exe")
+file(COPY_FILE "${PLAY_FIXTURE}" "${exe_dir}/direct${suffix}")
+file(REMOVE "${built_executable}")
 set(ENV{PHLOSION_PLAY_TEST_INHERITED} "inherited")
 set(ENV{PHLOSION_PLAY_TEST_OVERRIDE} "parent")
 
@@ -19,13 +28,13 @@ set(profile [=[
         "group":"Game",
         "display_name":"Run Game",
         "working_directory":"working directory/{config}",
-        "executable":"standalone/{config}/direct.exe",
         "arguments":["--mode=fixture preview","name=\"two words\"",""],
         "environment":{"PHLOSION_PLAY_TEST_RENDERER":"{renderer}","PHLOSION_PLAY_TEST_OVERRIDE":"child value"}
     }
 ]=])
+string(JSON profile SET "${profile}" executable "\"standalone/{config}/direct${suffix}\"")
 string(JSON build SET "${profile}" id [["build"]])
-string(JSON build SET "${build}" executable [["standalone/{config}/built.exe"]])
+string(JSON build SET "${build}" executable "\"standalone/{config}/built${suffix}\"")
 string(JSON build SET "${build}" build_directory [["build"]])
 string(JSON build SET "${build}" build_target [["BuildGame"]])
 string(JSON failed SET "${profile}" id [["build-failed"]])
@@ -44,7 +53,7 @@ file(CONFIGURE OUTPUT "${root}/CMakeLists.txt" CONTENT [=[
 cmake_minimum_required(VERSION 3.22)
 project(StandaloneFixture NONE)
 add_custom_target(BuildGame
-    COMMAND "@CMAKE_COMMAND@" -E copy "@PLAY_FIXTURE@" "@exe_dir@/built.exe" VERBATIM)
+    COMMAND "@CMAKE_COMMAND@" -E copy "@PLAY_FIXTURE@" "@built_executable@" VERBATIM)
 add_custom_target(Gameplay
     COMMAND "@CMAKE_COMMAND@" -E copy "@EDITOR_MODULE@" "@module@" VERBATIM)
 add_custom_target(BrokenGame
@@ -68,7 +77,7 @@ function(check_launch id expected_exit)
     execute_process(
         COMMAND "${EDITOR}" "--project=${project}" "--renderer=${requested_renderer}" "--launch-play=${id}"
             "--state-directory=${root}/profile" ${ARGN}
-        TIMEOUT 55
+        TIMEOUT "${launch_timeout}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${TEST_ROOT}/${id}-stdout.log" "${output}")
     file(WRITE "${TEST_ROOT}/${id}-stderr.log" "${errors}")
@@ -93,7 +102,7 @@ function(check_launch id expected_exit)
         message(FATAL_ERROR "Qt started a runtime for the failed '${id}' launch")
     endif()
     if (id STREQUAL "build")
-        if (NOT EXISTS "${exe_dir}/built.exe" OR NOT output MATCHES "restored scene=fixture/scene.*Launched standalone:")
+        if (NOT EXISTS "${built_executable}" OR NOT output MATCHES "restored scene=fixture/scene.*Launched standalone:")
             message(FATAL_ERROR "Qt did not finish reload and the standalone build before playback")
         endif()
     elseif (id STREQUAL "build-failed")

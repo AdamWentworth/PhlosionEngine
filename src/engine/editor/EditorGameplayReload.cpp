@@ -18,6 +18,13 @@
 #else
 #include <unistd.h>
 #endif
+#if defined(__linux__)
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 
 namespace engine::editor {
 namespace {
@@ -173,6 +180,17 @@ struct GameplayBuildProcess::Impl {
         if (job) CloseHandle(job);
         if (process) CloseHandle(process);
     }
+#elif defined(__linux__)
+    pid_t process = -1;
+    ~Impl() { stop(); }
+    void stop() noexcept {
+        if (process > 0) {
+            // Keep the leader unreaped until the whole build group has been stopped.
+            ::kill(-process, SIGKILL);
+            while (::waitpid(process, nullptr, 0) < 0 && errno == EINTR) {}
+            process = -1;
+        }
+    }
 #endif
 };
 GameplayBuildProcess::GameplayBuildProcess() : impl_(std::make_unique<Impl>()) {}
@@ -236,8 +254,54 @@ bool GameplayBuildProcess::start(const std::filesystem::path& executable,
     impl_ = std::move(next);
     error.clear();
     return true;
+#elif defined(__linux__)
+    if (impl_->process > 0) {
+        error = "A gameplay build is already running.";
+        return false;
+    }
+    const auto fail = [&](int code) {
+        error = "Could not start the gameplay build. " + std::error_code(code, std::generic_category()).message();
+        return false;
+    };
+    posix_spawn_file_actions_t actions;
+    if (const int code = posix_spawn_file_actions_init(&actions)) {
+        return fail(code);
+    }
+    const auto destroyActions = [](posix_spawn_file_actions_t* value) { posix_spawn_file_actions_destroy(value); };
+    const std::unique_ptr<posix_spawn_file_actions_t, decltype(destroyActions)> actionCleanup(&actions, destroyActions);
+    posix_spawnattr_t attributes;
+    if (const int code = posix_spawnattr_init(&attributes)) {
+        return fail(code);
+    }
+    const auto destroyAttributes = [](posix_spawnattr_t* value) { posix_spawnattr_destroy(value); };
+    const std::unique_ptr<posix_spawnattr_t, decltype(destroyAttributes)> attributeCleanup(&attributes, destroyAttributes);
+    int code;
+    if ((code = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)) ||
+        (code = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666)) ||
+        (code = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO)) ||
+        (code = posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1)) ||
+        (code = posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.c_str())) ||
+        (code = posix_spawnattr_setpgroup(&attributes, 0)) ||
+        (code = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP))) {
+        return fail(code);
+    }
+    std::vector<std::string> command{executable.string()};
+    command.insert(command.end(), arguments.begin(), arguments.end());
+    std::vector<char*> argv;
+    argv.reserve(command.size() + 1);
+    for (auto& arg : command) {
+        argv.push_back(arg.data());
+    }
+    argv.push_back(nullptr);
+    pid_t process;
+    if (const int spawnError = posix_spawn(&process, executable.c_str(), &actions, &attributes, argv.data(), environ)) {
+        return fail(spawnError);
+    }
+    impl_->process = process;
+    error.clear();
+    return true;
 #else
-    error = "Automatic gameplay compilation is currently supported on Windows.";
+    error = "Gameplay compilation is available on Windows and Linux.";
     return false;
 #endif
 }
@@ -248,6 +312,28 @@ std::optional<int> GameplayBuildProcess::poll() {
     GetExitCodeProcess(impl_->process, &code);
     impl_ = std::make_unique<Impl>();
     return static_cast<int>(code);
+#elif defined(__linux__)
+    if (impl_->process <= 0) {
+        return {};
+    }
+    siginfo_t status{};
+    if (::waitid(P_PID, static_cast<id_t>(impl_->process), &status, WEXITED | WNOHANG | WNOWAIT) < 0) {
+        if (errno == EINTR) {
+            return {};
+        }
+        if (errno == ECHILD) {
+            impl_->process = -1;
+        } else {
+            impl_->stop();
+        }
+        return 1;
+    }
+    if (status.si_pid == 0) {
+        return {};
+    }
+    const int exitCode = status.si_code == CLD_EXITED ? status.si_status : 128 + status.si_status;
+    impl_->stop();
+    return exitCode;
 #else
     return {};
 #endif
@@ -339,17 +425,10 @@ void EditorGameplayReload::tick() {
     }
     if (schedule_.shouldBuild(now, config_.debounceMs, automatic_)) {
         schedule_.started();
-        const auto build = root_ / config_.buildDirectory;
-        const auto cmake = cmakeExecutable(build);
         std::string error;
-        std::error_code ec;
-        std::filesystem::create_directories(logPath_.parent_path(), ec);
-        if (cmake.empty() || ec || !process_.start(cmake,
-                {"--build", build.string(), "--config", configuration_, "--target", config_.target, "--parallel", "4"},
-                root_, logPath_, error)) {
+        if (!process_.startCMake(root_ / config_.buildDirectory, configuration_, config_.target, root_, logPath_, error)) {
             schedule_.finished(false);
-            status_ = "Gameplay build could not start: " +
-                (cmake.empty() ? "configure the project's CMake build directory first." : ec ? ec.message() : error);
+            status_ = "Gameplay build could not start. " + error;
         } else {
             status_ = "Building gameplay... You can keep using the editor.";
             log_.clear();

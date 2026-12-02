@@ -91,14 +91,20 @@ bool test_editor_gameplay_reload(std::string& outFail) {
         copy.reset();
         require(!std::filesystem::exists(copyPath), "Unloaded module copy was not cleaned up.");
 
+#if defined(_WIN32) || defined(__linux__)
 #if defined(_WIN32)
         wchar_t executablePath[32768]{};
         GetModuleFileNameW(nullptr, executablePath, 32768);
         const auto executable = std::filesystem::path(executablePath);
+#else
+        const auto executable = std::filesystem::read_symlink("/proc/self/exe");
+#endif
         GameplayBuildProcess process;
         require(!process.startCMake(root / "not configured", "RelWithDebInfo", "TestGame", root,
             root / "standalone.log", error) && !error.empty(), "An unconfigured standalone build must fail before launch.");
         const auto log = root / "build output.log";
+        require(!process.start(root / "missing executable", {}, root, log, error) && !error.empty(),
+            "Starting a missing executable did not return an error.");
         require(process.start(executable, {"--reload-child", "7", "failed"}, root, log, error), "Asynchronous child launch failed.");
         std::optional<int> code;
         const auto deadline = GameplayReloadSchedule::Clock::now() + 10s;
@@ -113,6 +119,24 @@ bool test_editor_gameplay_reload(std::string& outFail) {
         std::ifstream logStream(log);
         std::string logText{std::istreambuf_iterator<char>(logStream), {}};
         require(logText.find(expected) != std::string::npos, "Child argument quoting or compiler log output was lost.");
+        require(logText.find(root.string()) != std::string::npos, "Child working directory or standard error was lost.");
+#endif
+#if defined(__linux__)
+        {
+            GameplayBuildProcess cancelled;
+            require(cancelled.start("/bin/sh", {"-c", "(printf ready > child-started; sleep 1; printf leaked > child-finished) & wait"},
+                root, root / "cancelled.log", error), "Could not start cancellation fixture.");
+            const auto ready = root / "child-started";
+            const auto startDeadline = GameplayReloadSchedule::Clock::now() + 10s;
+            while (!std::filesystem::exists(ready) && GameplayReloadSchedule::Clock::now() < startDeadline) {
+                std::this_thread::sleep_for(10ms);
+            }
+            require(std::filesystem::exists(ready), "Cancellation fixture did not start its descendant.");
+            require(!cancelled.start(executable, {"--reload-child", "0", "unexpected"}, root, log, error),
+                "A second build replaced a running process.");
+        }
+        std::this_thread::sleep_for(1100ms);
+        require(!std::filesystem::exists(root / "child-finished"), "A cancelled gameplay build left its descendant running.");
 #endif
         return true;
     } catch (const std::exception& e) {

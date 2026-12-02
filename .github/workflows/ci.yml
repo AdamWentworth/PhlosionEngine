@@ -167,3 +167,13 @@ jobs:
           xvfb-run --auto-servernum env VK_DRIVER_FILES="$driver" \
             cmake -DBUILD_ROOT="$build" -DCONFIGURATION=RelWithDebInfo -DINSTALL_BIN=bin \
               -DTEST_ROOT="$build/qt-editor-vulkan" -DCHECK_RENDERS=ON -P tests/CheckQtEditorInstall.cmake
+      - name: Qualify Qt timing, gameplay reload, and standalone play on Vulkan
+        run: |
+          driver="$(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\.x86_64)?\.json$')"
+          test -f "$driver"
+          cmake -S . -B build-linux -DPHLOSION_BUILD_GPU_TESTS=ON
+          cmake --build build-linux --parallel 3 --target PhlosionQtRejectedGameplayFixture
+          xvfb-run --auto-servernum env VK_DRIVER_FILES="$driver" \
+            LD_LIBRARY_PATH="$Qt6_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ctest --test-dir build-linux --no-tests=error --output-on-failure \
+              -R '^PhlosionQt(PerformanceRecording|GameplayReload|StandalonePlay)-vulkan$'

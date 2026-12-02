@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -45,6 +46,7 @@ int main(int argc, char** argv) {
     // argument parsing and verifies ordinary executable argument boundaries.
     if (argc == 4 && std::string(argv[1]) == "--reload-child") {
         std::cout << argv[3] << '\n';
+        std::cerr << std::filesystem::current_path().string() << '\n';
         return std::stoi(argv[2]);
     }
     struct TestCase {

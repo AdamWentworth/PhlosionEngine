@@ -6,12 +6,20 @@ string(JSON descriptor SET "${descriptor}" gameplay_reload [=[
     {"build_directory":"build","target":"GameModule","watch":["src"],"debounce_ms":250}
 ]=])
 set(ENV{QT_SCALE_FACTOR} "1")
+get_filename_component(module_name "${WORKING_MODULE}" NAME)
+get_filename_component(module_extension "${WORKING_MODULE}" LAST_EXT)
+string(RANDOM LENGTH 12 run_id)
+set(TEST_ROOT "${TEST_ROOT}/reload ${run_id}")
+set(launch_timeout 55)
+if (NOT CMAKE_HOST_WIN32)
+    set(launch_timeout 105)
+endif()
 
 function(check_reload mode replacement expected_exit expected_message)
     set(root "${TEST_ROOT}/${mode}")
     file(MAKE_DIRECTORY "${root}/modules" "${root}/src")
     set(project "${root}/phlosion.project.json")
-    set(module "${root}/modules/PublicAssetFixtureEditorPlugin.dll")
+    set(module "${root}/modules/${module_name}")
     set(handshake "${root}/scene.json")
     file(REMOVE "${handshake}")
     file(WRITE "${project}" "${descriptor}")
@@ -38,7 +46,7 @@ add_custom_target(GameModule
     execute_process(
         COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --rebuild-gameplay --frames=6
             --open-scene-at=2:fixture/alternate "--state-directory=${root}/profile" ${ARGN}
-        TIMEOUT 55
+        TIMEOUT "${launch_timeout}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     file(WRITE "${root}/stdout.log" "${output}")
     file(WRITE "${root}/stderr.log" "${errors}")
@@ -54,21 +62,21 @@ add_custom_target(GameModule
     file(SHA256 "${module}" built_version)
     file(SHA256 "${replacement}" expected_version)
     if (NOT built_version STREQUAL expected_version)
-        message(FATAL_ERROR "The build target did not replace the normal DLL output")
+        message(FATAL_ERROR "The build target did not replace the normal gameplay module")
     endif()
     file(READ "${handshake}" scene)
     string(JSON active GET "${scene}" active root)
     if (NOT active STREQUAL "fixture/scene-b")
         message(FATAL_ERROR "The reopened workspace lost the active scene")
     endif()
-    file(GLOB live_copies "${root}/modules/.live-*.dll")
+    file(GLOB live_copies "${root}/modules/.live-*${module_extension}")
     if (live_copies)
-        message(FATAL_ERROR "Gameplay DLL copies survived process shutdown: ${live_copies}")
+        message(FATAL_ERROR "Gameplay module copies survived process shutdown: ${live_copies}")
     endif()
 endfunction()
 
 file(MAKE_DIRECTORY "${TEST_ROOT}")
-set(valid_replacement "${TEST_ROOT}/rebuilt-gameplay.dll")
+set(valid_replacement "${TEST_ROOT}/rebuilt-gameplay${module_extension}")
 file(COPY_FILE "${WORKING_MODULE}" "${valid_replacement}")
 # Distinct output bytes keep the copy operation observable without changing its ABI.
 file(APPEND "${valid_replacement}" "Qt gameplay reload fixture")

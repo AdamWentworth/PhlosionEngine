@@ -84,7 +84,9 @@ ctest --test-dir build-linux --output-on-failure
 The Ubuntu job runs the CPU suite, including the POSIX file-lock test and
 the terminal scene edit and batch checks. It uses Xvfb and software Vulkan to
 exercise the relocated standalone runtime, then the installed editor and its
-Cook & Play workflow. GCC warnings remain visible.
+Cook & Play workflow. The same Vulkan environment runs the Qt performance
+recorder, gameplay reload and rollback, and build-and-launch checks. GCC
+warnings remain visible.
 
 ## Run the editor
 
@@ -448,7 +450,8 @@ Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.
 
-Projects with a `gameplay_reload` configuration also have a **Gameplay** menu.
+On Windows and Linux, projects with a `gameplay_reload` configuration have a
+**Gameplay** menu.
 Use **Rebuild Gameplay** to build the configured CMake target, or enable
 **Auto Reload** to build after source saves settle. **Gameplay Build** shows
 the current status and compiler output.
