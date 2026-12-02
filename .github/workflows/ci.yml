@@ -107,7 +107,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             autoconf-archive gperf libtool libtool-bin ninja-build pkgconf python3-venv \
             libx11-dev libxcb1-dev libxext-dev libxrandr-dev libxrender-dev \
-            libwayland-dev wayland-protocols libvulkan1 mesa-vulkan-drivers xauth xvfb
+            libwayland-dev wayland-protocols libvulkan1 mesa-vulkan-drivers xauth xvfb \
+            libegl-dev libgl-dev libglx-dev libopengl-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xkb1
       - name: Cache vcpkg binaries
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -119,12 +122,30 @@ jobs:
           git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
           git -C "$VCPKG_ROOT" checkout --detach "$baseline"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Install Qt 6.8.3 base SDK
+        run: |
+          origin=https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_683/qt6_683/qt.qt6.683.linux_gcc_64
+          base=6.8.3-0-202503201345qtbase-Linux-RHEL_8_10-GCC-Linux-RHEL_8_10-X86_64.7z
+          icu=6.8.3-0-202503201345icu-linux-Rhel8.6-x86_64.7z
+          qt_root="$RUNNER_TEMP/qt-6.8.3"
+          mkdir -p "$qt_root"
+          for archive in "$base" "$icu"; do
+            curl --fail --show-error --silent --location --retry 3 --max-time 180 \
+              "$origin/$archive" -o "$RUNNER_TEMP/$archive"
+          done
+          printf '%s  %s\n' d8fe882cae71284a7ca906b70b42840376882fe96f22fce1ba5a7a70ceeec799 "$RUNNER_TEMP/$base" \
+            a2543496e1280c6fa348e0791def5026d5bde9e5749d9fc2244866ab0bee8aed "$RUNNER_TEMP/$icu" | sha256sum --check -
+          (cd "$qt_root" && cmake -E tar xf "$RUNNER_TEMP/$base")
+          (cd "$qt_root/lib" && cmake -E tar xf "$RUNNER_TEMP/$icu")
+          printf '[Paths]\nPrefix=..\n' > "$qt_root/bin/qt.conf"
+          printf 'Qt6_ROOT=%s\n' "$qt_root" >> "$GITHUB_ENV"
       - name: Configure engine and fixtures
         run: |
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=x64-linux -DPHLOSION_WARNINGS_AS_ERRORS=OFF \
-            -DPHLOSION_BUILD_EDITOR_TOOLS=ON -DPHLOSION_BUILD_TESTS=ON -DPHLOSION_BUILD_GPU_TESTS=OFF
+            -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON -DPHLOSION_BUILD_EDITOR_TOOLS=ON \
+            -DPHLOSION_BUILD_TESTS=ON -DPHLOSION_BUILD_GPU_TESTS=OFF
       - name: Build engine and fixtures
         run: cmake --build build-linux --parallel 3
       - name: Engine contracts
@@ -138,3 +159,11 @@ jobs:
             cmake -DBUILD_ROOT="$build" -DCONFIGURATION=RelWithDebInfo \
               -DCOOKER="$build/PublicAssetFixtureCook" -DPROJECT="$build/PublicAssetFixture.phlosion.project.json" \
               -DTEST_ROOT="$build/fixture-runtime-vulkan" -DCHECK_RENDERS=ON -P tests/CheckFixtureRuntimePackage.cmake
+      - name: Render the relocated Qt editor and cooked scene with software Vulkan
+        run: |
+          driver="$(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\.x86_64)?\.json$')"
+          test -f "$driver"
+          build="$PWD/build-linux"
+          xvfb-run --auto-servernum env VK_DRIVER_FILES="$driver" \
+            cmake -DBUILD_ROOT="$build" -DCONFIGURATION=RelWithDebInfo -DINSTALL_BIN=bin \
+              -DTEST_ROOT="$build/qt-editor-vulkan" -DCHECK_RENDERS=ON -P tests/CheckQtEditorInstall.cmake

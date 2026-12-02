@@ -65,9 +65,11 @@ warnings as errors. The Qt job uses the pinned Qt 6.8.3 Windows base SDK.
 
 ### Ubuntu CPU contracts
 
-Ubuntu 24.04 x64 CI builds the engine, scene tools and public fixtures with
-GCC and Ninja. Use the manifest's vcpkg baseline and the compiler,
-X11, and Wayland packages in the workflow.
+Ubuntu 24.04 x64 CI builds the engine, Qt editor, scene tools, and public
+fixtures with GCC and Ninja. The workflow pins the Qt 6.8.3 base and ICU
+archives and uses the manifest's vcpkg baseline. This command runs the engine
+and scene-tool contracts. To include Qt, enable
+`PHLOSION_BUILD_QT_EDITOR_PROTOTYPE` and set `Qt6_ROOT` to the unpacked kit.
 [CI configuration](../.github/workflows/ci.yml)
 
 ```bash
@@ -80,15 +82,17 @@ ctest --test-dir build-linux --output-on-failure
 ```
 
 The Ubuntu job runs the CPU suite, including the POSIX file-lock test and
-the terminal scene edit and batch checks. GCC warnings remain visible.
+the terminal scene edit and batch checks. It uses Xvfb and software Vulkan to
+exercise the relocated standalone runtime, then the installed editor and its
+Cook & Play workflow. GCC warnings remain visible.
 
 ## Run the editor
 
 ### Qt Widgets editor
 
-The Windows Qt editor opens project descriptors and includes the public asset
-fixture as a sample. Its Scene viewport presents directly into a Qt-owned child
-window with the selected engine renderer.
+The Qt editor opens project descriptors and includes the public asset fixture
+as a sample. Its Scene viewport presents directly into a Qt-owned child window
+with the selected engine renderer.
 
 The Qt build stages the Qt DLLs and Windows platform plugin beside the editor
 executable.

@@ -160,16 +160,20 @@ runtime-only Windows package. Its verification cooks two separate source
 copies, compares every cooked file by SHA-256, and renders the relocated
 package on D3D12 and Vulkan. The Linux runtime-only package validates both its
 cooked archive and loose dependencies from its relocated install directory.
-The Ubuntu workflow includes an Xvfb software Vulkan render of the package.
+The Ubuntu workflow uses Xvfb and software Vulkan to render the runtime and
+the installed Qt editor. The editor case also saves a guarded scene edit and
+captures its result from the separate cooked runtime.
 [Cook and run the fixture](DEVELOPMENT.md#cook-and-run-the-fixture)
 
 The Qt host builds on Windows x64 and Linux X11. Local Ubuntu software Vulkan
 checks cover hidden Scene and Game viewports, physical sizing at fractional
-scale, transform editing, and cooking and capturing the active scene. Linux
-hardware drivers, visible-window layout, and editor packaging still need
-qualification. The legacy editor build remains available for Dear ImGui
-packages and legacy OpenGL capture work. Engine-only builds use the same
-runtime targets independently of the editor.
+scale, transform editing, and cooking and capturing the active scene. The
+local Linux editor install bundles the configured Qt libraries and platform
+plugins, with a separate component for the public sample. Linux hardware
+drivers and visible-window layout still need qualification. The legacy editor
+build remains available for Dear ImGui packages and legacy OpenGL capture
+work. Engine-only builds use the same runtime targets independently of the
+editor.
 
 ## 4. Human authoring workspaces
 
