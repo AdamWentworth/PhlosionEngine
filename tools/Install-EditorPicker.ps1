@@ -22,7 +22,7 @@ if ($LegacyPicker) {
 } else {
     $editor = Join-Path $engineRoot 'build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe'
     if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
-        throw "Build the Qt editor with cmake --build --preset qt-editor. Expected: $editor"
+        throw "Build the Qt editor with cmake --build --preset editor. Expected: $editor"
     }
     if ($Qt) {
         $name = 'Phlosion Qt Editor'

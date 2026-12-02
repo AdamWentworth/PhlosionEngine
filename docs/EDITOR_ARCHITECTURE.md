@@ -11,16 +11,18 @@ commitment. See [extraction status](EXTRACTION_STATUS.md) and
 
 ## Decision
 
-Phlosion uses Dear ImGui docking as the first native editor shell. Phlosion
+The Windows editor uses Qt Widgets for the desktop shell and native D3D12 or
+Vulkan surfaces for Scene and Game views. Phlosion
 owns the editor document model, commands, transactions, undo/redo, project and
 asset schemas, inspectors, viewport behavior, visual style, and reusable
 authoring widgets. Game-specific commands, labels, snapping rules, terrain
 catalogs, and runtime-preview semantics are supplied by the opened project
 rather than compiled into the shell.
 
-Dear ImGui is a replaceable presentation dependency. Engine and game runtime
-targets do not expose Dear ImGui types in their public contracts. The editor
-UI is enabled with `PHLOSION_BUILD_EDITOR`.
+EditorCore and game runtime targets expose toolkit-independent contracts. The
+`vs2026-qt` preset enables the Qt shell. The original Dear ImGui shell remains
+available with `PHLOSION_BUILD_EDITOR=ON`, with its own presentation code and
+dependency. [Development setup](DEVELOPMENT.md#build-configurations)
 
 Building a complete retained-mode GUI and docking toolkit is not a current
 engine milestone. A future custom shell remains feasible because editor

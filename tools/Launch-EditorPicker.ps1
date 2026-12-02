@@ -14,7 +14,7 @@ $gamesRoot = [IO.Path]::GetFullPath((Join-Path $engineRoot '../../Games'))
 if (!$LegacyPicker -and !$ListProjects) {
     $editor = Join-Path $engineRoot 'build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe'
     if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
-        throw "Build the Qt editor with cmake --build --preset qt-editor. Expected: $editor"
+        throw "Build the Qt editor with cmake --build --preset editor. Expected: $editor"
     }
     $arguments = @("--projects-directory=`"$gamesRoot`"")
     if ($SmokeTest) {

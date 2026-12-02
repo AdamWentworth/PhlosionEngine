@@ -4,14 +4,16 @@
 
 The maintained workstation and CI path is Windows x64 with MSVC. Install:
 
-- Visual Studio 2026 or 2022 Build Tools with the C++ desktop workload and Windows SDK;
-- CMake 4.2 or newer for the checked-in presets;
-- Git and vcpkg, with `VCPKG_ROOT` pointing to the vcpkg checkout;
-- graphics drivers for whichever native API the editor will use.
+- Visual Studio 2026 or 2022 Build Tools with the C++ desktop workload and Windows SDK
+- CMake 4.2 or newer for the checked-in presets
+- Git and vcpkg, with `VCPKG_ROOT` pointing to the vcpkg checkout
+- Graphics drivers for the native API the editor will use
+- A shared Qt 6.8 or newer MSVC x64 kit for the Qt editor
 
 `vcpkg.json` pins the dependency baseline and Lua override. CMake uses the
-manifest to restore SDL2, font support, ImGui, Vulkan headers/loader, glslang
-and the other libraries. Vulkan is a required build dependency in the current
+manifest to restore SDL2, font support, Vulkan headers/loader, glslang and the
+other libraries. The `legacy-editor` manifest feature supplies Dear ImGui when
+building the legacy editor. Vulkan is a required build dependency in the current
 CMake graph, even if you intend to run OpenGL. A separate Vulkan SDK install
 is not required when these manifest dependencies are available.
 
@@ -25,7 +27,7 @@ restoring their own content and building any plugins/packages they declare.
 From the repository root:
 
 ```powershell
-cmake --preset vs2026
+cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
 cmake --build --preset editor
 ```
 
@@ -35,7 +37,8 @@ cmake --build --preset editor
 | Debug | Diagnostics and contract testing | `cmake --build --preset debug` |
 | Release | Performance measurements and release-style qualification | `cmake --build --preset release` |
 
-The `editor` preset builds `PhlosionEditor` and `PhlosionEditorPluginProbe`.
+The `editor` preset builds `PhlosionQtEditor` and the shared
+`PhlosionEditorPluginProbe`. The `qt-editor` preset runs the same build.
 The `development`, `debug` and `release` presets build all enabled targets.
 When changing build configurations, rebuild the editor and the project's plugin
 together. ABI validation rejects incompatible modules.
@@ -53,39 +56,14 @@ For Ninja, start in an x64 MSVC developer shell and use `ninja-msvc`,
 --output-on-failure`. Other operating systems are not covered by the current
 Windows CI workflow.
 
-`PHLOSION_BUILD_EDITOR` and `PHLOSION_BUILD_TESTS` default to `ON` for a
-standalone engine checkout and `OFF` when included by another CMake project.
-CI explicitly enables both and `PHLOSION_WARNINGS_AS_ERRORS`.
+`PHLOSION_BUILD_TESTS` defaults to `ON` for a standalone engine checkout and
+`OFF` when included by another CMake project. For a fresh engine-only build,
+configure with `vs2026`. When reusing a build directory, pass
+`-DPHLOSION_BUILD_EDITOR=OFF -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=OFF`
+to disable the editor hosts. The `vs2026-qt` preset enables the Qt host.
+Windows CI explicitly enables the legacy host, tests, and warnings as errors.
 
 ## Run the editor
-
-```powershell
-.\build\RelWithDebInfo\PhlosionEditor.exe
-```
-
-Without a project, the editor opens its project browser. Select a tracked
-`phlosion.project.json`, drag a descriptor onto the window, select a recent
-project, or pass a descriptor directly:
-
-```powershell
-.\build\RelWithDebInfo\PhlosionEditor.exe --project=D:\Projects\YourGame\phlosion.project.json
-```
-
-Recent projects, layout, window placement and rendering preferences live in
-the operating system's local application-data directory. They are not shared
-project files. On Windows, `Auto` selects Direct3D 12. Choose another API under
-**Edit > Preferences > Rendering**, or launch with `--renderer=opengl`,
-`--renderer=vulkan` or `--renderer=d3d12`.
-
-Projects open in Edit mode with simulation frozen. Scene displays the editable
-asset view; Game hosts the project's persistent runtime. Play/Pause/Step control
-the selected surface. The project supplies scene catalogs, preview scenarios,
-gameplay and content through its plugin. Optional packages load only when
-declared by the project; there is no mandatory Tile Tools dependency in this build.
-
-For isolated automation, use `--hidden`, `--frames=<count>` and
-`--state-directory=<temporary-directory>`. See [editor performance](EDITOR_PERFORMANCE.md)
-for captures, metrics and recording conventions.
 
 ### Qt Widgets editor
 
@@ -93,12 +71,10 @@ The Windows Qt editor opens project descriptors and includes the public asset
 fixture as a sample. Its Scene viewport presents directly into a Qt-owned child
 window with the selected engine renderer.
 
-Point CMake at a shared Qt 6.8 or newer MSVC x64 kit. The Qt preset stages the
-Qt DLLs and Windows platform plugin beside the editor executable.
+The Qt build stages the Qt DLLs and Windows platform plugin beside the editor
+executable.
 
 ```powershell
-cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
-cmake --build --preset qt-editor
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
 ```
 
@@ -352,6 +328,24 @@ archive from that resource directory. Use
 stage the runtime executable and its DLLs, and set `PHLOSION_VULKAN_SHADER_DIR`
 to the staged copy of `build/generated/vulkan` when using Vulkan.
 
+### Legacy Dear ImGui editor
+
+Use the legacy build for existing capture tools and project packages that
+depend on the original shell. It uses its own vcpkg installation under
+`build-presentation`.
+
+```powershell
+cmake --preset vs2026-legacy
+cmake --build --preset legacy-editor
+.\build-presentation\RelWithDebInfo\PhlosionEditor.exe --project=D:\Projects\YourGame\phlosion.project.json
+```
+
+Run without `--project` to open the original project browser. To enable the
+legacy host with a custom configure command, pass `-DPHLOSION_BUILD_EDITOR=ON`.
+When embedding the engine, the parent project selects the ImGui dependency.
+Use `--hidden`, `--frames=<count>`, and `--state-directory=<temporary-directory>`
+for isolated legacy automation. [Editor performance](EDITOR_PERFORMANCE.md)
+
 ## Exploration integration
 
 The game-owned [exploration preview](EXPLORATION_FIXTURE.md) composes collision,
@@ -384,7 +378,7 @@ Consumers should pin the engine revision they qualify.
 | `Phlosion::Render` | Native rendering, models, animation, resources and common UI |
 | `Phlosion::Runtime` | Application lifecycle; includes the Engine aggregate |
 | `Phlosion::EditorCore` | Descriptor, plugin ABI, preview routing and reload contracts |
-| `Phlosion::Editor` | Native editor implementation; available with `PHLOSION_BUILD_EDITOR=ON` |
+| `Phlosion::Editor` | Legacy Dear ImGui shell, available with `PHLOSION_BUILD_EDITOR=ON` |
 | `Phlosion::VfxPreview` | Generic preview host; effect implementations remain external |
 
 Projects implement the [editor extension boundary](EDITOR_PROJECT_EXTENSIONS.md)

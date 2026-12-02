@@ -17,7 +17,19 @@
       "displayName": "Visual Studio 18 2026 x64 with Qt Widgets",
       "inherits": "vs2026",
       "cacheVariables": {
+        "PHLOSION_BUILD_EDITOR": "OFF",
         "PHLOSION_BUILD_QT_EDITOR_PROTOTYPE": "ON"
+      }
+    },
+    {
+      "name": "vs2026-legacy",
+      "displayName": "Visual Studio 18 2026 x64 with legacy Dear ImGui editor",
+      "inherits": "vs2026",
+      "binaryDir": "${sourceDir}/build-presentation",
+      "cacheVariables": {
+        "PHLOSION_BUILD_EDITOR": "ON",
+        "PHLOSION_BUILD_QT_EDITOR_PROTOTYPE": "OFF",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/build-presentation/vcpkg_installed"
       }
     },
     {
@@ -41,8 +53,9 @@
     }
   ],
   "buildPresets": [
-    { "name": "editor", "displayName": "Development editor", "configurePreset": "vs2026", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionEditorPluginProbe"] },
-    { "name": "qt-editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor"] },
+    { "name": "editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor", "PhlosionEditorPluginProbe"] },
+    { "name": "qt-editor", "inherits": "editor" },
+    { "name": "legacy-editor", "displayName": "Development legacy Dear ImGui editor", "configurePreset": "vs2026-legacy", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionEditorPluginProbe"] },
     { "name": "development", "configurePreset": "vs2026", "configuration": "RelWithDebInfo" },
     { "name": "debug", "configurePreset": "vs2026", "configuration": "Debug" },
     { "name": "release", "configurePreset": "vs2026", "configuration": "Release" },

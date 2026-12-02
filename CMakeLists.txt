@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
+
+option(PHLOSION_BUILD_EDITOR "Build the legacy Dear ImGui editor" OFF)
+option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Windows Qt Widgets editor" OFF)
+# vcpkg reads manifest features during project(). The parent owns dependency
+# selection when Phlosion is included with add_subdirectory().
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND PHLOSION_BUILD_EDITOR)
+    list(APPEND VCPKG_MANIFEST_FEATURES legacy-editor)
+    list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
+endif()
 project(PhlosionEngine VERSION 0.1.0 LANGUAGES CXX)
 
 # RelWithDebInfo backs the Development editor: optimization, symbols and assertions.
@@ -13,10 +22,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(_phlosion_tests_default ON)
-    set(_phlosion_editor_default ON)
 else()
     set(_phlosion_tests_default OFF)
-    set(_phlosion_editor_default OFF)
 endif()
 
 set(_phlosion_werror_default OFF)
@@ -27,8 +34,6 @@ endif()
 option(PHLOSION_BUILD_TESTS "Build Phlosion Engine contract tests" ${_phlosion_tests_default})
 option(PHLOSION_ENABLE_OPENGL "Build the shelved OpenGL backend and legacy GPU checks" OFF)
 option(PHLOSION_BUILD_GPU_TESTS "Build contract tests requiring a working native GPU" OFF)
-option(PHLOSION_BUILD_EDITOR "Build the native Phlosion Editor and UI framework" ${_phlosion_editor_default})
-option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Windows Qt Widgets editor prototype" OFF)
 option(PHLOSION_ENABLE_WARNINGS "Enable compiler warnings for engine sources" ON)
 option(PHLOSION_WARNINGS_AS_ERRORS "Treat engine warnings as errors" ${_phlosion_werror_default})
 option(PHLOSION_VERBOSE_STARTUP "Enable verbose startup and model-load logging" OFF)
@@ -100,12 +105,12 @@ if (PHLOSION_BUILD_EDITOR)
 endif()
 if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     if (NOT WIN32)
-        message(FATAL_ERROR "The Qt editor prototype currently requires Windows.")
+        message(FATAL_ERROR "The Qt editor currently requires Windows.")
     endif()
     find_package(Qt6 6.8 CONFIG REQUIRED COMPONENTS Widgets)
     get_target_property(_phlosion_qt_core_type Qt6::Core TYPE)
     if (NOT _phlosion_qt_core_type STREQUAL "SHARED_LIBRARY" OR NOT TARGET Qt6::QWindowsIntegrationPlugin)
-        message(FATAL_ERROR "The Qt editor prototype requires a shared Windows Qt 6 kit with the QPA plugin.")
+        message(FATAL_ERROR "The Qt editor requires a shared Windows Qt 6 kit with the QPA plugin.")
     endif()
 endif()
 
@@ -727,7 +732,9 @@ if (PHLOSION_BUILD_EDITOR)
         VERBATIM
     )
     phlosion_apply_settings(PhlosionEditor)
+endif()
 
+if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     add_executable(PhlosionEditorPluginProbe
         src/engine/editor/EditorProjectPluginProbe.cpp
     )
@@ -823,6 +830,9 @@ phlosion_apply_settings(PhlosionModelPreviewPlugin)
 set_target_properties(PhlosionModelRuntime PhlosionModelPreviewPlugin PROPERTIES PREFIX "")
 if(TARGET PhlosionEditor)
     add_dependencies(PhlosionEditor PhlosionModelRuntime PhlosionModelPreviewPlugin)
+endif()
+if(TARGET PhlosionQtEditor)
+    add_dependencies(PhlosionQtEditor PhlosionModelRuntime PhlosionModelPreviewPlugin)
 endif()
 
 if (PHLOSION_BUILD_TESTS)
@@ -1452,7 +1462,7 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
     )
     phlosion_apply_settings(PublicAssetFixtureGuard)
 
-    if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+    if (TARGET PhlosionEditorPluginProbe)
         add_library(PublicAssetFixtureEditorPlugin MODULE
             examples/public_asset_fixture/FixtureEditorPlugin.cpp
         )
@@ -1530,7 +1540,7 @@ if (PHLOSION_BUILD_ANIMATION_FIXTURE)
     )
     phlosion_apply_settings(AnimationFixtureRuntime)
 
-    if (PHLOSION_BUILD_EDITOR)
+    if (TARGET PhlosionEditorPluginProbe)
         add_library(AnimationFixtureEditorPlugin MODULE
             examples/animation_fixture/AnimationFixtureEditorPlugin.cpp
         )
@@ -1602,7 +1612,7 @@ if (PHLOSION_BUILD_MATERIAL_FIXTURE)
     )
     phlosion_apply_settings(MaterialFixtureRuntime)
 
-    if (PHLOSION_BUILD_EDITOR)
+    if (TARGET PhlosionEditorPluginProbe)
         add_library(MaterialFixtureEditorPlugin MODULE
             examples/material_fixture/MaterialFixtureEditorPlugin.cpp
         )
@@ -1677,7 +1687,7 @@ if (PHLOSION_BUILD_SCENE_FIXTURE)
     )
     phlosion_apply_settings(SceneFixtureRuntime)
 
-    if (PHLOSION_BUILD_EDITOR)
+    if (TARGET PhlosionEditorPluginProbe)
         add_library(SceneFixtureEditorPlugin MODULE
             examples/scene_fixture/SceneFixtureEditorPlugin.cpp
         )
@@ -1729,7 +1739,7 @@ if (PHLOSION_OPTIMIZE_RENDER_HOTPATHS_IN_DEBUG)
     endforeach()
 endif()
 
-if (PHLOSION_BUILD_TESTS AND PHLOSION_BUILD_EDITOR)
+if (PHLOSION_BUILD_TESTS AND TARGET PhlosionEditorPluginProbe)
     add_library(ValidSdlExtensionPlugin MODULE tests/TestEditorSdlExtensionPlugin.cpp)
     target_link_libraries(ValidSdlExtensionPlugin PRIVATE Engine engine_editor_core)
     target_compile_definitions(ValidSdlExtensionPlugin PRIVATE
@@ -2434,6 +2444,11 @@ if (PHLOSION_BUILD_TESTS)
     if (TARGET SceneFixtureEditorPlugin)
         find_program(PHLOSION_POWERSHELL NAMES powershell pwsh)
         if (PHLOSION_POWERSHELL)
+            if (TARGET PhlosionEditor)
+                set(_phlosion_scene_harness_editor PhlosionEditor)
+            else()
+                set(_phlosion_scene_harness_editor PhlosionQtEditor)
+            endif()
             add_test(
                 NAME PhlosionSceneFixtureHarness
                 COMMAND "${PHLOSION_POWERSHELL}" -NoProfile
@@ -2443,7 +2458,7 @@ if (PHLOSION_BUILD_TESTS)
                     -EngineRoot "${CMAKE_CURRENT_SOURCE_DIR}"
                     -GuardExe "$<TARGET_FILE:SceneFixtureGuard>"
                     -RuntimeExe "$<TARGET_FILE:SceneFixtureRuntime>"
-                    -EditorExe "$<TARGET_FILE:PhlosionEditor>"
+                    -EditorExe "$<TARGET_FILE:${_phlosion_scene_harness_editor}>"
                     -PluginDll "$<TARGET_FILE:SceneFixtureEditorPlugin>")
             set_tests_properties(
                 PhlosionSceneFixtureHarness PROPERTIES TIMEOUT 300)

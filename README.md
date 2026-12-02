@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://isocpp.org/"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
   <a href="https://wiki.libsdl.org/SDL2/FrontPage"><img src="https://img.shields.io/badge/SDL-2-1E62AD" alt="SDL2"></a>
-  <a href="https://github.com/ocornut/imgui"><img src="https://img.shields.io/badge/Dear_ImGui-Docking-4A5568" alt="Dear ImGui docking"></a>
+  <a href="https://doc.qt.io/qt-6/qtwidgets-index.html"><img src="https://img.shields.io/badge/Qt_6-Widgets-238636" alt="Qt 6 Widgets"></a>
   <a href="https://www.lua.org/manual/5.4/"><img src="https://img.shields.io/badge/Lua-5.4-2C2D72?logo=lua&amp;logoColor=white" alt="Lua 5.4"></a>
   <a href="https://cmake.org/"><img src="https://img.shields.io/badge/CMake-Build-064F8C?logo=cmake&amp;logoColor=white" alt="CMake build"></a>
   <a href="https://vcpkg.io/"><img src="https://img.shields.io/badge/vcpkg-Dependencies-5C2D91" alt="vcpkg dependencies"></a>
@@ -65,7 +65,7 @@ engine content. [Capture provenance](docs/SHOWCASE_MEDIA.md).*
 
 - **Active native renderers:** Vulkan and Direct3D 12 (plus opt-in legacy OpenGL), with shared
   presentation contracts, standard PBR, model animation, textures and particles.
-- **A native editor:** Dear ImGui docking, project browsing, hierarchy and
+- **A native editor:** Qt Widgets docking, project browsing, hierarchy and
   Inspector panels, asset previews, transform tools and embedded Scene/Game views.
 - **Project extensions:** a versioned editor-plugin ABI, persistent game
   previews, gameplay reload and optional package extension points.
@@ -110,7 +110,7 @@ enforce that split. See [engine boundaries](docs/ENGINE_BOUNDARIES.md),
 | Core and runtime | C++20, GLM | Systems, math, application and rendering interfaces |
 | Platform | SDL2, SDL2_ttf | Window, input and font integration |
 | Graphics | OpenGL, Vulkan, Direct3D 12, GLSL, HLSL, glslang | Native backends and shader compilation |
-| Editor | Qt Widgets and Dear ImGui docking | Native panels and render-surface presentation |
+| Editor | Qt Widgets, optional Dear ImGui legacy host | Native panels and render-surface presentation |
 | Scripting integration | Lua 5.4, sol2 | Runtime bindings; gameplay scripts stay with projects |
 | Resources | PHRC, fastgltf, stb, nlohmann-json | Cooked containers, model/image loading and structured data |
 | Collision | Jolt Physics | Opt-in static queries, kinematic character movement and sensor trigger sampling |
@@ -132,7 +132,7 @@ Visual Studio 2022 and MSVC/Ninja alternatives are in the
 git clone https://github.com/AdamWentworth/PhlosionEngine.git
 cd PhlosionEngine
 cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
-cmake --build --preset qt-editor
+cmake --build --preset editor
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
 ```
 
