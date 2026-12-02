@@ -39,8 +39,13 @@ warmup and eight seconds of recording per run.
 | Vulkan | Scene | 5.69–5.71 | 9.13–9.26 | 9.99–10.24 | 5.29–5.32 |
 | Vulkan | Game | 5.79–5.82 | 9.98–10.06 | 10.54–10.58 | 5.33–5.34 |
 
-Repeat the same project, scene, Game scenario, viewport size, lighting and
-build configuration when comparing a change.
+Two later 30-second Game recordings per renderer used the same starting setup.
+Frame p95 was 14.61–24.41 ms on Direct3D 12 and 10.78–12.69 ms on Vulkan.
+Frame p99 was 21.53–40.15 ms on Direct3D 12 and 17.67–21.00 ms on Vulkan.
+Direct3D 12 viewport CPU p95 was 13.49–18.03 ms in the 30-second recordings.
+
+Use the same project, scene, Game scenario, viewport size, lighting, build
+configuration, and recording duration when comparing a change.
 
 ## Legacy live viewport statistics
 
