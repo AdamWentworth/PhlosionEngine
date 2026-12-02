@@ -5,7 +5,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -118,7 +120,9 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
         throw std::runtime_error(error);
     }
 
-    EditorSceneTransforms commands(*runtime);
+    const auto applyBatch = library.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
+    check(applyBatch != nullptr, "fixture is missing atomic scene transform batches");
+    EditorSceneTransforms commands(*runtime, applyBatch);
     const auto marker = commands.inspect("marker").value();
     SceneTransform adjusted{.translation = {0.8f, 0.2f, -0.6f}, .rotationDegrees = {12.0f, 45.0f, 0.0f},
                             .scale = {1.1f, 1.2f, 0.9f}};
@@ -163,6 +167,55 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     commands.sceneOpened();
     check(commands.inspect("marker")->transform == externalEdit && !runtime->canUndoSceneEdit(),
           "reopened scene did not contain the second editor's saved transform and visibility");
+
+    std::string copiedId;
+    check(runtime->duplicateLayoutObject("marker", &copiedId, &error), "fixture could not create a second editable marker");
+    const auto original = commands.inspect("marker").value();
+    const auto copied = commands.inspect(copiedId).value();
+    std::array group{SceneTransformEdit{original, original.transform}, SceneTransformEdit{copied, copied.transform}};
+    group[0].after.translation[0] += 0.5f;
+    group[1].after.translation[0] += 0.5f;
+    const auto sceneBytes = [&] {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    const auto beforeGroup = sceneBytes();
+    auto badGroup = group;
+    badGroup[1].after.scale[0] = -1.f;
+    check(!commands.applyBatch(badGroup, error) && error.find("positive scale") != std::string::npos &&
+          sceneBytes() == beforeGroup && commands.inspect("marker") == original && commands.inspect(copiedId) == copied,
+          "a rejected group changed its first marker or saved file");
+    badGroup[1] = badGroup[0];
+    check(!commands.applyBatch(badGroup, error) && error.find("repeats the object") != std::string::npos &&
+          sceneBytes() == beforeGroup, "batch accepted a repeated stable ID");
+    EditorSceneTransforms olderProject(*runtime);
+    auto olderGroup = group;
+    olderGroup[0].before = olderProject.inspect("marker").value();
+    olderGroup[1].before = olderProject.inspect(copiedId).value();
+    check(!olderProject.applyBatch(olderGroup, error) && error.find("does not support") != std::string::npos &&
+          sceneBytes() == beforeGroup, "batch fell back to separate saves in a project without the extension");
+    check(commands.applyBatch(group, error) && sceneBytes() != beforeGroup &&
+          commands.inspect("marker")->transform == group[0].after && commands.inspect(copiedId)->transform == group[1].after,
+          "fixture did not save the complete batch");
+    check(commands.undo(error) && sceneBytes() == beforeGroup &&
+          commands.inspect("marker") == original && commands.inspect(copiedId) == copied,
+          "one undo did not restore both transforms");
+    check(commands.redo(error) && commands.inspect("marker")->transform == group[0].after &&
+          commands.inspect(copiedId)->transform == group[1].after, "one redo did not restore the complete batch");
+
+    check(other->openScene(scene, &error), "second editor could not open the saved group");
+    otherCommands.sceneOpened();
+    const auto otherOriginal = otherCommands.inspect("marker").value();
+    auto otherChange = otherOriginal.transform;
+    otherChange.translation[1] += 1.0f;
+    check(otherCommands.apply(otherOriginal, otherChange, error), "second editor could not change the saved group");
+    const auto externalBytes = sceneBytes();
+    const std::array staleGroup{
+        SceneTransformEdit{commands.inspect("marker").value(), original.transform},
+        SceneTransformEdit{commands.inspect(copiedId).value(), copied.transform}};
+    check(!commands.applyBatch(staleGroup, error) && error.find("changed on disk") != std::string::npos &&
+          sceneBytes() == externalBytes && commands.inspect("marker")->transform == group[0].after &&
+          commands.inspect(copiedId)->transform == group[1].after, "stale batch replaced or partially changed the scene");
 }
 
 } // namespace

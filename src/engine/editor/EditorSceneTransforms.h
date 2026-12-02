@@ -1,14 +1,23 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
 namespace engine::editor {
 
 class IEditorProjectRuntime;
+struct EditorProjectLayoutEdit;
+
+// Optional plugin entry point. Apply every edit in one save and one history
+// entry, or leave the scene and its history as they were.
+inline constexpr char kApplyEditorSceneTransformsSymbol[] = "phlosionApplyEditorSceneTransformsV1";
+using ApplyEditorSceneTransformsFn = bool (*)(IEditorProjectRuntime*, const EditorProjectLayoutEdit*,
+                                             std::size_t, std::string*);
 
 struct SceneTransform {
     std::array<float, 3> translation{};
@@ -26,13 +35,19 @@ struct SceneTransformTarget {
     bool operator==(const SceneTransformTarget&) const = default;
 };
 
+struct SceneTransformEdit {
+    SceneTransformTarget before;
+    SceneTransform after;
+};
+
 enum class SceneTransformPreview { Unchanged, Updated, Rejected };
 
 // One per project runtime, on its owning thread. The runtime owns persistence
 // and history. Cancel before opening a scene and notify this service on success.
 class EditorSceneTransforms {
 public:
-    explicit EditorSceneTransforms(IEditorProjectRuntime& runtime) : runtime_(runtime) {}
+    explicit EditorSceneTransforms(IEditorProjectRuntime& runtime, ApplyEditorSceneTransformsFn applyBatch = nullptr)
+        : runtime_(runtime), applyBatch_(applyBatch) {}
     EditorSceneTransforms(const EditorSceneTransforms&) = delete;
     EditorSceneTransforms& operator=(const EditorSceneTransforms&) = delete;
 
@@ -44,6 +59,7 @@ public:
     bool commit(std::string& error);
     void cancel();
     bool apply(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
+    bool applyBatch(std::span<const SceneTransformEdit> edits, std::string& error);
     bool undo(std::string& error);
     bool redo(std::string& error);
 
@@ -55,6 +71,7 @@ private:
     };
 
     IEditorProjectRuntime& runtime_;
+    ApplyEditorSceneTransformsFn applyBatch_;
     std::uint64_t sceneGeneration_ = 0;
     std::optional<Pending> pending_;
 };

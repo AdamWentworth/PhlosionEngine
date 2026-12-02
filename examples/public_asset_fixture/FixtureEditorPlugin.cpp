@@ -517,6 +517,16 @@ public:
         return false;
     }
 
+    bool applySceneTransforms(std::span<const EditorProjectLayoutEdit> edits, std::string* error) {
+        std::vector<engine::fixture::FixtureScenePlacement::MarkerEdit> changes;
+        changes.reserve(edits.size());
+        for (const auto& edit : edits) {
+            changes.push_back({edit.stableId ? edit.stableId : "",
+                {edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed});
+        }
+        return placement_.applyTransforms(changes, error);
+    }
+
     bool resetLayoutObjectOverride(const char* stableId, std::string* error) override {
         const auto* marker = stableId ? placement_.find(stableId) : nullptr;
         if (!marker) {
@@ -698,6 +708,12 @@ phlosionEditorProjectPluginContract() {
 PHLOSION_EDITOR_PROJECT_EXPORT const engine::editor::EditorSceneViewExtension*
 phlosionEditorSceneView() {
     return &kSceneView;
+}
+
+PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionApplyEditorSceneTransformsV1(
+    engine::editor::IEditorProjectRuntime* runtime, const engine::editor::EditorProjectLayoutEdit* edits,
+    std::size_t count, std::string* error) {
+    return static_cast<FixtureEditorRuntime*>(runtime)->applySceneTransforms({edits, count}, error);
 }
 
 PHLOSION_EDITOR_PROJECT_EXPORT engine::editor::IEditorProjectRuntime*

@@ -11,6 +11,11 @@ namespace engine::fixture {
 class FixtureScenePlacement {
 public:
     using Transform = engine::assets::phlosion::AuthoredSceneTransform;
+    struct MarkerEdit {
+        std::string_view id;
+        Transform transform;
+        bool enabled;
+    };
 
     bool open(std::filesystem::path path,
               std::string_view sceneId,
@@ -34,6 +39,7 @@ public:
         return preview(kFixtureMarkerId, transform, enabled, error);
     }
     bool preview(std::string_view id, const Transform& transform, bool enabled, std::string* error);
+    bool applyTransforms(std::span<const MarkerEdit> changes, std::string* error);
     bool rename(std::string_view name, std::string* error) { return rename(kFixtureMarkerId, name, error); }
     bool rename(std::string_view id, std::string_view name, std::string* error);
     bool reparent(std::string_view id, std::string_view folder, std::string* error);
@@ -59,6 +65,7 @@ private:
 
     const Edits& edits() const noexcept { return preview_ ? *preview_ : history_[current_]; }
     static FixtureMarkerPlacement* find(Edits& edits, std::string_view id) noexcept;
+    bool stageTransform(Edits& edits, const MarkerEdit& change, std::string* error) const;
     bool addCopy(FixtureMarkerPlacement placement, std::string* createdId, std::string* error);
     bool apply(Edits next, std::string* error);
     bool save(const Edits& next, std::string* error);

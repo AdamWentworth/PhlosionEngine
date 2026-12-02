@@ -25,17 +25,25 @@ private:
         SceneTransformTarget target;
     };
 
-    enum class Operation { Inspect, Expect, Preview, Apply, Commit, Cancel, Undo, Redo };
+    enum class Operation { Inspect, Expect, Preview, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
 
-    struct Step {
-        int frame;
-        Operation operation;
+    struct Change {
         std::string object;
         std::optional<std::array<float, 3>> translation;
         std::optional<std::array<float, 3>> rotationDegrees;
         std::optional<std::array<float, 3>> scale;
         std::optional<bool> suppressed;
+
+        SceneTransform applyTo(const SceneTransform& before) const;
     };
+
+    struct Step {
+        int frame;
+        Operation operation;
+        Change change;
+        std::vector<Change> batch;
+    };
+    static Change readChange(const nlohmann::json& value, std::string_view operation, bool usesFields);
 
     std::string projectId_;
     std::string sceneId_;

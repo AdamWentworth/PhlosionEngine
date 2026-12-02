@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace engine::editor {
 namespace {
@@ -135,6 +137,42 @@ bool EditorSceneTransforms::apply(const SceneTransformTarget& before, const Scen
         return true;
     }
     runtime_.cancelLayoutObjectOverride(before.stableId.c_str());
+    return false;
+}
+
+bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits, std::string& error) {
+    if (pending_) {
+        error = "Finish or cancel the current scene transform preview first.";
+        return false;
+    }
+    std::unordered_set<std::string_view> objects;
+    std::vector<EditorProjectLayoutEdit> changes;
+    changes.reserve(edits.size());
+    const SceneTransformEdit* lastChanged = nullptr;
+    for (const auto& edit : edits) {
+        if (!objects.insert(edit.before.stableId).second) {
+            error = "A scene transform batch repeats the object " + edit.before.stableId + ".";
+            return false;
+        }
+        if (!validate(edit.before, edit.after, error)) {
+            return false;
+        }
+        if (edit.after != edit.before.transform) {
+            lastChanged = &edit;
+            changes.push_back(layoutEdit(edit.before, edit.after));
+        }
+    }
+    if (changes.empty()) {
+        error.clear();
+        return true;
+    }
+    if (applyBatch_) {
+        return applyBatch_(&runtime_, changes.data(), changes.size(), &error);
+    }
+    if (changes.size() == 1) {
+        return apply(lastChanged->before, lastChanged->after, error);
+    }
+    error = "The project does not support saving a scene transform batch.";
     return false;
 }
 

@@ -195,20 +195,40 @@ const FixtureScenePlacement::Transform* FixtureScenePlacement::resetTarget(std::
     return found == items.end() ? nullptr : &found->creationTransform;
 }
 
-bool FixtureScenePlacement::preview(std::string_view id, const Transform& transform, bool enabled, std::string* error) {
-    auto next = history_[current_];
-    auto* marker = find(next, id);
+bool FixtureScenePlacement::stageTransform(Edits& edits, const MarkerEdit& change, std::string* error) const {
+    auto* marker = find(edits, change.id);
     if (!editable() || !marker) {
         return fail(error, "Select an editable fixture marker.");
     }
-    if (!validAuthoredSceneTransform(transform)) {
+    if (!validAuthoredSceneTransform(change.transform)) {
         return fail(error, "The marker requires finite transform values and positive scale on every axis.");
     }
-    marker->transform = transform;
-    marker->enabled = enabled;
+    marker->transform = change.transform;
+    marker->enabled = change.enabled;
+    return true;
+}
+
+bool FixtureScenePlacement::preview(std::string_view id, const Transform& transform, bool enabled, std::string* error) {
+    auto next = history_[current_];
+    if (!stageTransform(next, {id, transform, enabled}, error)) {
+        return false;
+    }
     previewId_ = id;
     preview_ = std::move(next);
     return true;
+}
+
+bool FixtureScenePlacement::applyTransforms(std::span<const MarkerEdit> changes, std::string* error) {
+    if (preview_) {
+        return fail(error, "Finish or cancel the fixture placement preview first.");
+    }
+    auto next = history_[current_];
+    for (const auto& change : changes) {
+        if (!stageTransform(next, change, error)) {
+            return false;
+        }
+    }
+    return apply(std::move(next), error);
 }
 
 bool FixtureScenePlacement::commit(std::string* error) {

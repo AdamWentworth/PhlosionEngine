@@ -1822,6 +1822,14 @@ if (PHLOSION_BUILD_TESTS)
                 "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/scene-edit-test/$<CONFIG>"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneEdit.cmake")
             set_tests_properties(PhlosionSceneEdit PROPERTIES TIMEOUT 90)
+            add_test(NAME PhlosionSceneTransformBatch COMMAND "${CMAKE_COMMAND}"
+                "-DTOOL=$<TARGET_FILE:PhlosionSceneEdit>"
+                "-DSEEDER=$<TARGET_FILE:PhlosionEditorSceneTransformTests>"
+                "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
+                "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/scene-transform-batch-test/$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneTransformBatch.cmake")
+            set_tests_properties(PhlosionSceneTransformBatch PROPERTIES TIMEOUT 90)
         endif()
     endif()
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
@@ -1878,6 +1886,16 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtSceneTransformScript.cmake")
                 set_tests_properties(PhlosionQtSceneTransformScript-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 175)
+                add_test(NAME PhlosionQtSceneTransformBatch-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DSEEDER=$<TARGET_FILE:PhlosionEditorSceneTransformTests>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-scene-transform-batch-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneTransformBatch.cmake")
+                set_tests_properties(PhlosionQtSceneTransformBatch-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 90)
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
