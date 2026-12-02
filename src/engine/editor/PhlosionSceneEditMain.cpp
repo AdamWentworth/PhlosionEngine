@@ -162,7 +162,8 @@ void editScene(const Options& options) {
         }
     }
     EditorSceneTransforms commands(*runtime,
-        module.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol));
+        module.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol),
+        module.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol));
     if (script) {
         script->run(commands);
         commands.cancel();

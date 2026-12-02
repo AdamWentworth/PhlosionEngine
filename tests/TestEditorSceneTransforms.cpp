@@ -142,8 +142,9 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     }
 
     const auto applyBatch = library.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
-    check(applyBatch != nullptr, "fixture is missing atomic scene transform batches");
-    EditorSceneTransforms commands(*runtime, applyBatch);
+    const auto previewBatch = library.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
+    check(applyBatch && previewBatch, "fixture is missing atomic scene transform batches");
+    EditorSceneTransforms commands(*runtime, applyBatch, previewBatch);
     const auto marker = commands.inspect("marker").value();
     SceneTransform adjusted{.translation = {0.8f, 0.2f, -0.6f}, .rotationDegrees = {12.0f, 45.0f, 0.0f},
                             .scale = {1.1f, 1.2f, 0.9f}};
@@ -203,6 +204,10 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     const auto beforeGroup = sceneBytes();
     auto badGroup = group;
     badGroup[1].after.scale[0] = -1.f;
+    check(!commands.previewBatch(badGroup, error) && error.find("positive scale") != std::string::npos &&
+          !commands.hasPreview() && sceneBytes() == beforeGroup &&
+          commands.inspect("marker") == original && commands.inspect(copiedId) == copied,
+          "a rejected preview changed its first marker or the saved file");
     check(!commands.applyBatch(badGroup, error) && error.find("positive scale") != std::string::npos &&
           sceneBytes() == beforeGroup && commands.inspect("marker") == original && commands.inspect(copiedId) == copied,
           "a rejected group changed its first marker or saved file");
@@ -215,6 +220,17 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     olderGroup[1].before = olderProject.inspect(copiedId).value();
     check(!olderProject.applyBatch(olderGroup, error) && error.find("does not support") != std::string::npos &&
           sceneBytes() == beforeGroup, "batch fell back to separate saves in a project without the extension");
+    check(!olderProject.previewBatch(olderGroup, error) && error.find("does not support") != std::string::npos &&
+          !olderProject.hasPreview(), "a project without the extension accepted a batch preview");
+    check(commands.previewBatch(group, error) && commands.hasPreview() && sceneBytes() == beforeGroup &&
+          commands.inspect("marker")->transform == group[0].after && commands.inspect(copiedId)->transform == group[1].after,
+          "fixture did not stage both transforms without saving");
+    check(!commands.commit(error) && !commands.applyBatch(group, error) && sceneBytes() == beforeGroup,
+          "an active batch preview accepted a save");
+    commands.cancel();
+    check(!commands.hasPreview() && sceneBytes() == beforeGroup &&
+          commands.inspect("marker") == original && commands.inspect(copiedId) == copied && !runtime->canRedoSceneEdit(),
+          "discarding a batch preview changed the scene or history");
     check(commands.applyBatch(group, error) && sceneBytes() != beforeGroup &&
           commands.inspect("marker")->transform == group[0].after && commands.inspect(copiedId)->transform == group[1].after,
           "fixture did not save the complete batch");

@@ -75,7 +75,8 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
     }
     const std::array operations{
         std::pair{"inspect", Operation::Inspect}, std::pair{"expect", Operation::Expect}, std::pair{"preview", Operation::Preview},
-        std::pair{"apply", Operation::Apply}, std::pair{"apply_batch", Operation::ApplyBatch},
+        std::pair{"preview_batch", Operation::PreviewBatch}, std::pair{"apply", Operation::Apply},
+        std::pair{"apply_batch", Operation::ApplyBatch},
         std::pair{"commit", Operation::Commit},
         std::pair{"cancel", Operation::Cancel}, std::pair{"undo", Operation::Undo}, std::pair{"redo", Operation::Redo}
     };
@@ -99,7 +100,7 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
             throw std::runtime_error("Unknown scene transform operation " + name);
         }
         Step entry{.frame = frame.get<int>(), .operation = operation->second, .change = {}, .batch = {}};
-        const bool batch = entry.operation == Operation::ApplyBatch;
+        const bool batch = entry.operation == Operation::ApplyBatch || entry.operation == Operation::PreviewBatch;
         const bool usesFields = entry.operation == Operation::Expect || entry.operation == Operation::Preview ||
             entry.operation == Operation::Apply;
         for (const auto& field : step.items()) {
@@ -114,7 +115,7 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
         if (batch) {
             const auto edits = step.find("edits");
             if (edits == step.end() || !edits->is_array() || edits->empty()) {
-                throw std::runtime_error("Scene transform apply_batch requires a nonempty edits array.");
+                throw std::runtime_error("Scene transform " + name + " requires a nonempty edits array.");
             }
             entry.batch.reserve(edits->size());
             for (const auto& edit : *edits) {
@@ -225,7 +226,8 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
         }
         break;
     }
-    case Operation::ApplyBatch: {
+    case Operation::ApplyBatch:
+    case Operation::PreviewBatch: {
         std::vector<std::string_view> ids;
         ids.reserve(step.batch.size());
         for (const auto& edit : step.batch) {
@@ -246,7 +248,19 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
             const auto after = edit.change.applyTo(before->transform);
             edits.push_back({std::move(*before), after});
         }
-        if (!commands.applyBatch(edits, error)) fail(error);
+        if (step.operation == Operation::PreviewBatch) {
+            if (!commands.previewBatch(edits, error)) fail(error);
+            auto previewed = commands.inspectBatch(ids);
+            for (std::size_t index = 0; index < ids.size(); ++index) {
+                if (!previewed[index]) {
+                    commands.cancel();
+                    fail("The project lost the scene object during the transform preview.");
+                }
+                inspections_.push_back({frame, std::move(*previewed[index])});
+            }
+        } else if (!commands.applyBatch(edits, error)) {
+            fail(error);
+        }
         break;
     }
     case Operation::Commit:

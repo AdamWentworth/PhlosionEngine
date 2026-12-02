@@ -385,6 +385,13 @@ values. The tool checks all guards before saving any object. Projects that expor
 with one undo entry. Use a disposable project copy to test saving commands. A failed
 step stops the run. Edits saved by earlier steps are still on disk.
 
+`preview_batch` accepts the same guarded edits and records the observed
+transforms in `capture.scene_transform_inspections` at that frame. It uses the
+project's optional `phlosionPreviewEditorSceneTransformsV1` export to stage the
+entire batch without writing a file or adding history. Use `cancel` to discard
+the preview. To save the same edits, cancel and run `apply_batch` so its guards
+check the saved transforms again.
+
 `PhlosionSceneEdit` opens the same project plugin from a terminal without
 loading Qt or creating a renderer. It prints a JSON record prefixed with
 `[PhlosionSceneEdit]` containing the project and scene IDs, layout objects,

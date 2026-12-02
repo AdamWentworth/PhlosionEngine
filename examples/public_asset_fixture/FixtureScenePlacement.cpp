@@ -218,17 +218,34 @@ bool FixtureScenePlacement::preview(std::string_view id, const Transform& transf
     return true;
 }
 
-bool FixtureScenePlacement::applyTransforms(std::span<const MarkerEdit> changes, std::string* error) {
+std::optional<FixtureScenePlacement::Edits> FixtureScenePlacement::stageTransforms(
+    std::span<const MarkerEdit> changes, std::string* error) const {
     if (preview_) {
-        return fail(error, "Finish or cancel the fixture placement preview first.");
+        fail(error, "Finish or cancel the fixture placement preview first.");
+        return std::nullopt;
     }
     auto next = history_[current_];
     for (const auto& change : changes) {
         if (!stageTransform(next, change, error)) {
-            return false;
+            return std::nullopt;
         }
     }
-    return apply(std::move(next), error);
+    return next;
+}
+
+bool FixtureScenePlacement::previewTransforms(std::span<const MarkerEdit> changes, std::string* error) {
+    auto next = stageTransforms(changes, error);
+    if (!next) {
+        return false;
+    }
+    previewId_.clear();
+    preview_ = std::move(next);
+    return true;
+}
+
+bool FixtureScenePlacement::applyTransforms(std::span<const MarkerEdit> changes, std::string* error) {
+    auto next = stageTransforms(changes, error);
+    return next && apply(std::move(*next), error);
 }
 
 bool FixtureScenePlacement::commit(std::string* error) {

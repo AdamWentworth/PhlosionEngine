@@ -64,6 +64,12 @@ It returns a 640×360 PNG of the saved scene in a hidden Qt viewport. Choose
 uses the editor's project default. Pass `asset_id` to capture a catalog entry
 with a 3D preview. The render uses a temporary workspace profile.
 
+`preview_transforms` accepts a prepared plan and uses the same hidden Scene
+viewport to render it before saving. It checks the full expected transforms,
+returns the observed transforms with the PNG, and discards the preview.
+The plugin must support batch previews when a plan changes multiple objects.
+Use the same plan with `apply_transforms` to save it when writing is enabled.
+
 On Linux, the editor uses an X11 display. Pass `DISPLAY` and, when needed,
 `XAUTHORITY` through the stdio client's server environment. Set
 `QT_QPA_PLATFORM=xcb` and `SDL_VIDEODRIVER=x11`. Qt kits that require an
@@ -88,10 +94,10 @@ disposable copy of the fixture.
 .\build\scene-mcp-venv\Scripts\python.exe tools/scene_mcp/verify.py build/RelWithDebInfo
 ```
 
-Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to also
-compare the editor and cooked runtime captures before the save, after the
-save, and after applying the reverse plan on Direct3D 12 and Vulkan. The
-standalone check also verifies the rendered positions of the edited objects.
+Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to check
+that an unsaved preview matches the saved editor capture on Direct3D 12 and
+Vulkan. The verifier also compares cooked runtime images and object positions
+before the save, after the save, and after applying the reverse plan.
 
 On Linux, use the build directory and Qt editor path for your shared Qt kit.
 Run from an X11 session or inside Xvfb. The script checks the same save and

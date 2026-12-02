@@ -25,7 +25,7 @@ private:
         SceneTransformTarget target;
     };
 
-    enum class Operation { Inspect, Expect, Preview, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
+    enum class Operation { Inspect, Expect, Preview, PreviewBatch, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
 
     struct Change {
         std::string object;

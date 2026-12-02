@@ -16,6 +16,17 @@ EditorProjectLayoutEdit layoutEdit(const SceneTransformTarget& target, const Sce
     return {target.stableId.c_str(), value.translation, value.rotationDegrees, value.scale, value.suppressed};
 }
 
+std::vector<EditorProjectLayoutEdit> changedLayoutEdits(std::span<const SceneTransformEdit> edits) {
+    std::vector<EditorProjectLayoutEdit> changes;
+    changes.reserve(edits.size());
+    for (const auto& edit : edits) {
+        if (edit.after != edit.before.transform) {
+            changes.push_back(layoutEdit(edit.before, edit.after));
+        }
+    }
+    return changes;
+}
+
 bool finite(const std::array<float, 3>& vector) {
     return std::ranges::all_of(vector, [](float value) { return std::isfinite(value); });
 }
@@ -56,6 +67,7 @@ constexpr auto kStaleObject = "The scene object changed or is unavailable. Inspe
 
 void EditorSceneTransforms::sceneOpened() {
     pending_.reset();
+    batchPreviewActive_ = false;
     ++sceneGeneration_;
 }
 
@@ -121,7 +133,7 @@ std::vector<std::optional<SceneTransformTarget>> EditorSceneTransforms::inspectB
 
 bool EditorSceneTransforms::validate(const SceneTransformTarget& before, const SceneTransform& after,
                                      std::string& error) const {
-    if (pending_ && pending_->before != before) {
+    if (batchPreviewActive_ || (pending_ && pending_->before != before)) {
         error = "Finish or cancel the current scene transform preview first.";
         return false;
     }
@@ -163,6 +175,10 @@ SceneTransformPreview EditorSceneTransforms::preview(const SceneTransformTarget&
 }
 
 bool EditorSceneTransforms::commit(std::string& error) {
+    if (batchPreviewActive_) {
+        error = "Cancel the batch preview before saving scene transforms.";
+        return false;
+    }
     if (!pending_) {
         error = "There is no scene transform preview to commit.";
         return false;
@@ -177,6 +193,10 @@ bool EditorSceneTransforms::commit(std::string& error) {
 }
 
 void EditorSceneTransforms::cancel() {
+    if (batchPreviewActive_) {
+        previewBatch_(&runtime_, nullptr, 0, nullptr);
+        batchPreviewActive_ = false;
+    }
     if (pending_) {
         runtime_.cancelLayoutObjectOverride(pending_->before.stableId.c_str());
         pending_.reset();
@@ -197,8 +217,8 @@ bool EditorSceneTransforms::apply(const SceneTransformTarget& before, const Scen
     return false;
 }
 
-bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits, std::string& error) {
-    if (pending_) {
+bool EditorSceneTransforms::validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const {
+    if (hasPreview()) {
         error = "Finish or cancel the current scene transform preview first.";
         return false;
     }
@@ -209,9 +229,6 @@ bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits
     }
     const auto current = inspectBatch(ids);
     std::unordered_set<std::string_view> objects;
-    std::vector<EditorProjectLayoutEdit> changes;
-    changes.reserve(edits.size());
-    const SceneTransformEdit* lastChanged = nullptr;
     for (std::size_t index = 0; index < edits.size(); ++index) {
         const auto& edit = edits[index];
         if (!objects.insert(edit.before.stableId).second) {
@@ -225,20 +242,43 @@ bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits
         if (!validateFields(edit.before, edit.after, error)) {
             return false;
         }
-        if (edit.after != edit.before.transform) {
-            lastChanged = &edit;
-            changes.push_back(layoutEdit(edit.before, edit.after));
-        }
     }
+    error.clear();
+    return true;
+}
+
+bool EditorSceneTransforms::previewBatch(std::span<const SceneTransformEdit> edits, std::string& error) {
+    if (!validateBatch(edits, error)) {
+        return false;
+    }
+    const auto changes = changedLayoutEdits(edits);
     if (changes.empty()) {
-        error.clear();
+        return true;
+    }
+    if (!previewBatch_) {
+        error = "The project does not support previewing a scene transform batch.";
+        return false;
+    }
+    batchPreviewActive_ = previewBatch_(&runtime_, changes.data(), changes.size(), &error);
+    return batchPreviewActive_;
+}
+
+bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits, std::string& error) {
+    if (!validateBatch(edits, error)) {
+        return false;
+    }
+    const auto changes = changedLayoutEdits(edits);
+    if (changes.empty()) {
         return true;
     }
     if (applyBatch_) {
         return applyBatch_(&runtime_, changes.data(), changes.size(), &error);
     }
     if (changes.size() == 1) {
-        return apply(lastChanged->before, lastChanged->after, error);
+        const auto changed = std::ranges::find_if(edits, [](const SceneTransformEdit& edit) {
+            return edit.after != edit.before.transform;
+        });
+        return apply(changed->before, changed->after, error);
     }
     error = "The project does not support saving a scene transform batch.";
     return false;

@@ -56,6 +56,14 @@ async def cooked_scene(client: Client, renderer: str) -> tuple[bytes, dict[str, 
     return image, report["objects"]
 
 
+async def preview(client: Client, renderer: str, plan: dict[str, Any]) -> bytes:
+    image, details = await capture(client, "preview_transforms", {"renderer": renderer, "plan": plan})
+    expected = {edit["object_id"]: edit["expected"] | {field: value for field, value in edit["update"].items()
+                                                        if value is not None} for edit in plan["edits"]}
+    assert details["objects"] == expected, (details["objects"], expected)
+    return image
+
+
 async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     executable_suffix = ".exe" if sys.platform == "win32" else ""
     if sys.platform == "win32":
@@ -87,7 +95,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
             shutil.copy2(binary / f"{name}{executable_suffix}", root)
         arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
-        read_tools.update({"capture_viewport", "capture_cooked_scene"})
+        read_tools.update({"capture_viewport", "capture_cooked_scene", "preview_transforms"})
         if sys.platform == "win32":
             for name in ("dxcompiler.dll", "dxil.dll"):
                 shutil.copy2(binary / name, root)
@@ -99,6 +107,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
     cooked_baseline = {}
+    previews = {}
     async with Client(read_only, read_timeout_seconds=125) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
@@ -115,9 +124,24 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         plan = await call(client, "prepare_transforms", {"edits": requested})
         if qt_editor is not None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
+            single = await call(client, "prepare_transforms", {"edits": requested[:1]})
             for renderer in renderers:
                 baseline[renderer] = await viewport(client, renderer)
                 cooked_baseline[renderer] = await cooked_scene(client, renderer)
+                one_object = await preview(client, renderer, single)
+                previews[renderer] = await preview(client, renderer, plan)
+                assert len({baseline[renderer], one_object, previews[renderer]}) == 3
+                assert authored.read_bytes() == original
+            different_scene = copy.deepcopy(plan)
+            different_scene["scene_id"] = "fixture/alternate"
+            await rejects(client, "preview_transforms", {"plan": different_scene}, "different project or scene")
+            stale_preview = copy.deepcopy(plan)
+            stale_preview["edits"][1]["expected"]["translation"][0] += 0.5
+            await rejects(client, "preview_transforms", {"renderer": "vulkan", "plan": stale_preview}, "transform changed")
+            invalid_preview = copy.deepcopy(plan)
+            invalid_preview["edits"][1]["update"]["scale"] = [1, -1, 1]
+            await rejects(client, "preview_transforms", {"renderer": "vulkan", "plan": invalid_preview}, "positive scale")
+            assert (await viewport(client, "vulkan")) == baseline["vulkan"]
             catalog = await call(client, "list_assets")
             marker = next(item["id"] for item in catalog["assets"] if item["id"].startswith("fixture/mesh/marker-"))
             assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
@@ -145,7 +169,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         saved = authored.read_bytes()
         assert saved != original
         for renderer, before in baseline.items():
-            assert (await viewport(client, renderer)) != before
+            assert (await viewport(client, renderer)) == previews[renderer] != before
             image, objects = await cooked_scene(client, renderer)
             previous_image, previous_objects = cooked_baseline[renderer]
             assert image != previous_image
@@ -173,7 +197,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
 
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
     if qt_editor:
-        print(f"Verified hidden Qt and cooked standalone captures on {', '.join(baseline)} before save, after save and after reversing it.")
+        print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
+        print("Verified cooked standalone captures before save, after save and after reversing it.")
 
 
 if __name__ == "__main__":

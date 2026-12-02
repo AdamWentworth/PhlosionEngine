@@ -236,6 +236,7 @@ public:
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
+        previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -344,6 +345,7 @@ public:
     engine::render::WorldMaterialProfile worldMaterialProfile;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
+    PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -647,7 +649,8 @@ public:
     SceneViewport(Project& project, QLabel& status,
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
-        : project_(project), runtime_(project.runtime()), sceneTransforms_(runtime_, project.applySceneTransforms),
+        : project_(project), runtime_(project.runtime()),
+          sceneTransforms_(runtime_, project.applySceneTransforms, project.previewSceneTransforms),
           sceneTransformScript_(launch.sceneTransformScript),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),

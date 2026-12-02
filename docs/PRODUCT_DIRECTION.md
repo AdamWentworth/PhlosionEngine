@@ -148,11 +148,10 @@ reload the active scene and restore its camera and surviving selections after
 another tool saves it.
 
 The optional stdio MCP bridge exposes scene and asset inspection to a local
-client. A client can prepare a transform batch against saved values. When
-editing is enabled, it can apply the batch and receive a guarded reverse plan.
-The bridge can also return a PNG of the saved scene or a previewable asset
-captured in a hidden Qt viewport. Projects with Cook & Play capture support
-also return the standalone image and runtime report from a temporary cook.
+client. A client can prepare a guarded transform plan and render a draft in
+Qt before saving it. When editing is enabled, it can apply the plan and
+receive a guarded reverse plan. The bridge can also capture the saved scene,
+a previewable asset, or a temporary Cook & Play build with its runtime report.
 [Scene MCP bridge](../tools/scene_mcp/README.md)
 
 An installed Qt editor can cook the active saved scene and capture its

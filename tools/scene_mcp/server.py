@@ -25,6 +25,7 @@ Renderer = Literal["auto", "d3d12", "vulkan"]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
 QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
+QT_SCENE_REPORT_PREFIX = "[Qt Scene] "
 QT_PLAY_REPORT_PREFIX = "[Qt Play] "
 
 
@@ -83,14 +84,26 @@ class EditPlan(BaseModel):
             raise ValueError("A scene transform plan requires distinct object IDs.")
         return self
 
-    def scene_script(self) -> dict[str, Any]:
-        steps = [{
-            "frame": 0,
-            "op": "apply_batch",
-            "edits": [{"object": edit.object_id, "expect": edit.expected.model_dump(mode="json"),
-                       **edit.update.model_dump(mode="json", exclude_none=True)}
-                      for edit in self.edits],
-        }]
+    def scene_script(self, *, preview: bool = False) -> dict[str, Any]:
+        if preview and len(self.edits) == 1:
+            edit = self.edits[0]
+            # The single-object operation also works with older editor plugins.
+            target = {"object": edit.object_id}
+            steps = [
+                {"frame": 0, "op": "expect", **target, **edit.expected.model_dump(mode="json")},
+                {"frame": 1, "op": "preview", **target, **edit.update.model_dump(mode="json", exclude_none=True)},
+                {"frame": 2, "op": "inspect", **target},
+            ]
+        else:
+            steps = [{
+                "frame": 0,
+                "op": "preview_batch" if preview else "apply_batch",
+                "edits": [{"object": edit.object_id, "expect": edit.expected.model_dump(mode="json"),
+                           **edit.update.model_dump(mode="json", exclude_none=True)}
+                          for edit in self.edits],
+            }]
+        if preview:
+            steps.append({"frame": 10, "op": "cancel"})
         return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
                 "scene_id": self.scene_id, "steps": steps}
 
@@ -139,9 +152,12 @@ class SceneCommand:
             raise ToolError("The scene command returned a different project or scene.")
         return report
 
-    def apply(self, plan: EditPlan) -> AppliedTransforms:
+    def check_plan(self, plan: EditPlan) -> None:
         if (plan.project_id, plan.scene_id) != (self.project_id, self.scene_id):
             raise ToolError("The plan belongs to a different project or scene.")
+
+    def apply(self, plan: EditPlan) -> AppliedTransforms:
+        self.check_plan(plan)
         with TemporaryDirectory(prefix="phlosion-scene-mcp-") as directory:
             source = Path(directory, "edit.json")
             source.write_text(json.dumps(plan.scene_script(), allow_nan=False), encoding="utf-8")
@@ -154,10 +170,10 @@ class SceneCommand:
             for edit in plan.edits
         ])
         return AppliedTransforms(objects=updated, reverse=reverse)
-
-
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
-                *, cooked: bool = False) -> list[TextContent | ImageContent]:
+                *, cooked: bool = False, plan: EditPlan | None = None) -> list[TextContent | ImageContent]:
+        if plan is not None:
+            self.check_plan(plan)
         width, height = 640, 360
         with TemporaryDirectory(prefix="phlosion-viewport-") as directory:
             temp = Path(directory)
@@ -182,9 +198,13 @@ class SceneCommand:
                                    PHLOSION_BACKEND_SCREENSHOT_FRAME="8", PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
             if asset_id is not None:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
+            if plan is not None:
+                script = temp / "preview.json"
+                script.write_text(json.dumps(plan.scene_script(preview=True), allow_nan=False), encoding="utf-8")
+                command += [f"--scene-transform-script={script}"]
             label = "Cooked scene capture" if cooked else "Qt capture"
             run_native(command, self.working_directory, timeout,
-                       (QT_REPORT_PREFIX, QT_PLAY_REPORT_PREFIX), label, environment)
+                       (QT_REPORT_PREFIX, QT_SCENE_REPORT_PREFIX, QT_PLAY_REPORT_PREFIX), label, environment)
             try:
                 image = snapshot.read_bytes()
                 report = json.loads(metrics.read_text(encoding="utf-8"))
@@ -210,6 +230,11 @@ class SceneCommand:
             if not isinstance(runtime_report, dict):
                 raise ToolError("The standalone runtime did not return a JSON object.")
             result["runtime_report"] = runtime_report
+        elif plan is not None:
+            observed = capture.get("scene_transform_inspections", [])
+            if [item["id"] for item in observed] != [edit.object_id for edit in plan.edits]:
+                raise ToolError("Qt returned different scene transform preview objects.")
+            result["objects"] = {item["id"]: Transform.from_report(item).model_dump(mode="json") for item in observed}
         else:
             result["asset_id"] = asset_id
         return [TextContent(type="text", text=json.dumps(result)),
@@ -264,6 +289,14 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                              asset_id: ObjectId | None = None) -> list[ImageContent | TextContent]:
             """Render the saved scene or a catalog asset in a hidden Qt viewport and return a PNG."""
             return scene.capture(qt_editor, renderer, asset_id)
+
+        @server.tool(annotations=read_only, structured_output=False)
+        def preview_transforms(plan: EditPlan, renderer: Renderer = "auto") -> list[ImageContent | TextContent]:
+            """Render a guarded transform plan in a hidden Qt Scene and return its PNG and preview poses.
+
+            This leaves the project and scene history untouched. Multiple objects require project batch-preview support.
+            """
+            return scene.capture(qt_editor, renderer, plan=plan)
 
         if supports_cook:
             @server.tool(annotations=read_only, structured_output=False)
