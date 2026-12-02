@@ -24,6 +24,8 @@ namespace engine::editor::qt {
 struct AutomationMetricsContext {
     QSize viewport;
     bool hidden = false;
+    const Camera3D& camera;
+    std::string_view view;
     const ProjectDescriptor& project;
     const IEditorProjectRuntime& runtime;
     std::string_view sceneId;

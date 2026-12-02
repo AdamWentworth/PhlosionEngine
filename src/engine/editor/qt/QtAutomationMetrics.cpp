@@ -17,6 +17,12 @@
 namespace engine::editor::qt {
 namespace {
 
+nlohmann::json cameraPose(const Camera3D& camera) {
+    const auto position = camera.getPosition();
+    const auto target = camera.getTarget();
+    return {{"position", {position.x, position.y, position.z}}, {"target", {target.x, target.y, target.z}}};
+}
+
 nlohmann::json describeProject(const AutomationMetricsContext& context) {
     using nlohmann::json;
     const auto stats = context.runtime.stats();
@@ -109,6 +115,7 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         {"schema", "phlosion-editor-baseline-metrics-v1"},
         {"capture", {
             {"host", "qt"}, {"hidden", context.hidden}, {"frames", frames_.size()},
+            {"view", context.view}, {"camera", cameraPose(context.camera)},
             {"width", context.viewport.width()}, {"height", context.viewport.height()},
             {"viewport_width", context.viewport.width()}, {"viewport_height", context.viewport.height()},
             {"build_configuration", PHLOSION_EDITOR_BUILD_CONFIGURATION},
@@ -132,12 +139,7 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"bone_count", info.boneCount}, {"active_element_count", info.activeElementCount}
         };
         if (context.previewCamera) {
-            const auto position = context.previewCamera->getPosition();
-            const auto target = context.previewCamera->getTarget();
-            document["asset_preview"]["camera"] = {
-                {"position", {position.x, position.y, position.z}},
-                {"target", {target.x, target.y, target.z}}
-            };
+            document["asset_preview"]["camera"] = cameraPose(*context.previewCamera);
         }
     }
 

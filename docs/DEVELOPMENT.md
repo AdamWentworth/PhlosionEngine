@@ -191,6 +191,9 @@ The hidden drawable defaults to 1280 × 720 physical pixels. Set
 support the same backend screenshot and metrics outputs as other bounded runs.
 The timing JSON also includes the active scene, available scenes and scenarios,
 layout object IDs and viewport visibility, asset catalog, and renderer counters.
+Use `--scene-camera-position=3,4,6 --scene-camera-target=0,1,-2` to start Scene
+from a specific pose. Timing JSON records the active view and rendered camera
+position and target.
 
 The **Asset Browser** lists the assets published by the project's editor plugin.
 It also indexes cooked scenes and prefabs from the project's content mounts

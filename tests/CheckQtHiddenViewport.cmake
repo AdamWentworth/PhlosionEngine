@@ -48,3 +48,28 @@ if (NOT project_scene STREQUAL "fixture/alternate" OR NOT scenes EQUAL 2 OR
     objects LESS 1 OR triangles LESS 1 OR indexed_draws LESS 0)
     message(FATAL_ERROR "Hidden scene metrics did not include project and renderer details. See ${metrics}")
 endif()
+
+set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "")
+set(camera_metrics "${TEST_ROOT}/camera.json")
+file(REMOVE "${camera_metrics}")
+execute_process(
+    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
+        --viewport-size=640x360 --scene-camera-position=3,4,6 --scene-camera-target=0,1,-2
+        "--metrics-output=${camera_metrics}"
+    TIMEOUT 30 RESULT_VARIABLE result ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT EXISTS "${camera_metrics}")
+    message(FATAL_ERROR "Explicit Scene camera failed (${result}).\n${errors}")
+endif()
+file(READ "${camera_metrics}" camera_data)
+string(JSON view GET "${camera_data}" capture view)
+set(expected_position 3 4 6)
+set(expected_target 0 1 -2)
+foreach(axis RANGE 0 2)
+    string(JSON position GET "${camera_data}" capture camera position ${axis})
+    string(JSON target GET "${camera_data}" capture camera target ${axis})
+    list(GET expected_position ${axis} position_at_axis)
+    list(GET expected_target ${axis} target_at_axis)
+    if (NOT view STREQUAL "Scene" OR NOT position EQUAL position_at_axis OR NOT target EQUAL target_at_axis)
+        message(FATAL_ERROR "The requested Scene pose did not reach the rendered frame. See ${camera_metrics}")
+    endif()
+endforeach()

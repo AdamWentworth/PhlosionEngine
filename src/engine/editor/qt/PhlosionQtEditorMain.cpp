@@ -69,6 +69,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -106,6 +107,8 @@ struct AssetPreviewLaunch {
 struct LaunchOptions {
     int frameLimit = 0;
     QSize hiddenViewport;
+    std::optional<std::array<float, 3>> sceneCameraPosition;
+    std::optional<std::array<float, 3>> sceneCameraTarget;
     QString gamePreview;
     bool playGamePreview = false;
     QSize gameAspect;
@@ -138,6 +141,26 @@ QString rendererName(std::string_view id) {
         return QStringLiteral("Auto");
     }
     return id == "vulkan" ? QStringLiteral("Vulkan") : QStringLiteral("Direct3D 12");
+}
+
+std::array<float, 3> parseCameraPoint(const QCommandLineParser& parser, const QCommandLineOption& option) {
+    const auto values = parser.value(option).split(QLatin1Char(','));
+    std::array<float, 3> point{};
+    const auto invalid = [&] {
+        return std::runtime_error(QStringLiteral("--%1 requires three finite coordinates in x,y,z form.")
+            .arg(option.names().front()).toStdString());
+    };
+    if (values.size() != 3) {
+        throw invalid();
+    }
+    for (qsizetype axis = 0; axis < values.size(); ++axis) {
+        bool parsed = false;
+        point[axis] = values[axis].toFloat(&parsed);
+        if (!parsed || !std::isfinite(point[axis])) {
+            throw invalid();
+        }
+    }
+    return point;
 }
 
 class Project {
@@ -561,6 +584,14 @@ public:
             setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
         }
         beginSceneView();
+        if (launch.sceneCameraPosition || launch.sceneCameraTarget) {
+            auto pose = camera_.home();
+            pose.position = launch.sceneCameraPosition.value_or(pose.position);
+            pose.target = launch.sceneCameraTarget.value_or(pose.target);
+            if (!camera_.restoreView(pose)) {
+                throw std::runtime_error("The Scene camera requires a valid position and a distinct target.");
+            }
+        }
         timer_.setInterval(hiddenViewport_.isEmpty() ? 16 : 0);
         connect(&timer_, &QTimer::timeout, this, &SceneViewport::renderFrame);
         connect(&undo, &QAction::triggered, this, [this] { changeHistory(false); });
@@ -1871,6 +1902,10 @@ private:
 
     using PerformanceClock = std::chrono::steady_clock;
 
+    const char* viewName() const {
+        return previewRuntime_ ? "Asset Preview" : game_.active() ? "Game" : "Scene";
+    }
+
     QSize drawableSize(HWND hwnd) const {
         RECT client{};
         if (!GetClientRect(hwnd, &client)) {
@@ -1924,8 +1959,7 @@ private:
                 .scene = QString::fromStdString(sceneId_),
                 .preview = previewAsset_ ? QString::fromStdString(previewAsset_->id)
                     : game_.active() ? scenario_->currentData().toString() : QString{},
-                .view = previewRuntime_ ? QStringLiteral("Asset Preview")
-                    : game_.active() ? QStringLiteral("Game") : QStringLiteral("Scene"),
+                .view = QString::fromLatin1(viewName()),
                 .backend = QString::fromUtf8(renderer_->backendId()),
                 .gpu = QString::fromStdString(renderer_->activeGpuName()),
                 .drawable = pixelSize_, .playing = game_.playing(), .fixedDelta = fixedDelta_,
@@ -2127,6 +2161,7 @@ private:
                 if (metrics_) {
                     metrics_->write(*renderer_, {
                         .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
+                        .camera = activeCamera, .view = viewName(),
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
@@ -2566,6 +2601,8 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 launch.playGamePreview = false;
                 launch.gamePreview.clear();
                 launch.assetPreview.reset();
+                launch.sceneCameraPosition.reset();
+                launch.sceneCameraTarget.reset();
                 QCoreApplication::exit(replaceWorkspace);
             };
 
@@ -2725,6 +2762,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption projectOption(QStringLiteral("project"), QStringLiteral("Project descriptor"), QStringLiteral("path"));
     const QCommandLineOption rendererOption(QStringLiteral("renderer"), QStringLiteral("Use the project renderer order, D3D12, or Vulkan"), QStringLiteral("name"), QStringLiteral("auto"));
     const QCommandLineOption sceneOption(QStringLiteral("scene"), QStringLiteral("Open this project scene at startup"), QStringLiteral("id"));
+    const QCommandLineOption cameraPositionOption(QStringLiteral("scene-camera-position"), QStringLiteral("Set the starting Scene camera position"), QStringLiteral("x,y,z"));
+    const QCommandLineOption cameraTargetOption(QStringLiteral("scene-camera-target"), QStringLiteral("Set the starting Scene camera target"), QStringLiteral("x,y,z"));
     const QCommandLineOption previewOption(QStringLiteral("game-preview"), QStringLiteral("Select this Game preview at startup"), QStringLiteral("id"));
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
@@ -2760,7 +2799,7 @@ int main(int argc, char** argv) {
     const QCommandLineOption exitAfterPlayOption(QStringLiteral("exit-after-play-launch"), QStringLiteral("Exit after starting the configured standalone game"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
+    parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
@@ -2773,6 +2812,12 @@ int main(int argc, char** argv) {
     const bool showOpenError = parser.isSet(showOpenErrorOption) && !parser.isSet(hiddenOption);
     try {
         LaunchOptions launch;
+        if (parser.isSet(cameraPositionOption)) {
+            launch.sceneCameraPosition = parseCameraPoint(parser, cameraPositionOption);
+        }
+        if (parser.isSet(cameraTargetOption)) {
+            launch.sceneCameraTarget = parseCameraPoint(parser, cameraTargetOption);
+        }
         const auto renderer = parser.isSet(rendererOption) ? parser.value(rendererOption).toStdString() : std::string{};
         if (parser.isSet(rendererOption) && renderer.empty()) {
             throw std::runtime_error("Choose --renderer=auto, --renderer=d3d12, or --renderer=vulkan.");
@@ -3010,7 +3055,8 @@ int main(int argc, char** argv) {
         const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
         const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
             !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
-            !launch.assetPreview && !launch.fixedDelta && !launch.showPerformance && !launch.performanceRequest &&
+            !launch.assetPreview && !launch.fixedDelta && !launch.sceneCameraPosition && !launch.sceneCameraTarget &&
+            !launch.showPerformance && !launch.performanceRequest &&
             launch.sceneOpens.empty() && !launch.rebuildGameplay &&
             launch.standalonePlayId.isEmpty();
         if (!interactive && !parser.isSet(projectOption)) {
