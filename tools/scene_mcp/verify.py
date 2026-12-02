@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import base64
 import copy
 import json
 import shutil
@@ -26,7 +27,19 @@ async def rejects(client: Client, name: str, arguments: dict[str, Any], message:
     assert result.is_error and any(message in getattr(item, "text", "") for item in result.content), result.content
 
 
-async def verify(binary: Path, root: Path) -> None:
+async def viewport(client: Client, renderer: str, asset_id: str | None = None) -> bytes:
+    result = await client.call_tool("capture_viewport", {"renderer": renderer, "asset_id": asset_id})
+    assert not result.is_error, result.content
+    status, image = result.content
+    assert status.type == "text" and image.type == "image"
+    details = json.loads(status.text)
+    assert (details["renderer"], details["asset_id"]) == (renderer, asset_id)
+    assert (details["width"], details["height"]) == (640, 360)
+    assert image.mime_type == "image/png"
+    return base64.b64decode(image.data, validate=True)
+
+
+async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     executable_suffix = ".exe" if sys.platform == "win32" else ""
     if sys.platform == "win32":
         plugin = binary / "PublicAssetFixtureEditorPlugin.dll"
@@ -46,13 +59,17 @@ async def verify(binary: Path, root: Path) -> None:
     nodes = json.loads(original)["nodes"]
     ids = [node["id"] for node in nodes]
     assert len(ids) == 2
-    requested = [{"object_id": object_id, "update": {"translation": [x, 0.25, 0]}}
+    requested = [{"object_id": object_id, "update": {"translation": [x, 0.25, 0], "suppressed": False}}
                  for object_id, x in zip(ids, (1.625, 2.5), strict=True)]
     tool = binary / f"PhlosionSceneEdit{executable_suffix}"
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
     read_tools = {"inspect_scene", "list_assets", "inspect_asset", "prepare_transforms"}
+    if qt_editor is not None:
+        arguments += ["--qt-editor", str(qt_editor.resolve(strict=True))]
+        read_tools.add("capture_viewport")
     read_only = StdioServerParameters(command=sys.executable, args=arguments)
+    baseline = {}
     async with Client(read_only, read_timeout_seconds=30) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
@@ -67,6 +84,12 @@ async def verify(binary: Path, root: Path) -> None:
         assert (await call(client, "inspect_asset", {"asset_id": asset_id}))["id"] == asset_id
         await rejects(client, "inspect_asset", {"asset_id": "fixture/missing"}, "No asset with ID or path")
         plan = await call(client, "prepare_transforms", {"edits": requested})
+        if qt_editor is not None:
+            for renderer in ("d3d12", "vulkan"):
+                baseline[renderer] = await viewport(client, renderer)
+            catalog = await call(client, "list_assets")
+            marker = next(item["id"] for item in catalog["assets"] if item["id"].startswith("fixture/mesh/marker-"))
+            assert (await viewport(client, "vulkan", marker)) != baseline["vulkan"]
         assert authored.read_bytes() == original
 
     writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"])
@@ -86,20 +109,28 @@ async def verify(binary: Path, root: Path) -> None:
 
         applied = await call(client, "apply_transforms", {"plan": plan})
         for edit in requested:
-            assert applied["objects"][edit["object_id"]]["translation"] == edit["update"]["translation"]
+            state = applied["objects"][edit["object_id"]]
+            assert state["translation"] == edit["update"]["translation"] and not state["suppressed"]
         saved = authored.read_bytes()
         assert saved != original
+        for renderer, before in baseline.items():
+            assert (await viewport(client, renderer)) != before
         await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
         assert authored.read_bytes() == saved
         await call(client, "apply_transforms", {"plan": applied["reverse"]})
         assert authored.read_bytes() == original
+        for renderer, before in baseline.items():
+            assert (await viewport(client, renderer)) == before
 
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
+    if qt_editor:
+        print("Verified hidden D3D12 and Vulkan captures before save, after save and after reversing it.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_directory", type=Path, help="Directory with the built scene tool and public fixture.")
+    parser.add_argument("--qt-editor", type=Path, help="Also verify hidden Windows Qt captures.")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="phlosion mcp fixture ") as directory:
-        asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory)))
+        asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory), args.qt_editor))

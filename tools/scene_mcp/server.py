@@ -1,16 +1,19 @@
 """Expose the saved Phlosion scene and asset catalog over a local MCP stdio connection."""
 
 import argparse
+import base64
 import json
+import os
+import struct
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
 
 
@@ -20,6 +23,7 @@ Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
+QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
 
 
 class Transform(BaseModel):
@@ -98,6 +102,22 @@ class AppliedTransforms(BaseModel):
     reverse: EditPlan
 
 
+def run_native(command: list[str], cwd: Path, timeout: float, prefix: str, label: str,
+               environment: dict[str, str] | None = None) -> str:
+    try:
+        completed = subprocess.run(command, cwd=cwd, env=environment, capture_output=True,
+                                   encoding="utf-8", errors="replace", timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise ToolError(f"{label} exceeded {timeout:g} seconds.") from error
+    except (OSError, ValueError) as error:
+        raise ToolError(f"Could not launch {label}. {error}") from error
+    if completed.returncode:
+        errors = [line[len(prefix):] for line in completed.stderr.splitlines() if line.startswith(prefix)]
+        reason = errors[-1] if errors else f"{label} exited with status {completed.returncode}."
+        raise ToolError(reason)
+    return completed.stdout
+
+
 @dataclass(frozen=True)
 class SceneCommand:
     executable: Path
@@ -109,20 +129,8 @@ class SceneCommand:
 
     def run(self, *arguments: str) -> dict[str, Any]:
         command = [str(self.executable), f"--project={self.project}", f"--scene={self.scene_id}", *arguments]
-        try:
-            completed = subprocess.run(command, cwd=self.working_directory,
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       encoding="utf-8", errors="replace", timeout=self.timeout, check=False)
-        except subprocess.TimeoutExpired as error:
-            raise ToolError(f"Scene command exceeded {self.timeout:g} seconds.") from error
-        except (OSError, ValueError) as error:
-            raise ToolError(f"Could not launch the scene command. {error}") from error
-        if completed.returncode:
-            errors = [line[len(REPORT_PREFIX):] for line in completed.stderr.splitlines()
-                      if line.startswith(REPORT_PREFIX)]
-            reason = errors[-1] if errors else f"Scene command exited with status {completed.returncode}."
-            raise ToolError(reason)
-        reports = [line[len(REPORT_PREFIX):] for line in completed.stdout.splitlines()
+        output = run_native(command, self.working_directory, self.timeout, REPORT_PREFIX, "Scene command")
+        reports = [line[len(REPORT_PREFIX):] for line in output.splitlines()
                    if line.startswith(REPORT_PREFIX)]
         if len(reports) != 1:
             raise ToolError("The scene command produced an unexpected report.")
@@ -149,7 +157,52 @@ class SceneCommand:
         return AppliedTransforms(objects=updated, reverse=reverse)
 
 
-def create_server(scene: SceneCommand, allow_write: bool) -> MCPServer:
+    def capture(self, editor: Path, renderer: str, asset_id: str | None) -> list[TextContent | ImageContent]:
+        width, height = 640, 360
+        with TemporaryDirectory(prefix="phlosion-viewport-") as directory:
+            temp = Path(directory)
+            snapshot = temp / "viewport.png"
+            metrics = temp / "metrics.json"
+            environment = {
+                **os.environ,
+                "PHLOSION_BACKEND_SCREENSHOT_PATH": str(snapshot),
+                "PHLOSION_BACKEND_SCREENSHOT_FRAME": "8",
+                "PHLOSION_BACKEND_SCREENSHOT_DEFER": "0",
+            }
+            command = [
+                str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
+                f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
+                "--frames=12", "--fixed-delta=0.016666667", f"--state-directory={temp / 'state'}",
+                f"--metrics-output={metrics}",
+            ]
+            if asset_id is not None:
+                command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
+            run_native(command, self.working_directory, self.timeout, QT_REPORT_PREFIX, "Qt capture", environment)
+            try:
+                image = snapshot.read_bytes()
+                report = json.loads(metrics.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise ToolError("Qt did not produce the viewport image and metrics.") from error
+
+        capture = report.get("capture", {})
+        project = report.get("project", {})
+        backend = report.get("renderer", {}).get("backend")
+        if (capture.get("host") != "qt" or capture.get("hidden") is not True or
+                capture.get("scene") != self.scene_id or project.get("id") != self.project_id or
+                capture.get("view") != ("Scene" if asset_id is None else "Asset Preview") or
+                capture.get("requested_asset") != (asset_id or "") or
+                backend not in {"d3d12", "vulkan"} or (renderer != "auto" and renderer != backend)):
+            raise ToolError("Qt returned a different project, scene, renderer, or viewport.")
+        if (not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) < 24 or
+                struct.unpack(">II", image[16:24]) != (width, height)):
+            raise ToolError("Qt returned an invalid viewport image.")
+        result = {"project_id": self.project_id, "scene_id": self.scene_id, "renderer": backend,
+                  "width": width, "height": height, "asset_id": asset_id}
+        return [TextContent(type="text", text=json.dumps(result)),
+                ImageContent(type="image", data=base64.b64encode(image).decode("ascii"), mime_type="image/png")]
+
+
+def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None) -> MCPServer:
     server = MCPServer("Phlosion Scene")
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
@@ -191,6 +244,13 @@ def create_server(scene: SceneCommand, allow_write: bool) -> MCPServer:
                                        expected=Transform.from_report(objects[edit.object_id])))
         return EditPlan(project_id=scene.project_id, scene_id=scene.scene_id, edits=guarded)
 
+    if qt_editor is not None:
+        @server.tool(annotations=read_only, structured_output=False)
+        def capture_viewport(renderer: Literal["auto", "d3d12", "vulkan"] = "auto",
+                             asset_id: ObjectId | None = None) -> list[ImageContent | TextContent]:
+            """Render the saved scene or a catalog asset in a hidden Qt viewport and return a PNG."""
+            return scene.capture(qt_editor, renderer, asset_id)
+
     if allow_write:
         @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False, open_world_hint=False))
         def apply_transforms(plan: EditPlan) -> AppliedTransforms:
@@ -204,6 +264,7 @@ def main() -> None:
     parser.add_argument("--tool", required=True, type=Path, help="Path to PhlosionSceneEdit.")
     parser.add_argument("--project", required=True, type=Path, help="Path to the trusted Phlosion project descriptor.")
     parser.add_argument("--scene", required=True, help="Stable scene ID.")
+    parser.add_argument("--qt-editor", type=Path, help="Path to PhlosionQtEditor to enable viewport capture.")
     parser.add_argument("--working-directory", type=Path, help="Native scene tool working directory.")
     parser.add_argument("--timeout", default=120.0, type=float, help="Native scene tool timeout in seconds.")
     parser.add_argument("--allow-write", action="store_true", help="Expose the guarded scene save tool.")
@@ -224,10 +285,13 @@ def main() -> None:
         working_dir = args.working_directory.resolve(strict=True) if args.working_directory else project.parent
         if not working_dir.is_dir():
             raise ValueError("The working directory must be a directory.")
+        qt_editor = args.qt_editor.resolve(strict=True) if args.qt_editor else None
+        if qt_editor is not None and not qt_editor.is_file():
+            raise ValueError("The Qt editor must be an executable file.")
     except (OSError, TypeError, ValueError, KeyError) as error:
         parser.error(str(error))
     scene = SceneCommand(executable, project, project_id, args.scene, working_dir, args.timeout)
-    create_server(scene, args.allow_write).run(transport="stdio")
+    create_server(scene, args.allow_write, qt_editor).run(transport="stdio")
 
 
 if __name__ == "__main__":

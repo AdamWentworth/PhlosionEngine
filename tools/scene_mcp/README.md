@@ -56,6 +56,14 @@ that plan through the same tool to restore the previous transforms if they are
 still current. Keep the reverse plan if you want a record after the server
 closes.
 
+## Review a viewport
+
+On Windows, pass `--qt-editor <path-to-PhlosionQtEditor.exe>` to expose
+`capture_viewport`. It returns a 640×360 PNG from the saved scene in a hidden
+Qt viewport. Choose `renderer` for Direct3D 12 or Vulkan, or leave the project
+default. Pass `asset_id` to capture a catalog entry with a 3D preview. The
+render uses a temporary workspace profile.
+
 ## Verify
 
 Build `PhlosionSceneEdit`, `PhlosionEditorSceneTransformTests`,
@@ -65,3 +73,7 @@ disposable copy of the fixture.
 ```powershell
 .\build\scene-mcp-venv\Scripts\python.exe tools/scene_mcp/verify.py build/RelWithDebInfo
 ```
+
+Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to also
+compare the rendered scene before the save, after the save, and after applying
+the reverse plan on Direct3D 12 and Vulkan.
