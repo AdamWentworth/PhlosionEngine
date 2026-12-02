@@ -6,24 +6,46 @@ set(package "${root}/relocated game")
 set(cwd "${root}/isolated cwd")
 file(MAKE_DIRECTORY "${cwd}")
 
+set(install_options)
+if (NOT CMAKE_HOST_WIN32)
+    list(APPEND install_options --strip)
+endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_ROOT}"
-    --config "${CONFIGURATION}" --prefix "${package}" --component FixtureRuntime
+    --config "${CONFIGURATION}" --prefix "${package}" --component FixtureRuntime ${install_options}
     TIMEOUT 40 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${root}/install.log" "${output}\n${errors}")
 if (NOT result STREQUAL "0")
     message(FATAL_ERROR "Installing the standalone fixture failed (${result}). See ${root}/install.log")
 endif()
-file(GLOB executables RELATIVE "${package}" "${package}/*.exe")
-file(GLOB editor_files "${package}/Qt*.dll" "${package}/*Editor*.dll" "${package}/platforms")
-if (NOT executables STREQUAL "PublicAssetFixtureRuntime.exe" OR editor_files OR
-    NOT EXISTS "${package}/shaders/vulkan/debug.vert.spv" OR
-    NOT EXISTS "${package}/dxcompiler.dll" OR NOT EXISTS "${package}/dxil.dll")
-    message(FATAL_ERROR "The standalone fixture has incorrect runtime files. See ${root}/install.log")
+set(runtime "${package}/PublicAssetFixtureRuntime")
+set(launch_runtime)
+set(apis vulkan)
+set(render_timeout 150)
+if (CMAKE_HOST_WIN32)
+    string(APPEND runtime ".exe")
+    file(GLOB executables RELATIVE "${package}" "${package}/*.exe")
+    file(GLOB editor_files "${package}/Qt*.dll" "${package}/*Editor*.dll" "${package}/platforms")
+    if (NOT executables STREQUAL "PublicAssetFixtureRuntime.exe" OR editor_files OR
+        NOT EXISTS "${package}/dxcompiler.dll" OR NOT EXISTS "${package}/dxil.dll")
+        message(FATAL_ERROR "The standalone fixture has incorrect Windows runtime files. See ${root}/install.log")
+    endif()
+    set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
+    set(apis d3d12 vulkan)
+    set(render_timeout 25)
+else()
+    file(GLOB package_entries RELATIVE "${package}" "${package}/*")
+    list(SORT package_entries)
+    if (NOT package_entries STREQUAL "LICENSE;PublicAssetFixtureRuntime;shaders")
+        message(FATAL_ERROR "The standalone fixture has incorrect Linux runtime files. See ${root}/install.log")
+    endif()
+    set(launch_runtime "${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH)
+endif()
+if (NOT EXISTS "${package}/shaders/vulkan/debug.vert.spv")
+    message(FATAL_ERROR "The standalone fixture is missing its Vulkan shaders. See ${root}/install.log")
 endif()
 
-set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
 unset(ENV{PHLOSION_VULKAN_SHADER_DIR})
-execute_process(COMMAND "${package}/PublicAssetFixtureRuntime.exe" --help
+execute_process(COMMAND ${launch_runtime} "${runtime}" --help
     WORKING_DIRECTORY "${cwd}" TIMEOUT 10 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT output MATCHES "--cooked-root")
     message(FATAL_ERROR "The relocated fixture could not load (${result}).\n${output}\n${errors}")
@@ -60,16 +82,16 @@ if (NOT EXISTS "${package}/content/fixture/scene-b.phscene")
 endif()
 
 if (CHECK_RENDERS)
-    foreach(api IN ITEMS d3d12 vulkan)
+    foreach(api IN LISTS apis)
         set(handshake "${root}/${api}.json")
         set(screenshot "${root}/${api}.png")
         set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
         set(ENV{PHLOSION_BACKEND_SCREENSHOT_FRAME} "2")
         set(ENV{PHLOSION_BACKEND_SCREENSHOT_DEFER} "0")
-        execute_process(COMMAND "${package}/PublicAssetFixtureRuntime.exe" "--api=${api}"
+        execute_process(COMMAND ${launch_runtime} "${runtime}" "--api=${api}"
             "--cooked-root=${package}/content" --scene=fixture/alternate "--handshake=${handshake}"
             --width=640 --height=360 --screenshot-frame=2
-            WORKING_DIRECTORY "${cwd}" TIMEOUT 25
+            WORKING_DIRECTORY "${cwd}" TIMEOUT "${render_timeout}"
             RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
         file(WRITE "${root}/${api}.log" "${output}\n${errors}")
         if (NOT result STREQUAL "0" OR NOT EXISTS "${handshake}" OR NOT EXISTS "${screenshot}" OR

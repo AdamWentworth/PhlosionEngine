@@ -469,6 +469,17 @@ The package check cooks two independent source copies and compares SHA-256
 for each output file. The native check runs the relocated package from a
 separate working directory with the Windows system PATH on D3D12 and Vulkan.
 
+On Ubuntu x64, the same component stages the Linux executable and bundled
+Vulkan shaders. The target system supplies the Vulkan loader, driver, and C++
+runtime.
+
+```bash
+cmake --build build-linux --target PublicAssetFixtureCook PublicAssetFixtureRuntime
+cmake --install build-linux --component FixtureRuntime --prefix build-linux/fixture-package --strip
+./build-linux/PublicAssetFixtureCook examples/public_asset_fixture/phlosion.project.json build-linux/fixture-package/content
+./build-linux/fixture-package/PublicAssetFixtureRuntime --cooked-root=build-linux/fixture-package/content --api=vulkan --play
+```
+
 ### Legacy Dear ImGui editor
 
 Use the legacy build for existing capture tools and project packages that

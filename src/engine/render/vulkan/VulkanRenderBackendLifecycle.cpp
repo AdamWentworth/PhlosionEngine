@@ -51,17 +51,24 @@ std::filesystem::path vulkanShaderDirectory() {
         return *override;
     }
     static const auto defaultDirectory = [] {
+        std::filesystem::path executablePath;
 #ifdef _WIN32
         std::array<wchar_t, 32768> executable{};
         const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
         if (length > 0 && length < executable.size()) {
-            const auto bundled = std::filesystem::path(executable.data()).parent_path() / "shaders" / "vulkan";
+            executablePath = executable.data();
+        }
+#elif defined(__linux__)
+        std::error_code executableError;
+        executablePath = std::filesystem::read_symlink("/proc/self/exe", executableError);
+#endif
+        if (!executablePath.empty()) {
+            const auto bundled = executablePath.parent_path() / "shaders" / "vulkan";
             std::error_code error;
             if (std::filesystem::is_directory(bundled, error)) {
                 return bundled;
             }
         }
-#endif
         return std::filesystem::path(PHLOSION_VULKAN_SHADER_DIR);
     }();
     return defaultDirectory;
