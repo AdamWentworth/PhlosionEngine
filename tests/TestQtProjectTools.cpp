@@ -855,6 +855,52 @@ bool workspaceNavigation(const QString& fixture) {
         !bounded.sceneCamera(QStringLiteral("fixture/scene"));
 }
 
+bool sceneCameraBookmarks(const QString& fixture) {
+    QTemporaryDir state;
+    if (!state.isValid()) {
+        return false;
+    }
+    const qt::ProjectBrowserPaths paths{state.path(), {}, {}};
+    const auto scene = QStringLiteral("fixture/scene");
+    const auto alternate = QStringLiteral("fixture/alternate");
+    const auto north = QStringLiteral("North / A&B");
+    const EditorSceneCameraPose first{.position = {2.0f, 4.0f, 6.0f}, .target = {1.0f, -2.0f, 3.0f}};
+    const EditorSceneCameraPose second{.position = {3.0f, 5.0f, 7.0f}, .target = {2.0f, 0.0f, 1.0f}};
+    const EditorSceneCameraPose invalid{.position = {1.0f, 2.0f, 3.0f}, .target = {1.0f, 2.0f, 3.0f}};
+    qt::ProjectWindow writer(fixture, QStringLiteral("Fixture"), paths, true);
+    if (writer.saveSceneCameraBookmark(scene, north, first)) {
+        return false;
+    }
+    writer.recordProjectOpened();
+    writer.saveSceneCamera(scene, first);
+    if (writer.saveSceneCameraBookmark(scene, QStringLiteral("   "), first) ||
+        writer.saveSceneCameraBookmark(scene, north, invalid) ||
+        !writer.saveSceneCameraBookmark(scene, QStringLiteral("  North / A&B "), first) ||
+        !writer.saveSceneCameraBookmark(scene, north.toLower(), second) ||
+        !writer.saveSceneCameraBookmark(alternate, north, first)) {
+        return false;
+    }
+    qt::ProjectWindow reader(fixture, QStringLiteral("Fixture"), paths, true);
+    reader.recordProjectOpened();
+    const auto bookmarks = reader.sceneCameraBookmarks(scene);
+    const auto other = reader.sceneCameraBookmarks(alternate);
+    const auto lastView = reader.sceneCamera(scene);
+    qt::ProjectWindow otherProject(QDir(state.path()).filePath(QStringLiteral("other.project.json")),
+        QStringLiteral("Other project"), paths, true);
+    qt::ProjectWindow bounded(fixture, QStringLiteral("Fixture"), paths, false);
+    bounded.recordProjectOpened();
+    if (bookmarks.size() != 1 || bookmarks.front().name != north.toLower() ||
+        bookmarks.front().pose.position != second.position || bookmarks.front().pose.target != second.target ||
+        other.size() != 1 || other.front().pose.position != first.position ||
+        !lastView || lastView->position != first.position ||
+        !otherProject.sceneCameraBookmarks(scene).empty() || !bounded.sceneCameraBookmarks(scene).empty() ||
+        bounded.removeSceneCameraBookmark(scene, north) || !reader.removeSceneCameraBookmark(scene, north)) {
+        return false;
+    }
+    return writer.sceneCameraBookmarks(scene).empty() && writer.sceneCameraBookmarks(alternate).size() == 1 &&
+        !reader.removeSceneCameraBookmark(scene, north);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -897,6 +943,10 @@ int main(int argc, char** argv) {
     }
     if (!workspaceNavigation(app.arguments().value(1))) {
         std::cerr << "Qt failed to save a closed project or restore the default dock layout.\n";
+        return 1;
+    }
+    if (!sceneCameraBookmarks(app.arguments().value(1))) {
+        std::cerr << "Qt scene camera bookmarks failed to persist or stay in their project and scene.\n";
         return 1;
     }
     return 0;

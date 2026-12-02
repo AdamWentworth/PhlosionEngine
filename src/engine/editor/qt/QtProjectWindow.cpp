@@ -62,19 +62,47 @@ QString workspaceSettingsPath(const QString& directory) {
     return QDir(directory).filePath(QStringLiteral("workspace.ini"));
 }
 
+QString settingsDigest(const QString& value) {
+    const auto hash = QCryptographicHash::hash(value.toUtf8(), QCryptographicHash::Sha256);
+    return QString::fromLatin1(hash.toHex());
+}
+
 QString projectKey(const QString& path) {
 #ifdef _WIN32
     const auto key = path.toCaseFolded();
 #else
     const auto& key = path;
 #endif
-    const auto hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-    return QStringLiteral("projects/") + QString::fromLatin1(hash.toHex());
+    return QStringLiteral("projects/") + settingsDigest(key);
 }
 
 QString sceneCameraKey(const QString& scene) {
-    const auto hash = QCryptographicHash::hash(scene.toUtf8(), QCryptographicHash::Sha256);
-    return QStringLiteral("sceneCamera/") + QString::fromLatin1(hash.toHex());
+    return QStringLiteral("sceneCamera/") + settingsDigest(scene);
+}
+
+QString sceneBookmarksGroup(const QString& project, const QString& scene) {
+    return project + QStringLiteral("/sceneBookmarks/") + settingsDigest(scene);
+}
+
+QVariantList cameraCoordinates(const EditorSceneCameraPose& pose) {
+    return {pose.position[0], pose.position[1], pose.position[2], pose.target[0], pose.target[1], pose.target[2]};
+}
+
+std::optional<EditorSceneCameraPose> readCameraCoordinates(const QVariantList& coordinates) {
+    if (coordinates.size() != 6) {
+        return std::nullopt;
+    }
+    EditorSceneCameraPose pose;
+    for (qsizetype axis = 0; axis < 3; ++axis) {
+        bool positionValid = false;
+        bool targetValid = false;
+        pose.position[axis] = coordinates[axis].toFloat(&positionValid);
+        pose.target[axis] = coordinates[axis + 3].toFloat(&targetValid);
+        if (!positionValid || !targetValid || !std::isfinite(pose.position[axis]) || !std::isfinite(pose.target[axis])) {
+            return std::nullopt;
+        }
+    }
+    return pose;
 }
 
 std::vector<ProjectEntry> recentProjects(const QString& directory) {
@@ -257,21 +285,7 @@ std::optional<EditorSceneCameraPose> ProjectWindow::sceneCamera(const QString& s
     }
     QSettings settings(settingsPath_, QSettings::IniFormat);
     settings.beginGroup(projectKey_);
-    const auto coordinates = settings.value(sceneCameraKey(scene)).toList();
-    if (coordinates.size() != 6) {
-        return std::nullopt;
-    }
-    EditorSceneCameraPose pose;
-    for (qsizetype axis = 0; axis < 3; ++axis) {
-        bool positionValid = false;
-        bool targetValid = false;
-        pose.position[axis] = coordinates[axis].toFloat(&positionValid);
-        pose.target[axis] = coordinates[axis + 3].toFloat(&targetValid);
-        if (!positionValid || !targetValid || !std::isfinite(pose.position[axis]) || !std::isfinite(pose.target[axis])) {
-            return std::nullopt;
-        }
-    }
-    return pose;
+    return readCameraCoordinates(settings.value(sceneCameraKey(scene)).toList());
 }
 
 void ProjectWindow::saveSceneCamera(const QString& scene, const EditorSceneCameraPose& pose) {
@@ -280,10 +294,64 @@ void ProjectWindow::saveSceneCamera(const QString& scene, const EditorSceneCamer
     }
     QSettings settings(settingsPath_, QSettings::IniFormat);
     settings.beginGroup(projectKey_);
-    settings.setValue(sceneCameraKey(scene), QVariantList{
-        pose.position[0], pose.position[1], pose.position[2], pose.target[0], pose.target[1], pose.target[2]
-    });
+    settings.setValue(sceneCameraKey(scene), cameraCoordinates(pose));
     settings.sync();
+}
+
+std::vector<SceneCameraBookmark> ProjectWindow::sceneCameraBookmarks(const QString& scene) const {
+    if (!rememberWorkspace_ || scene.isEmpty()) {
+        return {};
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneBookmarksGroup(projectKey_, scene));
+    std::vector<SceneCameraBookmark> bookmarks;
+    for (const auto& key : settings.childGroups()) {
+        settings.beginGroup(key);
+        const auto name = settings.value(QStringLiteral("name")).toString().trimmed();
+        const auto pose = readCameraCoordinates(settings.value(QStringLiteral("pose")).toList());
+        if (!name.isEmpty() && pose && pose->position != pose->target) {
+            bookmarks.push_back({name, *pose});
+        }
+        settings.endGroup();
+    }
+    std::ranges::sort(bookmarks, [](const auto& left, const auto& right) {
+        return QString::localeAwareCompare(left.name, right.name) < 0;
+    });
+    return bookmarks;
+}
+
+bool ProjectWindow::saveSceneCameraBookmark(const QString& scene, const QString& name, const EditorSceneCameraPose& pose) {
+    const auto label = name.trimmed();
+    if (!projectOpened_ || scene.isEmpty() || label.isEmpty() || pose.position == pose.target) {
+        return false;
+    }
+    const auto coordinates = cameraCoordinates(pose);
+    if (!readCameraCoordinates(coordinates)) {
+        return false;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneBookmarksGroup(projectKey_, scene));
+    settings.beginGroup(settingsDigest(label.toCaseFolded()));
+    settings.setValue(QStringLiteral("name"), label);
+    settings.setValue(QStringLiteral("pose"), coordinates);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+bool ProjectWindow::removeSceneCameraBookmark(const QString& scene, const QString& name) {
+    const auto label = name.trimmed();
+    if (!projectOpened_ || scene.isEmpty() || label.isEmpty()) {
+        return false;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneBookmarksGroup(projectKey_, scene));
+    const auto key = settingsDigest(label.toCaseFolded());
+    if (!settings.contains(key + QStringLiteral("/name"))) {
+        return false;
+    }
+    settings.remove(key);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 void ProjectWindow::closeEvent(QCloseEvent* event) {

@@ -51,6 +51,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -852,16 +853,17 @@ public:
         refreshPlacementControls();
     }
 
-    void bindCameraActions(QAction& copy, QAction& paste) {
-        copyCamera_ = &copy;
-        pasteCamera_ = &paste;
-        connect(&copy, &QAction::triggered, this, [this] {
+    void addCameraActions(QMenu& menu) {
+        sceneCameraMenu_ = &menu;
+        auto* copy = menu.addAction(QStringLiteral("&Copy Pose"));
+        auto* paste = menu.addAction(QStringLiteral("&Paste Pose"));
+        connect(copy, &QAction::triggered, this, [this] {
             if (editingScene()) {
                 QGuiApplication::clipboard()->setText(QString::fromStdString(qt::sceneCameraJson(camera_.viewPose()).dump()));
                 showMessage(QStringLiteral("Scene camera copied."), 3000);
             }
         });
-        connect(&paste, &QAction::triggered, this, [this] {
+        connect(paste, &QAction::triggered, this, [this] {
             if (!editingScene()) {
                 return;
             }
@@ -871,12 +873,17 @@ public:
                 showMessage(QStringLiteral("Copy a Scene camera with valid position and target coordinates."), 5000);
                 return;
             }
-            cancelDrag();
-            releasePointer();
-            camera_.restoreView(*pose);
-            hoveredHandle_.reset();
-            showMessage(QStringLiteral("Scene camera restored."), 3000);
+            if (restoreSceneCamera(*pose)) {
+                showMessage(QStringLiteral("Scene camera restored."), 3000);
+            }
         });
+        menu.addSeparator();
+        auto* save = menu.addAction(QStringLiteral("&Save Bookmark…"));
+        auto* bookmarks = menu.addMenu(QStringLiteral("&Go to Bookmark"));
+        auto* remove = menu.addAction(QStringLiteral("Re&move Bookmark…"));
+        connect(save, &QAction::triggered, this, &SceneViewport::saveCameraBookmark);
+        connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] { populateCameraBookmarks(*bookmarks); });
+        connect(remove, &QAction::triggered, this, &SceneViewport::removeCameraBookmark);
         refreshPlacementControls();
     }
 
@@ -1579,6 +1586,82 @@ private:
 
     bool editingScene() const { return !game_.active() && !previewRuntime_; }
 
+    bool restoreSceneCamera(const EditorSceneCameraPose& pose) {
+        if (!editingScene()) {
+            return false;
+        }
+        cancelDrag();
+        releasePointer();
+        hoveredHandle_.reset();
+        return camera_.restoreView(pose);
+    }
+
+    void saveCameraBookmark() {
+        if (!workspace_ || !editingScene()) {
+            return;
+        }
+        const auto scene = QString::fromStdString(sceneId_);
+        const auto pose = camera_.viewPose();
+        bool accepted = false;
+        const auto name = QInputDialog::getText(workspace_, QStringLiteral("Save Camera Bookmark"),
+            QStringLiteral("Bookmark name"), QLineEdit::Normal, {}, &accepted).trimmed();
+        if (!accepted || !workspace_ || !editingScene() || scene != QString::fromStdString(sceneId_)) {
+            return;
+        }
+        if (name.isEmpty()) {
+            showMessage(QStringLiteral("Enter a name to save a camera bookmark."), 5000);
+        } else if (workspace_->saveSceneCameraBookmark(scene, name, pose)) {
+            showMessage(QStringLiteral("Saved camera bookmark %1.").arg(name), 4000);
+        } else {
+            showMessage(QStringLiteral("The camera bookmark could not be saved."), 5000);
+        }
+    }
+
+    void populateCameraBookmarks(QMenu& menu) {
+        menu.clear();
+        if (!workspace_ || !editingScene()) {
+            return;
+        }
+        const auto scene = QString::fromStdString(sceneId_);
+        for (const auto& bookmark : workspace_->sceneCameraBookmarks(scene)) {
+            auto label = bookmark.name;
+            label.replace(QStringLiteral("&"), QStringLiteral("&&"));
+            auto* action = menu.addAction(label);
+            connect(action, &QAction::triggered, this, [this, scene, bookmark] {
+                if (scene == QString::fromStdString(sceneId_) && restoreSceneCamera(bookmark.pose)) {
+                    showMessage(QStringLiteral("Restored camera bookmark %1.").arg(bookmark.name), 4000);
+                }
+            });
+        }
+        if (menu.isEmpty()) {
+            menu.addAction(QStringLiteral("No bookmarks for this scene"))->setEnabled(false);
+        }
+    }
+
+    void removeCameraBookmark() {
+        if (!workspace_ || !editingScene()) {
+            return;
+        }
+        const auto scene = QString::fromStdString(sceneId_);
+        QStringList names;
+        for (const auto& bookmark : workspace_->sceneCameraBookmarks(scene)) {
+            names.append(bookmark.name);
+        }
+        if (names.isEmpty()) {
+            showMessage(QStringLiteral("No camera bookmarks for this scene."), 4000);
+            return;
+        }
+        bool accepted = false;
+        const auto name = QInputDialog::getItem(workspace_, QStringLiteral("Remove Camera Bookmark"),
+            QStringLiteral("Bookmark"), names, 0, false, &accepted);
+        if (!accepted || !workspace_ || !editingScene() || scene != QString::fromStdString(sceneId_)) {
+            return;
+        }
+        showMessage(workspace_->removeSceneCameraBookmark(scene, name)
+            ? QStringLiteral("Removed camera bookmark %1.").arg(name)
+            : QStringLiteral("The camera bookmark could not be removed."), 5000);
+    }
+
     void beginSceneView() {
         if (!camera_.setHome(project_.beginSceneView())) {
             std::cerr << "[Qt Scene] Invalid project camera pose. Using the default camera.\n";
@@ -2159,9 +2242,8 @@ private:
         if (reviewPlacement_) {
             reviewPlacement_->setEnabled(editing && assets_);
         }
-        if (copyCamera_ && pasteCamera_) {
-            copyCamera_->setEnabled(editing);
-            pasteCamera_->setEnabled(editing);
+        if (sceneCameraMenu_) {
+            sceneCameraMenu_->menuAction()->setEnabled(editing);
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
@@ -2671,8 +2753,7 @@ private:
     QPointer<QAction> translateSelection_;
     QPointer<QAction> reviewPlan_;
     QPointer<QAction> reviewPlacement_;
-    QPointer<QAction> copyCamera_;
-    QPointer<QAction> pasteCamera_;
+    QPointer<QMenu> sceneCameraMenu_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2805,8 +2886,6 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
     auto* cameraMenu = view->addMenu(QStringLiteral("Scene &Camera"));
-    auto* copyCamera = cameraMenu->addAction(QStringLiteral("&Copy Pose"));
-    auto* pasteCamera = cameraMenu->addAction(QStringLiteral("&Paste Pose"));
     auto* undo = edit->addAction(QStringLiteral("&Undo Scene Edit"));
     auto* redo = edit->addAction(QStringLiteral("&Redo Scene Edit"));
     undo->setShortcuts(QKeySequence::Undo);
@@ -2861,7 +2940,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
     sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan, *reviewPlacement);
-    sceneWindow->bindCameraActions(*copyCamera, *pasteCamera);
+    sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);

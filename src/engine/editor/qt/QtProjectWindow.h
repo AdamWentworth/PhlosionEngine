@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 class QAction;
 class QMenu;
@@ -20,6 +21,11 @@ struct ProjectBrowserPaths {
 
 enum class ProjectSetupResult { Unavailable, Launched, Failed };
 
+struct SceneCameraBookmark {
+    QString name;
+    EditorSceneCameraPose pose;
+};
+
 class ProjectWindow final : public QMainWindow {
 public:
     ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace);
@@ -30,6 +36,9 @@ public:
     void recordProjectOpened();
     std::optional<EditorSceneCameraPose> sceneCamera(const QString& scene) const;
     void saveSceneCamera(const QString& scene, const EditorSceneCameraPose& pose);
+    std::vector<SceneCameraBookmark> sceneCameraBookmarks(const QString& scene) const;
+    bool saveSceneCameraBookmark(const QString& scene, const QString& name, const EditorSceneCameraPose& pose);
+    bool removeSceneCameraBookmark(const QString& scene, const QString& name);
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);
