@@ -54,7 +54,7 @@ set(camera_metrics "${TEST_ROOT}/camera.json")
 file(REMOVE "${camera_metrics}")
 execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
-        --viewport-size=640x360 --scene-camera-position=3,4,6 --scene-camera-target=0,1,-2
+        --viewport-size=640x360 --scene-camera-position=3,4,6 --scene-camera-target=0,1,-2 --select-object=marker
         "--metrics-output=${camera_metrics}"
     TIMEOUT 30 RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${camera_metrics}")
@@ -62,6 +62,10 @@ if (NOT result STREQUAL "0" OR NOT EXISTS "${camera_metrics}")
 endif()
 file(READ "${camera_metrics}" camera_data)
 string(JSON view GET "${camera_data}" capture view)
+string(JSON selected GET "${camera_data}" capture selection 0)
+if (NOT selected STREQUAL "marker")
+    message(FATAL_ERROR "The requested Scene object was not selected. See ${camera_metrics}")
+endif()
 set(expected_position 3 4 6)
 set(expected_target 0 1 -2)
 foreach(axis RANGE 0 2)
@@ -73,3 +77,20 @@ foreach(axis RANGE 0 2)
         message(FATAL_ERROR "The requested Scene pose did not reach the rendered frame. See ${camera_metrics}")
     endif()
 endforeach()
+
+set(framed_metrics "${TEST_ROOT}/framed.json")
+file(REMOVE "${framed_metrics}")
+execute_process(
+    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
+        --viewport-size=640x360 --select-object=marker --frame-selection "--metrics-output=${framed_metrics}"
+    TIMEOUT 30 RESULT_VARIABLE result ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT EXISTS "${framed_metrics}")
+    message(FATAL_ERROR "Could not frame the requested Scene object (${result}).\n${errors}")
+endif()
+file(READ "${framed_metrics}" framed_data)
+string(JSON framed_camera GET "${framed_data}" capture camera target)
+string(JSON framed_selection GET "${framed_data}" capture selection 0)
+string(JSON explicit_camera GET "${camera_data}" capture camera target)
+if (NOT framed_selection STREQUAL "marker" OR framed_camera STREQUAL explicit_camera)
+    message(FATAL_ERROR "The Scene camera did not frame the selected object. See ${framed_metrics}")
+endif()

@@ -109,6 +109,8 @@ struct LaunchOptions {
     QSize hiddenViewport;
     std::optional<std::array<float, 3>> sceneCameraPosition;
     std::optional<std::array<float, 3>> sceneCameraTarget;
+    QList<QByteArray> sceneSelection;
+    bool frameSceneSelection = false;
     QString gamePreview;
     bool playGamePreview = false;
     QSize gameAspect;
@@ -575,7 +577,8 @@ public:
           gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
           requestedAsset_(launch.assetPreview ? launch.assetPreview->asset : std::string{}),
           showOpenError_(showOpenError),
-          sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
+          sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview),
+          frameStartupSelection_(launch.frameSceneSelection) {
         if (!launch.metricsOutput.isEmpty()) {
             metrics_.emplace(launch.metricsOutput, launch.metricsWarmupSamples);
         }
@@ -656,6 +659,14 @@ public:
     void saveSceneCamera() {
         if (workspace_) {
             workspace_->saveSceneCamera(QString::fromStdString(sceneId_), camera_.viewPose());
+        }
+    }
+
+    void selectStartupObjects(const QList<QByteArray>& ids) {
+        refreshHierarchy(ids, true);
+        const auto missing = std::ranges::find_if(ids, [&](const auto& id) { return !selectedIds_.contains(id); });
+        if (missing != ids.end()) {
+            throw std::runtime_error("No Scene object with ID " + missing->toStdString() + ".");
         }
     }
 
@@ -2015,6 +2026,12 @@ private:
                           << " scale=" << pixelRatio_ << '\n' << std::flush;
             }
             if (sceneNeedsPrewarm_) {
+                if (std::exchange(frameStartupSelection_, false)) {
+                    const auto bounds = selectionBounds();
+                    if (!bounds || !camera_.frame(*bounds)) {
+                        throw std::runtime_error("The requested Scene selection has no frameable bounds.");
+                    }
+                }
                 const auto position = camera_.view().getPosition();
                 const auto direction = camera_.view().getDirection();
                 const auto target = camera_.view().getTarget();
@@ -2162,6 +2179,7 @@ private:
                     metrics_->write(*renderer_, {
                         .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
                         .camera = activeCamera, .view = viewName(),
+                        .selection = selectedIds_,
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
@@ -2255,6 +2273,7 @@ private:
     bool sceneNeedsPrewarm_ = true;
     bool holdFrameLimit_ = false;
     bool startOnFirstFrame_;
+    bool frameStartupSelection_;
 };
 
 struct ProjectView {
@@ -2372,6 +2391,9 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
+    if (!launch.sceneSelection.isEmpty()) {
+        sceneWindow->selectStartupObjects(launch.sceneSelection);
+    }
     layout->addWidget(viewport, 1);
     auto* assets = qt::addAssetBrowser(window, runtime, descriptor, project.path.parent_path(),
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
@@ -2603,6 +2625,8 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 launch.assetPreview.reset();
                 launch.sceneCameraPosition.reset();
                 launch.sceneCameraTarget.reset();
+                launch.sceneSelection.clear();
+                launch.frameSceneSelection = false;
                 QCoreApplication::exit(replaceWorkspace);
             };
 
@@ -2764,6 +2788,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption sceneOption(QStringLiteral("scene"), QStringLiteral("Open this project scene at startup"), QStringLiteral("id"));
     const QCommandLineOption cameraPositionOption(QStringLiteral("scene-camera-position"), QStringLiteral("Set the starting Scene camera position"), QStringLiteral("x,y,z"));
     const QCommandLineOption cameraTargetOption(QStringLiteral("scene-camera-target"), QStringLiteral("Set the starting Scene camera target"), QStringLiteral("x,y,z"));
+    const QCommandLineOption selectObjectOption(QStringLiteral("select-object"), QStringLiteral("Select a Scene object by stable ID. Repeat for a group."), QStringLiteral("id"));
+    const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
     const QCommandLineOption previewOption(QStringLiteral("game-preview"), QStringLiteral("Select this Game preview at startup"), QStringLiteral("id"));
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
@@ -2799,7 +2825,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption exitAfterPlayOption(QStringLiteral("exit-after-play-launch"), QStringLiteral("Exit after starting the configured standalone game"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, previewOption, playOption,
+    parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
+                       selectObjectOption, frameSelectionOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
@@ -2817,6 +2844,21 @@ int main(int argc, char** argv) {
         }
         if (parser.isSet(cameraTargetOption)) {
             launch.sceneCameraTarget = parseCameraPoint(parser, cameraTargetOption);
+        }
+        for (const auto& value : parser.values(selectObjectOption)) {
+            const auto id = value.toUtf8();
+            if (value.trimmed().isEmpty() || launch.sceneSelection.contains(id)) {
+                throw std::runtime_error("--select-object requires distinct, non-empty Scene object IDs.");
+            }
+            launch.sceneSelection.append(id);
+        }
+        launch.frameSceneSelection = parser.isSet(frameSelectionOption);
+        if (launch.frameSceneSelection && (launch.sceneSelection.isEmpty() || launch.sceneCameraPosition ||
+                                           launch.sceneCameraTarget)) {
+            throw std::runtime_error("Use --frame-selection with --select-object to choose the starting Scene camera.");
+        }
+        if (!launch.sceneSelection.isEmpty() && (parser.isSet(playOption) || parser.isSet(assetOption))) {
+            throw std::runtime_error("--select-object requires the Scene viewport at startup.");
         }
         const auto renderer = parser.isSet(rendererOption) ? parser.value(rendererOption).toStdString() : std::string{};
         if (parser.isSet(rendererOption) && renderer.empty()) {
@@ -3056,6 +3098,7 @@ int main(int argc, char** argv) {
         const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
             !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
             !launch.assetPreview && !launch.fixedDelta && !launch.sceneCameraPosition && !launch.sceneCameraTarget &&
+            launch.sceneSelection.isEmpty() &&
             !launch.showPerformance && !launch.performanceRequest &&
             launch.sceneOpens.empty() && !launch.rebuildGameplay &&
             launch.standalonePlayId.isEmpty();

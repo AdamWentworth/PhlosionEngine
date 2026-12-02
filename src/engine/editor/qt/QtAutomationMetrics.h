@@ -5,6 +5,7 @@
 
 #include <QSize>
 #include <QString>
+#include <QList>
 
 #include <optional>
 #include <span>
@@ -26,6 +27,7 @@ struct AutomationMetricsContext {
     bool hidden = false;
     const Camera3D& camera;
     std::string_view view;
+    const QList<QByteArray>& selection;
     const ProjectDescriptor& project;
     const IEditorProjectRuntime& runtime;
     std::string_view sceneId;
