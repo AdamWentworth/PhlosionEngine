@@ -318,8 +318,10 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     QMainWindow window;
     auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
     const qt::CookAndPlayPrograms programs{fixture, fixture, true};
+    int standaloneStarts = 0;
     const auto play = qt::addProjectPlayControls(window, *view, programs, {},
-        std::filesystem::path(descriptor.toStdWString()), QStringLiteral("vulkan"), "fixture/scene", [] {});
+        std::filesystem::path(descriptor.toStdWString()), QStringLiteral("vulkan"), "fixture/scene",
+        [&] { ++standaloneStarts; });
     play.selectScene("fixture/alternate");
     QAction* cook = nullptr;
     for (auto* action : window.findChildren<QAction*>()) {
@@ -345,7 +347,7 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     poll.start(20);
     wait.exec();
     const auto log = output->toPlainText();
-    return !play.busy() && cook->isEnabled() &&
+    return !play.busy() && cook->isEnabled() && standaloneStarts == 1 &&
         log.contains(QStringLiteral("Cooked --scene=fixture/alternate")) &&
         log.contains(QStringLiteral("Playing --api=vulkan --scene=fixture/alternate"));
 }

@@ -128,6 +128,7 @@ struct LaunchOptions {
     bool rebuildGameplay = false;
     QString standalonePlayId;
     bool exitAfterPlayLaunch = false;
+    QString cookedCaptureOutput;
 
     bool interactive() const { return frameLimit == 0 && !exitAfterPlayLaunch; }
 };
@@ -195,6 +196,7 @@ public:
             throw std::runtime_error("Open this project with the legacy editor to load its Dear ImGui packages:" +
                                      packages.str());
         }
+        defaultSceneId = descriptor.startupSceneId;
         if (!startupScene.empty()) {
             descriptor.startupSceneId = startupScene;
         }
@@ -323,6 +325,7 @@ public:
     }
 
     ProjectDescriptor descriptor;
+    std::string defaultSceneId;
     std::filesystem::path path;
     std::vector<std::string> enrolledRenderers;
     std::vector<std::string> rendererCandidates;
@@ -636,6 +639,7 @@ public:
         }
     }
     void setFirstPresent(std::function<void()> callback) { firstPresent_ = std::move(callback); }
+    void setFrameLimitComplete(std::function<void()> callback) { frameLimitComplete_ = std::move(callback); }
     void holdFrameLimit(bool value) { holdFrameLimit_ = value; }
     bool presented() const { return presented_; }
     const std::string& renderError() const { return renderError_; }
@@ -2188,7 +2192,11 @@ private:
                     });
                     metricsWritten_ = true;
                 }
-                QCoreApplication::quit();
+                if (frameLimitComplete_) {
+                    frameLimitComplete_();
+                } else {
+                    QCoreApplication::quit();
+                }
             }
         } catch (const std::exception& error) {
             timer_.stop();
@@ -2245,6 +2253,7 @@ private:
     std::function<bool()> standaloneBusy_;
     std::function<void(const QString&)> rendererChanged_;
     std::function<void()> firstPresent_;
+    std::function<void()> frameLimitComplete_;
     std::vector<std::pair<int, std::optional<int>>> sceneOpens_;
     std::size_t nextSceneOpen_ = 0;
     QTimer timer_;
@@ -2420,8 +2429,11 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindProjectCommands(*commands);
     view->addAction(commands->toggleViewAction());
     auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, descriptor.playConfigurations,
-        project.path, QString::fromStdString(project.renderer), descriptor.startupSceneId,
+        project.path, QString::fromStdString(project.renderer), project.defaultSceneId,
         [sceneWindow] { sceneWindow->pauseForStandalone(); });
+    if (play.selectScene) {
+        play.selectScene(descriptor.startupSceneId);
+    }
     sceneWindow->setStandaloneBusy(std::move(play.busy));
     sceneWindow->setRendererChanged(std::move(play.setRenderer));
     sceneWindow->bindScenePicker(*scenePicker, window.reloadSceneAction(),
@@ -2554,6 +2566,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                           &PlayConfiguration::id) == project->descriptor.playConfigurations.end()) {
         throw std::runtime_error("Unknown play configuration: " + launch.standalonePlayId.toStdString());
     }
+    if (!launch.cookedCaptureOutput.isEmpty() && (!project->cookAndPlay || !project->cookAndPlay->supportsCapture)) {
+        throw std::runtime_error("The project does not configure Cook & Play capture.");
+    }
     std::optional<WorkspaceSnapshot> workspace;
     std::optional<PreviousWorkspace> previous;
     std::string rendererPreference = project->rendererPreference;
@@ -2587,6 +2602,12 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             }
             if (launch.showPerformance) {
                 window.findChild<QDockWidget*>(QStringLiteral("PerformanceDock"))->show();
+            }
+            if (!launch.cookedCaptureOutput.isEmpty()) {
+                viewport.setFrameLimitComplete([&] {
+                    play.captureCooked({launch.cookedCaptureOutput, launch.hiddenViewport},
+                        [](bool success) { QCoreApplication::exit(success ? 0 : 1); });
+                });
             }
             viewport.holdFrameLimit((verifyRebuild && launch.rebuildGameplay) || !launch.standalonePlayId.isEmpty());
             const auto saveRenderer = [&](const std::string& preference) {
@@ -2838,6 +2859,9 @@ int main(int argc, char** argv) {
     const QCommandLineOption rebuildOption(QStringLiteral("rebuild-gameplay"), QStringLiteral("Build and reload the project gameplay module after opening"));
     const QCommandLineOption launchPlayOption(QStringLiteral("launch-play"), QStringLiteral("Launch a standalone play configuration"), QStringLiteral("id"));
     const QCommandLineOption exitAfterPlayOption(QStringLiteral("exit-after-play-launch"), QStringLiteral("Exit after starting the configured standalone game"));
+    const QCommandLineOption cookedCaptureOption(QStringLiteral("cook-and-capture"),
+        QStringLiteral("After the editor frames, cook the active scene and capture standalone .png and .json files"),
+        QStringLiteral("output-prefix"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
@@ -2847,7 +2871,7 @@ int main(int argc, char** argv) {
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
-                       launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
+                       launchPlayOption, exitAfterPlayOption, cookedCaptureOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
@@ -2908,6 +2932,14 @@ int main(int argc, char** argv) {
             launch.hiddenViewport = QSize(width, height);
         } else if (parser.isSet(sizeOption)) {
             throw std::runtime_error("--viewport-size requires --hidden.");
+        }
+        if (parser.isSet(cookedCaptureOption)) {
+            const auto prefix = parser.value(cookedCaptureOption);
+            if (prefix.isEmpty() || launch.hiddenViewport.isEmpty() || launch.rebuildGameplay ||
+                !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--cook-and-capture requires an output prefix and a bounded hidden run of the editor.");
+            }
+            launch.cookedCaptureOutput = QFileInfo(prefix).absoluteFilePath();
         }
         if (parser.isSet(metricsOption)) {
             launch.metricsOutput = parser.value(metricsOption);

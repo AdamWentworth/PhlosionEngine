@@ -391,6 +391,16 @@ descriptor and an output directory. The runtime receives `--cooked-root`,
 tools accept `--scene=<id>`. The editor then cooks and launches the open scene.
 Tools without that option are available while the startup scene is open.
 
+For a scripted check, use `--cook-and-capture=<output-prefix>` with
+`--hidden --frames=<count>`. After its last frame, the editor cooks the
+active saved scene and launches a hidden standalone capture on the active
+renderer. It writes `<output-prefix>.png` and `<output-prefix>.json` in an
+existing directory and exits with an error if the cook or capture fails.
+The project must set `cook_and_play.supports_capture` to `true` and its
+runtime must accept `--handshake`, `--width`, `--height`, and
+`--screenshot-frame` without `--play`. The screenshot path comes from
+`PHLOSION_BACKEND_SCREENSHOT_PATH` in the child process.
+
 After moving the Marker, cook the saved project and launch it with the standalone
 fixture runtime from PowerShell as well.
 

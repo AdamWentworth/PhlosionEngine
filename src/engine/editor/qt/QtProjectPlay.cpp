@@ -50,7 +50,7 @@ public:
             if (cook_) {
                 play_ = toolbar->addAction(QStringLiteral("Cook && Play"));
                 toolbar->widgetForAction(play_)->setFocusPolicy(Qt::StrongFocus);
-                connect(play_, &QAction::triggered, this, &ProjectPlay::startCook);
+                connect(play_, &QAction::triggered, this, [this] { startCook(); });
             }
             stop_ = toolbar->addAction(QStringLiteral("Stop"));
             connect(stop_, &QAction::triggered, this, &ProjectPlay::stop);
@@ -77,6 +77,9 @@ public:
                 process_.terminate();
             } else if (phase_ == Phase::Playing) {
                 status_->showMessage(QStringLiteral("Standalone play is running."));
+                if (!capture_) {
+                    standaloneStarted_();
+                }
             }
         });
         connect(&process_, &QProcess::finished, this, &ProjectPlay::finished);
@@ -116,6 +119,10 @@ public:
             gameplayBuilding_ = building;
             updateActions();
         }
+    }
+
+    void captureCooked(CookedPlayCapture capture, PlayLaunchResult result) {
+        startCook(std::move(capture), std::move(result));
     }
 
     void launch(const QString& id, PlayLaunchResult result) {
@@ -184,14 +191,27 @@ private:
     }
 
     bool canCookCurrentScene() const {
-        return cook_->supportsSceneSelection || currentScene_ == startupScene_;
+        return cook_ && (cook_->supportsSceneSelection || currentScene_ == startupScene_);
     }
 
-    void startCook() {
+    void startCook(std::optional<CookedPlayCapture> capture = {}, PlayLaunchResult result = {}) {
         if (phase_ != Phase::Idle || !canCookCurrentScene()) {
+            if (result) {
+                std::cerr << "[Qt Play] The active scene cannot start Cook & Play.\n";
+                result(false);
+            }
             return;
         }
+        result_ = std::move(result);
+        capture_ = std::move(capture);
         output_->clear();
+        if (capture_ && (!cook_->supportsCapture ||
+            !QFileInfo(QFileInfo(capture_->output).absolutePath()).isDir() ||
+            QFileInfo::exists(capture_->output + QStringLiteral(".json")) ||
+            QFileInfo::exists(capture_->output + QStringLiteral(".png")))) {
+            fail(QStringLiteral("Cooked capture requires supported play tools and a new output prefix in an existing directory."));
+            return;
+        }
         for (const auto& program : {cook_->cooker, cook_->runtime}) {
             if (!QFileInfo(program).isFile()) {
                 fail(QStringLiteral("Missing play tool %1").arg(program));
@@ -214,6 +234,7 @@ private:
             sceneArgument_ = QStringLiteral("--scene=") + QString::fromStdString(currentScene_);
             arguments.append(sceneArgument_);
         }
+        process_.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
         process_.start(cook_->cooker, arguments);
     }
 
@@ -336,13 +357,35 @@ private:
             process_.setWorkingDirectory(stage_->path());
             QStringList arguments{
                 QStringLiteral("--cooked-root=") + stage_->path(),
-                QStringLiteral("--api=") + api_,
-                QStringLiteral("--play")
+                QStringLiteral("--api=") + api_
             };
+            if (capture_) {
+                auto environment = process_.processEnvironment();
+                environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_PATH"), capture_->output + QStringLiteral(".png"));
+                environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_FRAME"), QStringLiteral("2"));
+                environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_DEFER"), QStringLiteral("0"));
+                process_.setProcessEnvironment(environment);
+                arguments.append({
+                    QStringLiteral("--handshake=") + capture_->output + QStringLiteral(".json"),
+                    QStringLiteral("--width=") + QString::number(capture_->viewport.width()),
+                    QStringLiteral("--height=") + QString::number(capture_->viewport.height()),
+                    QStringLiteral("--screenshot-frame=2")
+                });
+            } else {
+                arguments.append(QStringLiteral("--play"));
+            }
             if (!sceneArgument_.isEmpty()) {
                 arguments.append(sceneArgument_);
             }
             process_.start(cook_->runtime, arguments);
+        } else if (capture_) {
+            if (!QFileInfo(capture_->output + QStringLiteral(".json")).isFile() ||
+                !QFileInfo(capture_->output + QStringLiteral(".png")).isFile()) {
+                fail(QStringLiteral("The standalone runtime did not write its capture and report."));
+            } else {
+                std::cout << "[Qt Play] Captured cooked scene at " << capture_->output.toStdString() << '\n';
+                complete(QStringLiteral("Cooked scene captured."), true);
+            }
         } else {
             complete(QStringLiteral("Play session ended."));
         }
@@ -351,6 +394,9 @@ private:
     void readOutput() {
         const auto bytes = process_.readAllStandardOutput();
         if (!bytes.isEmpty()) {
+            if (capture_) {
+                std::cout.write(bytes.constData(), bytes.size());
+            }
             output_->moveCursor(QTextCursor::End);
             output_->insertPlainText(QString::fromLocal8Bit(bytes));
             output_->ensureCursorVisible();
@@ -369,6 +415,7 @@ private:
     void complete(const QString& message, bool launched = false) {
         stopTimer_.stop();
         stage_.reset();
+        capture_.reset();
         phase_ = Phase::Idle;
         buildingProfile_ = nullptr;
         updateActions();
@@ -395,6 +442,7 @@ private:
     Phase phase_ = Phase::Idle;
     bool gameplayBuilding_ = false;
     PlayLaunchResult result_;
+    std::optional<CookedPlayCapture> capture_;
     const ResolvedProfile* buildingProfile_ = nullptr;
     std::unique_ptr<GameplayBuildProcess> build_;
     std::filesystem::path logPath_;
@@ -423,7 +471,8 @@ std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
         }
         return QString::fromStdWString(resolved.wstring());
     };
-    return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"), tools->value("supports_scene_selection", false)};
+    return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"),
+        tools->value("supports_scene_selection", false), tools->value("supports_capture", false)};
 }
 
 ProjectPlayControls addProjectPlayControls(
@@ -441,7 +490,8 @@ ProjectPlayControls addProjectPlayControls(
         [controls] { return controls->building(); },
         [controls](bool building) { controls->setGameplayBuilding(building); },
         [controls](const QString& renderer) { controls->setRenderer(renderer); },
-        [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); }
+        [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); },
+        [controls](CookedPlayCapture capture, PlayLaunchResult result) { controls->captureCooked(std::move(capture), std::move(result)); }
     };
 }
 

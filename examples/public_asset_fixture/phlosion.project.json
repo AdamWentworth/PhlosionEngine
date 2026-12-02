@@ -44,6 +44,7 @@
   "cook_and_play": {
     "cooker": "PublicAssetFixtureCook.exe",
     "runtime": "PublicAssetFixtureRuntime.exe",
-    "supports_scene_selection": true
+    "supports_scene_selection": true,
+    "supports_capture": true
   }
 }

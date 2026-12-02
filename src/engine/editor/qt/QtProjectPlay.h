@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSize>
 #include <QString>
 
 #include <filesystem>
@@ -22,12 +23,18 @@ struct CookAndPlayPrograms {
     QString cooker;
     QString runtime;
     bool supportsSceneSelection = false;
+    bool supportsCapture = false;
 };
 
 std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     const std::string& projectJson, const std::filesystem::path& descriptor);
 
 using PlayLaunchResult = std::function<void(bool)>;
+
+struct CookedPlayCapture {
+    QString output;
+    QSize viewport;
+};
 
 struct ProjectPlayControls {
     std::function<void(std::string_view)> selectScene;
@@ -36,6 +43,7 @@ struct ProjectPlayControls {
     std::function<void(bool)> setGameplayBuilding;
     std::function<void(const QString&)> setRenderer;
     std::function<void(const QString&, PlayLaunchResult)> launch;
+    std::function<void(CookedPlayCapture, PlayLaunchResult)> captureCooked;
 };
 
 ProjectPlayControls addProjectPlayControls(

@@ -55,6 +55,27 @@ if (NOT CHECK_RENDERS)
     return()
 endif()
 
+set(script "${prefix}/suppress-marker.json")
+file(WRITE "${script}" [=[
+{
+    "schema": "phlosion-scene-transform-script-v1",
+    "project_id": "phlosion-public-asset-fixture",
+    "scene_id": "fixture/alternate",
+    "steps": [
+        {"frame": 0, "op": "expect", "object": "marker", "suppressed": false},
+        {"frame": 1, "op": "apply", "object": "marker", "suppressed": true}
+    ]
+}
+]=])
+execute_process(
+    COMMAND "${prefix}/PhlosionSceneEdit.exe" "--project=${prefix}/PublicAssetFixture.phlosion.project.json"
+        --scene=fixture/alternate "--script=${script}" --write
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0")
+    message(FATAL_ERROR "The relocated scene editor could not save the alternate sample (${result}).\n${output}\n${errors}")
+endif()
+
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "")
 foreach(api IN ITEMS d3d12 vulkan)
     set(metrics "${prefix}/${api}-metrics.json")
@@ -79,26 +100,43 @@ foreach(api IN ITEMS d3d12 vulkan)
         message(FATAL_ERROR "The relocated editor did not render its sample on ${api}. See ${prefix}/${api}.log")
     endif()
 
-    set(screenshot "${prefix}/runtime-${api}.png")
-    set(handshake "${prefix}/runtime-${api}.json")
-    set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
+    set(capture "${prefix}/runtime-${api}")
+    set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "")
     execute_process(
-        COMMAND "${prefix}/PublicAssetFixtureRuntime.exe" "--api=${api}" "--cooked-root=${cooked}"
-            "--handshake=${handshake}" --width=640 --height=360 --screenshot-frame=2
+        COMMAND "${prefix}/PhlosionQtEditor.exe" "--renderer=${api}" --hidden --viewport-size=640x360
+            --frames=3 --open-scene-at=1:fixture/alternate "--cook-and-capture=${capture}"
+            "--state-directory=${prefix}/profile"
         WORKING_DIRECTORY "${cwd}"
         TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
-    file(WRITE "${prefix}/runtime-${api}.log" "${output}\n${errors}")
-    if (NOT result STREQUAL "0" OR NOT EXISTS "${handshake}" OR NOT EXISTS "${screenshot}")
-        message(FATAL_ERROR "The relocated sample runtime failed on ${api} (${result}). See ${prefix}/runtime-${api}.log")
+    file(WRITE "${capture}.log" "${output}\n${errors}")
+    if (NOT result STREQUAL "0" OR NOT EXISTS "${capture}.json" OR NOT EXISTS "${capture}.png" OR
+        NOT output MATCHES "opened=fixture/alternate after-frame=1" OR NOT output MATCHES "size=640x360 frame=2")
+        message(FATAL_ERROR "Relocated Qt Cook & Play failed on ${api} (${result}). See ${capture}.log")
     endif()
-    file(READ "${handshake}" data)
+    file(READ "${capture}.json" data)
     string(JSON backend GET "${data}" actual_backend)
     string(JSON host GET "${data}" host)
     string(JSON active GET "${data}" active root)
-    if (NOT backend STREQUAL api OR NOT host STREQUAL "runtime" OR NOT active STREQUAL "fixture/scene-a")
-        message(FATAL_ERROR "The relocated runtime did not render the cooked scene. See ${handshake}")
+    string(JSON marker ERROR_VARIABLE marker_error TYPE "${data}" objects marker)
+    if (NOT backend STREQUAL api OR NOT host STREQUAL "runtime" OR NOT active STREQUAL "fixture/scene-b" OR
+        NOT marker_error MATCHES "not found")
+        message(FATAL_ERROR "The relocated runtime did not render the saved alternate scene. See ${capture}.json")
     endif()
 endforeach()
+
+file(READ "${prefix}/PublicAssetFixture.phlosion.project.json" startup_only)
+string(JSON startup_only SET "${startup_only}" cook_and_play supports_scene_selection false)
+file(WRITE "${prefix}/StartupOnly.phlosion.project.json" "${startup_only}")
+execute_process(
+    COMMAND "${prefix}/PhlosionQtEditor.exe" "--project=${prefix}/StartupOnly.phlosion.project.json"
+        --renderer=d3d12 --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2
+        "--cook-and-capture=${prefix}/invalid-capture"
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
+if (NOT result STREQUAL "1" OR NOT errors MATCHES "active scene cannot start Cook & Play" OR
+    EXISTS "${prefix}/invalid-capture.json" OR EXISTS "${prefix}/invalid-capture.png")
+    message(FATAL_ERROR "Startup-only play tools accepted a different scene (${result}).\n${errors}")
+endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${prefix}/explicit-missing-shaders")
 execute_process(
