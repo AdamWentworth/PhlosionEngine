@@ -190,7 +190,7 @@ class SceneCommand:
             environment = dict(os.environ)
             environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
             if cooked:
-                command += [f"--cook-and-capture={snapshot.with_suffix('')}",
+                command += [f"--cook-and-capture={snapshot.with_suffix('')}", "--cook-manifest",
                             f"--cook-capture-timeout-ms={max(1, int(timeout * 1000))}"]
                 # Give Qt time to reap its native child and remove the staging directory.
                 timeout += 2
@@ -210,6 +210,7 @@ class SceneCommand:
                 image = snapshot.read_bytes()
                 report = json.loads(metrics.read_text(encoding="utf-8"))
                 runtime_report = json.loads(snapshot.with_suffix(".json").read_text(encoding="utf-8")) if cooked else None
+                manifest = json.loads(snapshot.with_suffix(".cook.json").read_text(encoding="utf-8")) if cooked else None
             except (OSError, ValueError) as error:
                 raise ToolError(f"{label} did not produce an image and valid metadata.") from error
 
@@ -230,7 +231,11 @@ class SceneCommand:
         if cooked:
             if not isinstance(runtime_report, dict):
                 raise ToolError("The standalone runtime did not return a JSON object.")
+            if (not isinstance(manifest, dict) or manifest.get("schema") != "phlosion-cook-manifest-v1"
+                    or manifest.get("scene_id") != self.scene_id or not isinstance(manifest.get("files"), list)):
+                raise ToolError("Qt returned a missing or mismatched cook manifest.")
             result["runtime_report"] = runtime_report
+            result["cook_manifest"] = manifest
         elif plan is not None:
             observed = capture.get("scene_transform_inspections", [])
             if [item["id"] for item in observed] != [edit.object_id for edit in plan.edits]:
@@ -313,7 +318,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         if supports_cook:
             @server.tool(annotations=read_only, structured_output=False)
             def capture_cooked_scene(renderer: Renderer = "auto") -> list[ImageContent | TextContent]:
-                """Cook the saved scene in temporary storage and return its standalone PNG and runtime report."""
+                """Cook the saved scene and return its standalone PNG, runtime report, and cooked file inventory."""
                 return scene.capture(qt_editor, renderer, cooked=True)
 
     if allow_write:

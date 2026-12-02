@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -575,13 +576,14 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     const auto prefix = destination.filePath(QStringLiteral("capture result"));
     const auto png = prefix + QStringLiteral(".png");
     const auto json = prefix + QStringLiteral(".json");
+    const auto manifestPath = prefix + QStringLiteral(".cook.json");
     const auto capture = [&](const QByteArray& behavior = {}, const QByteArray& collision = {}) {
         qputenv("PHLOSION_PLAY_TEST_CAPTURE", behavior);
         if (!collision.isEmpty()) qputenv("PHLOSION_PLAY_TEST_COLLISION", collision);
         std::optional<bool> result;
         QEventLoop completed;
         QTimer::singleShot(8000, &completed, &QEventLoop::quit);
-        play.captureCooked({prefix, QSize(128, 72), std::nullopt}, [&](bool success) {
+        play.captureCooked({prefix, QSize(128, 72), std::nullopt, true}, [&](bool success) {
             result = success;
             completed.quit();
         });
@@ -593,10 +595,10 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     const auto cleaned = [&] {
         return QDir(destination.path()).entryList({QStringLiteral(".phlosion-capture-*")}, QDir::Dirs | QDir::Hidden).isEmpty();
     };
-    if (capture("partial") != false || QFile::exists(png) || QFile::exists(json) || !cleaned()) {
+    if (capture("partial") != false || QFile::exists(png) || QFile::exists(json) || QFile::exists(manifestPath) || !cleaned()) {
         return false;
     }
-    if (capture({}, json.toLocal8Bit()) != false || QFile::exists(png) || !cleaned()) {
+    if (capture({}, json.toLocal8Bit()) != false || QFile::exists(png) || QFile::exists(manifestPath) || !cleaned()) {
         return false;
     }
     QFile existing(json);
@@ -604,7 +606,21 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
         return false;
     }
     existing.close();
-    return existing.remove() && capture() == true && QFile::exists(png) && QFile::exists(json) && cleaned() && standaloneStarts == 1;
+    QFile manifest(manifestPath);
+    if (!existing.remove() || capture() != true || !QFile::exists(png) || !QFile::exists(json) ||
+        !manifest.open(QIODevice::ReadOnly) || !cleaned() || standaloneStarts != 1) {
+        return false;
+    }
+    const auto inventory = QJsonDocument::fromJson(manifest.readAll()).object();
+    const auto files = inventory.value(QStringLiteral("files")).toArray();
+    if (files.size() != 1) {
+        return false;
+    }
+    const auto first = files.first().toObject();
+    return inventory.value(QStringLiteral("schema")).toString() == QStringLiteral("phlosion-cook-manifest-v1") &&
+        inventory.value(QStringLiteral("scene_id")).toString() == QStringLiteral("fixture/alternate") &&
+        first.value(QStringLiteral("path")).toString() == QStringLiteral("scene.txt") &&
+        first.value(QStringLiteral("bytes")).toInt() > 0 && first.value(QStringLiteral("sha256")).toString().size() == 64;
 }
 
 bool rendererPreferences(const QString& fixture) {

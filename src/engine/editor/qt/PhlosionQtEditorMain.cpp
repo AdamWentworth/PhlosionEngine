@@ -137,6 +137,7 @@ struct LaunchOptions {
     bool exitAfterPlayLaunch = false;
     QString cookedCaptureOutput;
     std::optional<std::chrono::steady_clock::time_point> cookedCaptureDeadline;
+    bool cookedCaptureManifest = false;
 
     bool interactive() const { return frameLimit == 0 && !exitAfterPlayLaunch; }
 };
@@ -2905,7 +2906,8 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             }
             if (!launch.cookedCaptureOutput.isEmpty()) {
                 viewport.setFrameLimitComplete([&] {
-                    play.captureCooked({launch.cookedCaptureOutput, launch.hiddenViewport, launch.cookedCaptureDeadline},
+                    play.captureCooked({launch.cookedCaptureOutput, launch.hiddenViewport,
+                        launch.cookedCaptureDeadline, launch.cookedCaptureManifest},
                         [](bool success) { QCoreApplication::exit(success ? 0 : 1); });
                 });
             }
@@ -3165,6 +3167,8 @@ int main(int argc, char** argv) {
         QStringLiteral("output-prefix"));
     const QCommandLineOption cookedCaptureTimeoutOption(QStringLiteral("cook-capture-timeout-ms"),
         QStringLiteral("Stop an unfinished cook and capture at this deadline from editor startup"), QStringLiteral("ms"));
+    const QCommandLineOption cookedCaptureManifestOption(QStringLiteral("cook-manifest"),
+        QStringLiteral("Write the cooked file inventory as <output-prefix>.cook.json"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
@@ -3174,7 +3178,8 @@ int main(int argc, char** argv) {
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
-                       launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption, showOpenErrorOption});
+                       launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
+                       cookedCaptureManifestOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
@@ -3251,6 +3256,10 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--cook-capture-timeout-ms requires --cook-and-capture and a positive millisecond budget.");
             }
             launch.cookedCaptureDeadline = started + std::chrono::milliseconds(timeout);
+        }
+        launch.cookedCaptureManifest = parser.isSet(cookedCaptureManifestOption);
+        if (launch.cookedCaptureManifest && launch.cookedCaptureOutput.isEmpty()) {
+            throw std::runtime_error("--cook-manifest requires --cook-and-capture.");
         }
         if (parser.isSet(metricsOption)) {
             launch.metricsOutput = parser.value(metricsOption);

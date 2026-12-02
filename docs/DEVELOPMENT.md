@@ -502,6 +502,10 @@ Pass `--cook-capture-timeout-ms=<ms>` to set a deadline from editor startup.
 Qt publishes the PNG and report after the runtime exits successfully and both
 files are present. Failed captures discard their temporary files so the same
 output prefix can be used again.
+Add `--cook-manifest` to also publish `<output-prefix>.cook.json`. The inventory
+records the scene ID and sorted cook-relative paths with byte counts and SHA-256
+for each regular file. Symlinks are recorded as links. Equal cook output
+produces the same manifest across staging directories.
 On expiry, Qt ends the active cooker or runtime, removes the staging directory,
 and returns an error.
 

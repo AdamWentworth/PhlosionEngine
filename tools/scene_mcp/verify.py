@@ -6,6 +6,7 @@ import base64
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,12 +49,20 @@ async def viewport(client: Client, renderer: str, asset_id: str | None = None) -
     return image
 
 
-async def cooked_scene(client: Client, renderer: str) -> tuple[bytes, dict[str, Any]]:
+async def cooked_scene(client: Client, renderer: str) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     image, details = await capture(client, "capture_cooked_scene", {"renderer": renderer})
     report = details["runtime_report"]
     assert report["host"] == "runtime" and report["actual_backend"] == renderer
     assert report["active"]["root"] == "fixture/scene-a"
-    return image, report["objects"]
+    manifest = details["cook_manifest"]
+    files = manifest["files"]
+    paths = [file["path"] for file in files]
+    assert manifest["scene_id"] == details["scene_id"]
+    assert paths == sorted(set(paths))
+    assert any(path.endswith(".phscene") for path in paths) and any(path.endswith(".phmesh") for path in paths)
+    assert all(file["kind"] == "file" and file["bytes"] > 0 and re.fullmatch(r"[a-f0-9]{64}", file["sha256"])
+               for file in files)
+    return image, report["objects"], manifest
 
 
 async def preview(client: Client, renderer: str, plan: dict[str, Any]) -> bytes:
@@ -183,9 +192,9 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert saved != original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == previews[renderer] != before
-            image, objects = await cooked_scene(client, renderer)
-            previous_image, previous_objects = cooked_baseline[renderer]
-            assert image != previous_image
+            image, objects, inventory = await cooked_scene(client, renderer)
+            previous_image, previous_objects, previous_inventory = cooked_baseline[renderer]
+            assert image != previous_image and inventory != previous_inventory
             assert all(object_id in objects and objects[object_id] != previous_objects.get(object_id)
                        for object_id in ids)
         await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
@@ -211,7 +220,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
-        print("Verified cooked standalone captures before save, after save and after reversing it.")
+        print("Verified cooked standalone images, object poses and file inventories before save, after save and after reversing it.")
 
 
 if __name__ == "__main__":

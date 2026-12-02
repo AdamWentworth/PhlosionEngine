@@ -1,4 +1,5 @@
 #include "QtProjectPlay.h"
+#include "QtCookManifest.h"
 
 #include "engine/editor/EditorGameplayReload.h"
 #include "engine/editor/ProjectDescriptor.h"
@@ -231,7 +232,8 @@ private:
         if (capture_ && (!cook_->supportsCapture ||
             !QFileInfo(QFileInfo(capture_->output).absolutePath()).isDir() ||
             QFileInfo::exists(capture_->output + QStringLiteral(".json")) ||
-            QFileInfo::exists(capture_->output + QStringLiteral(".png")))) {
+            QFileInfo::exists(capture_->output + QStringLiteral(".png")) ||
+            (capture_->manifest && QFileInfo::exists(capture_->output + QStringLiteral(".cook.json"))))) {
             fail(QStringLiteral("Cooked capture requires supported play tools and a new output prefix in an existing directory."));
             return;
         }
@@ -396,6 +398,14 @@ private:
             fail(phase_ == Phase::Cooking ? QStringLiteral("Scene cook failed.")
                                          : QStringLiteral("The standalone runtime exited with an error."));
         } else if (phase_ == Phase::Cooking) {
+            if (capture_ && capture_->manifest) {
+                const auto error = writeCookManifest(stage_->path(), currentScene_,
+                    captureStage_->filePath(QStringLiteral("frame.cook.json")), capture_->deadline);
+                if (!error.isEmpty()) {
+                    fail(error);
+                    return;
+                }
+            }
             phase_ = Phase::Playing;
             status_->showMessage(QStringLiteral("Starting standalone playback…"));
             output_->appendPlainText(QStringLiteral("Launching standalone playback on %1\n").arg(api_));
@@ -436,17 +446,31 @@ private:
     }
 
     QString publishCapture() const {
-        QFile image(captureStage_->filePath(QStringLiteral("frame.png")));
-        QFile report(captureStage_->filePath(QStringLiteral("frame.json")));
-        if (!QFileInfo(image).isFile() || image.size() == 0 || !QFileInfo(report).isFile() || report.size() == 0) {
-            return QStringLiteral("The standalone runtime did not write its capture and report.");
+        QStringList suffixes{QStringLiteral(".png")};
+        if (capture_->manifest) {
+            suffixes.append(QStringLiteral(".cook.json"));
         }
-        if (!image.rename(capture_->output + QStringLiteral(".png"))) {
-            return QStringLiteral("Could not publish the standalone capture image. %1").arg(image.errorString());
+        suffixes.append(QStringLiteral(".json"));
+        for (const auto& suffix : suffixes) {
+            const QFileInfo file(captureStage_->filePath(QStringLiteral("frame") + suffix));
+            if (!file.isFile() || file.size() == 0) {
+                return QStringLiteral("The standalone capture is missing its %1 file.").arg(suffix);
+            }
         }
-        if (!report.rename(capture_->output + QStringLiteral(".json"))) {
-            const auto error = QStringLiteral("Could not publish the standalone capture report. %1").arg(report.errorString());
-            return image.remove() ? error : error + QStringLiteral(" Could not remove the published image. %1").arg(image.errorString());
+        QStringList published;
+        for (const auto& suffix : suffixes) {
+            QFile source(captureStage_->filePath(QStringLiteral("frame") + suffix));
+            const auto destination = capture_->output + suffix;
+            if (!source.rename(destination)) {
+                auto error = QStringLiteral("Could not publish the standalone %1 file. %2").arg(suffix, source.errorString());
+                for (const auto& file : published) {
+                    if (!QFile::remove(file)) {
+                        error += QStringLiteral(" Could not remove the published file %1.").arg(file);
+                    }
+                }
+                return error;
+            }
+            published.append(destination);
         }
         return {};
     }

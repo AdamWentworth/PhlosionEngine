@@ -22,11 +22,11 @@ foreach(phase IN ITEMS cook runtime)
     set(ENV{PHLOSION_PLAY_TEST_BLOCK} "${phase}")
     execute_process(COMMAND "${EDITOR}" "--project=${descriptor}" --renderer=vulkan
         --scene=fixture/alternate --hidden --viewport-size=128x72 --frames=1
-        "--state-directory=${root}/profile" "--cook-and-capture=${output}" "--cook-capture-timeout-ms=${deadline}"
+        "--state-directory=${root}/profile" "--cook-and-capture=${output}" --cook-manifest "--cook-capture-timeout-ms=${deadline}"
         WORKING_DIRECTORY "${root}" TIMEOUT 60 RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     file(WRITE "${root}/${phase}.log" "${out}\n${err}")
     if (NOT result STREQUAL "1" OR NOT err MATCHES "Cooked scene capture exceeded its deadline" OR
-        NOT EXISTS "${record}" OR EXISTS "${output}.png" OR EXISTS "${output}.json")
+        NOT EXISTS "${record}" OR EXISTS "${output}.png" OR EXISTS "${output}.json" OR EXISTS "${output}.cook.json")
         message(FATAL_ERROR "The blocked ${phase} did not expire cleanly (${result}). See ${root}/${phase}.log")
     endif()
     file(READ "${record}" stage)

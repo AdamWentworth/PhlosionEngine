@@ -80,7 +80,8 @@ external library search path also need `LD_LIBRARY_PATH` in that environment.
 
 For a project that supports Cook & Play capture in the selected scene,
 `capture_cooked_scene` runs the configured cooker and standalone runtime.
-It returns a 640×360 PNG and the runtime's JSON report. The cook and capture
+It returns a 640×360 PNG, the runtime's JSON report, and a `cook_manifest` with
+the staged file paths, sizes and SHA-256 hashes. The cook and capture
 use temporary storage, so this tool is available with scene editing disabled.
 The active renderer is selected the same way as for `capture_viewport`.
 Use the current Qt editor build. The bridge passes `--timeout` to the editor
@@ -99,8 +100,9 @@ disposable copy of the fixture.
 
 Pass `--qt-editor build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe` to check
 that an unsaved preview matches the saved editor capture on Direct3D 12 and
-Vulkan. The verifier also compares cooked runtime images and object positions
-before the save, after the save, and after applying the reverse plan.
+Vulkan. The verifier also compares cooked runtime images, object positions,
+and file inventories before the save, after the save, and after applying the
+reverse plan.
 
 On Linux, use the build directory and Qt editor path for your shared Qt kit.
 Run from an X11 session or inside Xvfb. The script checks the same save and
