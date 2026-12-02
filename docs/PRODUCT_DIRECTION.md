@@ -29,7 +29,7 @@ Documented foundations include:
 - Model/glTF import, skeletal animation, materials, attachments, audio, input, text/focus and VFX foundations.
 - Native Dear ImGui editor with project selection, hierarchy/inspector, Scene/Game surfaces, transform tools, asset previews, gameplay reload and versioned game/editor extensions.
 - PHRC and typed resources, asynchronous asset loading, dependency graphs, staged activation, and planned Forge/Vault pipeline.
-- Strong automated CPU contracts, public fixtures and native visual/performance evidence. Windows is the main documented CI target; Linux has limited runtime evidence, not general platform qualification.
+- Strong automated CPU contracts, public fixtures and native visual and performance evidence. Windows is the primary desktop target. Ubuntu has CPU checks and software Vulkan evidence for the Qt editor and relocated runtime.
 
 ### Indicative maturity (subjective, not a schedule)
 
@@ -150,18 +150,26 @@ another tool saves it.
 The optional stdio MCP bridge exposes scene and asset inspection to a local
 client. A client can prepare a transform batch against saved values. When
 editing is enabled, it can apply the batch and receive a guarded reverse plan.
+The bridge can also return a PNG of the saved scene or a previewable asset
+captured in a hidden Qt viewport.
 [Scene MCP bridge](../tools/scene_mcp/README.md)
 
 An installed Qt editor can cook the active saved scene and capture its
 standalone playback on either Windows renderer. The public fixture also has a
 runtime-only Windows package. Its verification cooks two separate source
 copies, compares every cooked file by SHA-256, and renders the relocated
-package on D3D12 and Vulkan.
+package on D3D12 and Vulkan. The Linux runtime-only package validates both its
+cooked archive and loose dependencies from its relocated install directory.
+The Ubuntu workflow includes an Xvfb software Vulkan render of the package.
 [Cook and run the fixture](DEVELOPMENT.md#cook-and-run-the-fixture)
 
-The Qt host currently targets Windows x64. The legacy editor build remains
-available for Dear ImGui packages and legacy OpenGL capture work. Engine-only
-builds use the same runtime targets independently of the editor.
+The Qt host builds on Windows x64 and Linux X11. Local Ubuntu software Vulkan
+checks cover hidden Scene and Game viewports, physical sizing at fractional
+scale, transform editing, and cooking and capturing the active scene. Linux
+hardware drivers, visible-window layout, and editor packaging still need
+qualification. The legacy editor build remains available for Dear ImGui
+packages and legacy OpenGL capture work. Engine-only builds use the same
+runtime targets independently of the editor.
 
 ## 4. Human authoring workspaces
 
