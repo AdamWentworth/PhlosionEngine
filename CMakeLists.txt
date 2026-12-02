@@ -1782,6 +1782,14 @@ if (PHLOSION_BUILD_TESTS)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
                 set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+                add_test(NAME PhlosionQtHiddenViewport-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-hidden-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtHiddenViewport.cmake")
+                set_tests_properties(PhlosionQtHiddenViewport-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 60)
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"

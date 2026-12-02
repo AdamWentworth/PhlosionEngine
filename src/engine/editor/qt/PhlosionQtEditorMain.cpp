@@ -103,6 +103,7 @@ struct AssetPreviewLaunch {
 
 struct LaunchOptions {
     int frameLimit = 0;
+    QSize hiddenViewport;
     QString gamePreview;
     bool playGamePreview = false;
     QSize gameAspect;
@@ -469,10 +470,14 @@ private:
 
 class ViewportFrame final : public QWidget {
 public:
-    ViewportFrame(QWindow* viewport, QWidget& parent)
-        : QWidget(&parent), container_(QWidget::createWindowContainer(viewport, this)) {
-        container_->setFocusPolicy(Qt::StrongFocus);
-        setFocusProxy(container_);
+    ViewportFrame(std::unique_ptr<QWindow> viewport, bool hidden, QWidget& parent) : QWidget(&parent) {
+        if (hidden) {
+            hiddenSurface_ = std::move(viewport);
+        } else {
+            container_ = QWidget::createWindowContainer(viewport.release(), this);
+            container_->setFocusPolicy(Qt::StrongFocus);
+            setFocusProxy(container_);
+        }
         setMinimumSize(240, 160);
         auto colors = palette();
         colors.setColor(QPalette::Window, Qt::black);
@@ -500,12 +505,16 @@ protected:
 
 private:
     void layoutSurface() {
+        if (!container_) {
+            return;
+        }
         const auto surface = fit(size(), aspect_);
         container_->setGeometry((width() - surface.width()) / 2, (height() - surface.height()) / 2,
                                 surface.width(), surface.height());
     }
 
-    QWidget* container_;
+    std::unique_ptr<QWindow> hiddenSurface_;
+    QWidget* container_ = nullptr;
     QSize aspect_;
 };
 
@@ -529,7 +538,8 @@ public:
         : project_(project), runtime_(project.runtime()),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
-          frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
+          frameLimit_(launch.frameLimit), hiddenViewport_(launch.hiddenViewport),
+          gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
           requestedAsset_(launch.assetPreview ? launch.assetPreview->asset : std::string{}),
           showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
@@ -537,8 +547,11 @@ public:
             metrics_.emplace(launch.metricsOutput, launch.metricsWarmupSamples);
         }
         setTitle(QStringLiteral("Scene"));
+        if (!hiddenViewport_.isEmpty()) {
+            setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+        }
         beginSceneView();
-        timer_.setInterval(16);
+        timer_.setInterval(hiddenViewport_.isEmpty() ? 16 : 0);
         connect(&timer_, &QTimer::timeout, this, &SceneViewport::renderFrame);
         connect(&undo, &QAction::triggered, this, [this] { changeHistory(false); });
         connect(&redo, &QAction::triggered, this, [this] { changeHistory(true); });
@@ -549,6 +562,11 @@ public:
 
     bool metricsComplete() const { return !metrics_ || metricsWritten_; }
     bool recordingComplete() const { return !performance_ || performance_->automationComplete(); }
+
+    void startHidden() {
+        previewClock_.start();
+        timer_.start();
+    }
 
     void bindPerformance(qt::PerformancePanel& panel, QDockWidget& dock) {
         performance_ = &panel;
@@ -1061,6 +1079,9 @@ private:
     }
 
     void exposeEvent(QExposeEvent*) override {
+        if (!hiddenViewport_.isEmpty()) {
+            return;
+        }
         if (isExposed()) {
             if (!timer_.isActive()) {
                 if (game_.usesSdlInput()) {
@@ -1792,6 +1813,7 @@ private:
 
     void initializeRenderer(HWND hwnd, const QSize& size) {
         const engine::render::Win32RenderWindow window{hwnd};
+        const bool vsync = hiddenViewport_.isEmpty();
         // Recreating a native surface keeps the backend that owns the runtime's
         // render resources. A backend change reopens the workspace instead.
         const auto candidates = rendererInitialized_
@@ -1802,10 +1824,10 @@ private:
             try {
                 if (candidate == "vulkan") {
                     renderer_ = std::make_unique<VulkanRenderBackend>(
-                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
+                        window, size.width(), size.height(), vsync, std::string{}, project_.worldMaterialProfile);
                 } else {
                     renderer_ = std::make_unique<D3D12RenderBackend>(
-                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
+                        window, size.width(), size.height(), vsync, std::string{}, project_.worldMaterialProfile);
                 }
             } catch (const engine::render::PreparationCancelled&) {
                 throw;
@@ -1826,6 +1848,26 @@ private:
     }
 
     using PerformanceClock = std::chrono::steady_clock;
+
+    QSize drawableSize(HWND hwnd) const {
+        RECT client{};
+        if (!GetClientRect(hwnd, &client)) {
+            return {};
+        }
+        const QSize current(static_cast<int>(client.right), static_cast<int>(client.bottom));
+        if (hiddenViewport_.isEmpty()) {
+            return current;
+        }
+        const auto requested = ViewportFrame::fit(hiddenViewport_,
+            game_.active() || startOnFirstFrame_ ? gameAspect_ : QSize());
+        if (requested != current &&
+            (!SetWindowPos(hwnd, nullptr, 0, 0, requested.width(), requested.height(),
+                           SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ||
+             !GetClientRect(hwnd, &client) || client.right != requested.width() || client.bottom != requested.height())) {
+            throw std::runtime_error("Could not size the hidden editor viewport.");
+        }
+        return requested;
+    }
 
     void observePerformance(EditorPerformanceSample sample, PerformanceClock::time_point presentedAt,
                             bool trackPerformance, const Camera3D& camera) {
@@ -1885,14 +1927,16 @@ private:
             };
             const auto frameStart = timestamp();
             const auto hwnd = reinterpret_cast<HWND>(winId());
-            RECT client{};
-            if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0) {
+            const QSize size = drawableSize(hwnd);
+            if (size.isEmpty()) {
+                if (!hiddenViewport_.isEmpty()) {
+                    throw std::runtime_error("Could not create the hidden editor viewport.");
+                }
                 previousPerformancePresent_.reset();
                 cancelPerformanceRecording(QStringLiteral("Recording cancelled because the viewport was unavailable."));
                 game_.suspend();
                 return;
             }
-            const QSize size(static_cast<int>(client.right), static_cast<int>(client.bottom));
             if (!renderer_) {
                 initializeRenderer(hwnd, size);
                 sceneNeedsPrewarm_ = true;
@@ -2060,7 +2104,8 @@ private:
                 }
                 if (metrics_) {
                     metrics_->write(*renderer_, {
-                        .viewport = size, .projectId = project_.descriptor.projectId, .sceneId = sceneId_,
+                        .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
+                        .projectId = project_.descriptor.projectId, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
@@ -2113,6 +2158,7 @@ private:
     QPointer<QPushButton> gameStop_;
     QPointer<ViewportFrame> viewportFrame_;
     const int frameLimit_;
+    const QSize hiddenViewport_;
     const QSize gameAspect_;
     const std::optional<float> fixedDelta_;
     const std::string requestedAsset_;
@@ -2242,7 +2288,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     headingRow->addWidget(resetPreview);
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
-    auto* sceneWindow = new SceneViewport(project, *status, window, *undo, *redo, launch, showOpenError);
+    auto surface = std::make_unique<SceneViewport>(project, *status, window, *undo, *redo, launch, showOpenError);
+    auto* sceneWindow = surface.get();
     auto* performanceDock = new QDockWidget(QStringLiteral("Performance"), &window);
     performanceDock->setObjectName(QStringLiteral("PerformanceDock"));
     auto* performancePanel = new qt::PerformancePanel(QString::fromStdString(descriptor.projectId),
@@ -2252,7 +2299,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     performanceDock->setVisible(launch.showPerformance);
     view->addAction(performanceDock->toggleViewAction());
     sceneWindow->bindPerformance(*performancePanel, *performanceDock);
-    auto* viewport = new ViewportFrame(sceneWindow, *central);
+    auto* viewport = new ViewportFrame(std::move(surface), !launch.hiddenViewport.isEmpty(), *central);
     window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] { if (viewport) viewport->closeProject(); });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, sceneWindow, &SceneViewport::closeProject);
     sceneWindow->bindHierarchy(*sceneHierarchy);
@@ -2593,8 +2640,12 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 });
                 buildTimer.start(120);
             }
-            window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive || (workspace && !workspace->activeWindow));
-            window.show();
+            if (launch.hiddenViewport.isEmpty()) {
+                window.setAttribute(Qt::WA_ShowWithoutActivating, !interactive || (workspace && !workspace->activeWindow));
+                window.show();
+            } else {
+                viewport.startHidden();
+            }
             exitCode = application.exec();
             if (exitCode == 0 && !viewport.metricsComplete()) {
                 throw std::runtime_error("The editor exited before completing its metrics capture.");
@@ -2667,6 +2718,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption warmupOption(QStringLiteral("record-performance-warmup-seconds"), QStringLiteral("Skip this much time before recording performance"), QStringLiteral("seconds"), QStringLiteral("2"));
     const QCommandLineOption performanceOutputOption(QStringLiteral("performance-output"), QStringLiteral("Write the completed performance recording to this file"), QStringLiteral("path"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
+    const QCommandLineOption hiddenOption(QStringLiteral("hidden"), QStringLiteral("Run without showing the editor window"));
+    const QCommandLineOption sizeOption(QStringLiteral("viewport-size"), QStringLiteral("Size of a hidden viewport in physical pixels"), QStringLiteral("widthxheight"), QStringLiteral("1280x720"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
     const QCommandLineOption projectsOption(QStringLiteral("projects-directory"), QStringLiteral("Directory to discover projects in the project browser"), QStringLiteral("path"));
@@ -2680,12 +2733,12 @@ int main(int argc, char** argv) {
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption,
-                       framesOption, switchOption, stateOption, projectsOption, rebuildOption,
+                       framesOption, hiddenOption, sizeOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
-    const bool showOpenError = parser.isSet(showOpenErrorOption);
+    const bool showOpenError = parser.isSet(showOpenErrorOption) && !parser.isSet(hiddenOption);
     try {
         LaunchOptions launch;
         const auto renderer = parser.isSet(rendererOption) ? parser.value(rendererOption).toStdString() : std::string{};
@@ -2704,6 +2757,23 @@ int main(int argc, char** argv) {
             if (!parsed || launch.frameLimit <= 0) {
                 throw std::runtime_error("--frames must be a positive integer.");
             }
+        }
+        if (parser.isSet(hiddenOption)) {
+            if (launch.frameLimit == 0) {
+                throw std::runtime_error("--hidden requires a bounded run with --frames.");
+            }
+            const auto dimensions = parser.value(sizeOption).split(QLatin1Char('x'));
+            bool widthValid = false;
+            bool heightValid = false;
+            const int width = dimensions.value(0).toInt(&widthValid);
+            const int height = dimensions.value(1).toInt(&heightValid);
+            if (dimensions.size() != 2 || !widthValid || !heightValid ||
+                width < 64 || width > 4096 || height < 64 || height > 4096) {
+                throw std::runtime_error("--viewport-size must be WIDTHxHEIGHT with both dimensions between 64 and 4096.");
+            }
+            launch.hiddenViewport = QSize(width, height);
+        } else if (parser.isSet(sizeOption)) {
+            throw std::runtime_error("--viewport-size requires --hidden.");
         }
         if (parser.isSet(metricsOption)) {
             launch.metricsOutput = parser.value(metricsOption);

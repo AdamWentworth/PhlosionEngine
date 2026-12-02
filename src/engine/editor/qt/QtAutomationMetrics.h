@@ -20,6 +20,7 @@ namespace engine::editor::qt {
 
 struct AutomationMetricsContext {
     QSize viewport;
+    bool hidden = false;
     std::string_view projectId;
     std::string_view sceneId;
     QString gamePreview;

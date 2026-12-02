@@ -64,7 +64,7 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
     json document = {
         {"schema", "phlosion-editor-baseline-metrics-v1"},
         {"capture", {
-            {"host", "qt"}, {"hidden", false}, {"frames", frames_.size()},
+            {"host", "qt"}, {"hidden", context.hidden}, {"frames", frames_.size()},
             {"width", context.viewport.width()}, {"height", context.viewport.height()},
             {"viewport_width", context.viewport.width()}, {"viewport_height", context.viewport.height()},
             {"build_configuration", PHLOSION_EDITOR_BUILD_CONFIGURATION},
