@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -32,6 +34,7 @@ struct WorkspaceAsset {
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
+nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset);
 std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,
                                                  const ProjectDescriptor& descriptor);
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);

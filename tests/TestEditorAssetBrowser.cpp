@@ -1,5 +1,8 @@
+#include "engine/assets/phlosion/PhlosionResourceContainer.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/ProjectDescriptor.h"
+
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <chrono>
@@ -57,16 +60,35 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         }
     } cleanup{temp};
     std::filesystem::create_directory(temp / "cooked");
-    for (const auto* path : {"cooked/saved.phscene", "cooked/prop_model.phlo", "cooked/hidden.phlo", "cooked/loose.phmesh"}) {
+    for (const auto* path : {"cooked/saved.phscene", "cooked/hidden.phlo", "cooked/loose.phmesh",
+                             "cooked/another_asset.ktx2", "cooked/unrelated.phmat"}) {
         std::ofstream(temp / path) << "catalog artifact";
+    }
+    namespace phrc = engine::assets::phrc;
+    const phrc::Document prefab{.magic=phrc::magic("PHLO"),
+        .manifestJson=R"({"root_type":"Prefab","prefab_kind":"Object"})",
+        .dependencies={{"body.phmesh", 134u}, {"textures/palette.ktx2", 287u}}};
+    std::vector<std::uint8_t> prefabBytes;
+    if (!phrc::encode(prefab, prefabBytes)) {
+        return fail("Could not encode the mounted prefab.");
+    }
+    {
+        std::ofstream output(temp / "cooked/prop_model.phlo", std::ios::binary);
+        output.write(reinterpret_cast<const char*>(prefabBytes.data()), static_cast<std::streamsize>(prefabBytes.size()));
     }
     ProjectDescriptor descriptor;
     descriptor.contentMounts.push_back({.id = "example", .root = "cooked", .assetBrowserExcludePatterns = {"hidden.*"}});
     const auto mounted = discoverCookedAssets(temp, descriptor);
     if (mounted.size() != 2 || mounted[0].id != "cooked/saved.phscene" || mounted[0].previewable3d
         || mounted[1].id != "cooked/prop_model.phlo" || !mounted[1].previewable3d
-        || mounted[1].displayName != "prop model" || mounted[1].projectRuntimeAsset) {
+        || mounted[1].displayName != "prop model" || mounted[1].projectRuntimeAsset
+        || mounted[1].typeName != "Object Prefab") {
         return fail("The shared mounted catalog must honor exclusions and expose project-relative cooked assets.");
+    }
+    const auto report = describeWorkspaceAsset(mounted[1]);
+    if (report.at("properties").at("Declared dependencies") != "2" ||
+        report.at("properties").at("Declared content hash").get<std::string>().empty()) {
+        return fail("The mounted catalog must report metadata from the prefab header.");
     }
     return true;
 }

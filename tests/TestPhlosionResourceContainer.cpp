@@ -1,5 +1,6 @@
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -101,12 +102,25 @@ bool test_phlosion_resource_container_contract(std::string& outFail) {
         inspection.magic != source.magic ||
         inspection.schemaVersion != source.schemaVersion ||
         inspection.manifestJson != source.manifestJson ||
+        inspection.dependencyCount != source.dependencies.size() ||
         inspection.contentHash == 0u) {
         std::filesystem::remove(inspectionPath);
         outFail =
             "PHRC file manifest inspection lost metadata: " + error;
         return false;
     }
+    constexpr std::size_t dependencyByteCountOffset = 48u;
+    std::fill_n(encoded.begin() + dependencyByteCountOffset, sizeof(std::uint64_t), 0u);
+    {
+        std::ofstream output(inspectionPath, std::ios::binary | std::ios::trunc);
+        output.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+    }
+    const bool rejected = !inspectFileManifest(inspectionPath, inspection, &error) &&
+        error.find("dependency range") != std::string::npos;
     std::filesystem::remove(inspectionPath);
+    if (!rejected) {
+        outFail = "PHRC inspection accepted a missing declared dependency table.";
+        return false;
+    }
     return true;
 }

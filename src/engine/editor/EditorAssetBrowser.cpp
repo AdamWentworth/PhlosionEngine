@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <sstream>
 
 namespace engine::editor {
 namespace {
@@ -80,50 +81,6 @@ std::string cookedAssetDisplayName(
     return path.filename().string();
 }
 
-std::string prefabDependencySummary(
-    const std::filesystem::path& prefabPath) {
-    std::size_t meshes = 0u;
-    std::size_t materials = 0u;
-    std::size_t animations = 0u;
-    std::size_t skeletons = 0u;
-    std::size_t textures = 0u;
-    std::error_code iteratorError;
-    std::filesystem::recursive_directory_iterator iterator(
-        prefabPath.parent_path(),
-        std::filesystem::directory_options::
-            skip_permission_denied,
-        iteratorError);
-    const std::filesystem::recursive_directory_iterator end;
-    while (!iteratorError && iterator != end) {
-        const auto entry = *iterator;
-        iterator.increment(iteratorError);
-        std::error_code typeError;
-        if (!entry.is_regular_file(typeError) || typeError) {
-            continue;
-        }
-        std::string extension =
-            entry.path().extension().string();
-        std::transform(
-            extension.begin(),
-            extension.end(),
-            extension.begin(),
-            [](unsigned char character) {
-                return static_cast<char>(
-                    std::tolower(character));
-            });
-        meshes += extension == ".phmesh" ? 1u : 0u;
-        materials += extension == ".phmat" ? 1u : 0u;
-        animations += extension == ".phanim" ? 1u : 0u;
-        skeletons += extension == ".phskel" ? 1u : 0u;
-        textures += extension == ".ktx2" ? 1u : 0u;
-    }
-    return std::to_string(meshes) + " mesh, " +
-           std::to_string(materials) + " material, " +
-           std::to_string(animations) + " animation set, " +
-           std::to_string(skeletons) + " skeleton, " +
-           std::to_string(textures) + " textures";
-}
-
 std::optional<CookedAssetType> cookedAssetType(
     std::string extension) {
     std::transform(
@@ -169,7 +126,13 @@ std::optional<CookedAssetType> cookedAssetType(
     return std::nullopt;
 }
 
-std::optional<std::string> cookedPrefabKind(
+struct PrefabMetadata {
+    std::string kind;
+    std::uint64_t contentHash;
+    std::uint32_t dependencyCount;
+};
+
+std::optional<PrefabMetadata> inspectCookedPrefab(
     const std::filesystem::path& path) {
     engine::assets::phrc::ManifestInspection inspection;
     if (!engine::assets::phrc::inspectFileManifest(
@@ -186,11 +149,8 @@ std::optional<std::string> cookedPrefabKind(
             "Prefab") {
             return std::nullopt;
         }
-        const std::string kind =
-            manifest.value("prefab_kind", std::string{});
-        return kind.empty()
-            ? std::nullopt
-            : std::optional<std::string>(kind);
+        return PrefabMetadata{manifest.value("prefab_kind", std::string{}),
+                              inspection.contentHash, inspection.dependencyCount};
     } catch (...) {
         return std::nullopt;
     }
@@ -333,14 +293,6 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                     std::string_view("World Scene")) {
                 continue;
             }
-            const auto prefabKind =
-                entry.path().extension() == ".phlo"
-                ? cookedPrefabKind(entry.path())
-                : std::nullopt;
-            const CookedAssetType type =
-                prefabKind
-                ? cookedPrefabAssetType(*prefabKind)
-                : *discoveredType;
             const auto relativeToMount =
                 entry.path().lexically_relative(mountRoot);
             const std::string mountRelativePath =
@@ -360,6 +312,10 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 *relativeToProject.begin() == "..") {
                 continue;
             }
+            const bool prefab = discoveredType->typeName == std::string_view("Prefab");
+            const auto metadata = prefab ? inspectCookedPrefab(entry.path()) : std::nullopt;
+            const auto type = metadata && !metadata->kind.empty()
+                ? cookedPrefabAssetType(metadata->kind) : *discoveredType;
             std::error_code sizeError;
             const std::uintmax_t bytes =
                 entry.file_size(sizeError);
@@ -376,21 +332,9 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                         .typeName = type.typeName,
                         .category = type.category,
                         .path = projectPath,
-                        .previewable3d =
-                            entry.path().extension() ==
-                            ".phlo",
+                        .previewable3d = entry.path().extension() == ".phlo",
                         .properties = {
                             {"Asset type", type.typeName},
-                            {"Prefab kind",
-                             prefabKind
-                                 ? *prefabKind
-                                 : "Not applicable"},
-                            {"Contains",
-                             entry.path().extension() ==
-                                     ".phlo"
-                                 ? prefabDependencySummary(
-                                       entry.path())
-                                 : "Cooked world hierarchy"},
                             {"Format",
                              entry.path()
                                  .extension()
@@ -403,6 +347,18 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                                  : byteCountLabel(bytes)},
                         }},
                 .sortOrder = type.sortOrder});
+            auto& properties = pending.back().view.properties;
+            if (metadata) {
+                std::ostringstream hash;
+                hash << std::hex << metadata->contentHash;
+                properties.push_back({"Prefab kind", metadata->kind.empty() ? "Unspecified" : metadata->kind});
+                properties.push_back({"Declared dependencies", std::to_string(metadata->dependencyCount)});
+                properties.push_back({"Declared content hash", hash.str()});
+            } else if (prefab) {
+                properties.push_back({"Prefab metadata", "Unavailable"});
+            } else {
+                properties.push_back({"Contains", "Cooked world hierarchy"});
+            }
         }
     }
     std::sort(
@@ -466,6 +422,16 @@ void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<Works
     });
 }
 
+nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset) {
+    auto properties = nlohmann::json::object();
+    for (const auto& property : asset.properties) {
+        properties[property.name] = property.value;
+    }
+    return {{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
+            {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d},
+            {"scene_instantiable", asset.sceneInstantiable}, {"project_runtime", asset.projectRuntimeAsset},
+            {"properties", std::move(properties)}};
+}
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
     return asset.path.find("://") != std::string::npos
         ? asset.path : (projectRoot / asset.path).lexically_normal().string();

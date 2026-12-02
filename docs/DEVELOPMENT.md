@@ -325,6 +325,9 @@ their capabilities and transforms, and any scripted observations.
 
 Pass `--scene=<id>` to select the startup scene and `--script=<path>` to run
 the same steps as a Qt launch. Frame numbers specify order in the terminal.
+Pass `--assets` to include the Qt Asset Browser catalog, including mounted
+prefabs and project runtime assets. Prefab dependency counts and content hashes
+come from the cooked file header.
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

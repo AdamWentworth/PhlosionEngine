@@ -51,8 +51,7 @@ nlohmann::json describeProject(const AutomationMetricsContext& context) {
     }
     auto& assets = contents["assets"] = json::array();
     for (const auto& asset : context.assets) {
-        assets.push_back({{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
-                          {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d}});
+        assets.push_back(describeWorkspaceAsset(asset));
     }
     auto& layout = contents["layout_objects"] = json::array();
     for (std::size_t index = 0; index < context.runtime.layoutObjectCount(); ++index) {

@@ -558,6 +558,13 @@ bool inspectFileManifest(
             std::numeric_limits<std::size_t>::max())) {
         return fail(outError, "PHRC manifest exceeds the host address space.");
     }
+    constexpr std::uint64_t kMinDependencyBytes = sizeof(std::uint32_t) + 1u +
+        sizeof(std::uint64_t) + sizeof(std::uint32_t);
+    if ((dependencyCount == 0u && dependencyBytes != 0u) ||
+        (dependencyCount != 0u && (dependencyOffset < manifestOffset + manifestBytes || dependencyOffset > fileBytes ||
+            dependencyBytes > fileBytes - dependencyOffset || dependencyCount > dependencyBytes / kMinDependencyBytes))) {
+        return fail(outError, "PHRC dependency range is invalid.");
+    }
 
     std::string manifest(
         static_cast<std::size_t>(manifestBytes),
@@ -579,6 +586,7 @@ bool inspectFileManifest(
     outInspection.flags = flags;
     outInspection.manifestJson = std::move(manifest);
     outInspection.contentHash = storedContentHash;
+    outInspection.dependencyCount = dependencyCount;
     if (outError) {
         outError->clear();
     }

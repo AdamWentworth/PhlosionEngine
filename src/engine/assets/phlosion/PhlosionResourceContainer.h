@@ -45,6 +45,7 @@ struct ManifestInspection {
     std::uint32_t flags = 0u;
     std::string manifestJson;
     std::uint64_t contentHash = 0u;
+    std::uint32_t dependencyCount = 0u;
 };
 
 Magic magic(std::string_view fourCharacters);

@@ -1,3 +1,4 @@
+#include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneTransformScript.h"
@@ -19,13 +20,14 @@ namespace {
 using namespace engine::editor;
 using nlohmann::json;
 
-constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--script=<path> [--write]]";
+constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] [--assets] [--script=<path> [--write]]";
 
 struct Options {
     std::filesystem::path project;
     std::filesystem::path script;
     std::string scene;
     bool write = false;
+    bool assets = false;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -35,6 +37,10 @@ Options parseOptions(int argc, char** argv) {
         const auto separator = arg.find('=');
         if (arg == "--write" && !options.write) {
             options.write = true;
+            continue;
+        }
+        if (arg == "--assets" && !options.assets) {
+            options.assets = true;
             continue;
         }
         if (separator == std::string_view::npos || separator + 1 == arg.size()) {
@@ -121,9 +127,17 @@ void editScene(const Options& options) {
         script->run(commands);
         commands.cancel();
     }
-    const json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
+    json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
+    if (options.assets) {
+        auto assets = discoverCookedAssets(path.parent_path(), descriptor);
+        appendProjectAssets(*runtime, assets);
+        auto& catalog = report["assets"] = json::array();
+        for (const auto& asset : assets) {
+            catalog.push_back(describeWorkspaceAsset(asset));
+        }
+    }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
 }
 
