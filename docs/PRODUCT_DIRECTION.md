@@ -245,6 +245,11 @@ Vulkan and D3D12 are the active renderer paths. Legacy OpenGL is opt-in; do not 
 
 The November 3 [shader-family report](agent-work/lighting-foundation/SHADER_FAMILIES.md) already reports a rain-fragment incremental compilation improvement from 38.522 s to 7.894 s. Preserve existing independent-family benefits. A Slang migration should be justified against that improved baseline, not a superseded monolithic implementation.
 
+The December 2 debug overlay pilot compiled one source to DXIL and SPIR-V
+with pixel-identical native captures on both Windows renderers. Its small
+Vulkan stages compiled more slowly in the Slang process-launch test.
+[Slang debug overlay pilot](agent-work/lighting-foundation/SLANG_DEBUG_OVERLAY.md)
+
 The October 31 [workload report](agent-work/lighting-foundation/WORKLOAD_ORGANIZATION.md) documents selected optimized 1080p Medium GPU means:
 
 | API / scene | Before (ms) | After (ms) |
