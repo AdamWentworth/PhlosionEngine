@@ -159,6 +159,14 @@ public:
         if (!parseProjectDescriptor(projectJson, descriptor, &error)) {
             throw std::runtime_error(error);
         }
+        if (!descriptor.editorPackages.empty()) {
+            std::ostringstream packages;
+            for (const auto& dependency : descriptor.editorPackages) {
+                packages << "\n  " << dependency.id << " " << dependency.version;
+            }
+            throw std::runtime_error("Open this project with the legacy editor to load its Dear ImGui packages:" +
+                                     packages.str());
+        }
         if (!startupScene.empty()) {
             descriptor.startupSceneId = startupScene;
         }

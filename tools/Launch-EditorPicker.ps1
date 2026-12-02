@@ -264,9 +264,9 @@ function Start-ProjectEditor {
             return
         }
 
-        $editor = Join-Path $engineRoot 'build/RelWithDebInfo/PhlosionEditor.exe'
+        $editor = Join-Path $engineRoot 'build-presentation/RelWithDebInfo/PhlosionEditor.exe'
         if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
-            throw "Build the Engine editor first: $editor"
+            throw "Build the legacy editor with cmake --build --preset legacy-editor. Expected: $editor"
         }
         Start-Process -FilePath $editor -WorkingDirectory (Split-Path -Parent $Project.Descriptor) `
             -ArgumentList "`"--project=$($Project.Descriptor)`""

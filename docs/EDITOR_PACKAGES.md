@@ -29,6 +29,10 @@ the package ABI, id, and exact version before activation. Missing required
 packages fail with a build instruction instead of silently exposing a partial
 tool.
 
+The package presentation ABI uses Dear ImGui. Open projects that declare these
+packages with the [legacy editor](DEVELOPMENT.md#legacy-dear-imgui-editor).
+The Qt editor reports which packages the descriptor requires.
+
 Packages may contribute to three controlled presentation points:
 
 - the active viewport toolbar;

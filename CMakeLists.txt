@@ -1776,6 +1776,12 @@ endif()
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
     if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
+        add_test(NAME PhlosionQtEditorPackages COMMAND "${CMAKE_COMMAND}"
+            "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+            "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
+            "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-package-project-test/$<CONFIG>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorPackages.cmake")
+        set_tests_properties(PhlosionQtEditorPackages PROPERTIES TIMEOUT 30)
         add_executable(PhlosionQtPlayFixture tests/FixtureQtProjectPlay.cpp)
         target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
         phlosion_apply_settings(PhlosionQtPlayFixture)
