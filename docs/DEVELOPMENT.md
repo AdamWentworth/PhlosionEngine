@@ -498,6 +498,12 @@ folder. Choose a name inside an existing directory. The export includes
 verifying the package or launching it with the project's standalone runtime.
 Use `--cook-scene-to=<directory>` with `--hidden --frames=<count>` for the same
 workflow in an automated run.
+Run `PhlosionQtEditor --verify-cook=<directory>` to check a previously
+exported folder against its manifest. The command runs without a display and
+reports changed, missing, and unexpected files in JSON. It returns an error
+when the folder differs from the inventory. When running a standalone build,
+use a separate working directory for transient files and point the runtime
+at the package using its cooked-root option.
 
 The optional `cook_and_play` entry declares portable project-relative
 `cooker` and `runtime` executable paths. The cooker receives the project

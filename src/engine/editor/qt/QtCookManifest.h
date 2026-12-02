@@ -13,4 +13,11 @@ namespace engine::editor::qt {
 QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, const QString& output,
                           std::optional<std::chrono::steady_clock::time_point> deadline);
 
+struct CookVerification {
+    bool matches = false;
+    QString report;
+};
+
+CookVerification verifyCookManifest(const QString& cookedRoot);
+
 } // namespace engine::editor::qt

@@ -16,6 +16,7 @@
 #include "QtAssetBrowser.h"
 #include "QtAssetPreview.h"
 #include "QtAutomationMetrics.h"
+#include "QtCookManifest.h"
 #include "QtGamePreview.h"
 #include "QtGroupTranslation.h"
 #include "QtPerformancePanel.h"
@@ -3152,6 +3153,24 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
 } // namespace
 
 int main(int argc, char** argv) {
+    const QCommandLineOption verifyCookOption(QStringLiteral("verify-cook"),
+        QStringLiteral("Verify an exported cooked folder without opening the editor"), QStringLiteral("directory"));
+    const std::string_view first = argc > 1 ? argv[1] : "";
+    if (first == "--verify-cook" || first.starts_with("--verify-cook=")) {
+        QCoreApplication application(argc, argv);
+        QCommandLineParser parser;
+        parser.addHelpOption();
+        parser.addOption(verifyCookOption);
+        parser.process(application);
+        const auto directory = parser.value(verifyCookOption);
+        if (directory.isEmpty() || !parser.positionalArguments().empty()) {
+            std::cerr << "Use --verify-cook=<directory> with an exported cooked folder.\n";
+            return 1;
+        }
+        const auto check = qt::verifyCookManifest(directory);
+        std::cout << "[Phlosion Cook Verify] " << check.report.toStdString() << '\n';
+        return check.matches ? 0 : 1;
+    }
     const auto started = std::chrono::steady_clock::now();
     QApplication application(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("Phlosion"));
@@ -3225,12 +3244,15 @@ int main(int argc, char** argv) {
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
-                       cookedCaptureManifestOption, cookedExportOption, showOpenErrorOption});
+                       cookedCaptureManifestOption, cookedExportOption, verifyCookOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
     const bool showOpenError = parser.isSet(showOpenErrorOption) && !parser.isSet(hiddenOption);
     try {
+        if (parser.isSet(verifyCookOption)) {
+            throw std::runtime_error("Run --verify-cook by itself with the path to an exported cooked folder.");
+        }
         LaunchOptions launch;
         if (parser.isSet(cameraPositionOption)) {
             launch.sceneCameraPosition = parseCameraPoint(parser, cameraPositionOption);
