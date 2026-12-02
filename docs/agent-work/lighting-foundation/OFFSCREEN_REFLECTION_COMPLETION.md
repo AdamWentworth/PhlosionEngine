@@ -139,5 +139,10 @@ tools/render/check_probe_radiance.py with that prefix and mode. Numpy is used
 only by qualification tooling. The additional placed cases are in CTest.
 Do not loosen limits or restore stale primary-plane consumption to bypass a fail.
 
+The `energy-narrow` and `gradient-narrow` cases use a 128×128 target. The
+filter splits any larger region into tiles while retaining the original probe
+resolution and atlas coordinates. Run the same numerical oracle with
+`energy` or `gradient` for the corresponding narrow capture.
+
 Next related gap: indirect/bounce lighting, including ambient-SH/GI integration
 and updates using the retained relit resources.

@@ -199,9 +199,10 @@ bool VulkanRenderBackend::endWorldLocalReflectionFace() {
     const int size=int(impl_->worldLocalReflection[2][3]);
     if(!impl_->captureWorldRadianceSnapshot("local-reflection",size,size,impl_->worldLocalReflectionDescriptor,impl_->worldLocalReflection[3],impl_->worldLocalReflectionFace))return false;
     if(++impl_->worldLocalReflectionFace==6 && !impl_->worldLocalReflectionPrepared)impl_->worldLocalReflection[0][3]=-3;
-    if(impl_->worldLocalReflectionFace==(impl_->worldLocalReflectionPrepared?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,impl_->worldLocalReflection,impl_->worldLocalReflectionPrepared,[&](int extent,int face,int level,int base,bool clearScene,bool batchFaces){
+    if(impl_->worldLocalReflectionFace==(impl_->worldLocalReflectionPrepared?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,impl_->worldLocalReflection,impl_->worldLocalReflectionPrepared,[&](const engine::render::WorldReflectionFilterRegion& region){
         std::array<float,4> sampling{};
-        return impl_->captureWorldRadianceSnapshot("local-reflection",extent,extent,impl_->worldLocalReflectionDescriptor,sampling,face,level,base,0,0,0,clearScene,batchFaces);
+        return impl_->captureWorldRadianceSnapshot("local-reflection",region.width,region.height,impl_->worldLocalReflectionDescriptor,
+            sampling,region.face,region.level,region.base,region.y,region.x,0,region.clearScene,region.batchFaces);
     },impl_->activeEditorSurface?impl_->editorSurfaces.at(impl_->activeEditorSurface).width:int(impl_->swapchainExtent.width),impl_->activeEditorSurface?impl_->editorSurfaces.at(impl_->activeEditorSurface).height:int(impl_->swapchainExtent.height));
     return true;
 }
@@ -880,9 +881,16 @@ bool VulkanRenderBackend::endWorldPlacedProbeFace() {
     const auto saved=s.worldLocalReflection;
     const auto offset=s.placedProbes.offset();
     const auto restore=[&]{s.worldLocalReflection=saved;};
-    const auto copy=[&](int size,int face,int level,int base,bool clearScene=true,bool batchFaces=false){std::array<float,4> sampling{};const bool copied=s.captureWorldRadianceSnapshot("placed-reflection",size,size,s.worldLocalReflectionDescriptor,sampling,face,level,base,offset[1],offset[0],engine::render::WorldPlacedProbeCache::atlasExtent,clearScene,batchFaces);s.placedProbeDescriptor=s.worldLocalReflectionDescriptor;return copied;};
+    const auto copy=[&](const engine::render::WorldReflectionFilterRegion& region) {
+        std::array<float,4> sampling{};
+        const bool copied=s.captureWorldRadianceSnapshot("placed-reflection",region.width,region.height,
+            s.worldLocalReflectionDescriptor,sampling,region.face,region.level,region.base,offset[1]+region.y,offset[0]+region.x,
+            engine::render::WorldPlacedProbeCache::atlasExtent,region.clearScene,region.batchFaces);
+        s.placedProbeDescriptor=s.worldLocalReflectionDescriptor;
+        return copied;
+    };
     try {
-        if(!copy(128,int(s.placedProbes.face()),0,128))throw std::runtime_error("Placed probe face copy failed");
+        if(!copy({128,128,int(s.placedProbes.face()),0,128,true,false}))throw std::runtime_error("Placed probe face copy failed");
         if(s.placedProbes.lastFace() && !s.placedProbes.deferredFiltering()) {
             s.worldLocalReflection=s.placedProbes.filterState();
             if(!engine::render::filterWorldLocalReflection(*this,s.worldLocalReflection,true,copy,s.activeEditorSurface?s.editorSurfaces.at(s.activeEditorSurface).width:int(s.swapchainExtent.width),s.activeEditorSurface?s.editorSurfaces.at(s.activeEditorSurface).height:int(s.swapchainExtent.height)))
@@ -921,7 +929,14 @@ bool VulkanRenderBackend::filterWorldProbe(std::uint64_t id,unsigned jobs) {
     for(unsigned job=0;job<jobs;++job) {
         if(!s.placedProbes.beginFilter(id))return false;
         const auto offset=s.placedProbes.offset();
-    const auto copy=[&](int size,int face,int level,int base,bool clearScene=true,bool batchFaces=false){std::array<float,4> sampling{};const bool copied=s.captureWorldRadianceSnapshot("placed-reflection",size,size,s.worldLocalReflectionDescriptor,sampling,face,level,base,offset[1],offset[0],engine::render::WorldPlacedProbeCache::atlasExtent,clearScene,batchFaces);s.placedProbeDescriptor=s.worldLocalReflectionDescriptor;return copied;};
+        const auto copy=[&](const engine::render::WorldReflectionFilterRegion& region) {
+            std::array<float,4> sampling{};
+            const bool copied=s.captureWorldRadianceSnapshot("placed-reflection",region.width,region.height,
+                s.worldLocalReflectionDescriptor,sampling,region.face,region.level,region.base,offset[1]+region.y,offset[0]+region.x,
+                engine::render::WorldPlacedProbeCache::atlasExtent,region.clearScene,region.batchFaces);
+            s.placedProbeDescriptor=s.worldLocalReflectionDescriptor;
+            return copied;
+        };
         s.worldLocalReflectionDescriptor=s.placedProbeDescriptor;
         s.worldLocalReflection=s.placedProbes.filterState();
         try {

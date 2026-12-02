@@ -470,9 +470,10 @@ bool D3D12RenderBackend::endWorldLocalReflectionFace() {
     const int size=int(worldLocalReflection_[2][3]);
     if(!captureWorldRadianceSnapshot("local-reflection",size,size,worldLocalReflectionDescriptor_,worldLocalReflection_[3],worldLocalReflectionFace_))return false;
     if(++worldLocalReflectionFace_==6 && !worldLocalReflectionPrepared_)worldLocalReflection_[0][3]=-3;
-    if(worldLocalReflectionFace_==(worldLocalReflectionPrepared_?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,worldLocalReflection_,worldLocalReflectionPrepared_,[&](int extent,int face,int level,int base,bool clearScene,bool batchFaces){
+    if(worldLocalReflectionFace_==(worldLocalReflectionPrepared_?6:engine::render::worldLocalReflectionViewCount))return engine::render::filterWorldLocalReflection(*this,worldLocalReflection_,worldLocalReflectionPrepared_,[&](const engine::render::WorldReflectionFilterRegion& region){
         std::array<float,4> sampling{};
-        return captureWorldRadianceSnapshot("local-reflection",extent,extent,worldLocalReflectionDescriptor_,sampling,face,level,base,0,0,0,clearScene,batchFaces);
+        return captureWorldRadianceSnapshot("local-reflection",region.width,region.height,worldLocalReflectionDescriptor_,
+            sampling,region.face,region.level,region.base,region.y,region.x,0,region.clearScene,region.batchFaces);
     },editorSurfaceActive_?editorSurfaceTarget_.width:width_,editorSurfaceActive_?editorSurfaceTarget_.height:height_);
     return true;
 #else
@@ -799,7 +800,8 @@ cbuffer CopyRegion : register(b0) {uint2 sourceOffset;uint2 destinationOffset;ui
     for(int face=0;face<(batchFaces?6:1);++face) {
         const UINT x=batchFaces?(face%3)*width:0,y=batchFaces?(face/3)*height:0;
         const D3D12_BOX box{x,y,0,x+static_cast<UINT>(width),y+static_cast<UINT>(height),1};
-        const auto atlasOffset=engine::render::worldLocalReflectionAtlasOffset(atlasFace+face,width,atlasLevel,atlasResolution);
+        const int tileExtent=atlasResolution>0?atlasResolution>>atlasLevel:width;
+        const auto atlasOffset=engine::render::worldLocalReflectionAtlasOffset(atlasFace+face,tileExtent,atlasLevel,atlasResolution);
         commandList_->CopyTextureRegion(&to,atlasOffset[0]+offsetX,atlasOffset[1]+offsetY,0,&from,&box);
     }
     transition(source,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -1723,9 +1725,16 @@ bool D3D12RenderBackend::endWorldPlacedProbeFace() {
     const auto saved=worldLocalReflection_;
     const auto offset=placedProbes.offset();
     const auto restore=[&]{worldLocalReflection_=saved;};
-    const auto copy=[&](int size,int face,int level,int base,bool clearScene=true,bool batchFaces=false){std::array<float,4> sampling{};const bool copied=captureWorldRadianceSnapshot("placed-reflection",size,size,worldLocalReflectionDescriptor_,sampling,face,level,base,offset[1],offset[0],engine::render::WorldPlacedProbeCache::atlasExtent,clearScene,batchFaces);placedProbeDescriptor=worldLocalReflectionDescriptor_;return copied;};
+    const auto copy=[&](const engine::render::WorldReflectionFilterRegion& region) {
+        std::array<float,4> sampling{};
+        const bool copied=captureWorldRadianceSnapshot("placed-reflection",region.width,region.height,
+            worldLocalReflectionDescriptor_,sampling,region.face,region.level,region.base,offset[1]+region.y,offset[0]+region.x,
+            engine::render::WorldPlacedProbeCache::atlasExtent,region.clearScene,region.batchFaces);
+        placedProbeDescriptor=worldLocalReflectionDescriptor_;
+        return copied;
+    };
     try {
-        if(!copy(128,int(placedProbes.face()),0,128))throw std::runtime_error("Placed probe face copy failed");
+        if(!copy({128,128,int(placedProbes.face()),0,128,true,false}))throw std::runtime_error("Placed probe face copy failed");
         if(placedProbes.lastFace() && !placedProbes.deferredFiltering()) {
             worldLocalReflection_=placedProbes.filterState();
             if(!engine::render::filterWorldLocalReflection(*this,worldLocalReflection_,true,copy,editorSurfaceActive_?editorSurfaceTarget_.width:width_,editorSurfaceActive_?editorSurfaceTarget_.height:height_))
@@ -1772,7 +1781,14 @@ bool D3D12RenderBackend::filterWorldProbe(std::uint64_t id,unsigned jobs) {
     for(unsigned job=0;job<jobs;++job) {
         if(!placedProbes.beginFilter(id))return false;
         const auto offset=placedProbes.offset();
-    const auto copy=[&](int size,int face,int level,int base,bool clearScene=true,bool batchFaces=false){std::array<float,4> sampling{};const bool copied=captureWorldRadianceSnapshot("placed-reflection",size,size,worldLocalReflectionDescriptor_,sampling,face,level,base,offset[1],offset[0],engine::render::WorldPlacedProbeCache::atlasExtent,clearScene,batchFaces);placedProbeDescriptor=worldLocalReflectionDescriptor_;return copied;};
+        const auto copy=[&](const engine::render::WorldReflectionFilterRegion& region) {
+            std::array<float,4> sampling{};
+            const bool copied=captureWorldRadianceSnapshot("placed-reflection",region.width,region.height,
+                worldLocalReflectionDescriptor_,sampling,region.face,region.level,region.base,offset[1]+region.y,offset[0]+region.x,
+                engine::render::WorldPlacedProbeCache::atlasExtent,region.clearScene,region.batchFaces);
+            placedProbeDescriptor=worldLocalReflectionDescriptor_;
+            return copied;
+        };
         worldLocalReflectionDescriptor_=placedProbeDescriptor;
         worldLocalReflection_=placedProbes.filterState();
         try {

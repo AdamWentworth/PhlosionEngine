@@ -742,7 +742,8 @@ bool VulkanRenderBackendImpl::captureWorldRadianceSnapshot(const char* purpose,i
         auto& copy=copies[face];copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
         copy.extent={static_cast<std::uint32_t>(width),static_cast<std::uint32_t>(height),1};
         copy.srcOffset={batchFaces?int(face%3)*width:0,batchFaces?int(face/3)*height:0,0};
-        const auto atlasOffset=compact?engine::render::worldPlacedReflectionAtlasOffset(atlasFace+int(face),atlasLevel,atlasResolution):engine::render::worldLocalReflectionAtlasOffset(atlasFace+int(face),width,atlasLevel,atlasResolution);
+        const int tileExtent=atlasResolution>0?atlasResolution>>atlasLevel:width;
+        const auto atlasOffset=compact?engine::render::worldPlacedReflectionAtlasOffset(atlasFace+int(face),atlasLevel,atlasResolution):engine::render::worldLocalReflectionAtlasOffset(atlasFace+int(face),tileExtent,atlasLevel,atlasResolution);
         copy.dstOffset={atlasOffset[0]+offsetX,atlasOffset[1]+offsetY,0};
     }
     if(compact) {

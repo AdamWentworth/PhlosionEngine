@@ -1144,7 +1144,7 @@ if (PHLOSION_BUILD_TESTS)
                     "${CMAKE_CURRENT_BINARY_DIR}/clustered-tests/${_api}-stored-reference.png")
             set_tests_properties(PhlosionStoredSurfaceConsumer_${_api} PROPERTIES
                 DEPENDS PhlosionStoredSurfaceReference_${_api})
-            foreach(_placed IN ITEMS stable partial published narrow evict relocate cancel quality paused priority channels global oriented energy gradient global-cancel)
+            foreach(_placed IN ITEMS stable partial published narrow evict relocate cancel quality paused priority channels global oriented energy gradient energy-narrow gradient-narrow global-cancel)
                 set(_placed_reference)
                 if(_placed STREQUAL "partial")
                     set(_placed_reference "${CMAKE_CURRENT_BINARY_DIR}/clustered-tests/${_api}-placed-stable.png")

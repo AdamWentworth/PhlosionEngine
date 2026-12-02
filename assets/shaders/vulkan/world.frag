@@ -422,7 +422,7 @@ void main() {
         (ENV_SUN.w > 0.5 && ENV_RADIANCE.w > 0.5)) discard;
 #else
     if(worldScreenReflectionBuildingTiles()){writeWorldColor(worldScreenReflectionTileBounds(gl_FragCoord.xy));return;}
-    if(worldLocalReflectionFiltering()){writeWorldColor(vec4(worldLocalReflectionDownsample(gl_FragCoord.xy),1.0));return;}
+    if(worldLocalReflectionFiltering()){writeWorldColor(vec4(worldLocalReflectionDownsample(gl_FragCoord.xy,vec3(vertexUv,vertexSourceUv1.x)),1.0));return;}
     if((worldContactPrepass() || worldScreenReflectionCapture() || worldLocalReflectionCapture()) && (pushData.materialParams.x>1.5 || (WORLD_MATERIAL_MODE>246.5 && WORLD_MATERIAL_MODE!=254.0)))discard;
     if (!worldVolumeOnly && (worldHazeMode != 0u || WORLD_MATERIAL_MODE == 246.0 || WORLD_MATERIAL_MODE == 247.0 || WORLD_MATERIAL_MODE == 248.0)) {
         float hazeMode = worldHazeMode != 0u ? float(worldHazeMode) : WORLD_MATERIAL_MODE;

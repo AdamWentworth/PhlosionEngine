@@ -5,7 +5,7 @@
 bool worldLocalReflectionCapture() { return false; }
 bool worldLocalReflectionFiltering() { return false; }
 vec4 worldLocalReflectionOutput(vec4 color,vec3 position,vec3 normal) { return color; }
-vec3 worldLocalReflectionDownsample(vec2 pixel) { return vec3(0.0,0.0,0.0); }
+vec3 worldLocalReflectionDownsample(vec2 pixel,vec3 filterTile) { return vec3(0.0,0.0,0.0); }
 vec3 worldPreparedLocalReflectionRadiance(vec3 fallback,vec3 position,vec3 normal,vec3 view,float roughness) { return fallback; }
 vec3 worldLocalReflectionRadiance(vec3 fallback,vec3 position,vec3 normal,vec3 view,float roughness) { return fallback; }
 #else
@@ -51,8 +51,9 @@ vec2 localReflectionPixel(vec2 pixel,int face,float level) {
 }
 vec3 localReflectionPrefilter(vec2 pixel,int face);
 vec3 localReflectionPad(vec2 pixel,int face,float level);
-vec3 worldLocalReflectionDownsample(vec2 pixel) {
-    int face=int(LOCAL_REFLECTION(3).z);
+vec3 worldLocalReflectionDownsample(vec2 pixel,vec3 filterTile) {
+    pixel+=round(filterTile.xy);
+    int face=int(round(filterTile.z));
     if(face<0) {
         float size=LOCAL_REFLECTION(2).w*exp2(-LOCAL_REFLECTION(3).w)+(LOCAL_REFLECTION(0).w<-5.5?2.0:0.0);
         vec2 tile=floor(pixel/size);

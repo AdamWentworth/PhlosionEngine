@@ -20,17 +20,19 @@ void setenvValue(const char* name,const std::string& value){
 }
 
 int numericProbe(const std::string& api,const std::string& mode,const std::filesystem::path& output) {
+    const int extent=mode.ends_with("-narrow")?128:256;
+    const bool energy=mode.starts_with("energy");
     SDL_SetMainReady();struct Quit{~Quit(){SDL_Quit();}} quit;
-    Window window("Probe numerical qualification",256,256,api=="vulkan"?Window::GraphicsApi::Vulkan:Window::GraphicsApi::Native,false,false);
+    Window window("Probe numerical qualification",extent,extent,api=="vulkan"?Window::GraphicsApi::Vulkan:Window::GraphicsApi::Native,false,false);
     std::unique_ptr<IRenderBackend> renderer;
-    if(api=="vulkan")renderer=std::make_unique<VulkanRenderBackend>(window.getSDLWindow(),256,256,false);
-    else renderer=std::make_unique<D3D12RenderBackend>(window.getSDLWindow(),256,256,false);
+    if(api=="vulkan")renderer=std::make_unique<VulkanRenderBackend>(window.getSDLWindow(),extent,extent,false);
+    else renderer=std::make_unique<D3D12RenderBackend>(window.getSDLWindow(),extent,extent,false);
     auto& reflection=dynamic_cast<IWorldLocalReflection&>(*renderer);
     WorldLocalReflectionProbe probe;probe.resolution=128;probe.sampling=WorldLocalReflectionSampling::PreparedRadiance;
     constexpr std::array<std::uint64_t,1> ids{41};
     constexpr std::array<std::uint32_t,6> indices{0,2,1,0,3,2};
     const auto identity=glm::mat4(1);
-    renderer->beginFrame(0,0,0,1);renderer->beginWorldSceneColorPass(256,256);
+    renderer->beginFrame(0,0,0,1);renderer->beginWorldSceneColorPass(extent,extent);
     dynamic_cast<IWorldSceneRadiance&>(*renderer).setWorldSceneRadianceExposure(1);
     for(unsigned face=0;face<6;++face) {
         check(reflection.beginWorldPlacedProbeFace(ids[0],1,probe,face,{}),"Numerical face admission");
@@ -42,11 +44,11 @@ int numericProbe(const std::string& api,const std::string& mode,const std::files
             auto& v=vertices[i];v.x=i==0||i==3?-1.f:1.f;v.y=i<2?-1.f:1.f;
             v.nz=v.tx=v.tw=v.a=1;
             const auto direction=forward+right*v.x+up*v.y;
-            const auto color=mode=="energy"?glm::vec3(1.f):glm::vec3(.3f)+direction*.2f;
+            const auto color=energy?glm::vec3(1.f):glm::vec3(.3f)+direction*.2f;
             v.r=color.r;v.g=color.g;v.b=color.b;
         }
         IRenderBackend::WorldTextureData t;t.materialMode=255;t.depthTestEnabled=0;
-        if(mode=="energy") {
+        if(energy) {
             // Ordinary emissive material carries HDR. Unlit byte/color mode 255
             // deliberately clamps to display-range values and cannot test HDR.
             static constexpr unsigned char white[]{255,255,255,255},black[]{0,0,0,255};
@@ -79,7 +81,7 @@ int numericProbe(const std::string& api,const std::string& mode,const std::files
 int main(int argc,char** argv)try {
     check(argc==4 || argc==5,"Expected API mode image [reference]");
     std::string api=argv[1],mode=argv[2];check(api=="d3d12"||api=="vulkan","Invalid API");
-    if(mode=="energy"||mode=="gradient")return numericProbe(api,mode,argv[3]);
+    if(mode=="energy"||mode=="gradient"||mode=="energy-narrow"||mode=="gradient-narrow")return numericProbe(api,mode,argv[3]);
     std::filesystem::create_directories(std::filesystem::path(argv[3]).parent_path());
     setenvValue("PHLOSION_BACKEND_SCREENSHOT_PATH",argv[3]);
     setenvValue("PHLOSION_BACKEND_SCREENSHOT_FRAME",(mode=="partial"||mode=="stable")?"6":"30");

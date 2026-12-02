@@ -354,7 +354,7 @@ float4 evaluateWorldPixel(PSIn i, bool isFrontFace) {
       (ENV_SUN.w > 0.5 && ENV_RADIANCE.w > 0.5)) discard;
 #else
   if(worldScreenReflectionBuildingTiles())return worldScreenReflectionTileBounds(i.pos.xy);
-  if(worldLocalReflectionFiltering())return float4(worldLocalReflectionDownsample(i.pos.xy),1.0);
+  if(worldLocalReflectionFiltering())return float4(worldLocalReflectionDownsample(i.pos.xy,float3(i.uv,i.sourceUv1.x)),1.0);
 #ifndef PHLOSION_WORLD_SURFACE_ONLY
   if (uMaterialMode == 239.0) return worldFogComposition(i.uv,uEnvironmentCamera.xyz);
   if (uMaterialMode == 246.0 || uMaterialMode == 247.0 || uMaterialMode == 248.0) return worldLocalHazePass(i.uv,uEnvironmentCamera.xyz,uMaterialMode);
