@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::editor {
 
@@ -53,6 +54,9 @@ public:
 
     void sceneOpened();
     std::optional<SceneTransformTarget> inspect(std::string_view stableId) const;
+    // Snapshot requested objects in input order with one pass over the layout.
+    // Empty, missing or ambiguous IDs have no snapshot.
+    std::vector<std::optional<SceneTransformTarget>> inspectBatch(std::span<const std::string_view> stableIds) const;
     bool validate(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) const;
     SceneTransformPreview preview(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool hasPreview() const { return pending_.has_value(); }

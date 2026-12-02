@@ -33,6 +33,7 @@ public:
 
     std::size_t layoutObjectCount() const noexcept override { return 2; }
     EditorProjectLayoutObject layoutObject(std::size_t index) const noexcept override {
+        ++layoutCalls;
         return {.stableId = index == 0 || duplicateIds ? "moving" : "locked",
                 .capabilities = index == 0 ? movingCapabilities : 0u, .translation = position};
     }
@@ -51,6 +52,7 @@ public:
     std::array<float, 3> position{};
     std::uint32_t movingCapabilities = EditorProjectLayoutTranslate;
     int previewCalls = 0;
+    mutable std::size_t layoutCalls = 0;
     bool duplicateIds = false;
 };
 
@@ -60,6 +62,12 @@ void testValidation() {
     check(!commands.inspect("missing"), "missing object was inspected");
     auto moving = commands.inspect("moving").value();
     const auto locked = commands.inspect("locked").value();
+    const std::array<std::string_view, 5> ids{"locked", "moving", "missing", "", "locked"};
+    runtime.layoutCalls = 0;
+    const auto batch = commands.inspectBatch(ids);
+    check(runtime.layoutCalls == runtime.layoutObjectCount() && batch.size() == ids.size() &&
+          batch[0] == locked && batch[1] == moving && !batch[2] && !batch[3] && batch[4] == locked,
+          "batch inspection did not preserve request order and misses in one scene scan");
     SceneTransform proposal{.translation = {1.0f, 2.0f, 3.0f}};
     std::string error;
     check(!commands.validate(locked, proposal, error) && !error.empty(), "accepted read-only translation");
@@ -101,6 +109,10 @@ void testValidation() {
     check(commands.validate(moving, proposal, error), "locking Y also rejected the editable translation axes");
     runtime.duplicateIds = true;
     check(!commands.inspect("moving"), "ambiguous stable ID was inspected");
+    const auto ambiguous = commands.inspectBatch(ids);
+    check(!ambiguous[0] && !ambiguous[1], "batch inspection returned an ambiguous stable ID");
+    check(!commands.applyBatch(rejected, error) && error.find("unavailable") != std::string::npos,
+          "a batch validated against an ambiguous stable ID");
 }
 
 void testFixture(const std::filesystem::path& module, const std::filesystem::path& testRoot) {

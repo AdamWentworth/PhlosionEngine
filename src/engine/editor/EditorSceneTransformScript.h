@@ -37,11 +37,16 @@ private:
         SceneTransform applyTo(const SceneTransform& before) const;
     };
 
+    struct BatchEdit {
+        Change change;
+        std::optional<Change> expected;
+    };
+
     struct Step {
         int frame;
         Operation operation;
         Change change;
-        std::vector<Change> batch;
+        std::vector<BatchEdit> batch;
     };
     static Change readChange(const nlohmann::json& value, std::string_view operation, bool usesFields);
 

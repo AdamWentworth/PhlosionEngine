@@ -31,6 +31,7 @@ if (NOT copied)
 endif()
 
 set(script "${root}/steps.json")
+string(JSON copied_translation GET "${initial}" nodes "${copy_index}" components transform translation)
 file(WRITE "${script}" "{
   \"schema\": \"phlosion-scene-transform-script-v1\",
   \"project_id\": \"phlosion-public-asset-fixture\",
@@ -40,7 +41,7 @@ file(WRITE "${script}" "{
     {\"frame\":1,\"op\":\"inspect\",\"object\":\"${copied}\"},
     {\"frame\":2,\"op\":\"apply_batch\",\"edits\":[
       {\"object\":\"marker\",\"translation\":[1.5,0.25,0]},
-      {\"object\":\"${copied}\",\"translation\":[2.25,0.25,0]}
+      {\"object\":\"${copied}\",\"expect\":{\"translation\":${copied_translation}},\"translation\":[2.25,0.25,0]}
     ]},
     {\"frame\":3,\"op\":\"inspect\",\"object\":\"marker\"},
     {\"frame\":4,\"op\":\"inspect\",\"object\":\"${copied}\"},
@@ -101,4 +102,24 @@ string(JSON marker_saved GET "${saved}" nodes 0 components transform translation
 string(JSON copied_saved GET "${saved}" nodes "${copy_index}" components transform translation 0)
 if (NOT marker_saved EQUAL 1.5 OR NOT copied_saved EQUAL 2.25)
     message(FATAL_ERROR "The scene batch was not saved to disk. See ${scene}")
+endif()
+
+if (TOOL AND NOT EDITOR)
+    file(WRITE "${script}" "{
+      \"schema\":\"phlosion-scene-transform-script-v1\",
+      \"project_id\":\"phlosion-public-asset-fixture\",\"scene_id\":\"fixture/scene\",
+      \"steps\":[{\"frame\":0,\"op\":\"apply_batch\",\"edits\":[
+        {\"object\":\"marker\",\"translation\":[3.0,0.25,0]},
+        {\"object\":\"${copied}\",\"expect\":{\"translation\":[999,0.25,0]},\"suppressed\":true}
+      ]}]
+    }")
+    execute_process(COMMAND "${TOOL}" "--project=${project}" "--script=${script}" --write
+        WORKING_DIRECTORY "${root}" TIMEOUT 15
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/stale-guard.log" "${output}\n${errors}")
+    file(READ "${scene}" after_rejected)
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "scene transform changed for ${copied}"
+        OR NOT after_rejected STREQUAL saved)
+        message(FATAL_ERROR "A stale batch guard did not preserve the scene. See ${root}/stale-guard.log")
+    endif()
 endif()

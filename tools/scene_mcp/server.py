@@ -82,17 +82,13 @@ class EditPlan(BaseModel):
         return self
 
     def scene_script(self) -> dict[str, Any]:
-        steps = [
-            {"frame": frame, "op": "expect", "object": edit.object_id,
-             **edit.expected.model_dump(mode="json")}
-            for frame, edit in enumerate(self.edits)
-        ]
-        steps.append({
-            "frame": len(steps),
+        steps = [{
+            "frame": 0,
             "op": "apply_batch",
-            "edits": [{"object": edit.object_id, **edit.update.model_dump(mode="json", exclude_none=True)}
+            "edits": [{"object": edit.object_id, "expect": edit.expected.model_dump(mode="json"),
+                       **edit.update.model_dump(mode="json", exclude_none=True)}
                       for edit in self.edits],
-        })
+        }]
         return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
                 "scene_id": self.scene_id, "steps": steps}
 

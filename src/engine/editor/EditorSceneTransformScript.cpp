@@ -119,7 +119,7 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
             entry.batch.reserve(edits->size());
             for (const auto& edit : *edits) {
                 for (const auto& field : edit.items()) {
-                    if (field.key() != "object" && !transformField(field.key())) {
+                    if (field.key() != "object" && field.key() != "expect" && !transformField(field.key())) {
                         throw std::runtime_error("Unexpected scene transform field " + field.key() + " in batch edit.");
                     }
                 }
@@ -127,7 +127,19 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
                 if (change.object.empty()) {
                     throw std::runtime_error("Each scene transform batch edit requires an object's stable ID.");
                 }
-                entry.batch.push_back(std::move(change));
+                std::optional<Change> guard;
+                if (const auto expected = edit.find("expect"); expected != edit.end()) {
+                    if (!expected->is_object()) {
+                        throw std::runtime_error("A scene transform batch guard must be an object.");
+                    }
+                    for (const auto& field : expected->items()) {
+                        if (!transformField(field.key())) {
+                            throw std::runtime_error("Unexpected scene transform field " + field.key() + " in batch guard.");
+                        }
+                    }
+                    guard = readChange(*expected, "batch guard", true);
+                }
+                entry.batch.push_back({std::move(change), std::move(guard)});
             }
         } else {
             entry.change = readChange(step, name, usesFields);
@@ -214,12 +226,25 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
         break;
     }
     case Operation::ApplyBatch: {
+        std::vector<std::string_view> ids;
+        ids.reserve(step.batch.size());
+        for (const auto& edit : step.batch) {
+            ids.emplace_back(edit.change.object);
+        }
+        auto current = commands.inspectBatch(ids);
         std::vector<SceneTransformEdit> edits;
         edits.reserve(step.batch.size());
-        for (const auto& change : step.batch) {
-            auto before = inspect(change.object);
-            const auto after = change.applyTo(before.transform);
-            edits.push_back({std::move(before), after});
+        for (std::size_t index = 0; index < step.batch.size(); ++index) {
+            const auto& edit = step.batch[index];
+            auto& before = current[index];
+            if (!before) {
+                fail("Could not find a unique scene object named " + edit.change.object);
+            }
+            if (edit.expected && edit.expected->applyTo(before->transform) != before->transform) {
+                fail("The scene transform changed for " + edit.change.object + ". Inspect it again before editing.");
+            }
+            const auto after = edit.change.applyTo(before->transform);
+            edits.push_back({std::move(*before), after});
         }
         if (!commands.applyBatch(edits, error)) fail(error);
         break;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -31,6 +32,26 @@ bool permits(const SceneTransformTarget& before, const SceneTransform& after) {
         (before.transform.suppressed == after.suppressed || (before.capabilities & EditorProjectLayoutSuppress));
 }
 
+SceneTransformTarget transformTarget(const EditorProjectLayoutObject& object, std::uint64_t generation) {
+    return {object.stableId, {object.translation, object.rotationDegrees, object.scale, object.suppressed},
+            object.capabilities, generation};
+}
+
+bool validateFields(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) {
+    if (!finite(after.translation) || !finite(after.rotationDegrees) || !finite(after.scale)) {
+        error = "Scene transforms require finite values.";
+        return false;
+    }
+    if (!permits(before, after)) {
+        error = "The scene object has a read-only transform or visibility field in this edit.";
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+constexpr auto kStaleObject = "The scene object changed or is unavailable. Inspect it again before editing.";
+
 } // namespace
 
 void EditorSceneTransforms::sceneOpened() {
@@ -50,12 +71,52 @@ std::optional<SceneTransformTarget> EditorSceneTransforms::inspect(std::string_v
             if (match) {
                 return std::nullopt;
             }
-            match = SceneTransformTarget{object.stableId,
-                {object.translation, object.rotationDegrees, object.scale, object.suppressed},
-                object.capabilities, sceneGeneration_};
+            match = transformTarget(object, sceneGeneration_);
         }
     }
     return match;
+}
+
+std::vector<std::optional<SceneTransformTarget>> EditorSceneTransforms::inspectBatch(
+    std::span<const std::string_view> stableIds) const {
+    struct Match {
+        std::optional<SceneTransformTarget> target;
+        bool ambiguous = false;
+    };
+    std::unordered_map<std::string_view, Match> matches;
+    matches.reserve(stableIds.size());
+    for (const auto id : stableIds) {
+        if (!id.empty()) {
+            matches.try_emplace(id);
+        }
+    }
+    if (matches.empty()) {
+        return std::vector<std::optional<SceneTransformTarget>>(stableIds.size());
+    }
+    const auto count = runtime_.layoutObjectCount();
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto object = runtime_.layoutObject(index);
+        if (!object.stableId) {
+            continue;
+        }
+        const auto match = matches.find(object.stableId);
+        if (match == matches.end() || match->second.ambiguous) {
+            continue;
+        }
+        auto& entry = match->second;
+        if (entry.target) {
+            entry.target.reset();
+            entry.ambiguous = true;
+        } else {
+            entry.target = transformTarget(object, sceneGeneration_);
+        }
+    }
+    std::vector<std::optional<SceneTransformTarget>> result;
+    result.reserve(stableIds.size());
+    for (const auto id : stableIds) {
+        result.push_back(id.empty() ? std::nullopt : matches.at(id).target);
+    }
+    return result;
 }
 
 bool EditorSceneTransforms::validate(const SceneTransformTarget& before, const SceneTransform& after,
@@ -66,19 +127,10 @@ bool EditorSceneTransforms::validate(const SceneTransformTarget& before, const S
     }
     const auto current = inspect(before.stableId);
     if (!current || *current != (pending_ ? pending_->observed : before)) {
-        error = "The scene object changed or is unavailable. Inspect it again before editing.";
+        error = kStaleObject;
         return false;
     }
-    if (!finite(after.translation) || !finite(after.rotationDegrees) || !finite(after.scale)) {
-        error = "Scene transforms require finite values.";
-        return false;
-    }
-    if (!permits(before, after)) {
-        error = "The scene object has a read-only transform or visibility field in this edit.";
-        return false;
-    }
-    error.clear();
-    return true;
+    return validateFields(before, after, error);
 }
 
 SceneTransformPreview EditorSceneTransforms::preview(const SceneTransformTarget& before, const SceneTransform& after,
@@ -150,16 +202,27 @@ bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits
         error = "Finish or cancel the current scene transform preview first.";
         return false;
     }
+    std::vector<std::string_view> ids;
+    ids.reserve(edits.size());
+    for (const auto& edit : edits) {
+        ids.emplace_back(edit.before.stableId);
+    }
+    const auto current = inspectBatch(ids);
     std::unordered_set<std::string_view> objects;
     std::vector<EditorProjectLayoutEdit> changes;
     changes.reserve(edits.size());
     const SceneTransformEdit* lastChanged = nullptr;
-    for (const auto& edit : edits) {
+    for (std::size_t index = 0; index < edits.size(); ++index) {
+        const auto& edit = edits[index];
         if (!objects.insert(edit.before.stableId).second) {
             error = "A scene transform batch repeats the object " + edit.before.stableId + ".";
             return false;
         }
-        if (!validate(edit.before, edit.after, error)) {
+        if (current[index] != edit.before) {
+            error = kStaleObject;
+            return false;
+        }
+        if (!validateFields(edit.before, edit.after, error)) {
             return false;
         }
         if (edit.after != edit.before.transform) {

@@ -335,7 +335,9 @@ Pass `--metrics-output=<file.json>` to read the observations in
 the editor also drops any pending preview. `commit` saves a preview, `apply`
 saves an edit immediately, and `undo` and `redo` update the saved project via its
 scene history. `apply_batch` takes an `edits` array. Each entry names an `object`
-and supplies any of the same transform fields as `apply`. Projects that export
+and supplies any of the same transform fields as `apply`. An optional
+`expect` object on an entry guards the edit against the specified current
+values. The tool checks all guards before saving any object. Projects that export
 `phlosionApplyEditorSceneTransformsV1` can save multiple objects in one write
 with one undo entry. Use a disposable project copy to test saving commands. A failed
 step stops the run. Edits saved by earlier steps are still on disk.
