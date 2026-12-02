@@ -82,7 +82,7 @@ set(framed_metrics "${TEST_ROOT}/framed.json")
 file(REMOVE "${framed_metrics}")
 execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
-        --viewport-size=640x360 --select-object=marker --frame-selection "--metrics-output=${framed_metrics}"
+        --viewport-size=640x360 --select-object=marker --select-object=board --frame-selection "--metrics-output=${framed_metrics}"
     TIMEOUT 30 RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${framed_metrics}")
     message(FATAL_ERROR "Could not frame the requested Scene object (${result}).\n${errors}")
@@ -90,7 +90,9 @@ endif()
 file(READ "${framed_metrics}" framed_data)
 string(JSON framed_camera GET "${framed_data}" capture camera target)
 string(JSON framed_selection GET "${framed_data}" capture selection 0)
+string(JSON framed_second GET "${framed_data}" capture selection 1)
 string(JSON explicit_camera GET "${camera_data}" capture camera target)
-if (NOT framed_selection STREQUAL "marker" OR framed_camera STREQUAL explicit_camera)
+if (NOT framed_selection STREQUAL "board" OR NOT framed_second STREQUAL "marker" OR
+    framed_camera STREQUAL explicit_camera)
     message(FATAL_ERROR "The Scene camera did not frame the selected object. See ${framed_metrics}")
 endif()

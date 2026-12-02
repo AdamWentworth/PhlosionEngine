@@ -663,7 +663,9 @@ public:
     }
 
     void selectStartupObjects(const QList<QByteArray>& ids) {
-        refreshHierarchy(ids, true);
+        auto ordered = ids;
+        std::ranges::sort(ordered);
+        refreshHierarchy(ordered, true);
         const auto missing = std::ranges::find_if(ids, [&](const auto& id) { return !selectedIds_.contains(id); });
         if (missing != ids.end()) {
             throw std::runtime_error("No Scene object with ID " + missing->toStdString() + ".");
