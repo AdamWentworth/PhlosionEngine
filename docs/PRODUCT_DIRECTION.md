@@ -120,6 +120,24 @@ Prototype one representative workspace in Qt and styled ImGui: hierarchy, inspec
 
 Only select a migration after the viewport and behavioral acceptance gates pass. Do not rewrite a working editor simply to change its appearance.
 
+### Windows Qt checkpoint
+
+Qt Widgets is the standard Windows editor build. It uses the engine's native
+D3D12 and Vulkan viewports and the toolkit-independent project plugin contracts.
+The editor supports Scene and Game workflows, input replay, gameplay reload,
+asset inspection, and live performance recording. The desktop build stages
+its Qt runtime and Vulkan shaders for local use from a separate directory.
+
+The Windows verification preset covers both renderers, project plugins, input,
+reload, standalone play, and packaged startup. The public asset, animation,
+material, and glTF scene matrices now use hidden Qt viewports at fixed physical
+sizes. The glTF lifecycle matrix also checks resource release. [Development
+guide](DEVELOPMENT.md#verify-a-change)
+
+The Qt host currently targets Windows x64. The legacy editor build remains
+available for Dear ImGui packages and legacy OpenGL capture work. Engine-only
+builds use the same runtime targets independently of the editor.
+
 ## 4. Human authoring workspaces
 
 The editor should provide configurable workspaces within a unified shell, not unrelated applications. Use manual tools for activities requiring visual judgment or precise correction, while agents handle routine implementation and repetitive content generation.
