@@ -52,6 +52,7 @@ private:
         std::vector<unsigned char> rgba;
     };
     const Texture& texture(const std::filesystem::path& path) const;
+    IRenderBackend::WorldTextureData material(const Draw& draw) const;
     std::filesystem::path intensityTexture(const std::filesystem::path& path,
         const vfxlibrary::Rgba& high, const vfxlibrary::Rgba& low) const;
     vfxlibrary::Effect effect_;

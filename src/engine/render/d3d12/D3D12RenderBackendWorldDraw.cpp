@@ -560,11 +560,12 @@ unsigned D3D12RenderBackend::worldPipelineVariant(const WorldTextureData* textur
 }
 
 ID3D12PipelineState* D3D12RenderBackend::ensureWorldPointLightPipeline(
-    float mode, unsigned variant) {
+    float mode, unsigned variant, std::optional<bool> sceneColorPass) {
     if (!std::isfinite(mode)) throw std::runtime_error("Non-finite local-lit world material mode.");
     if (worldSurfaceActive_) variant = 64u;
-    if (worldSceneColorPassActive_) variant |= 16u;
-    if (mode == 2.f && worldSceneColorPassActive_ && screenSourceSpecialization_ &&
+    const bool sceneColor = sceneColorPass.value_or(worldSceneColorPassActive_);
+    if (sceneColor) variant |= 16u;
+    if (mode == 2.f && sceneColor && screenSourceSpecialization_ &&
         worldScreenReflection_[8][3] == -1.f) variant |= 32u;
     const auto key = std::uint64_t(std::bit_cast<std::uint32_t>(mode)) * 4096 + variant;
     const auto found = worldPointLightPipelines_.find(key);

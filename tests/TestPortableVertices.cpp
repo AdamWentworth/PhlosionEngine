@@ -6,6 +6,7 @@
 
 struct Recorder final : IRenderBackend {
     int uploads=0,draws=0; bool preparedRepeat=false,drawnRepeat=false;
+    std::array<unsigned int, 4> preparedState{};
     const char* backendId() const override{return "recording";}
     void beginFrame(float,float,float,float) override{} void endFrame() override{}
     void onResize(int,int) override{} void shutdown() override{}
@@ -13,12 +14,25 @@ struct Recorder final : IRenderBackend {
     bool handlesPresentation() const override{return false;}
     void prewarmWorldTextureData(const WorldTextureData* texture) override {
         if(texture->cacheKey)throw std::runtime_error("Preparation must retain backend sampler-aware texture identity");
-        ++uploads; preparedRepeat|=texture->wrapS==10497 && texture->wrapT==33648;
+        ++uploads;
+        if (texture->wrapS == 10497 && texture->wrapT == 33648) {
+            preparedRepeat = true;
+            preparedState = state(*texture);
+        }
     }
     void drawWorldIndexedMeshTextured(const WorldMeshVertex*,std::size_t,const std::uint32_t*,std::size_t,
         const WorldTextureData* texture,const float*,int,int) override {
         if(texture->cacheKey)throw std::runtime_error("Draw must use the same sampler-aware texture identity");
-        ++draws; drawnRepeat|=texture->wrapS==10497 && texture->wrapT==33648;
+        ++draws;
+        if (texture->wrapS == 10497 && texture->wrapT == 33648) {
+            drawnRepeat = true;
+            if (state(*texture) != preparedState) {
+                throw std::runtime_error("The prepared effect pipeline differs from the draw");
+            }
+        }
+    }
+    static std::array<unsigned int, 4> state(const WorldTextureData& texture) {
+        return {texture.materialMode, texture.alphaMode, texture.blendMode, texture.depthTestEnabled};
     }
 };
 
@@ -52,6 +66,9 @@ int main() {
         if(!effect.sample(-1,glm::mat4(1),{1,0,0},{0,1,0}).empty() ||
            !effect.sample(100,glm::mat4(1),{1,0,0},{0,1,0}).empty())throw std::runtime_error("Card escaped lifetime");
         source.cardStyles[0].wrapU="repeat"; source.cardStyles[0].wrapV="mirror";
+        source.cardStyles[0].shader = "intensity-tev8";
+        source.cardStyles[0].blend = "additive";
+        source.cardStyles[0].depthTest = false;
         vfx::portable::PortableEffect repeated(source);
         Recorder renderer; repeated.prewarm(renderer);
         if(renderer.uploads==0 || renderer.draws!=0 || !renderer.preparedRepeat)

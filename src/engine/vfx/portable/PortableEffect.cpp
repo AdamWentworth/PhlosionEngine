@@ -55,6 +55,24 @@ std::uint8_t materialMode(const std::string& shader) {
     throw std::runtime_error("Portable effect uses unsupported card shader");
 }
 
+Draw meshMaterial(const vfxlibrary::Mesh& mesh) {
+    return {.texture = mesh.texture, .blend = mesh.blend, .depthTest = mesh.depthTest,
+        .depthWrite = mesh.depthWrite, .wrapS = wrap(mesh.wrapU), .wrapT = wrap(mesh.wrapV),
+        .materialMode = mesh.intensityMaterial ? std::uint8_t{250} : std::uint8_t{255}};
+}
+
+Draw streamCardMaterial(const vfxlibrary::CardStyle& style) {
+    return {.texture = style.texture,
+        .blend = style.blend == "alpha_blend" ? vfxlibrary::Blend::Alpha : vfxlibrary::Blend::Additive,
+        .depthTest = style.depthTest, .wrapS = wrap(style.wrapU), .wrapT = wrap(style.wrapV),
+        .materialMode = materialMode(style.shader)};
+}
+
+Draw legacyCardMaterial(const vfxlibrary::Material& material, std::filesystem::path texture) {
+    return {.texture = std::move(texture), .blend = material.blend, .depthTest = false,
+        .wrapS = wrap(material.wrapU), .wrapT = wrap(material.wrapV)};
+}
+
 void lowColor(IRenderBackend::WorldMeshVertex& vertex, const vfxlibrary::Rgba& low) {
     vertex.sourceUv1U = low[0];
     vertex.sourceUv1V = low[1];
@@ -243,14 +261,7 @@ std::vector<Draw> PortableEffect::sample(std::int64_t timeMs,
         const auto sampled = effect_.sampleMesh(mesh, timeMs);
         if (sampled.vertices.empty() || sampled.triangles.empty() ||
             sampled.color[3] <= .001f) continue;
-        Draw draw;
-        draw.texture = mesh.texture;
-        draw.blend = mesh.blend;
-        draw.depthTest = mesh.depthTest;
-        draw.depthWrite = mesh.depthWrite;
-        draw.wrapS = wrap(mesh.wrapU);
-        draw.wrapT = wrap(mesh.wrapV);
-        draw.materialMode = mesh.intensityMaterial ? 250 : 255;
+        auto draw = meshMaterial(mesh);
         draw.vertices.reserve(sampled.vertices.size());
         for (std::size_t i = 0; i < sampled.vertices.size(); ++i) {
             vfxlibrary::Rgba color = sampled.color;
@@ -354,6 +365,8 @@ std::vector<Draw> PortableEffect::sample(std::int64_t timeMs,
             draw.blend = vfxlibrary::Blend::Additive;
         } else {
             const auto& material = effect_.materials.at(static_cast<std::size_t>(source.material));
+            draw = legacyCardMaterial(material, intensityTexture(material.texture,
+                normalized(source.high), normalized(source.low)));
             const glm::vec3 center = transformPoint(world, source.position);
             glm::vec3 right = cameraRight, up = cameraUp;
             glm::vec3 sweep = glm::vec3(world * glm::vec4(vec3(source.sweep), 0.0f));
@@ -384,11 +397,6 @@ std::vector<Draw> PortableEffect::sample(std::int64_t timeMs,
                 swept[2] += sweep * .5f; swept[3] += sweep * .5f;
             }
             appendQuad(draw, swept, material.uvs, {1, 1, 1, 1});
-            draw.texture = intensityTexture(material.texture,
-                normalized(source.high), normalized(source.low));
-            draw.blend = material.blend;
-            draw.wrapS = wrap(material.wrapU);
-            draw.wrapT = wrap(material.wrapV);
         }
         draws.push_back(std::move(draw));
     }
@@ -450,7 +458,7 @@ std::vector<Draw> PortableEffect::sample(std::int64_t timeMs,
             for (int channel = 0; channel < 4; ++channel) high[channel] *= style.tint[channel];
             for (int channel = 0; channel < 3; ++channel) low[channel] *= style.tint[channel];
             high[3] *= p[0] * style.opacity;
-            Draw draw;
+            auto draw = streamCardMaterial(style);
             auto uvs=style.customUvs ? style.uvs : defaultUvs;
             if (card.flags & 32)
                 for (std::size_t i=0;i<4;++i) uvs[i]={p[46+i*2],p[47+i*2]};
@@ -464,38 +472,58 @@ std::vector<Draw> PortableEffect::sample(std::int64_t timeMs,
                     output.a=p[21+i*4]*style.tint[3]*p[0]*style.opacity;
                 }
             for (auto& output : draw.vertices) lowColor(output, low);
-            draw.texture = style.texture;
-            draw.materialMode = materialMode(style.shader);
-            draw.blend = style.blend == "alpha_blend" ?
-                vfxlibrary::Blend::Alpha : vfxlibrary::Blend::Additive;
-            draw.depthTest = style.depthTest;
-            draw.wrapS = wrap(style.wrapU);
-            draw.wrapT = wrap(style.wrapV);
             draws.push_back(std::move(draw));
         }
     return draws;
 }
 
+IRenderBackend::WorldTextureData PortableEffect::material(const Draw& draw) const {
+    const auto& image = texture(draw.texture);
+    IRenderBackend::WorldTextureData result{};
+    result.key = image.key.c_str();
+    result.rgba = image.rgba.data();
+    result.width = image.width;
+    result.height = image.height;
+    result.wrapS = draw.wrapS;
+    result.wrapT = draw.wrapT;
+    result.textureSrgb = 0u;
+    result.alphaMode = draw.depthWrite ? 1u : 2u;
+    result.blendMode = draw.blend == vfxlibrary::Blend::Additive ? 1u : 0u;
+    result.depthTestEnabled = draw.depthTest ? 1u : 0u;
+    result.materialMode = draw.materialMode;
+    return result;
+}
+
 void PortableEffect::prewarm(IRenderBackend& renderer) const {
-    const auto upload = [&](const Texture& image, int wrapS, int wrapT) {
-        IRenderBackend::WorldTextureData material{};
-        material.key=image.key.c_str();
-        material.rgba=image.rgba.data(); material.width=image.width; material.height=image.height;
-        material.wrapS=wrapS; material.wrapT=wrapT; material.textureSrgb=0;
-        renderer.prewarmWorldTextureData(&material);
+    const auto upload = [&](const Draw& draw) {
+        const auto data = material(draw);
+        renderer.prewarmWorldTextureData(&data);
     };
-    // Prepare the authored sampler for every binding, including intensity
-    // variants. A file path alone is not a complete GPU texture cache key.
-    upload(texture({}),33071,33071);
-    for (const auto& mesh : effect_.meshes) upload(texture(mesh.texture),wrap(mesh.wrapU),wrap(mesh.wrapV));
-    for (const auto& style : effect_.cardStyles) upload(texture(style.texture),wrap(style.wrapU),wrap(style.wrapV));
-    for (const auto& burst : effect_.bursts) upload(texture(burst.texture),33071,33071);
-    for (const auto& frame : effect_.frames)
-        for (const auto& draw : frame) if (draw.kind==vfxlibrary::DrawKind::Card) {
-            const auto& material=effect_.materials.at(static_cast<std::size_t>(draw.material));
-            const auto path=intensityTexture(material.texture,normalized(draw.high),normalized(draw.low));
-            upload(texture(path),wrap(material.wrapU),wrap(material.wrapV));
+    for (const auto& mesh : effect_.meshes) upload(meshMaterial(mesh));
+    for (const auto& style : effect_.cardStyles) upload(streamCardMaterial(style));
+    for (const auto& burst : effect_.bursts) {
+        upload({.texture = burst.texture, .blend = vfxlibrary::Blend::Additive, .depthTest = false});
+    }
+    bool lines = false;
+    bool depthTestedLines = false;
+    for (const auto& frame : effect_.frames) {
+        for (const auto& draw : frame) {
+            if (draw.kind == vfxlibrary::DrawKind::Card) {
+                const auto& source = effect_.materials.at(static_cast<std::size_t>(draw.material));
+                upload(legacyCardMaterial(source, intensityTexture(source.texture, normalized(draw.high), normalized(draw.low))));
+            } else {
+                lines = true;
+            }
         }
+    }
+    for (const auto& span : effect_.cardSpans) {
+        for (const auto& packet : span.packets) {
+            lines |= packet.mode == 3;
+            depthTestedLines |= packet.mode == 4;
+        }
+    }
+    if (lines) upload({.blend = vfxlibrary::Blend::Additive, .depthTest = false});
+    if (depthTestedLines) upload({.blend = vfxlibrary::Blend::Additive});
 }
 
 void PortableEffect::render(IRenderBackend& renderer, std::int64_t timeMs,
@@ -506,22 +534,9 @@ void PortableEffect::render(IRenderBackend& renderer, std::int64_t timeMs,
     Draw batch;
     const auto flush = [&] {
         if (batch.vertices.empty()) return;
-        const auto& image = texture(batch.texture);
-        IRenderBackend::WorldTextureData material{};
-        material.key = image.key.c_str();
-        // Let each backend include dimensions, sampler and color space in its key.
-        material.rgba = image.rgba.data();
-        material.width = image.width;
-        material.height = image.height;
-        material.wrapS = batch.wrapS;
-        material.wrapT = batch.wrapT;
-        material.textureSrgb = 0u;
-        material.alphaMode = batch.depthWrite ? 1u : 2u;
-        material.blendMode = batch.blend == vfxlibrary::Blend::Additive ? 1u : 0u;
-        material.depthTestEnabled = batch.depthTest ? 1u : 0u;
-        material.materialMode = batch.materialMode;
+        const auto data = material(batch);
         renderer.drawWorldIndexedMeshTextured(batch.vertices.data(), batch.vertices.size(),
-            batch.indices.data(), batch.indices.size(), &material,
+            batch.indices.data(), batch.indices.size(), &data,
             viewProjection, surfaceWidth, surfaceHeight);
         batch = {};
     };

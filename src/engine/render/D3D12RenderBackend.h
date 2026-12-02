@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -560,7 +561,8 @@ private:
     ID3D12PipelineState* selectWorldPipelineState(
         const WorldTextureData* textureData, float materialMode, const engine::render::WorldEnvironmentPacket& packet);
     static unsigned worldPipelineVariant(const WorldTextureData* textureData);
-    ID3D12PipelineState* ensureWorldPointLightPipeline(float mode, unsigned variant);
+    ID3D12PipelineState* ensureWorldPointLightPipeline(float mode, unsigned variant,
+        std::optional<bool> sceneColorPass = std::nullopt);
 #endif
     void drawWorldIndexedMeshInternal(const WorldMeshVertex* vertices,
                                       std::size_t vertexCount,

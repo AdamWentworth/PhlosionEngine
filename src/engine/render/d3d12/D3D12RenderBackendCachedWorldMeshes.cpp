@@ -119,8 +119,9 @@ void D3D12RenderBackend::prewarmWorldTextureData(const WorldTextureData* texture
         // scene-color modes so pass activation cannot introduce compilation.
         for (const bool sceneColor : {false, true}) {
             const float mode = makeWorldPsConstants(texture, useTexture, sceneColor, &worldMaterialProfile_).materialMode;
-            if (mode >= 1.5f && (mode < 249.5f || mode == 254.0f) && !(mode > 2.5f && mode < 3.5f))
-                (void)ensureWorldPointLightPipeline(mode, worldPipelineVariant(texture));
+            const bool portableEffect = mode >= 250.0f && mode <= 255.0f;
+            if (mode >= 1.5f && (mode < 249.5f || portableEffect) && !(mode > 2.5f && mode < 3.5f))
+                (void)ensureWorldPointLightPipeline(mode, worldPipelineVariant(texture), sceneColor);
         }
     }
 #else
