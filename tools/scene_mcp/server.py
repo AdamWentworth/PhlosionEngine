@@ -169,17 +169,21 @@ class SceneCommand:
                 "--frames=3" if cooked else "--frames=12", "--fixed-delta=0.016666667",
                 f"--state-directory={temp / 'state'}", f"--metrics-output={metrics}",
             ]
+            timeout = self.timeout
             environment = dict(os.environ)
             environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
             if cooked:
-                command.append(f"--cook-and-capture={snapshot.with_suffix('')}")
+                command += [f"--cook-and-capture={snapshot.with_suffix('')}",
+                            f"--cook-capture-timeout-ms={max(1, int(timeout * 1000))}"]
+                # Give Qt time to reap its native child and remove the staging directory.
+                timeout += 2
             else:
                 environment.update(PHLOSION_BACKEND_SCREENSHOT_PATH=str(snapshot),
                                    PHLOSION_BACKEND_SCREENSHOT_FRAME="8", PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
             if asset_id is not None:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
             label = "Cooked scene capture" if cooked else "Qt capture"
-            run_native(command, self.working_directory, self.timeout,
+            run_native(command, self.working_directory, timeout,
                        (QT_REPORT_PREFIX, QT_PLAY_REPORT_PREFIX), label, environment)
             try:
                 image = snapshot.read_bytes()

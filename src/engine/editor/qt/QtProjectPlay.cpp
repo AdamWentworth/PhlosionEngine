@@ -71,9 +71,21 @@ public:
         process_.setProcessChannelMode(QProcess::MergedChannels);
         stopTimer_.setSingleShot(true);
         connect(&stopTimer_, &QTimer::timeout, &process_, &QProcess::kill);
+        captureTimer_.setSingleShot(true);
+        captureTimer_.setTimerType(Qt::PreciseTimer);
+        connect(&captureTimer_, &QTimer::timeout, this, [this] {
+            phase_ = Phase::CaptureTimedOut;
+            if (process_.state() == QProcess::NotRunning) {
+                finishStopping();
+            } else {
+                process_.kill();
+            }
+        });
         connect(&process_, &QProcess::readyReadStandardOutput, this, &ProjectPlay::readOutput);
         connect(&process_, &QProcess::started, this, [this] {
-            if (phase_ == Phase::Stopping) {
+            if (phase_ == Phase::CaptureTimedOut) {
+                process_.kill();
+            } else if (phase_ == Phase::Stopping) {
                 process_.terminate();
             } else if (phase_ == Phase::Playing) {
                 status_->showMessage(QStringLiteral("Standalone play is running."));
@@ -85,8 +97,8 @@ public:
         connect(&process_, &QProcess::finished, this, &ProjectPlay::finished);
         connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) {
-                if (phase_ == Phase::Stopping) {
-                    complete(QStringLiteral("Play stopped."));
+                if (stopping()) {
+                    finishStopping();
                 } else {
                     fail(process_.errorString());
                 }
@@ -138,7 +150,17 @@ public:
     }
 
 private:
-    enum class Phase { Idle, Building, Cooking, Playing, Stopping };
+    enum class Phase { Idle, Building, Cooking, Playing, Stopping, CaptureTimedOut };
+
+    bool stopping() const { return phase_ == Phase::Stopping || phase_ == Phase::CaptureTimedOut; }
+
+    void finishStopping() {
+        if (phase_ == Phase::CaptureTimedOut) {
+            fail(QStringLiteral("Cooked scene capture exceeded its deadline."));
+        } else {
+            complete(QStringLiteral("Play stopped."));
+        }
+    }
 
     struct ResolvedProfile {
         const PlayConfiguration* config;
@@ -183,7 +205,7 @@ private:
                 : QStringLiteral("These play tools support the startup scene only."));
         }
         if (stop_) {
-            stop_->setEnabled(busy() && phase_ != Phase::Stopping);
+            stop_->setEnabled(busy() && !stopping());
         }
         for (const auto& profile : profiles_) {
             profile.action->setEnabled(!busy() && !gameplayBuilding_);
@@ -235,6 +257,16 @@ private:
             arguments.append(sceneArgument_);
         }
         process_.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
+        if (capture_ && capture_->deadline) {
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+                *capture_->deadline - std::chrono::steady_clock::now());
+            if (remaining.count() <= 0) {
+                phase_ = Phase::CaptureTimedOut;
+                finishStopping();
+                return;
+            }
+            captureTimer_.start(remaining);
+        }
         process_.start(cook_->cooker, arguments);
     }
 
@@ -327,7 +359,7 @@ private:
     }
 
     void stop() {
-        if (phase_ == Phase::Idle || phase_ == Phase::Stopping) {
+        if (phase_ == Phase::Idle || stopping()) {
             return;
         }
         if (building()) {
@@ -337,6 +369,7 @@ private:
             return;
         }
         phase_ = Phase::Stopping;
+        captureTimer_.stop();
         updateActions();
         status_->showMessage(QStringLiteral("Stopping…"));
         stopTimer_.start(1500);
@@ -345,8 +378,11 @@ private:
 
     void finished(int code, QProcess::ExitStatus exitStatus) {
         readOutput();
-        if (phase_ == Phase::Stopping) {
-            complete(QStringLiteral("Play stopped."));
+        if (stopping()) {
+            finishStopping();
+        } else if (capture_ && capture_->deadline && std::chrono::steady_clock::now() >= *capture_->deadline) {
+            phase_ = Phase::CaptureTimedOut;
+            finishStopping();
         } else if (code != 0 || exitStatus != QProcess::NormalExit) {
             fail(phase_ == Phase::Cooking ? QStringLiteral("Scene cook failed.")
                                          : QStringLiteral("The standalone runtime exited with an error."));
@@ -414,6 +450,7 @@ private:
 
     void complete(const QString& message, bool launched = false) {
         stopTimer_.stop();
+        captureTimer_.stop();
         stage_.reset();
         capture_.reset();
         phase_ = Phase::Idle;
@@ -450,6 +487,7 @@ private:
     std::unique_ptr<QTemporaryDir> stage_;
     QProcess process_;
     QTimer stopTimer_;
+    QTimer captureTimer_;
 };
 
 } // namespace

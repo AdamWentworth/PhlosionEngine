@@ -3,6 +3,7 @@
 #include <QSize>
 #include <QString>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -34,6 +35,7 @@ using PlayLaunchResult = std::function<void(bool)>;
 struct CookedPlayCapture {
     QString output;
     QSize viewport;
+    std::optional<std::chrono::steady_clock::time_point> deadline;
 };
 
 struct ProjectPlayControls {

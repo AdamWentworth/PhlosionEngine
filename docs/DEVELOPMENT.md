@@ -482,6 +482,10 @@ runtime must accept `--handshake`, `--width`, `--height`, and
 `--screenshot-frame` without `--play`. The screenshot path comes from
 `PHLOSION_BACKEND_SCREENSHOT_PATH` in the child process.
 
+Pass `--cook-capture-timeout-ms=<ms>` to set a deadline from editor startup.
+On expiry, Qt ends the active cooker or runtime, removes the staging directory,
+and returns an error.
+
 After moving the Marker, cook the saved project and launch it with the standalone
 fixture runtime from PowerShell as well.
 

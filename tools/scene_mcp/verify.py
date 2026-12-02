@@ -99,7 +99,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
     cooked_baseline = {}
-    async with Client(read_only, read_timeout_seconds=120) as client:
+    async with Client(read_only, read_timeout_seconds=125) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools
@@ -124,7 +124,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert authored.read_bytes() == original
 
     writer = StdioServerParameters(command=sys.executable, args=[*arguments, "--allow-write"], env=environment)
-    async with Client(writer, read_timeout_seconds=120, mode="legacy") as client:
+    async with Client(writer, read_timeout_seconds=125, mode="legacy") as client:
         assert client.protocol_version.startswith("2025-")
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools | {"apply_transforms"}

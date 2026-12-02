@@ -1,14 +1,38 @@
 #include "engine/core/Environment.h"
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <thread>
+
+namespace {
+int waitForCaptureDeadline(const std::filesystem::path& stage) {
+    const auto path = engine::env::get("PHLOSION_PLAY_TEST_STAGE_RECORD");
+    if (!path) {
+        return 1;
+    }
+    {
+        std::ofstream record(*path);
+        record << stage.generic_string() << '\n';
+        if (!record) {
+            return 1;
+        }
+    }
+    std::this_thread::sleep_for(std::chrono::minutes(2));
+    return 1;
+}
+}
 
 int main(int argc, char** argv) {
     constexpr std::string_view cookedRoot = "--cooked-root=";
+    const auto blocked = engine::env::get("PHLOSION_PLAY_TEST_BLOCK");
+    if (blocked == "runtime" && argc == 8 && std::string_view(argv[1]).starts_with(cookedRoot)) {
+        return waitForCaptureDeadline(std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size())));
+    }
     if (argc == 5 && std::string_view(argv[1]).starts_with(cookedRoot)) {
         const auto stage = std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size()));
         std::ifstream input(stage / "scene.txt");
@@ -21,6 +45,9 @@ int main(int argc, char** argv) {
     }
     if (argc == 4 && std::string_view(argv[3]).starts_with("--scene=") &&
         std::filesystem::is_regular_file(argv[1])) {
+        if (blocked == "cook") {
+            return waitForCaptureDeadline(argv[2]);
+        }
         std::ofstream scene(std::filesystem::path(argv[2]) / "scene.txt");
         scene << argv[3] << '\n';
         std::cout << "Cooked " << argv[3] << '\n';

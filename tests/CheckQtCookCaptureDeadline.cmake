@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.22)
+
+string(RANDOM LENGTH 12 suffix)
+set(root "${TEST_ROOT}/capture deadline-${suffix}")
+file(MAKE_DIRECTORY "${root}")
+file(COPY "${MODULE}" "${PLAY_FIXTURE}" DESTINATION "${root}")
+get_filename_component(tool "${PLAY_FIXTURE}" NAME)
+file(READ "${PROJECT}" project)
+string(JSON project SET "${project}" cook_and_play cooker "\"${tool}\"")
+string(JSON project SET "${project}" cook_and_play runtime "\"${tool}\"")
+set(descriptor "${root}/phlosion.project.json")
+file(WRITE "${descriptor}" "${project}")
+
+set(deadline 50000)
+if (CMAKE_HOST_WIN32)
+    set(deadline 5000)
+endif()
+foreach(phase IN ITEMS cook runtime)
+    set(record "${root}/${phase}-stage.txt")
+    set(output "${root}/${phase}-capture")
+    set(ENV{PHLOSION_PLAY_TEST_STAGE_RECORD} "${record}")
+    set(ENV{PHLOSION_PLAY_TEST_BLOCK} "${phase}")
+    execute_process(COMMAND "${EDITOR}" "--project=${descriptor}" --renderer=vulkan
+        --scene=fixture/alternate --hidden --viewport-size=128x72 --frames=1
+        "--state-directory=${root}/profile" "--cook-and-capture=${output}" "--cook-capture-timeout-ms=${deadline}"
+        WORKING_DIRECTORY "${root}" TIMEOUT 60 RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    file(WRITE "${root}/${phase}.log" "${out}\n${err}")
+    if (NOT result STREQUAL "1" OR NOT err MATCHES "Cooked scene capture exceeded its deadline" OR
+        NOT EXISTS "${record}" OR EXISTS "${output}.png" OR EXISTS "${output}.json")
+        message(FATAL_ERROR "The blocked ${phase} did not expire cleanly (${result}). See ${root}/${phase}.log")
+    endif()
+    file(READ "${record}" stage)
+    string(STRIP "${stage}" stage)
+    if (stage STREQUAL "" OR EXISTS "${stage}")
+        message(FATAL_ERROR "The ${phase} stage remained after the deadline. See ${record}")
+    endif()
+endforeach()

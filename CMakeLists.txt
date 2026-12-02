@@ -1940,6 +1940,18 @@ if (PHLOSION_BUILD_TESTS)
                 set_tests_properties(PhlosionQtEditorInstall PROPERTIES
                     LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
             endif()
+            add_test(NAME PhlosionQtCookCaptureDeadline COMMAND "${CMAKE_COMMAND}"
+                "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                "-DPLAY_FIXTURE=$<TARGET_FILE:PhlosionQtPlayFixture>"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-cook-deadline-test/$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtCookCaptureDeadline.cmake")
+            set_tests_properties(PhlosionQtCookCaptureDeadline PROPERTIES LABELS "gpu;vulkan" RUN_SERIAL TRUE TIMEOUT 125)
+            if (NOT WIN32)
+                set_tests_properties(PhlosionQtCookCaptureDeadline PROPERTIES
+                    ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+            endif()
             foreach(api IN LISTS _phlosion_qt_apis)
                 add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"

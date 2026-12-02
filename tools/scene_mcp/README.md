@@ -74,6 +74,8 @@ For a project that supports Cook & Play capture in the selected scene,
 It returns a 640×360 PNG and the runtime's JSON report. The cook and capture
 use temporary storage, so this tool is available with scene editing disabled.
 The active renderer is selected the same way as for `capture_viewport`.
+Use the current Qt editor build. The bridge passes `--timeout` to the editor
+as a deadline and allows two additional seconds for process cleanup.
 [Cook & Play contract](../../docs/DEVELOPMENT.md#cook-and-run-the-fixture)
 
 ## Verify
