@@ -29,11 +29,13 @@ public:
     std::thread::id uploadOwner=std::this_thread::get_id();
     std::function<void()> uploadCheck;
     unsigned uploadCalls=0;
+    engine::render::WorldDeformation preparedDeformation, drawnDeformation;
     void beginWorldDeformationBatch() override {}
     void commitWorldDeformationBatch() override {}
     void cancelWorldDeformationBatch() noexcept override {}
-    void prepareWorldDeformations(std::span<const engine::render::WorldSkinPalette>) override {
+    void prepareWorldDeformations(std::span<const engine::render::WorldSkinPalette> palettes) override {
         require(std::this_thread::get_id()==uploadOwner,"GPU admission escaped owner thread");
+        preparedDeformation = palettes.empty() ? engine::render::WorldDeformation{} : palettes.front().version;
         ++uploadCalls;if(uploadCheck)uploadCheck();
     }
     engine::render::WorldDeformationPreparationStats worldDeformationPreparationStats()const override{return {};}
@@ -62,6 +64,7 @@ public:
         return true;
     }
     void recordMotion(const WorldTextureData& t) {
+        drawnDeformation = t.deformation;
         if(!enrolled)return;
         auto record=*enrolled;record.currentModel=t.modelMatrix;
         if(t.gpuSkinning)record.currentPalette.assign(t.skinMatrices,
@@ -432,6 +435,8 @@ int main() {
         warm.environment.moonRadiance={.1f,.2f,.3f};warm.environment.starIntensity=.4f;
         warm.environment.pointLights[0]={{1,2,3},8,{4,5,6}};
         require(api.render(api.context,&warm) && backend.draws>0, "Prepared model failed to render");
+        require(backend.preparedDeformation && backend.preparedDeformation == backend.drawnDeformation,
+            "Direct model draw used a different deformation version than its admission");
         require(backend.environment.enabled && backend.environment.sunRadiance==warm.environment.sunRadiance,
             "Runtime provider dropped shared world lighting");
         require(backend.environment.moonRadiance==warm.environment.moonRadiance && backend.environment.starIntensity==.4f,
@@ -522,6 +527,8 @@ int main() {
                 warm.animationTime=.9f;warm.position[0]=8;warm.phloPath="missing.phlo";
                 warm.environment.sunRadiance={3,4,5};
                 family.draw(id,warm);warm.cameraPosition[0]=2;family.draw(id,warm);
+                require(backend.preparedDeformation && backend.preparedDeformation == backend.drawnDeformation,
+                    "Unplanned collected draw used a different deformation version than its admission");
                 require(profile->samples==1 && profile->materials==1 &&
                     backend.environment.sunRadiance==warm.environment.sunRadiance,
                     "Collected draw resampled or dropped live lighting");
