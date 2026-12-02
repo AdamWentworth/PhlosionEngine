@@ -29,6 +29,11 @@ backends after initialization fails; an explicit API request never falls back.
 Opening a project incompatible with an already running editor reports that a
 restart with the project's renderer is required, before loading its plugin.
 
+The Qt editor saves rendering preferences per project in its workspace profile.
+Its renderer menu reopens the active scene and saves the new preference once
+the replacement presents a frame. A failed switch reopens the previous
+renderer. A bounded Qt launch uses project Auto unless `--renderer` is supplied.
+
 Standalone games embed the same JSON policy at configure time through
 `cmake/ProjectRenderers.cmake`, so packaging does not depend on a source checkout
 path. Changing enrollment requires reconfiguring/rebuilding the runtime.

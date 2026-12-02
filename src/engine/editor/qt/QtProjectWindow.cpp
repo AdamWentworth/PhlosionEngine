@@ -178,6 +178,23 @@ void ProjectWindow::setBeforeClose(std::function<void()> callback) {
     beforeClose_ = std::move(callback);
 }
 
+bool ProjectWindow::saveRendererPreference(const QString& renderer) {
+    if (!rememberWorkspace_) {
+        return false;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    settings.setValue(QStringLiteral("renderer"), renderer);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+QString savedRendererPreference(const QString& descriptor, const QString& stateDirectory) {
+    QSettings settings(workspaceSettingsPath(stateDirectory), QSettings::IniFormat);
+    settings.beginGroup(projectKey(canonicalProjectPath(descriptor)));
+    return settings.value(QStringLiteral("renderer"), QStringLiteral("auto")).toString();
+}
+
 void ProjectWindow::openProjectDialog() {
     const auto path = chooseProject(this, browserPaths_, descriptor_);
     if (!path.isEmpty()) {

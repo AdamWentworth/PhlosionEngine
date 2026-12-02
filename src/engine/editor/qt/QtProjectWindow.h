@@ -25,6 +25,7 @@ public:
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);
+    bool saveRendererPreference(const QString& renderer);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -45,6 +46,7 @@ private:
 };
 
 void showProjectOpenError(QWidget* parent, const QString& path, const QString& error, const QString& details = {});
+QString savedRendererPreference(const QString& descriptor, const QString& stateDirectory);
 QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const QString& currentDescriptor = {});
 ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths);
 

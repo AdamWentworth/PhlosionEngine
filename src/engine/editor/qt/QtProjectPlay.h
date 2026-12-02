@@ -34,6 +34,7 @@ struct ProjectPlayControls {
     std::function<bool()> busy;
     std::function<bool()> building;
     std::function<void(bool)> setGameplayBuilding;
+    std::function<void(const QString&)> setRenderer;
     std::function<void(const QString&, PlayLaunchResult)> launch;
 };
 

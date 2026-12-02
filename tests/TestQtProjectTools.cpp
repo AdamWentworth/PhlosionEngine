@@ -314,6 +314,27 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
         log.contains(QStringLiteral("Playing --api=vulkan --scene=fixture/alternate"));
 }
 
+bool rendererPreferences(const QString& fixture) {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        return false;
+    }
+    const auto first = sandbox.filePath(QStringLiteral("First.phlosion.project.json"));
+    const auto second = sandbox.filePath(QStringLiteral("Second.phlosion.project.json"));
+    const auto state = sandbox.filePath(QStringLiteral("Workspace"));
+    if (!QFile::copy(fixture, first) || !QFile::copy(fixture, second)) {
+        return false;
+    }
+    const qt::ProjectBrowserPaths paths{state, {}, {}};
+    qt::ProjectWindow window(first, QStringLiteral("First"), paths, true);
+    qt::ProjectWindow bounded(first, QStringLiteral("First"), paths, false);
+    return qt::savedRendererPreference(first, state) == QStringLiteral("auto") &&
+        window.saveRendererPreference(QStringLiteral("vulkan")) &&
+        !bounded.saveRendererPreference(QStringLiteral("d3d12")) &&
+        qt::savedRendererPreference(first, state) == QStringLiteral("vulkan") &&
+        qt::savedRendererPreference(second, state) == QStringLiteral("auto");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -336,6 +357,10 @@ int main(int argc, char** argv) {
     }
     if (!cookAndPlay(app.arguments().value(1), app.arguments().value(2))) {
         std::cerr << "Qt Cook & Play did not cook and play the selected scene.\n";
+        return 1;
+    }
+    if (!rendererPreferences(app.arguments().value(1))) {
+        std::cerr << "Qt renderer preferences did not stay scoped to the interactive project's workspace.\n";
         return 1;
     }
     return 0;

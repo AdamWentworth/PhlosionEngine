@@ -62,10 +62,11 @@ if (NOT configured STREQUAL "0")
     message(FATAL_ERROR "Standalone fixture configure failed: ${configure_output}\n${configure_errors}")
 endif()
 
+set(requested_renderer "${API}")
 function(check_launch id expected_exit)
     file(REMOVE "${record}" "${working_dir}/launch-record.tmp")
     execute_process(
-        COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" "--launch-play=${id}"
+        COMMAND "${EDITOR}" "--project=${project}" "--renderer=${requested_renderer}" "--launch-play=${id}"
             "--state-directory=${root}/profile" ${ARGN}
         TIMEOUT 55
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
@@ -111,3 +112,23 @@ check_launch(direct "0" --exit-after-play-launch)
 check_launch(build "0" --rebuild-gameplay --frames=4)
 check_launch(build-failed "1" --exit-after-play-launch)
 check_launch(unknown "1" --exit-after-play-launch)
+
+if (API STREQUAL "d3d12")
+    string(JSON descriptor SET "${descriptor}" rendering [=[{"windows":["vulkan","d3d12"]}]=])
+    file(WRITE "${project}" "${descriptor}")
+    set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${TEST_ROOT}/unavailable-vulkan-shaders")
+    set(requested_renderer auto)
+    check_launch(direct "0" --exit-after-play-launch)
+    file(READ "${TEST_ROOT}/direct-stderr.log" fallback_errors)
+    if (NOT fallback_errors MATCHES "vulkan initialization failed")
+        message(FATAL_ERROR "Auto did not attempt the first enrolled renderer before falling back")
+    endif()
+    file(RENAME "${TEST_ROOT}/direct-stdout.log" "${TEST_ROOT}/auto-fallback-stdout.log")
+    file(RENAME "${TEST_ROOT}/direct-stderr.log" "${TEST_ROOT}/auto-fallback-stderr.log")
+    set(requested_renderer vulkan)
+    check_launch(direct "1" --exit-after-play-launch)
+    file(READ "${TEST_ROOT}/direct-stderr.log" explicit_errors)
+    if (NOT explicit_errors MATCHES "vulkan initialization failed")
+        message(FATAL_ERROR "The explicit renderer failure was lost")
+    endif()
+endif()

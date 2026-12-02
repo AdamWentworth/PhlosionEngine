@@ -109,6 +109,7 @@ public:
 
     bool busy() const { return phase_ != Phase::Idle; }
     bool building() const { return phase_ == Phase::Building; }
+    void setRenderer(const QString& renderer) { api_ = renderer; }
 
     void setGameplayBuilding(bool building) {
         if (gameplayBuilding_ != building) {
@@ -439,6 +440,7 @@ ProjectPlayControls addProjectPlayControls(
         [controls] { return controls->busy(); },
         [controls] { return controls->building(); },
         [controls](bool building) { controls->setGameplayBuilding(building); },
+        [controls](const QString& renderer) { controls->setRenderer(renderer); },
         [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); }
     };
 }

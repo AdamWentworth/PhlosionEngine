@@ -7,6 +7,7 @@
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
+#include "engine/render/PreparationProgress.h"
 #include "engine/render/RendererPolicy.h"
 #include "engine/render/VulkanRenderBackend.h"
 #include "engine/render/WorldMaterialProfile.h"
@@ -23,6 +24,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -73,6 +75,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -104,25 +107,22 @@ struct ProjectModuleCopies {
     std::shared_ptr<GameplayPluginCopy> assetPreview;
 };
 
-std::string chooseRenderer(std::string_view projectJson, std::string_view requested) {
-    const auto policy = engine::render::parseRendererPolicy(projectJson);
-    if (requested != "auto" && requested != "d3d12" && requested != "vulkan") {
-        throw std::runtime_error("Choose --renderer=auto, --renderer=d3d12, or --renderer=vulkan.");
+void retainQtRenderers(std::vector<std::string>& renderers) {
+    std::erase_if(renderers, [](const std::string& name) { return name != "d3d12" && name != "vulkan"; });
+}
+
+QString rendererName(std::string_view id) {
+    if (id == "auto") {
+        return QStringLiteral("Auto");
     }
-    const auto renderers = engine::render::rendererCandidates(policy, requested);
-    const auto selected = std::ranges::find_if(renderers, [](const std::string& name) {
-        return name == "d3d12" || name == "vulkan";
-    });
-    if (selected == renderers.end()) {
-        throw std::runtime_error("The Qt editor requires a project that enrolls D3D12 or Vulkan.");
-    }
-    return *selected;
+    return id == "vulkan" ? QStringLiteral("Vulkan") : QStringLiteral("Direct3D 12");
 }
 
 class Project {
 public:
     Project(const std::filesystem::path& descriptorPath, std::string_view requestedRenderer,
-            std::string_view startupScene, bool copyModules, ProjectModuleCopies copies = {})
+            std::string_view startupScene, bool copyModules, ProjectModuleCopies copies = {},
+            bool savedRenderer = false)
         : path(descriptorPath), moduleCopies_(std::move(copies)) {
         std::string error;
         std::filesystem::path scenePath;
@@ -145,7 +145,23 @@ public:
              !resolveEditorPluginPath(path, descriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, pluginPath, &error))) {
             throw std::runtime_error(error);
         }
-        renderer = chooseRenderer(projectJson, requestedRenderer);
+        const auto policy = engine::render::parseRendererPolicy(projectJson);
+        enrolledRenderers = engine::render::availableRenderers(policy);
+        retainQtRenderers(enrolledRenderers);
+        if (enrolledRenderers.empty()) {
+            throw std::runtime_error("The Qt editor requires a project that enrolls D3D12 or Vulkan.");
+        }
+        rendererPreference = requestedRenderer;
+        if (savedRenderer && rendererPreference != "auto" &&
+            std::ranges::find(enrolledRenderers, rendererPreference) == enrolledRenderers.end()) {
+            rendererPreference = "auto";
+        }
+        if (rendererPreference != "auto" && rendererPreference != "d3d12" && rendererPreference != "vulkan") {
+            throw std::runtime_error("Choose --renderer=auto, --renderer=d3d12, or --renderer=vulkan.");
+        }
+        rendererCandidates = engine::render::rendererCandidates(policy, rendererPreference);
+        retainQtRenderers(rendererCandidates);
+        renderer = rendererCandidates.front();
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = loadRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules));
@@ -248,6 +264,9 @@ public:
 
     ProjectDescriptor descriptor;
     std::filesystem::path path;
+    std::vector<std::string> enrolledRenderers;
+    std::vector<std::string> rendererCandidates;
+    std::string rendererPreference;
     std::string renderer;
     engine::render::WorldMaterialProfile worldMaterialProfile;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
@@ -489,10 +508,10 @@ struct WorkspaceSnapshot {
 
 class SceneViewport final : public QWindow {
 public:
-    SceneViewport(Project& project, bool useVulkan, QLabel& status,
+    SceneViewport(Project& project, QLabel& status,
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
-        : project_(project), runtime_(project.runtime()), game_(runtime_, project.sdlGameInput(), launch.fixedDelta), useVulkan_(useVulkan),
+        : project_(project), runtime_(project.runtime()), game_(runtime_, project.sdlGameInput(), launch.fixedDelta),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), gameAspect_(launch.gameAspect), showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview) {
@@ -527,6 +546,7 @@ public:
     }
 
     void setStandaloneBusy(std::function<bool()> busy) { standaloneBusy_ = std::move(busy); }
+    void setRendererChanged(std::function<void(const QString&)> changed) { rendererChanged_ = std::move(changed); }
     void pauseForStandalone() {
         if (game_.playing()) {
             game_.togglePause();
@@ -1680,9 +1700,44 @@ private:
             : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning Scene") : QStringLiteral("Orbiting Scene"))
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
-            .arg(useVulkan_ ? QStringLiteral("Vulkan") : QStringLiteral("D3D12"))
+            .arg(rendererName(project_.renderer))
             .arg(pixelSize_.width()).arg(pixelSize_.height())
             .arg(qRound(devicePixelRatio() * 100.0)).arg(input));
+    }
+
+    void initializeRenderer(HWND hwnd, const QSize& size) {
+        const engine::render::Win32RenderWindow window{hwnd};
+        // Recreating a native surface keeps the backend that owns the runtime's
+        // render resources. A backend change reopens the workspace instead.
+        const auto candidates = rendererInitialized_
+            ? std::span<const std::string>(&project_.renderer, 1)
+            : std::span<const std::string>(project_.rendererCandidates);
+        std::string failures;
+        for (const auto& candidate : candidates) {
+            try {
+                if (candidate == "vulkan") {
+                    renderer_ = std::make_unique<VulkanRenderBackend>(
+                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
+                } else {
+                    renderer_ = std::make_unique<D3D12RenderBackend>(
+                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
+                }
+            } catch (const engine::render::PreparationCancelled&) {
+                throw;
+            } catch (const std::exception& error) {
+                const auto failure = candidate + " initialization failed. " + error.what();
+                std::cerr << "[Qt Renderer] " << failure << '\n';
+                failures += "\n" + failure;
+                continue;
+            }
+            project_.renderer = candidate;
+            rendererInitialized_ = true;
+            if (rendererChanged_) {
+                rendererChanged_(QString::fromStdString(candidate));
+            }
+            return;
+        }
+        throw std::runtime_error("The Qt editor could not initialize its renderer." + failures);
     }
 
     void renderFrame() {
@@ -1698,14 +1753,7 @@ private:
             }
             const QSize size(static_cast<int>(client.right), static_cast<int>(client.bottom));
             if (!renderer_) {
-                const engine::render::Win32RenderWindow window{hwnd};
-                if (useVulkan_) {
-                    renderer_ = std::make_unique<VulkanRenderBackend>(
-                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
-                } else {
-                    renderer_ = std::make_unique<D3D12RenderBackend>(
-                        window, size.width(), size.height(), true, std::string{}, project_.worldMaterialProfile);
-                }
+                initializeRenderer(hwnd, size);
                 sceneNeedsPrewarm_ = true;
                 updateGameControls();
             } else if (size != pixelSize_) {
@@ -1858,7 +1906,6 @@ private:
     Project& project_;
     IEditorProjectRuntime& runtime_;
     qt::GamePreview game_;
-    bool useVulkan_;
     QPointer<QLabel> status_;
     QPointer<QStatusBar> statusBar_;
     QPointer<qt::ProjectWindow> workspace_;
@@ -1888,6 +1935,7 @@ private:
     const bool showOpenError_;
     std::function<bool(int)> openScene_;
     std::function<bool()> standaloneBusy_;
+    std::function<void(const QString&)> rendererChanged_;
     std::function<void()> firstPresent_;
     std::vector<std::pair<int, int>> sceneOpens_;
     std::size_t nextSceneOpen_ = 0;
@@ -1910,6 +1958,7 @@ private:
     bool closed_ = false;
     IEditorProjectRuntime* previewRuntime_ = nullptr;
     bool presented_ = false;
+    bool rendererInitialized_ = false;
     bool sceneNeedsPrewarm_ = true;
     bool holdFrameLimit_ = false;
     bool startOnFirstFrame_;
@@ -1917,11 +1966,11 @@ private:
 
 struct ProjectView {
     SceneViewport& viewport;
+    QMenu& edit;
     qt::ProjectPlayControls play;
 };
 
 ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const LaunchOptions& launch, bool showOpenError) {
-    const bool useVulkan = project.renderer == "vulkan";
     window.setWindowTitle(QStringLiteral("Phlosion Editor — %1")
         .arg(QString::fromStdString(project.descriptor.displayName)));
     const auto available = window.screen()->availableGeometry().adjusted(16, 44, -16, -16);
@@ -2000,7 +2049,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* back = new QPushButton(QStringLiteral("Back to Scene"), central);
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
-    auto* sceneWindow = new SceneViewport(project, useVulkan, *status, window, *undo, *redo, launch, showOpenError);
+    auto* sceneWindow = new SceneViewport(project, *status, window, *undo, *redo, launch, showOpenError);
     auto* viewport = new ViewportFrame(sceneWindow, *central);
     window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] { if (viewport) viewport->closeProject(); });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, sceneWindow, &SceneViewport::closeProject);
@@ -2028,6 +2077,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         project.path, QString::fromStdString(project.renderer), descriptor.startupSceneId,
         [sceneWindow] { sceneWindow->pauseForStandalone(); });
     sceneWindow->setStandaloneBusy(std::move(play.busy));
+    sceneWindow->setRendererChanged(std::move(play.setRenderer));
     sceneWindow->bindScenePicker(*scenePicker,
         [&, scenePicker, sceneWindow, sceneHierarchy, assets, commands, activeIndex = startupIndex,
             setCookScene = std::move(play.selectScene)](int index) mutable {
@@ -2049,7 +2099,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
             }
             return true;
         }, launch.sceneOpens);
-    return {*sceneWindow, std::move(play)};
+    return {*sceneWindow, *edit, std::move(play)};
 }
 
 struct GameplayControls {
@@ -2096,6 +2146,34 @@ GameplayControls addGameplayControls(qt::ProjectWindow& window, EditorGameplayRe
     return {rebuild, status, output};
 }
 
+QActionGroup& addRendererPreferences(QMenu& edit, const Project& project, const std::string& preference,
+                                     std::string& request) {
+    auto* rendering = edit.addMenu(QStringLiteral("&Preferences"))->addMenu(QStringLiteral("&Rendering"));
+    auto* choices = new QActionGroup(rendering);
+    const auto add = [&](const std::string& id) {
+        auto* action = rendering->addAction(rendererName(id));
+        action->setData(QString::fromStdString(id));
+        action->setCheckable(true);
+        choices->addAction(action);
+        action->setChecked(id == preference);
+    };
+    add("auto");
+    for (const auto& id : project.enrolledRenderers) {
+        add(id);
+    }
+    QObject::connect(choices, &QActionGroup::triggered, rendering, [&](const QAction* action) {
+        request = action->data().toString().toStdString();
+    });
+    return *choices;
+}
+
+struct PreviousWorkspace {
+    ProjectModuleCopies modules;
+    std::string renderer;
+    // Empty for gameplay reloads. A renderer preference is saved after presentation.
+    std::string newRendererPreference;
+};
+
 int runProject(QApplication& application, const QString& descriptorPath, const qt::ProjectBrowserPaths& paths,
                std::string_view renderer, std::string_view startupScene, LaunchOptions launch, bool showOpenError) {
     const bool interactive = launch.interactive();
@@ -2108,15 +2186,24 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     if (launch.rebuildGameplay && !reload.available()) {
         throw std::runtime_error(reload.status().empty() ? "The project does not configure gameplay reload." : reload.status());
     }
-    auto project = std::make_unique<Project>(path, renderer, startupScene, reload.available());
+    const bool readPreference = interactive && renderer.empty();
+    auto requestedRenderer = renderer.empty() ? std::string("auto") : std::string(renderer);
+    if (readPreference) {
+        requestedRenderer = qt::savedRendererPreference(descriptorPath, paths.stateDirectory).toStdString();
+    }
+    auto project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
+                                             ProjectModuleCopies{}, readPreference);
     if (!launch.standalonePlayId.isEmpty() &&
         std::ranges::find(project->descriptor.playConfigurations, launch.standalonePlayId.toStdString(),
                           &PlayConfiguration::id) == project->descriptor.playConfigurations.end()) {
         throw std::runtime_error("Unknown play configuration: " + launch.standalonePlayId.toStdString());
     }
     std::optional<WorkspaceSnapshot> workspace;
-    // Keep the previous module files until the new runtime presents a frame.
-    std::optional<ProjectModuleCopies> previousModules;
+    std::optional<PreviousWorkspace> previous;
+    std::string rendererPreference = project->rendererPreference;
+    std::string requestedSwitch;
+    std::string rendererRecovery;
+    bool migratePreference = readPreference && requestedRenderer != rendererPreference;
     bool rebuildFailed = false;
     constexpr int replaceWorkspace = 23;
     for (;;) {
@@ -2125,7 +2212,10 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
         std::string activationError;
         try {
             qt::ProjectWindow window(descriptorPath, QString::fromStdString(project->descriptor.displayName), paths, interactive);
-            auto [viewport, play] = configureWindow(window, *project, launch, showOpenError && !previousModules);
+            auto [viewport, edit, play] = configureWindow(window, *project, launch, showOpenError && !previous);
+            QActionGroup* rendererMenu = interactive ? &addRendererPreferences(edit, *project,
+                previous && !previous->newRendererPreference.empty() ? previous->newRendererPreference : rendererPreference,
+                requestedSwitch) : nullptr;
             std::optional<GameplayControls> controls;
             if (reload.available()) {
                 controls = addGameplayControls(window, reload);
@@ -2139,29 +2229,78 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 window.restoreWorkspace();
             }
             viewport.holdFrameLimit((verifyRebuild && launch.rebuildGameplay) || !launch.standalonePlayId.isEmpty());
-            if (previousModules) {
-                viewport.setFirstPresent([&] {
-                    previousModules.reset();
-                    reload.reloaded(true, {});
-                    window.statusBar()->showMessage(QString::fromStdString(reload.status()), 8000);
-                    std::cout << "[Qt Gameplay] restored scene=" << workspace->sceneId << '\n' << std::flush;
-                });
-            } else if (rebuildFailed) {
-                viewport.setFirstPresent([&] {
+            const auto saveRenderer = [&](const std::string& preference) {
+                rendererPreference = preference;
+                if (!window.saveRendererPreference(QString::fromStdString(preference))) {
+                    window.statusBar()->showMessage(QStringLiteral("The renderer is active. The preference could not be saved."), 10000);
+                    return;
+                }
+                window.statusBar()->showMessage(QStringLiteral("Active renderer: %1").arg(rendererName(project->renderer)), 8000);
+            };
+            viewport.setFirstPresent([&] {
+                if (previous) {
+                    if (previous->newRendererPreference.empty()) {
+                        reload.reloaded(true, {});
+                        window.statusBar()->showMessage(QString::fromStdString(reload.status()), 8000);
+                        std::cout << "[Qt Gameplay] restored scene=" << workspace->sceneId << '\n' << std::flush;
+                    } else {
+                        saveRenderer(previous->newRendererPreference);
+                        std::cout << "[Qt Renderer] switched to " << project->renderer
+                            << " scene=" << workspace->sceneId << '\n' << std::flush;
+                    }
+                    previous.reset();
+                } else if (!rendererRecovery.empty()) {
+                    window.statusBar()->showMessage(QString::fromStdString(rendererRecovery), 12000);
+                    rendererRecovery.clear();
+                } else if (rebuildFailed) {
                     std::cout << "[Qt Gameplay] restored previous module scene=" << workspace->sceneId << '\n' << std::flush;
                     rebuildFailed = verifyRebuild;
                     if (verifyRebuild && !launch.standalonePlayId.isEmpty()) {
                         QCoreApplication::exit(1);
                     }
-                });
-            }
+                } else if (migratePreference) {
+                    migratePreference = false;
+                    saveRenderer(rendererPreference);
+                }
+            });
+
+            const auto replace = [&](WorkspaceSnapshot state, std::string newPreference) {
+                workspace = std::move(state);
+                previous = PreviousWorkspace{project->moduleCopies(), project->renderer, std::move(newPreference)};
+                launch.rebuildGameplay = false;
+                launch.playGamePreview = false;
+                launch.gamePreview.clear();
+                QCoreApplication::exit(replaceWorkspace);
+            };
 
             bool startupBuildIssued = false;
-            QString lastStatus;
+            auto lastStatus = QString::fromStdString(reload.status());
             QTimer buildTimer;
-            if (controls || !launch.standalonePlayId.isEmpty()) {
+            if (rendererMenu || controls || !launch.standalonePlayId.isEmpty()) {
                 QObject::connect(&buildTimer, &QTimer::timeout, &window, [&] {
-                    if (previousModules) {
+                    if (previous) {
+                        return;
+                    }
+                    if (!requestedSwitch.empty() && !reload.building() && !reload.ready() &&
+                        !launch.rebuildGameplay && viewport.canReload()) {
+                        const auto next = std::exchange(requestedSwitch, {});
+                        const auto& first = next == "auto" ? project->enrolledRenderers.front() : next;
+                        if (first == project->renderer) {
+                            saveRenderer(next);
+                        } else {
+                            try {
+                                auto state = viewport.snapshot();
+                                replacement = std::make_unique<Project>(path, next, state.sceneId,
+                                    reload.available(), project->moduleCopies());
+                                replace(std::move(state), next);
+                            } catch (const std::exception& error) {
+                                for (auto* action : rendererMenu->actions()) {
+                                    action->setChecked(action->data().toString().toStdString() == rendererPreference);
+                                }
+                                window.statusBar()->showMessage(QStringLiteral("Renderer switch failed. %1")
+                                    .arg(QString::fromUtf8(error.what())), 12000);
+                            }
+                        }
                         return;
                     }
                     if (play.setGameplayBuilding) {
@@ -2222,12 +2361,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                                 replacement.reset();
                                 return;
                             }
-                            workspace = std::move(state);
-                            previousModules = project->moduleCopies();
-                            launch.rebuildGameplay = false;
-                            launch.playGamePreview = false;
-                            launch.gamePreview.clear();
-                            QCoreApplication::exit(replaceWorkspace);
+                            replace(std::move(state), {});
                         } catch (const std::exception& error) {
                             reload.reloaded(false, std::string(error.what()) + " Current version kept.");
                             window.statusBar()->showMessage(QString::fromStdString(reload.status()), 10000);
@@ -2241,19 +2375,25 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             exitCode = application.exec();
             activationError = viewport.renderError();
         } catch (const std::exception& error) {
-            if (!previousModules || replacement) {
+            if (!previous || replacement) {
                 throw;
             }
             activationError = error.what();
         }
         if (exitCode == replaceWorkspace && replacement) {
             project = std::move(replacement);
-        } else if (exitCode != 0 && previousModules) {
-            auto lastGood = std::move(*previousModules);
-            previousModules.reset();
-            project = std::make_unique<Project>(path, project->renderer, workspace->sceneId, true, std::move(lastGood));
-            reload.reloaded(false, activationError + " Previous version restored.");
-            rebuildFailed = true;
+        } else if (exitCode != 0 && previous) {
+            auto lastGood = std::move(*previous);
+            previous.reset();
+            project = std::make_unique<Project>(path, lastGood.renderer, workspace->sceneId,
+                                                 reload.available(), std::move(lastGood.modules));
+            if (lastGood.newRendererPreference.empty()) {
+                reload.reloaded(false, activationError + " Previous version restored.");
+                rebuildFailed = true;
+            } else {
+                rendererRecovery = "Renderer switch failed. Previous renderer restored. " + activationError;
+                std::cerr << "[Qt Renderer] " << rendererRecovery << '\n';
+            }
         } else {
             return verifyRebuild && rebuildFailed ? 1 : exitCode;
         }
@@ -2294,6 +2434,10 @@ int main(int argc, char** argv) {
     const bool showOpenError = parser.isSet(showOpenErrorOption);
     try {
         LaunchOptions launch;
+        const auto renderer = parser.isSet(rendererOption) ? parser.value(rendererOption).toStdString() : std::string{};
+        if (parser.isSet(rendererOption) && renderer.empty()) {
+            throw std::runtime_error("Choose --renderer=auto, --renderer=d3d12, or --renderer=vulkan.");
+        }
         launch.rebuildGameplay = parser.isSet(rebuildOption);
         launch.standalonePlayId = parser.value(launchPlayOption);
         launch.exitAfterPlayLaunch = parser.isSet(exitAfterPlayOption);
@@ -2400,7 +2544,7 @@ int main(int argc, char** argv) {
             }
             descriptorPath = QDir::cleanPath(QFileInfo(descriptorPath).absoluteFilePath());
             try {
-                return runProject(application, descriptorPath, browserPaths, parser.value(rendererOption).toStdString(),
+                return runProject(application, descriptorPath, browserPaths, renderer,
                                   startupScene.toStdString(), launch, showOpenError || chooseAtStartup);
             } catch (const std::exception& error) {
                 std::cerr << "[Phlosion Qt Editor] " << error.what() << '\n';

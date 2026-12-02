@@ -119,12 +119,22 @@ the project, starts the supplied editor with the project descriptor and
 workspace options, and exits after starting the editor. The browser shows the
 script's diagnostic output when setup fails. Cyberpunk uses this handoff to
 prepare its content and stage its plugins.
+Omit `--renderer` from an ordinary Qt handoff so the editor can use the
+project's saved preference.
 
 Other projects open directly. Use `--project=<path>` for a preconfigured
 project environment or an automated run.
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
-viewport focus. With the fixture open, select **Marker** in Scene or Hierarchy.
+viewport focus. Use **Edit > Preferences > Rendering** to change the renderer
+for the current project. **Auto** uses the project's enrollment order and
+tries the remaining enrolled backends if initialization fails. A successful
+switch reopens the active scene with its camera, selection, and dock layout,
+then saves the preference in the workspace profile. If the switch fails,
+Qt restores the previous renderer. An explicit `--renderer` overrides the
+saved preference, and bounded runs start from Auto by default.
+
+With the fixture open, select **Marker** in Scene or Hierarchy.
 Choose **Move**, **Rotate**, or **Scale** in the Scene toolbar. With the viewport
 focused, use **W**, **E**, or **R**. Red, green, and blue handles edit X, Y, and Z.
 The center diamond moves in the X/Y plane in Move mode and scales all three axes
