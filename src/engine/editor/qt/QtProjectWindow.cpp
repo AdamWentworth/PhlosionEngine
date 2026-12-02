@@ -18,6 +18,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSet>
@@ -246,9 +247,16 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
     if (!project.isFile() || project.fileName().compare(QStringLiteral("phlosion.project.json"), Qt::CaseInsensitive) != 0) {
         return ProjectSetupResult::Unavailable;
     }
-    const auto setup = project.dir().filePath(QStringLiteral("tools/Launch-QtEditor.ps1"));
-    if (!QFileInfo(setup).isFile()) {
-        return ProjectSetupResult::Unavailable;
+    auto setup = project.dir().filePath(QStringLiteral("tools/Launch-QtEditor.ps1"));
+    const bool usesQtSetup = QFileInfo(setup).isFile();
+    if (!usesQtSetup) {
+        setup = project.dir().filePath(QStringLiteral("tools/Launch-Editor.ps1"));
+        if (!QFileInfo(setup).isFile()) {
+            setup = project.dir().filePath(QStringLiteral("tools/launch_editor.ps1"));
+            if (!QFileInfo(setup).isFile()) {
+                return ProjectSetupResult::Unavailable;
+            }
+        }
     }
 
     QProgressDialog progress(QStringLiteral("Preparing %1…").arg(project.dir().dirName()), {}, 0, 0, parent);
@@ -261,14 +269,30 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
     QProcess process;
     process.setWorkingDirectory(project.absolutePath());
     process.setProgram(QStringLiteral("powershell.exe"));
-    QStringList arguments{
-        QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-File"), setup,
-        QStringLiteral("-EditorExecutable"), QCoreApplication::applicationFilePath(),
-        QStringLiteral("-Configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION),
-        QStringLiteral("-StateDirectory"), paths.stateDirectory
-    };
-    if (!paths.projectsDirectory.isEmpty()) {
-        arguments.append({QStringLiteral("-ProjectsDirectory"), paths.projectsDirectory});
+    QStringList arguments{QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive")};
+    if (usesQtSetup) {
+        arguments.append({
+            QStringLiteral("-File"), setup,
+            QStringLiteral("-EditorExecutable"), QCoreApplication::applicationFilePath(),
+            QStringLiteral("-Configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION),
+            QStringLiteral("-StateDirectory"), paths.stateDirectory
+        });
+        if (!paths.projectsDirectory.isEmpty()) {
+            arguments.append({QStringLiteral("-ProjectsDirectory"), paths.projectsDirectory});
+        }
+    } else {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("PHLOSION_LEGACY_PROJECT_LAUNCHER"), QDir::toNativeSeparators(setup));
+        process.setProcessEnvironment(environment);
+        arguments.append({QStringLiteral("-Command"), QStringLiteral(
+            "$ErrorActionPreference = 'Stop'; "
+            "$launcher = Get-Command -Name $env:PHLOSION_LEGACY_PROJECT_LAUNCHER; "
+            "$env:PHLOSION_LEGACY_PROJECT_LAUNCHER = $null; "
+            "$options = @{}; "
+            "if ($launcher.Parameters -and $launcher.Parameters.ContainsKey('Detached')) { $options.Detached = $true }; "
+            "& $launcher @options; "
+            "if (!$?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+        )});
     }
     process.setArguments(arguments);
     process.setProcessChannelMode(QProcess::MergedChannels);

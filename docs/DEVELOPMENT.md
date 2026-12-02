@@ -107,9 +107,10 @@ The project browser shows recently opened projects and the built sample. Use
 list `phlosion.project.json` files in that directory and its immediate
 subdirectories. **File > Open Project** uses the same browser.
 
-Run `tools/Install-EditorPicker.ps1 -Qt` to add **Phlosion Qt Editor**
-shortcuts on the Desktop and Start menu. These shortcuts discover projects in
-the workstation's sibling `Games` directory.
+Run `tools/Install-EditorPicker.ps1` to add **Phlosion Editor** shortcuts
+on the Desktop and Start menu. The Qt picker discovers projects in the
+workstation's sibling `Games` directory. Use `-LegacyPicker` to install a
+separate shortcut for the original Windows picker.
 
 When you choose a project's `phlosion.project.json`, Qt runs
 `tools/Launch-QtEditor.ps1` if the project provides it. The script receives
@@ -122,8 +123,10 @@ prepare its content and stage its plugins.
 Omit `--renderer` from an ordinary Qt handoff so the editor can use the
 project's saved preference.
 
-Other projects open directly. Use `--project=<path>` for a preconfigured
-project environment or an automated run.
+If a project only supplies `tools/Launch-Editor.ps1` or
+`tools/launch_editor.ps1`, the picker uses that project's launcher and its
+editor choice. Projects without a setup script open directly in Qt. Use
+`--project=<path>` for a preconfigured project environment or an automated run.
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. Use **Edit > Preferences > Rendering** to change the renderer

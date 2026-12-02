@@ -2,14 +2,16 @@
 param(
     [switch]$ListProjects,
     [switch]$SmokeTest,
-    [switch]$Qt
+    [switch]$Qt,
+    [switch]$LegacyPicker
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Qt -and $LegacyPicker) { throw 'Choose either -Qt or -LegacyPicker.' }
 $engineRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $gamesRoot = [IO.Path]::GetFullPath((Join-Path $engineRoot '../../Games'))
 
-if ($Qt -and -not $ListProjects) {
+if (!$LegacyPicker -and !$ListProjects) {
     $editor = Join-Path $engineRoot 'build/RelWithDebInfo/qt-editor/PhlosionQtEditor.exe'
     if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
         throw "Build the Qt editor with cmake --build --preset qt-editor. Expected: $editor"

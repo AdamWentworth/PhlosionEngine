@@ -221,7 +221,7 @@ bool projectSetup() {
     if (!sandbox.isValid()) {
         return false;
     }
-    const QDir project(sandbox.filePath(QStringLiteral("Project with spaces")));
+    const QDir project(sandbox.filePath(QStringLiteral("Project's tools with spaces")));
     const auto descriptor = project.filePath(QStringLiteral("phlosion.project.json"));
     const qt::ProjectBrowserPaths paths{sandbox.filePath(QStringLiteral("Workspace profile")), sandbox.path(), {}};
     QWidget parent;
@@ -241,6 +241,19 @@ bool projectSetup() {
         return script.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
             script.write(parameters) == parameters.size() && script.write(body) == body.size();
     };
+    const auto legacyPath = project.filePath(QStringLiteral("tools/launch_editor.ps1"));
+    const auto writeLegacyLauncher = [&](const QByteArray& body) {
+        QFile script(legacyPath);
+        return script.open(QIODevice::WriteOnly | QIODevice::Truncate) && script.write(body) == body.size();
+    };
+    if (qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Unavailable ||
+        !writeLegacyLauncher(R"(
+        param([switch]$Detached)
+        if (!$Detached -or $env:PHLOSION_LEGACY_PROJECT_LAUNCHER) { throw 'Legacy handoff mismatch' }
+        [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'legacy-result.txt'), 'detached')
+)")) {
+        return false;
+    }
     if (!writeLauncher(R"(
         $result = @{
             editor=$EditorExecutable; config=$Configuration
@@ -255,11 +268,13 @@ bool projectSetup() {
         return false;
     }
     const auto values = QJsonDocument::fromJson(report.readAll()).object();
+    const auto legacyResult = project.filePath(QStringLiteral("legacy-result.txt"));
     if (values.value(QStringLiteral("editor")).toString() != QCoreApplication::applicationFilePath() ||
         values.value(QStringLiteral("config")).toString() != QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION) ||
         values.value(QStringLiteral("state")).toString() != paths.stateDirectory ||
         values.value(QStringLiteral("projects")).toString() != paths.projectsDirectory ||
-        QDir::fromNativeSeparators(values.value(QStringLiteral("directory")).toString()) != project.path()) {
+        QDir::fromNativeSeparators(values.value(QStringLiteral("directory")).toString()) != project.path() ||
+        QFileInfo::exists(legacyResult)) {
         return false;
     }
     if (!writeLauncher("Write-Output 'Fixture setup failed'\r\nexit 7\r\n")) {
@@ -275,6 +290,26 @@ bool projectSetup() {
         }
     });
     inspect.start(10);
+    if (qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Failed || !explained ||
+        QFileInfo::exists(legacyResult) || !QFile::remove(project.filePath(QStringLiteral("tools/Launch-QtEditor.ps1"))) ||
+        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+        return false;
+    }
+    QFile legacy(legacyResult);
+    if (!legacy.open(QIODevice::ReadOnly) || legacy.readAll() != "detached") {
+        return false;
+    }
+    legacy.close();
+    if (!QFile::remove(legacyResult) || !writeLegacyLauncher(R"(
+        [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'legacy-result.txt'), 'plain')
+)") || qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched ||
+        !legacy.open(QIODevice::ReadOnly) || legacy.readAll() != "plain") {
+        return false;
+    }
+    explained = false;
+    if (!writeLegacyLauncher("Write-Output 'Fixture setup failed'\r\nexit 7\r\n")) {
+        return false;
+    }
     return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
 }
 

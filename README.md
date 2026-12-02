@@ -110,7 +110,7 @@ enforce that split. See [engine boundaries](docs/ENGINE_BOUNDARIES.md),
 | Core and runtime | C++20, GLM | Systems, math, application and rendering interfaces |
 | Platform | SDL2, SDL2_ttf | Window, input and font integration |
 | Graphics | OpenGL, Vulkan, Direct3D 12, GLSL, HLSL, glslang | Native backends and shader compilation |
-| Editor | Dear ImGui docking | Native panels and render-surface presentation |
+| Editor | Qt Widgets and Dear ImGui docking | Native panels and render-surface presentation |
 | Scripting integration | Lua 5.4, sol2 | Runtime bindings; gameplay scripts stay with projects |
 | Resources | PHRC, fastgltf, stb, nlohmann-json | Cooked containers, model/image loading and structured data |
 | Collision | Jolt Physics | Opt-in static queries, kinematic character movement and sensor trigger sampling |
@@ -122,7 +122,8 @@ Dependencies and configuration are defined by [CMake](CMakeLists.txt),
 ## Quick Start (Windows)
 
 Install Visual Studio 2026 Build Tools with C++ support, CMake 4.2 or newer,
-and vcpkg; set `VCPKG_ROOT` to the vcpkg checkout. The manifest supplies Vulkan
+and vcpkg. Set `VCPKG_ROOT` to the vcpkg checkout and install a shared Qt 6
+MSVC x64 kit. The manifest supplies Vulkan
 headers/loader and glslang. Running the editor also needs a working graphics driver.
 Visual Studio 2022 and MSVC/Ninja alternatives are in the
 [development guide](docs/DEVELOPMENT.md).
@@ -130,9 +131,9 @@ Visual Studio 2022 and MSVC/Ninja alternatives are in the
 ```powershell
 git clone https://github.com/AdamWentworth/PhlosionEngine.git
 cd PhlosionEngine
-cmake --preset vs2026
-cmake --build --preset editor
-.\build\RelWithDebInfo\PhlosionEditor.exe
+cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build --preset qt-editor
+.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
 ```
 
 Launching without a project opens the project browser. Open a game's
@@ -142,14 +143,13 @@ assertions. Project plugins must match the editor's configuration and ABI.
 
 On the maintained Windows workstation, run `tools/Install-EditorPicker.ps1` once
 to create **Phlosion Editor** shortcuts on the Desktop and Start menu. The
-clickable picker discovers game projects under the sibling `Games` folder, lets
+Qt picker discovers game projects under the sibling `Games` folder, lets
 you browse for another project, and uses a game's launch script when present to
 prepare its editor. Daily use needs no terminal. The game launchers remain
 available for builds, diagnostics, and renderer-specific probes.
 
-The Windows Qt editor has its own project browser and optional Desktop and
-Start menu shortcuts. Build it with the Qt preset and install the shortcuts
-with `tools/Install-EditorPicker.ps1 -Qt`. [Qt editor setup](docs/DEVELOPMENT.md#qt-widgets-editor)
+Use `tools/Install-EditorPicker.ps1 -LegacyPicker` for a separate shortcut to
+the original picker. [Qt editor setup](docs/DEVELOPMENT.md#qt-widgets-editor)
 
 ## Use from a Game
 
