@@ -1,5 +1,7 @@
 #include "engine/editor/qt/QtSceneCamera.h"
 
+#include <nlohmann/json.hpp>
+
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -106,6 +108,24 @@ bool testRememberedView() {
     return camera.viewPose().position == home.position && camera.viewPose().target == home.target;
 }
 
+bool testCameraJson() {
+    using engine::editor::qt::readSceneCameraJson;
+    using engine::editor::qt::sceneCameraJson;
+    SceneCamera camera;
+    camera.orbit(42, -22);
+    camera.pan(5, 14, 720);
+    const auto before = camera.viewPose();
+    const auto parsed = readSceneCameraJson(sceneCameraJson(before).dump());
+    SceneCamera restored;
+    return parsed && restored.restoreView(*parsed) && restored.viewPose().position == before.position &&
+        restored.viewPose().target == before.target &&
+        !readSceneCameraJson(R"({"position":[0,0,0],"target":[0,0,0]})") &&
+        !readSceneCameraJson(R"({"position":[0,0],"target":[0,0,0]})") &&
+        !readSceneCameraJson(R"({"position":[0,0,1],"target":[0,0,"0"]})") &&
+        !readSceneCameraJson(R"({"position":[0,0,1e90],"target":[0,0,0]})") &&
+        !readSceneCameraJson(R"({"position":[0,0,1],"target":[0,0,0],"extra":42})");
+}
+
 bool testAssetFraming() {
     using engine::editor::qt::assetPreviewHome;
     const EditorSceneCameraPose lens{.verticalFovDegrees = 37, .farPlane = 100};
@@ -148,6 +168,10 @@ int main() {
     }
     if (!testRememberedView()) {
         std::cerr << "A remembered Scene camera must preserve the authored lens and reset pose.\n";
+        return 1;
+    }
+    if (!testCameraJson()) {
+        std::cerr << "A pasted camera must restore the exact pose and reject invalid coordinates.\n";
         return 1;
     }
     if (!testAssetFraming()) {

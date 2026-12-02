@@ -30,6 +30,7 @@
 #include "QtScenePlanReview.h"
 
 #include <glm/gtc/type_ptr.hpp>
+#include <nlohmann/json.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -38,12 +39,14 @@
 #include <QCheckBox>
 #include <QCommandLineParser>
 #include <QComboBox>
+#include <QClipboard>
 #include <QCursor>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -833,6 +836,34 @@ public:
         connect(&translateSelection, &QAction::triggered, this, &SceneViewport::translateSelectedObjects);
         connect(&reviewPlan, &QAction::triggered, this, &SceneViewport::reviewTransformPlan);
         connect(&reviewPlacement, &QAction::triggered, this, &SceneViewport::reviewAssetPlacement);
+        refreshPlacementControls();
+    }
+
+    void bindCameraActions(QAction& copy, QAction& paste) {
+        copyCamera_ = &copy;
+        pasteCamera_ = &paste;
+        connect(&copy, &QAction::triggered, this, [this] {
+            if (editingScene()) {
+                QGuiApplication::clipboard()->setText(QString::fromStdString(qt::sceneCameraJson(camera_.viewPose()).dump()));
+                showMessage(QStringLiteral("Scene camera copied."), 3000);
+            }
+        });
+        connect(&paste, &QAction::triggered, this, [this] {
+            if (!editingScene()) {
+                return;
+            }
+            const auto text = QGuiApplication::clipboard()->text().toUtf8();
+            const auto pose = qt::readSceneCameraJson(std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
+            if (!pose) {
+                showMessage(QStringLiteral("Copy a Scene camera with valid position and target coordinates."), 5000);
+                return;
+            }
+            cancelDrag();
+            releasePointer();
+            camera_.restoreView(*pose);
+            hoveredHandle_.reset();
+            showMessage(QStringLiteral("Scene camera restored."), 3000);
+        });
         refreshPlacementControls();
     }
 
@@ -2115,6 +2146,10 @@ private:
         if (reviewPlacement_) {
             reviewPlacement_->setEnabled(editing && assets_);
         }
+        if (copyCamera_ && pasteCamera_) {
+            copyCamera_->setEnabled(editing);
+            pasteCamera_->setEnabled(editing);
+        }
         if (inspector_) {
             inspector_->setEnabled(editing);
             inspector_->showObject(object, selectedIds_.size(), selectionEnabledState());
@@ -2604,6 +2639,8 @@ private:
     QPointer<QAction> translateSelection_;
     QPointer<QAction> reviewPlan_;
     QPointer<QAction> reviewPlacement_;
+    QPointer<QAction> copyCamera_;
+    QPointer<QAction> pasteCamera_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2735,6 +2772,9 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
+    auto* cameraMenu = view->addMenu(QStringLiteral("Scene &Camera"));
+    auto* copyCamera = cameraMenu->addAction(QStringLiteral("&Copy Pose"));
+    auto* pasteCamera = cameraMenu->addAction(QStringLiteral("&Paste Pose"));
     auto* undo = edit->addAction(QStringLiteral("&Undo Scene Edit"));
     auto* redo = edit->addAction(QStringLiteral("&Redo Scene Edit"));
     undo->setShortcuts(QKeySequence::Undo);
@@ -2789,6 +2829,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
     sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan, *reviewPlacement);
+    sceneWindow->bindCameraActions(*copyCamera, *pasteCamera);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
@@ -3235,6 +3276,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption sceneOption(QStringLiteral("scene"), QStringLiteral("Open this project scene at startup"), QStringLiteral("id"));
     const QCommandLineOption cameraPositionOption(QStringLiteral("scene-camera-position"), QStringLiteral("Set the starting Scene camera position"), QStringLiteral("x,y,z"));
     const QCommandLineOption cameraTargetOption(QStringLiteral("scene-camera-target"), QStringLiteral("Set the starting Scene camera target"), QStringLiteral("x,y,z"));
+    const QCommandLineOption cameraFileOption(QStringLiteral("scene-camera-file"),
+        QStringLiteral("Load the starting Scene camera position and target from JSON"), QStringLiteral("path"));
     const QCommandLineOption selectObjectOption(QStringLiteral("select-object"), QStringLiteral("Select a Scene object by stable ID. Repeat for a group."), QStringLiteral("id"));
     const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
     const QCommandLineOption sceneTransformScriptOption(QStringLiteral("scene-transform-script"),
@@ -3290,7 +3333,7 @@ int main(int argc, char** argv) {
         QStringLiteral("Cook the saved scene into a new directory"), QStringLiteral("directory"));
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
-    parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption,
+    parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
                        selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
@@ -3313,6 +3356,23 @@ int main(int argc, char** argv) {
         }
         if (parser.isSet(cameraTargetOption)) {
             launch.sceneCameraTarget = parseCameraPoint(parser, cameraTargetOption);
+        }
+        if (parser.isSet(cameraFileOption)) {
+            if (launch.sceneCameraPosition || launch.sceneCameraTarget || parser.isSet(playOption) ||
+                parser.isSet(assetOption) || parser.isSet(cookedCaptureOption) || parser.isSet(cookedExportOption)) {
+                throw std::runtime_error("--scene-camera-file sets the starting Scene view by itself.");
+            }
+            QFile file(parser.value(cameraFileOption));
+            if (!file.open(QIODevice::ReadOnly)) {
+                throw std::runtime_error("Could not read the Scene camera file. " + file.errorString().toStdString());
+            }
+            const auto bytes = file.read(qt::maxSceneCameraJsonBytes + 1);
+            const auto pose = qt::readSceneCameraJson(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+            if (!pose || file.error() != QFileDevice::NoError) {
+                throw std::runtime_error("The Scene camera requires valid JSON with distinct position and target coordinates.");
+            }
+            launch.sceneCameraPosition = pose->position;
+            launch.sceneCameraTarget = pose->target;
         }
         for (const auto& value : parser.values(selectObjectOption)) {
             const auto id = value.toUtf8();

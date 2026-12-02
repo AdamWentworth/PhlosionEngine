@@ -120,6 +120,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     cooked_baseline = {}
     game_baseline = {}
     previews = {}
+    alternate_views = {}
+    camera = {"position": [-4, 3, 4], "target": [0, 0.5, 0]}
     async with Client(read_only, read_timeout_seconds=125) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
@@ -191,17 +193,29 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         if qt_editor is not None:
             renderers = ("d3d12", "vulkan") if sys.platform == "win32" else ("vulkan",)
             await rejects(client, "record_viewport_performance", {"preview_id": "fixture/missing"}, "No unique Game scenario")
+            await rejects(client, "capture_viewport",
+                          {"renderer": "vulkan", "camera": {"position": [1, 2, 3], "target": [1, 2, 3]}},
+                          "distinct position and target")
             single = await call(client, "prepare_transforms", {"edits": requested[:1]})
             for renderer in renderers:
-                for view, params in (("Scene", {}), ("Game", {"preview_id": scenario["id"]})):
+                for view, params in (("Scene", {"camera": camera}), ("Game", {"preview_id": scenario["id"]})):
                     perf = await call(client, "record_viewport_performance",
                                       {"renderer": renderer, "seconds": 1, **params})
                     assert perf["schema"] == "phlosion-performance-summary-v1" and "frames" not in perf
                     assert perf["context"]["view"] == view and perf["context"]["backend"] == renderer
                     assert perf["warmup_seconds"] == 2 and perf["recorded_seconds"] >= 1 - 1e-6
+                    if view == "Scene":
+                        assert perf["starting_setup"]["camera_position"] == camera["position"]
+                        assert perf["starting_setup"]["camera_target"] == camera["target"]
                     frame = perf["frame"]
                     assert frame["samples"] > 0 and 0 < frame["p50_ms"] <= frame["p95_ms"] <= frame["p99_ms"] <= frame["max_ms"]
                 baseline[renderer] = await viewport(client, renderer)
+                alternate, seen = await capture(client, "capture_viewport", {"renderer": renderer, "camera": camera})
+                assert seen["camera"] == camera and alternate != baseline[renderer]
+                proposed, seen = await capture(client, "preview_transforms",
+                                               {"renderer": renderer, "camera": camera, "plan": plan})
+                assert seen["camera"] == camera and proposed != alternate
+                alternate_views[renderer] = (alternate, proposed)
                 game, playback = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
                 assert playback["game_preview"] == scenario["id"] and playback["render_frame"] == 8
                 assert playback["game_ticks"] > 0, playback
@@ -256,6 +270,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert saved != original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == previews[renderer] != before
+            image, pose = await capture(client, "capture_viewport", {"renderer": renderer, "camera": camera})
+            assert pose["camera"] == camera and image == alternate_views[renderer][1]
             game, _ = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
             assert game != game_baseline[renderer]
             image, objects, inventory = await cooked_scene(client, renderer)
@@ -269,6 +285,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert authored.read_bytes() == original
         for renderer, before in baseline.items():
             assert (await viewport(client, renderer)) == before
+            image, pose = await capture(client, "capture_viewport", {"renderer": renderer, "camera": camera})
+            assert pose["camera"] == camera and image == alternate_views[renderer][0]
             assert (await cooked_scene(client, renderer)) == cooked_baseline[renderer]
             game, _ = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
             assert game == game_baseline[renderer]
@@ -289,6 +307,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
         print("Verified bounded Game scenario captures and fixed tick counts through the save and reverse workflow.")
+        print("Verified Scene and Game performance summaries and repeatable Scene camera poses.")
         print("Verified cooked standalone images, object poses and file inventories before save, after save and after reversing it.")
 
 

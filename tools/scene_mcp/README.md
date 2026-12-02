@@ -81,6 +81,12 @@ It returns a 640×360 PNG of the saved scene in a hidden Qt viewport. Choose
 uses the editor's project default. Pass `asset_id` to capture a catalog entry
 with a 3D preview. The render uses a temporary workspace profile.
 
+For a Scene capture, pass `camera` with three `position` and three `target`
+coordinates. Copy this JSON from **View > Scene Camera > Copy Pose** in Qt.
+Scene captures return the actual camera with the PNG. Reuse the pose with
+`preview_transforms` and `record_viewport_performance` to review and time
+the same view.
+
 Use `capture_game_preview` with a scenario ID from `list_game_previews` to
 capture the hidden Qt Game viewport. `render_frame` uses zero-based render
 frames and defaults to 8. The result includes the number of actual 60 Hz Game

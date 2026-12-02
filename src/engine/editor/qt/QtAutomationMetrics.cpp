@@ -1,4 +1,5 @@
 #include "QtAutomationMetrics.h"
+#include "QtSceneCamera.h"
 
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorAutomationMetrics.h"
@@ -20,7 +21,7 @@ namespace {
 nlohmann::json cameraPose(const Camera3D& camera) {
     const auto position = camera.getPosition();
     const auto target = camera.getTarget();
-    return {{"position", {position.x, position.y, position.z}}, {"target", {target.x, target.y, target.z}}};
+    return sceneCameraJson({.position = {position.x, position.y, position.z}, .target = {target.x, target.y, target.z}});
 }
 
 nlohmann::json describeProject(const AutomationMetricsContext& context) {

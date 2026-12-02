@@ -32,6 +32,13 @@ QT_SCENE_REPORT_PREFIX = "[Qt Scene] "
 QT_PLAY_REPORT_PREFIX = "[Qt Play] "
 
 
+class CameraPose(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    position: Vector3
+    target: Vector3
+
+
 class Transform(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -185,20 +192,25 @@ class SceneCommand:
         return AppliedTransforms(objects=updated, reverse=reverse)
 
     def qt_command(self, editor: Path, renderer: Renderer, temp: Path,
-                   width: int, height: int, frames: int) -> list[str]:
-        return [
+                   width: int, height: int, frames: int, camera: CameraPose | None = None) -> list[str]:
+        command = [
             str(editor), f"--project={self.project}", f"--scene={self.scene_id}",
             f"--renderer={renderer}", "--hidden", f"--viewport-size={width}x{height}",
             f"--frames={frames}", "--fixed-delta=0.016666667", f"--state-directory={temp / 'state'}",
         ]
+        if camera is not None:
+            source = temp / "camera.json"
+            source.write_text(camera.model_dump_json(), encoding="utf-8")
+            command.append(f"--scene-camera-file={source}")
+        return command
 
     def record_performance(self, editor: Path, renderer: Renderer, seconds: float,
-                           game_preview: str | None) -> dict[str, Any]:
+                           game_preview: str | None, camera: CameraPose | None) -> dict[str, Any]:
         width, height = 1280, 720
         with TemporaryDirectory(prefix="phlosion-performance-") as directory:
             temp = Path(directory)
             output = temp / "performance.json"
-            command = self.qt_command(editor, renderer, temp, width, height, 100_000)
+            command = self.qt_command(editor, renderer, temp, width, height, 100_000, camera)
             command += ["--exit-after-performance-recording", "--record-performance-at=2",
                         "--record-performance-warmup-seconds=2", f"--record-performance-seconds={seconds}",
                         f"--performance-output={output}"]
@@ -231,7 +243,8 @@ class SceneCommand:
         return report
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
                 *, cooked: bool = False, plan: EditPlan | None = None, game_preview: str | None = None,
-                render_frame: int = 8, key_events: list[GameKey] | None = None) -> list[TextContent | ImageContent]:
+                render_frame: int = 8, key_events: list[GameKey] | None = None,
+                camera: CameraPose | None = None) -> list[TextContent | ImageContent]:
         if plan is not None:
             self.check_plan(plan)
         width, height = 640, 360
@@ -240,7 +253,7 @@ class SceneCommand:
             temp = Path(directory)
             snapshot = temp / "viewport.png"
             metrics = temp / "metrics.json"
-            command = self.qt_command(editor, renderer, temp, width, height, frames)
+            command = self.qt_command(editor, renderer, temp, width, height, frames, camera)
             command.append(f"--metrics-output={metrics}")
             timeout = self.timeout
             environment = dict(os.environ)
@@ -293,6 +306,8 @@ class SceneCommand:
             raise ToolError("Qt returned an invalid viewport image.")
         result = {"project_id": self.project_id, "scene_id": self.scene_id, "renderer": backend,
                   "width": width, "height": height}
+        if expected_view == "Scene" and not cooked:
+            result["camera"] = capture["camera"]
         if cooked:
             if not isinstance(runtime_report, dict):
                 raise ToolError("The standalone runtime did not return a JSON object.")
@@ -402,25 +417,32 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
         @server.tool(annotations=read_only)
         def record_viewport_performance(renderer: Renderer = "auto", seconds: RecordingSeconds = 5,
-                                        preview_id: ObjectId | None = None) -> dict[str, Any]:
+                                        preview_id: ObjectId | None = None,
+                                        camera: CameraPose | None = None) -> dict[str, Any]:
             """Measure 1280x720 Qt viewport timings. Supply a Game scenario ID to measure it instead of Scene."""
             if preview_id is not None:
+                if camera is not None:
+                    raise ToolError("A Scene camera cannot be used with a Game scenario.")
                 require_game_preview(preview_id)
-            return scene.record_performance(qt_editor, renderer, seconds, preview_id)
+            return scene.record_performance(qt_editor, renderer, seconds, preview_id, camera)
 
         @server.tool(annotations=read_only, structured_output=False)
         def capture_viewport(renderer: Renderer = "auto",
-                             asset_id: ObjectId | None = None) -> list[ImageContent | TextContent]:
+                             asset_id: ObjectId | None = None,
+                             camera: CameraPose | None = None) -> list[ImageContent | TextContent]:
             """Render the saved scene or a catalog asset in a hidden Qt viewport and return a PNG."""
-            return scene.capture(qt_editor, renderer, asset_id)
+            if asset_id is not None and camera is not None:
+                raise ToolError("A Scene camera cannot be used in Asset Preview.")
+            return scene.capture(qt_editor, renderer, asset_id, camera=camera)
 
         @server.tool(annotations=read_only, structured_output=False)
-        def preview_transforms(plan: EditPlan, renderer: Renderer = "auto") -> list[ImageContent | TextContent]:
+        def preview_transforms(plan: EditPlan, renderer: Renderer = "auto",
+                               camera: CameraPose | None = None) -> list[ImageContent | TextContent]:
             """Render a guarded transform plan in a hidden Qt Scene and return its PNG and preview poses.
 
             This leaves the project and scene history untouched. Multiple objects require project batch-preview support.
             """
-            return scene.capture(qt_editor, renderer, plan=plan)
+            return scene.capture(qt_editor, renderer, plan=plan, camera=camera)
 
         @server.tool(annotations=read_only, structured_output=False)
         def capture_game_preview(preview_id: ObjectId, renderer: Renderer = "auto", render_frame: GameRenderFrame = 8,

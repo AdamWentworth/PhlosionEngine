@@ -1,9 +1,11 @@
 #include "QtSceneCamera.h"
 
 #include <glm/gtc/type_ptr.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace engine::editor::qt {
 namespace {
@@ -18,6 +20,40 @@ bool validView(const glm::vec3& position, const glm::vec3& target) {
 }
 
 } // namespace
+
+nlohmann::json sceneCameraJson(const EditorSceneCameraPose& pose) {
+    return {{"position", pose.position}, {"target", pose.target}};
+}
+
+std::optional<EditorSceneCameraPose> readSceneCameraJson(std::string_view document) {
+    if (document.size() > maxSceneCameraJsonBytes) {
+        return std::nullopt;
+    }
+    const auto json = nlohmann::json::parse(document, nullptr, false);
+    if (!json.is_object() || json.size() != 2) {
+        return std::nullopt;
+    }
+    const auto point = [&](const char* name, std::array<float, 3>& result) {
+        const auto values = json.find(name);
+        if (values == json.end() || !values->is_array() || values->size() != result.size()) {
+            return false;
+        }
+        for (std::size_t axis = 0; axis < result.size(); ++axis) {
+            const auto& coordinate = (*values)[axis];
+            if (!coordinate.is_number() || std::abs(coordinate.get<double>()) > std::numeric_limits<float>::max()) {
+                return false;
+            }
+            result[axis] = coordinate.get<float>();
+        }
+        return true;
+    };
+    EditorSceneCameraPose pose;
+    if (!point("position", pose.position) || !point("target", pose.target) ||
+        !validView(glm::make_vec3(pose.position.data()), glm::make_vec3(pose.target.data()))) {
+        return std::nullopt;
+    }
+    return pose;
+}
 
 EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,
                                       float aspect, const AssetPreviewFraming& framing) {

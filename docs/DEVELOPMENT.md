@@ -254,6 +254,10 @@ layout object IDs and viewport visibility, asset catalog, and renderer counters.
 Use `--scene-camera-position=3,4,6 --scene-camera-target=0,1,-2` to start Scene
 from a specific pose. Timing JSON records the active view and rendered camera
 position and target.
+Use **View > Scene Camera > Copy Pose** to copy the current position and target
+as JSON. **Paste Pose** restores that view with the scene's existing lens.
+Save the same JSON to a file for `--scene-camera-file=<path>`, or pass it as
+the `camera` input to the scene MCP bridge.
 Pass `--select-object=marker --frame-selection` to start with a scene object
 framed by its project-provided bounds. Repeat `--select-object` for a group.
 The timing report includes the selected stable IDs.

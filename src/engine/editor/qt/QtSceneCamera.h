@@ -3,7 +3,10 @@
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <optional>
+#include <string_view>
 
 namespace engine::editor::qt {
 
@@ -18,6 +21,10 @@ struct AssetPreviewFraming {
 
 EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,
                                       float aspect, const AssetPreviewFraming& framing);
+
+constexpr std::size_t maxSceneCameraJsonBytes = 4096;
+nlohmann::json sceneCameraJson(const EditorSceneCameraPose& pose);
+std::optional<EditorSceneCameraPose> readSceneCameraJson(std::string_view document);
 
 class SceneCamera {
 public:
