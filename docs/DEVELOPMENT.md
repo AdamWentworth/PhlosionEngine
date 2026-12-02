@@ -476,7 +476,8 @@ a window. The command prints the resolved scene root and content hash.
 
 On Ubuntu x64, the same component stages the Linux executable and bundled
 Vulkan shaders. The target system supplies the Vulkan loader, driver, and C++
-runtime.
+runtime. The Ubuntu CI job also runs the relocated package under Xvfb with
+Mesa's software Vulkan driver.
 
 ```bash
 cmake --build build-linux --target PublicAssetFixtureCook PublicAssetFixtureRuntime
