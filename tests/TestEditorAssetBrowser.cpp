@@ -1,4 +1,4 @@
-#include "engine/assets/phlosion/PhlosionResourceContainer.h"
+#include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/ProjectDescriptor.h"
 
@@ -64,12 +64,9 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
                              "cooked/another_asset.ktx2", "cooked/unrelated.phmat"}) {
         std::ofstream(temp / path) << "catalog artifact";
     }
-    namespace phrc = engine::assets::phrc;
-    const phrc::Document prefab{.magic=phrc::magic("PHLO"),
-        .manifestJson=R"({"root_type":"Prefab","prefab_kind":"Object"})",
-        .dependencies={{"body.phmesh", 134u}, {"textures/palette.ktx2", 287u}}};
     std::vector<std::uint8_t> prefabBytes;
-    if (!phrc::encode(prefab, prefabBytes)) {
+    if (!engine::assets::phlosion::encodePrefabArchive("sample/prop", "Object", R"({"source":"sample"})",
+            {}, {{"body.phmesh", 134u}, {"textures/palette.ktx2", 287u}}, prefabBytes)) {
         return fail("Could not encode the mounted prefab.");
     }
     {
@@ -89,6 +86,14 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     if (report.at("properties").at("Declared dependencies") != "2" ||
         report.at("properties").at("Declared content hash").get<std::string>().empty()) {
         return fail("The mounted catalog must report metadata from the prefab header.");
+    }
+    const auto inspected = inspectWorkspaceAsset(temp, mounted[1]);
+    const auto& archive = inspected.at("cooked_archive");
+    if (archive.at("id") != "sample/prop" || archive.at("kind") != "prefab" ||
+        archive.at("metadata").at("source") != "sample" || !archive.at("files").empty() ||
+        archive.at("declared_dependencies").size() != 2u ||
+        archive.at("declared_dependencies")[0].at("expected_content_hash") != "86") {
+        return fail("Inspection must distinguish a dependency-backed prefab archive from a cooked model.");
     }
     return true;
 }

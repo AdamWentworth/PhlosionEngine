@@ -358,6 +358,9 @@ Use `--asset=<id-or-path>` to inspect one catalog entry. For a mounted PHLO
 model, the tool verifies the prefab and its mesh, material, skeleton, and
 animation containers. The report includes geometry counts, clips, dependency
 hashes, and the references declared by its material container.
+For a PHSC scene or a PHLO prefab archive, the tool verifies the embedded file
+table and reports each file's path, size, and hash. It also reports the hashes
+declared for external dependencies.
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

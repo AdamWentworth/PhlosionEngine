@@ -78,6 +78,24 @@ if (NOT asset_id STREQUAL marker_asset_id OR NOT runtime_asset)
 endif()
 run_tool(missing_asset "No asset with ID or path" --asset=fixture/missing)
 
+execute_process(COMMAND "${COOKER}" "${project}" "${root}/content"
+    WORKING_DIRECTORY "${root}/cwd" TIMEOUT 15
+    RESULT_VARIABLE cooked OUTPUT_VARIABLE cook_output ERROR_VARIABLE cook_errors)
+file(WRITE "${root}/cook.log" "${cook_output}\n${cook_errors}")
+if (NOT cooked STREQUAL "0")
+    message(FATAL_ERROR "Cooked scene inspection fixture failed (${cooked}). See ${root}/cook.log")
+endif()
+run_tool(cooked_scene "" --asset=content/fixture/scene-a.phscene)
+string(JSON archive_kind GET "${report}" asset cooked_archive kind)
+string(JSON archive_id GET "${report}" asset cooked_archive id)
+string(JSON file_count LENGTH "${report}" asset cooked_archive files)
+string(JSON dependency_count LENGTH "${report}" asset cooked_archive declared_dependencies)
+string(JSON first_file_hash GET "${report}" asset cooked_archive files 0 content_hash)
+if (NOT archive_kind STREQUAL "scene" OR NOT archive_id STREQUAL "fixture/scene" OR
+    file_count LESS 1 OR dependency_count LESS 1 OR NOT first_file_hash MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "The scene archive report omitted validated contents. See ${root}/cooked_scene.log")
+endif()
+
 file(WRITE "${root}/preview.json" [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[
     {"frame":12,"op":"preview","object":"marker","translation":[0.5,0.25,0]},
@@ -104,6 +122,8 @@ file(WRITE "${root}/save.json" [=[
 run_tool(no_write "requires --write" "--script=${root}/save.json")
 run_tool(wrong_scene "expects scene fixture/scene" --scene=fixture/alternate "--script=${root}/save.json" --write)
 run_tool(asset_preflight "No asset with ID or path" --asset=fixture/missing "--script=${root}/save.json" --write)
+file(WRITE "${root}/content/corrupt.phscene" "Bad scene archive")
+run_tool(corrupt_scene "PHRC" --asset=content/corrupt.phscene "--script=${root}/save.json" --write)
 if (EXISTS "${scene}" OR EXISTS "${root}/scenes/fixture-alt.scene.json")
     message(FATAL_ERROR "Rejected commands saved a scene. See ${root}")
 endif()

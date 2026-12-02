@@ -15,6 +15,30 @@ struct SceneArchiveFile {
     std::vector<std::uint8_t> bytes;
 };
 
+enum class CookedArchiveKind { Scene, Prefab };
+
+struct CookedArchiveEntry {
+    std::string virtualPath;
+    std::uint64_t byteCount = 0u;
+    std::uint64_t contentHash = 0u;
+};
+
+struct CookedArchiveInfo {
+    std::string id;
+    std::string prefabKind;
+    std::string metadataJson;
+    std::uint32_t schemaVersion = 0u;
+    std::uint64_t contentHash = 0u;
+    std::vector<CookedArchiveEntry> files;
+    std::vector<phrc::Dependency> declaredDependencies;
+};
+
+bool inspectCookedArchive(
+    const std::vector<std::uint8_t>& bytes,
+    CookedArchiveKind kind,
+    CookedArchiveInfo& out,
+    std::string* outError = nullptr);
+
 bool encodeSceneArchive(
     const std::string& sceneId,
     std::vector<SceneArchiveFile> files,

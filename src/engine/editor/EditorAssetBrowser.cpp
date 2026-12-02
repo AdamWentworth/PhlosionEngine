@@ -1,7 +1,9 @@
 #include "EditorAssetBrowser.h"
 
+#include "engine/assets/ResourceBank.h"
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
 #include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
+#include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "EditorProjectPlugin.h"
 
 #include <nlohmann/json.hpp>
@@ -138,6 +140,43 @@ std::string cookedHashText(std::uint64_t contentHash) {
     std::ostringstream output;
     output << std::hex << contentHash;
     return output.str();
+}
+
+nlohmann::json describeDependencies(const std::vector<assets::phrc::Dependency>& dependencies) {
+    auto records = nlohmann::json::array();
+    for (const auto& dependency : dependencies) {
+        records.push_back({{"id", dependency.assetId},
+            {"expected_content_hash", cookedHashText(dependency.expectedContentHash)},
+            {"required", (dependency.flags & assets::phrc::kDependencyRequired) != 0}});
+    }
+    return records;
+}
+
+nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, std::string_view path,
+                                    assets::phlosion::CookedArchiveKind kind) {
+    assets::ResourceLoadContext context;
+    assets::ResourceFileStore store(context, projectRoot);
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+    assets::phlosion::CookedArchiveInfo archive;
+    if (!store.readBytes(std::string(path), bytes, &error) ||
+        !assets::phlosion::inspectCookedArchive(bytes, kind, archive, &error)) {
+        throw std::runtime_error(error);
+    }
+    auto files = nlohmann::json::array();
+    for (const auto& file : archive.files) {
+        files.push_back({{"path", file.virtualPath}, {"bytes", file.byteCount},
+                         {"content_hash", cookedHashText(file.contentHash)}});
+    }
+    const bool prefab = kind == assets::phlosion::CookedArchiveKind::Prefab;
+    nlohmann::json result{{"kind", prefab ? "prefab" : "scene"}, {"id", archive.id},
+        {"schema_version", archive.schemaVersion}, {"content_hash", cookedHashText(archive.contentHash)},
+        {"files", std::move(files)}, {"declared_dependencies", describeDependencies(archive.declaredDependencies)}};
+    if (prefab) {
+        result["prefab_kind"] = archive.prefabKind;
+        result["metadata"] = nlohmann::json::parse(archive.metadataJson);
+    }
+    return result;
 }
 
 std::optional<PrefabMetadata> inspectCookedPrefab(
@@ -445,34 +484,48 @@ std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, co
 
 nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
     auto result = describeWorkspaceAsset(asset);
-    if (asset.projectRuntimeAsset || std::filesystem::path(asset.path).extension() != ".phlo") {
+    if (asset.projectRuntimeAsset) {
         return result;
     }
-    assets::phlosion::CookedModelPackage package;
+    const auto kind = cookedAssetType(std::filesystem::path(asset.path).extension().string());
+    if (!kind) {
+        return result;
+    }
+    using assets::phlosion::CookedArchiveKind;
+    if (std::string_view(kind->typeName) == "World Scene") {
+        result["cooked_archive"] = describeCookedArchive(projectRoot, asset.path, CookedArchiveKind::Scene);
+        return result;
+    }
+    if (std::string_view(kind->typeName) != "Prefab") {
+        return result;
+    }
     std::string error;
-    if (!assets::phlosion::loadCookedModelPackage(projectRoot / asset.path, package, &error)) {
+    const auto path = projectRoot / asset.path;
+    assets::phrc::ManifestInspection header;
+    if (!assets::phrc::inspectFileManifest(path, header, &error)) {
+        throw std::runtime_error(error);
+    }
+    const auto manifest = nlohmann::json::parse(header.manifestJson);
+    if (manifest.contains("files") && !manifest.contains("resources")) {
+        result["cooked_archive"] = describeCookedArchive(projectRoot, asset.path, CookedArchiveKind::Prefab);
+        return result;
+    }
+
+    assets::phlosion::CookedModelPackage package;
+    if (!assets::phlosion::loadCookedModelPackage(path, package, &error)) {
         throw std::runtime_error(error);
     }
     auto clips = nlohmann::json::array();
     for (const auto& clip : package.clips) {
         clips.push_back({{"name", clip.name}, {"duration_seconds", clip.durationSeconds}});
     }
-    const auto references = [](const std::vector<assets::phrc::Dependency>& dependencies) {
-        auto records = nlohmann::json::array();
-        for (const auto& dependency : dependencies) {
-            records.push_back({{"id", dependency.assetId},
-                {"expected_content_hash", cookedHashText(dependency.expectedContentHash)},
-                {"required", (dependency.flags & assets::phrc::kDependencyRequired) != 0}});
-        }
-        return records;
-    };
     result["cooked_model"] = {
         {"object_id", package.objectId}, {"prefab_kind", package.prefabKind},
         {"schema_version", package.root.schemaVersion}, {"content_hash", cookedHashText(package.root.contentHash)},
         {"vertex_count", package.vertexCount}, {"index_count", package.indexCount},
         {"submesh_count", package.submeshCount}, {"node_count", package.nodeCount}, {"skin_count", package.skinCount},
-        {"clips", std::move(clips)}, {"dependencies", references(package.root.dependencies)},
-        {"material_references", references(package.materials.dependencies)}
+        {"clips", std::move(clips)}, {"dependencies", describeDependencies(package.root.dependencies)},
+        {"material_references", describeDependencies(package.materials.dependencies)}
     };
     return result;
 }

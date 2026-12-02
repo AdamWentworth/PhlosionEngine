@@ -1,5 +1,7 @@
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -7,6 +9,10 @@
 bool test_phlosion_scene_archive_contract(std::string& outFail) {
     using engine::assets::phlosion::SceneArchiveFile;
     using engine::assets::phlosion::SceneArchiveStore;
+    using engine::assets::phlosion::CookedArchiveInfo;
+    using engine::assets::phlosion::CookedArchiveKind;
+    using engine::assets::phlosion::inspectCookedArchive;
+    namespace phrc = engine::assets::phrc;
 
     const std::string sceneJson =
         R"({"schema_version":1,"kind":"test_scene"})";
@@ -66,6 +72,32 @@ bool test_phlosion_scene_archive_contract(std::string& outFail) {
     corrupt.back() ^= 0xffu;
     if (store.loadBytes(corrupt, nullptr)) {
         outFail = "archive integrity check accepted corruption";
+        return false;
+    }
+
+    CookedArchiveInfo inspection;
+    if (!inspectCookedArchive(encoded, CookedArchiveKind::Scene, inspection, &error) ||
+        inspection.id != "sample-scene" || inspection.contentHash == 0u ||
+        inspection.files.size() != 2u || inspection.files[0].virtualPath != "cache/sample/test/geometry.bin" ||
+        inspection.files[0].byteCount != decodedGeometry.size() ||
+        inspection.files[0].contentHash != phrc::contentHash64(decodedGeometry) ||
+        !inspection.declaredDependencies.empty()) {
+        outFail = "scene archive inspection did not report the validated file table: " + error;
+        return false;
+    }
+    phrc::Document invalidPaths;
+    if (!phrc::decode(encoded, invalidPaths, &error)) {
+        outFail = "could not prepare invalid archive path: " + error;
+        return false;
+    }
+    auto invalidManifest = nlohmann::json::parse(invalidPaths.manifestJson);
+    invalidManifest["files"][0]["path"] = "../geometry.bin";
+    invalidPaths.manifestJson = invalidManifest.dump();
+    if (!phrc::encode(invalidPaths, corrupt, &error) ||
+        inspectCookedArchive(corrupt, CookedArchiveKind::Scene, inspection, &error) ||
+        store.loadBytes(corrupt, nullptr) || inspection.id != "sample-scene" ||
+        store.sceneId() != "sample-scene" || store.fileCount() != 2u) {
+        outFail = "a rejected archive path changed the active archive or report: " + error;
         return false;
     }
 
@@ -129,6 +161,14 @@ bool test_phlosion_scene_archive_contract(std::string& outFail) {
         outFail =
             "dependency-backed prefab archive did not round-trip: " +
             error;
+        return false;
+    }
+    if (!inspectCookedArchive(encoded, CookedArchiveKind::Prefab, inspection, &error) ||
+        inspection.id != "sample/tree001" || inspection.prefabKind != "SampleEnvironment" ||
+        !inspection.files.empty() || inspection.declaredDependencies.size() != 1u ||
+        inspection.declaredDependencies[0].expectedContentHash != 0x1234u ||
+        inspection.declaredDependencies[0].assetId != "scenes/sample.phscene") {
+        outFail = "prefab inspection omitted a declared dependency: " + error;
         return false;
     }
     return true;

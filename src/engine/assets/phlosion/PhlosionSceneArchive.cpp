@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -49,7 +50,104 @@ bool normalizedVirtualPath(
     return true;
 }
 
+using ArchiveFiles = std::map<std::string, std::vector<std::uint8_t>>;
+
+bool decodeArchive(
+    const std::vector<std::uint8_t>& bytes,
+    CookedArchiveKind kind,
+    CookedArchiveInfo& out,
+    ArchiveFiles* retainedFiles,
+    std::string* outError) {
+    phrc::Document archive;
+    if (!phrc::decode(bytes, archive, outError)) {
+        return false;
+    }
+    const bool prefab = kind == CookedArchiveKind::Prefab;
+    const std::string type = prefab ? "PHLO" : "PHSC";
+    if (archive.magic != phrc::magic(type) || archive.schemaVersion != kSchemaVersion) {
+        return fail(outError, type + " type or schema is unsupported.");
+    }
+    try {
+        const auto manifest = nlohmann::json::parse(archive.manifestJson);
+        if (manifest.at("schema_version").get<std::uint32_t>() != kSchemaVersion ||
+            manifest.at("root_type") != (prefab ? "Prefab" : "Scene")) {
+            return fail(outError, type + " manifest contract is unsupported.");
+        }
+        const auto& records = manifest.at("files");
+        if (!records.is_array() || records.size() > kMaxArchiveFiles ||
+            (records.empty() && (!prefab || archive.dependencies.empty()))) {
+            return fail(outError, type + " manifest file count is invalid.");
+        }
+
+        CookedArchiveInfo candidate;
+        candidate.id = manifest.at(prefab ? "prefab_id" : "scene_id").get<std::string>();
+        candidate.schemaVersion = archive.schemaVersion;
+        candidate.contentHash = archive.contentHash;
+        if (candidate.id.empty()) {
+            return fail(outError, type + " archive ID is empty.");
+        }
+        if (prefab) {
+            candidate.prefabKind = manifest.at("prefab_kind").get<std::string>();
+            const auto& metadata = manifest.at("metadata");
+            if (candidate.prefabKind.empty() || !metadata.is_object()) {
+                return fail(outError, "PHLO prefab kind or metadata is invalid.");
+            }
+            candidate.metadataJson = metadata.dump();
+        }
+
+        ArchiveFiles loaded;
+        std::set<std::string> inspectedPaths;
+        if (!retainedFiles) {
+            candidate.files.reserve(records.size());
+        }
+        for (const auto& record : records) {
+            std::string path;
+            const auto storedPath = record.at("path").get<std::string>();
+            const auto chunkIndex = record.at("chunk").get<std::size_t>();
+            const auto expectedBytes = record.at("bytes").get<std::uint64_t>();
+            const auto expectedHash = record.at("content_hash").get<std::uint64_t>();
+            if (!normalizedVirtualPath(storedPath, path) || chunkIndex >= archive.chunks.size()) {
+                return fail(outError, type + " manifest contains an invalid file record.");
+            }
+            const auto& chunk = archive.chunks[chunkIndex];
+            if (chunk.type != phrc::magic("FILE") || chunk.bytes.size() != expectedBytes ||
+                phrc::contentHash64(chunk.bytes) != expectedHash) {
+                return fail(outError, type + " manifest contains an invalid file record.");
+            }
+            const bool unique = retainedFiles ? loaded.try_emplace(std::move(path), chunk.bytes).second
+                : inspectedPaths.emplace(path).second;
+            if (!unique) {
+                return fail(outError, type + " manifest contains an invalid file record.");
+            }
+            if (!retainedFiles) {
+                candidate.files.push_back({std::move(path), expectedBytes, expectedHash});
+            }
+        }
+        if (retainedFiles) {
+            *retainedFiles = std::move(loaded);
+        } else {
+            std::ranges::sort(candidate.files, {}, &CookedArchiveEntry::virtualPath);
+        }
+        candidate.declaredDependencies = std::move(archive.dependencies);
+        out = std::move(candidate);
+        if (outError) {
+            outError->clear();
+        }
+        return true;
+    } catch (const std::exception& error) {
+        return fail(outError, "Could not decode " + type + " manifest: " + error.what());
+    }
+}
+
 } // namespace
+
+bool inspectCookedArchive(
+    const std::vector<std::uint8_t>& bytes,
+    CookedArchiveKind kind,
+    CookedArchiveInfo& out,
+    std::string* outError) {
+    return decodeArchive(bytes, kind, out, nullptr, outError);
+}
 
 bool encodeSceneArchive(
     const std::string& sceneId,
@@ -233,66 +331,12 @@ bool SceneArchiveStore::load(
 bool SceneArchiveStore::loadBytes(
     const std::vector<std::uint8_t>& archiveBytes,
     std::string* outError) {
-    phrc::Document archive;
-    if (!phrc::decode(archiveBytes, archive, outError)) {
+    CookedArchiveInfo info;
+    if (!decodeArchive(archiveBytes, CookedArchiveKind::Scene, info, &files_, outError)) {
         return false;
     }
-    if (archive.magic != phrc::magic("PHSC") ||
-        archive.schemaVersion != kSchemaVersion) {
-        return fail(outError, "PHSC type or schema is unsupported.");
-    }
-    try {
-        const nlohmann::json manifest =
-            nlohmann::json::parse(archive.manifestJson);
-        if (manifest.at("schema_version").get<std::uint32_t>() !=
-                kSchemaVersion ||
-            manifest.at("root_type") != "Scene") {
-            return fail(outError, "PHSC manifest contract is unsupported.");
-        }
-        const auto& records = manifest.at("files");
-        if (!records.is_array() ||
-            records.empty() ||
-            records.size() > kMaxArchiveFiles) {
-            return fail(outError, "PHSC manifest file count is invalid.");
-        }
-        std::map<std::string, std::vector<std::uint8_t>> loadedFiles;
-        for (const auto& record : records) {
-            std::string path;
-            const std::string storedPath =
-                record.at("path").get<std::string>();
-            const std::size_t chunkIndex =
-                record.at("chunk").get<std::size_t>();
-            const std::uint64_t expectedBytes =
-                record.at("bytes").get<std::uint64_t>();
-            const std::uint64_t expectedHash =
-                record.at("content_hash").get<std::uint64_t>();
-            if (!normalizedVirtualPath(storedPath, path) ||
-                chunkIndex >= archive.chunks.size() ||
-                archive.chunks[chunkIndex].type != phrc::magic("FILE") ||
-                archive.chunks[chunkIndex].bytes.size() != expectedBytes ||
-                phrc::contentHash64(
-                    archive.chunks[chunkIndex].bytes) != expectedHash ||
-                loadedFiles.contains(path)) {
-                return fail(
-                    outError,
-                    "PHSC manifest contains an invalid file record.");
-            }
-            loadedFiles.emplace(
-                std::move(path),
-                archive.chunks[chunkIndex].bytes);
-        }
-        sceneId_ = manifest.at("scene_id").get<std::string>();
-        if (sceneId_.empty()) {
-            return fail(outError, "PHSC scene ID is empty.");
-        }
-        files_ = std::move(loadedFiles);
-        return true;
-    } catch (const std::exception& exception) {
-        return fail(
-            outError,
-            "Could not decode PHSC manifest: " +
-                std::string(exception.what()));
-    }
+    sceneId_ = std::move(info.id);
+    return true;
 }
 
 bool SceneArchiveStore::readText(
@@ -352,83 +396,14 @@ bool PrefabArchiveStore::load(
 bool PrefabArchiveStore::loadBytes(
     const std::vector<std::uint8_t>& archiveBytes,
     std::string* outError) {
-    phrc::Document archive;
-    if (!phrc::decode(archiveBytes, archive, outError)) {
+    CookedArchiveInfo info;
+    if (!decodeArchive(archiveBytes, CookedArchiveKind::Prefab, info, &files_, outError)) {
         return false;
     }
-    if (archive.magic != phrc::magic("PHLO") ||
-        archive.schemaVersion != kSchemaVersion) {
-        return fail(outError, "PHLO type or schema is unsupported.");
-    }
-    try {
-        const nlohmann::json manifest =
-            nlohmann::json::parse(archive.manifestJson);
-        if (manifest.at("schema_version").get<std::uint32_t>() !=
-                kSchemaVersion ||
-            manifest.at("root_type") != "Prefab") {
-            return fail(
-                outError,
-                "PHLO prefab archive manifest contract is unsupported.");
-        }
-        const auto& records = manifest.at("files");
-        if (!records.is_array() ||
-            records.size() > kMaxArchiveFiles ||
-            (records.empty() && archive.dependencies.empty())) {
-            return fail(
-                outError,
-                "PHLO prefab manifest file count is invalid.");
-        }
-        std::map<std::string, std::vector<std::uint8_t>> loadedFiles;
-        for (const auto& record : records) {
-            std::string path;
-            const std::string storedPath =
-                record.at("path").get<std::string>();
-            const std::size_t chunkIndex =
-                record.at("chunk").get<std::size_t>();
-            const std::uint64_t expectedBytes =
-                record.at("bytes").get<std::uint64_t>();
-            const std::uint64_t expectedHash =
-                record.at("content_hash").get<std::uint64_t>();
-            if (!normalizedVirtualPath(storedPath, path) ||
-                chunkIndex >= archive.chunks.size() ||
-                archive.chunks[chunkIndex].type !=
-                    phrc::magic("FILE") ||
-                archive.chunks[chunkIndex].bytes.size() !=
-                    expectedBytes ||
-                phrc::contentHash64(
-                    archive.chunks[chunkIndex].bytes) != expectedHash ||
-                loadedFiles.contains(path)) {
-                return fail(
-                    outError,
-                    "PHLO prefab manifest contains an invalid file record.");
-            }
-            loadedFiles.emplace(
-                std::move(path),
-                archive.chunks[chunkIndex].bytes);
-        }
-        const std::string prefabId =
-            manifest.at("prefab_id").get<std::string>();
-        const std::string prefabKind =
-            manifest.at("prefab_kind").get<std::string>();
-        const auto& metadata = manifest.at("metadata");
-        if (prefabId.empty() ||
-            prefabKind.empty() ||
-            !metadata.is_object()) {
-            return fail(
-                outError,
-                "PHLO prefab identity or metadata is invalid.");
-        }
-        prefabId_ = prefabId;
-        prefabKind_ = prefabKind;
-        metadataJson_ = metadata.dump();
-        files_ = std::move(loadedFiles);
-        return true;
-    } catch (const std::exception& exception) {
-        return fail(
-            outError,
-            "Could not decode PHLO prefab manifest: " +
-                std::string(exception.what()));
-    }
+    prefabId_ = std::move(info.id);
+    prefabKind_ = std::move(info.prefabKind);
+    metadataJson_ = std::move(info.metadataJson);
+    return true;
 }
 
 bool PrefabArchiveStore::readText(

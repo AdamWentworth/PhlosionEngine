@@ -1830,6 +1830,7 @@ if (PHLOSION_BUILD_TESTS)
         if (TARGET PhlosionSceneEdit)
             add_test(NAME PhlosionSceneEdit COMMAND "${CMAKE_COMMAND}"
                 "-DTOOL=$<TARGET_FILE:PhlosionSceneEdit>"
+                "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
                 "-DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
                 "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                 "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/scene-edit-test/$<CONFIG>"
