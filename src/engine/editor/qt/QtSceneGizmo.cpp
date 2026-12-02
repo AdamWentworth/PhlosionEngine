@@ -322,14 +322,13 @@ void TransformGizmo::draw(IRenderBackend& renderer, std::optional<TransformHandl
                    active == TransformHandle::Center ? highlight : neutral);
         }
     }
-    std::move_backward(lines.begin(), lines.begin() + count, lines.begin() + count * 2);
     for (std::size_t index = 0; index < count; ++index) {
-        auto line = lines[count + index];
+        auto& line = lines[index];
+        lines[count + index] = line;
         line.thickness += static_cast<float>(2.5 * scale_);
         line.r = outline[0];
         line.g = outline[1];
         line.b = outline[2];
-        lines[index] = line;
     }
     renderer.drawDebugLines(lines.data(), count * 2, pixels_.width(), pixels_.height());
 }

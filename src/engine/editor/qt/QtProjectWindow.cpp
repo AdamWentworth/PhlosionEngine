@@ -31,7 +31,9 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace engine::editor::qt {
 namespace {
@@ -53,7 +55,12 @@ QString workspaceSettingsPath(const QString& directory) {
 }
 
 QString projectKey(const QString& path) {
-    const auto hash = QCryptographicHash::hash(path.toCaseFolded().toUtf8(), QCryptographicHash::Sha256);
+#ifdef _WIN32
+    const auto key = path.toCaseFolded();
+#else
+    const auto& key = path;
+#endif
+    const auto hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
     return QStringLiteral("projects/") + QString::fromLatin1(hash.toHex());
 }
 
@@ -85,11 +92,11 @@ std::vector<ProjectEntry> recentProjects(const QString& directory) {
 std::vector<ProjectEntry> availableProjects(const ProjectBrowserPaths& paths, const QString& currentDescriptor) {
     QSet<QString> seen;
     if (!currentDescriptor.isEmpty()) {
-        seen.insert(canonicalProjectPath(currentDescriptor).toCaseFolded());
+        seen.insert(projectKey(canonicalProjectPath(currentDescriptor)));
     }
     std::vector<ProjectEntry> projects;
     for (auto& entry : recentProjects(paths.stateDirectory)) {
-        const auto key = entry.path.toCaseFolded();
+        const auto key = projectKey(entry.path);
         if (!seen.contains(key)) {
             seen.insert(key);
             projects.push_back(std::move(entry));
@@ -100,9 +107,9 @@ std::vector<ProjectEntry> availableProjects(const ProjectBrowserPaths& paths, co
             return;
         }
         const auto canonical = canonicalProjectPath(path);
-        const auto key = canonical.toCaseFolded();
+        const auto key = projectKey(canonical);
         ProjectDescriptor descriptor;
-        if (!seen.contains(key) && loadProjectDescriptor(canonical.toStdWString(), descriptor)) {
+        if (!seen.contains(key) && loadProjectDescriptor(QFileInfo(canonical).filesystemFilePath(), descriptor)) {
             seen.insert(key);
             projects.push_back({canonical, QString::fromStdString(descriptor.displayName)});
         }
@@ -302,6 +309,7 @@ void ProjectWindow::launchProject(const QString& path) {
     }
 }
 
+#ifdef _WIN32
 ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths) {
     const QFileInfo project(descriptor);
     if (!project.isFile() || project.fileName().compare(QStringLiteral("phlosion.project.json"), Qt::CaseInsensitive) != 0) {
@@ -388,6 +396,11 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
     }
     return ProjectSetupResult::Failed;
 }
+#else
+ProjectSetupResult launchProjectSetup(QWidget*, const QString&, const ProjectBrowserPaths&) {
+    return ProjectSetupResult::Unavailable;
+}
+#endif
 
 void showProjectOpenError(QWidget* parent, const QString& path, const QString& error, const QString& details) {
     QMessageBox message(QMessageBox::Critical, QStringLiteral("Could not open project"), {}, QMessageBox::Ok, parent);

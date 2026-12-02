@@ -4,7 +4,11 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <X11/keysym.h>
+#endif
 
 #include <array>
 #include <iostream>
@@ -13,6 +17,16 @@
 
 namespace engine::editor::qt {
 namespace {
+
+#ifdef _WIN32
+constexpr auto kRightShift = VK_RSHIFT;
+constexpr auto kRightControl = VK_RCONTROL;
+constexpr auto kRightAlt = VK_RMENU;
+#else
+constexpr auto kRightShift = XK_Shift_R;
+constexpr auto kRightControl = XK_Control_R;
+constexpr auto kRightAlt = XK_Alt_R;
+#endif
 
 SDL_Keycode keycode(const QKeyEvent& event) {
     const auto key = event.key();
@@ -42,11 +56,19 @@ SDL_Keycode keycode(const QKeyEvent& event) {
     case Qt::Key_End: return SDLK_END;
     case Qt::Key_PageUp: return SDLK_PAGEUP;
     case Qt::Key_PageDown: return SDLK_PAGEDOWN;
-    case Qt::Key_Shift: return event.nativeVirtualKey() == VK_RSHIFT ? SDLK_RSHIFT : SDLK_LSHIFT;
-    case Qt::Key_Control: return event.nativeVirtualKey() == VK_RCONTROL ? SDLK_RCTRL : SDLK_LCTRL;
-    case Qt::Key_Alt: return event.nativeVirtualKey() == VK_RMENU ? SDLK_RALT : SDLK_LALT;
+    case Qt::Key_Shift: return event.nativeVirtualKey() == kRightShift ? SDLK_RSHIFT : SDLK_LSHIFT;
+    case Qt::Key_Control: return event.nativeVirtualKey() == kRightControl ? SDLK_RCTRL : SDLK_LCTRL;
+    case Qt::Key_Alt: return event.nativeVirtualKey() == kRightAlt ? SDLK_RALT : SDLK_LALT;
     case Qt::Key_AltGr: return SDLK_RALT;
-    case Qt::Key_Meta: return event.nativeVirtualKey() == VK_RWIN ? SDLK_RGUI : SDLK_LGUI;
+    case Qt::Key_Meta: {
+        const auto native = event.nativeVirtualKey();
+#ifdef _WIN32
+        const bool right = native == VK_RWIN;
+#else
+        const bool right = native == XK_Super_R || native == XK_Meta_R;
+#endif
+        return right ? SDLK_RGUI : SDLK_LGUI;
+    }
     default: return SDLK_UNKNOWN;
     }
 }

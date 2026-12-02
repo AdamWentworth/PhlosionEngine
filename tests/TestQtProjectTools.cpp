@@ -214,7 +214,19 @@ bool projectBrowser(const QString& fixture) {
         return false;
     }
     QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, sample}), -1); });
+    if (!qt::chooseProject(&parent, browserPaths, current).isEmpty() || !rowsMatch) {
+        return false;
+    }
+#ifdef __linux__
+    const auto caseVariant = root.filePath(QStringLiteral("Games/b local/phlosion.project.json"));
+    if (!QDir().mkpath(QFileInfo(caseVariant).absolutePath()) || !QFile::copy(fixture, caseVariant)) {
+        return false;
+    }
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, caseVariant, sample}), -1); });
     return qt::chooseProject(&parent, browserPaths, current).isEmpty() && rowsMatch;
+#else
+    return true;
+#endif
 }
 
 bool projectSetup() {
@@ -242,6 +254,10 @@ bool projectSetup() {
         return script.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
             script.write(parameters) == parameters.size() && script.write(body) == body.size();
     };
+#ifndef _WIN32
+    return writeLauncher("exit 7\n") &&
+        qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Unavailable;
+#else
     const auto legacyPath = project.filePath(QStringLiteral("tools/launch_editor.ps1"));
     const auto writeLegacyLauncher = [&](const QByteArray& body) {
         QFile script(legacyPath);
@@ -312,6 +328,7 @@ bool projectSetup() {
         return false;
     }
     return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
+#endif
 }
 
 bool cookAndPlay(const QString& descriptor, const QString& fixture) {
@@ -320,7 +337,7 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     const qt::CookAndPlayPrograms programs{fixture, fixture, true};
     int standaloneStarts = 0;
     const auto play = qt::addProjectPlayControls(window, *view, programs, {},
-        std::filesystem::path(descriptor.toStdWString()), QStringLiteral("vulkan"), "fixture/scene",
+        QFileInfo(descriptor).filesystemFilePath(), QStringLiteral("vulkan"), "fixture/scene",
         [&] { ++standaloneStarts; });
     play.selectScene("fixture/alternate");
     QAction* cook = nullptr;

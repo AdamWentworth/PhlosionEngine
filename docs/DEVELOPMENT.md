@@ -97,6 +97,21 @@ executable.
 .\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
 ```
 
+On Ubuntu x64, use a shared Qt 6.8 or newer kit with the xcb and offscreen
+platform plugins. Build with the Ubuntu toolchain above and add
+`-DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON` and
+`-DCMAKE_PREFIX_PATH=<Qt-kit>` at configure time. Install the X11 and xcb
+development libraries and the Qt kit's platform runtime dependencies.
+
+```bash
+cmake --build build-linux-qt --target PhlosionQtEditor
+QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux-qt/qt-editor/PhlosionQtEditor
+```
+
+The Linux editor uses Vulkan on X11. Open prepared project descriptors with
+their Linux editor modules already staged. The PowerShell project setup
+handoff and the Qt editor install component are available on Windows.
+
 The project browser shows recently opened projects and the built sample. Use
 **Browse** to open another descriptor. Pass `--projects-directory=<path>` to
 list `phlosion.project.json` files in that directory and its immediate

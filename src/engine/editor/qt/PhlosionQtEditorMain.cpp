@@ -70,12 +70,18 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL2/SDL.h>
+#include <xcb/xcb.h>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -500,6 +506,79 @@ private:
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
+#ifdef __linux__
+void sizeHiddenViewport(WId id, const QSize& size) {
+    const auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    if (!x11) {
+        throw std::runtime_error("The Linux editor requires the Qt xcb platform for Vulkan.");
+    }
+    auto* connection = x11->connection();
+    const auto window = static_cast<xcb_window_t>(id);
+    const auto currentSize = [&] {
+        const auto cookie = xcb_get_geometry(connection, window);
+        const std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry(
+            xcb_get_geometry_reply(connection, cookie, nullptr), &std::free);
+        if (!geometry) {
+            throw std::runtime_error("Could not read the hidden Qt viewport size.");
+        }
+        return QSize(geometry->width, geometry->height);
+    };
+    if (currentSize() == size) {
+        return;
+    }
+    const std::array dimensions{static_cast<std::uint32_t>(size.width()), static_cast<std::uint32_t>(size.height())};
+    const auto resize = xcb_configure_window_checked(connection, window,
+        XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, dimensions.data());
+    const std::unique_ptr<xcb_generic_error_t, decltype(&std::free)> error(
+        xcb_request_check(connection, resize), &std::free);
+    if (error || currentSize() != size) {
+        throw std::runtime_error("Could not size the hidden editor viewport.");
+    }
+}
+
+class SdlForeignWindow final {
+public:
+    explicit SdlForeignWindow(WId id) {
+        if (QGuiApplication::platformName() != QStringLiteral("xcb")) {
+            throw std::runtime_error("The Linux editor requires the Qt xcb platform for Vulkan.");
+        }
+        const char* hint = SDL_GetHint(SDL_HINT_VIDEO_FOREIGN_WINDOW_VULKAN);
+        const std::optional<std::string> previous = hint ? std::optional<std::string>{hint} : std::nullopt;
+        SDL_SetMainReady();
+        if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+            throw std::runtime_error("SDL video could not initialize: " + std::string(SDL_GetError()));
+        }
+        const char* driver = SDL_GetCurrentVideoDriver();
+        if (!driver || std::string_view(driver) != "x11") {
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            throw std::runtime_error("The Linux editor requires SDL's x11 driver. Set SDL_VIDEODRIVER=x11.");
+        }
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_FOREIGN_WINDOW_VULKAN, "1", SDL_HINT_OVERRIDE);
+        window_ = SDL_CreateWindowFrom(reinterpret_cast<void*>(id));
+        if (previous) {
+            SDL_SetHintWithPriority(SDL_HINT_VIDEO_FOREIGN_WINDOW_VULKAN, previous->c_str(), SDL_HINT_OVERRIDE);
+        } else {
+            SDL_ResetHint(SDL_HINT_VIDEO_FOREIGN_WINDOW_VULKAN);
+        }
+        if (!window_) {
+            const std::string message = SDL_GetError();
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            throw std::runtime_error("SDL could not attach to the Qt viewport: " + message);
+        }
+    }
+    ~SdlForeignWindow() {
+        SDL_DestroyWindow(window_);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    }
+    SdlForeignWindow(const SdlForeignWindow&) = delete;
+    SdlForeignWindow& operator=(const SdlForeignWindow&) = delete;
+    SDL_Window* get() const { return window_; }
+
+private:
+    SDL_Window* window_ = nullptr;
+};
+#endif
+
 class ViewportFrame final : public QWidget {
 public:
     ViewportFrame(std::unique_ptr<QWindow> viewport, bool hidden, QWidget& parent) : QWidget(&parent) {
@@ -695,7 +774,7 @@ public:
         // The runtimes release resources through the renderer. Keep their DLLs
         // loaded until pending resource cleanup and renderer teardown finish.
         project_.releaseRuntimes();
-        renderer_.reset();
+        releaseRenderer();
     }
 
     void bindHierarchy(qt::SceneHierarchy& hierarchy) {
@@ -1206,7 +1285,7 @@ private:
                 showScene();
             }
             game_.rendererReleased();
-            renderer_.reset();
+            releaseRenderer();
         } else if (event->type() == QEvent::WindowDeactivate) {
             game_.releaseInput();
             cancelDrag();
@@ -1368,6 +1447,7 @@ private:
         }
     }
 
+#ifdef _WIN32
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override {
         if (static_cast<const MSG*>(message)->message == WM_CAPTURECHANGED) {
             clearCameraDrag();
@@ -1378,6 +1458,7 @@ private:
         }
         return QWindow::nativeEvent(type, message, result);
     }
+#endif
 
     EditorProjectLayoutObject selectedObject() const {
         if (selectedIds_.size() == 1) {
@@ -1580,9 +1661,13 @@ private:
     void releaseDrag() {
         drag_.reset();
         hoveredHandle_.reset();
+#ifdef _WIN32
         if (GetCapture() == reinterpret_cast<HWND>(winId())) {
             setMouseGrabEnabled(false);
         }
+#else
+        setMouseGrabEnabled(false);
+#endif
         unsetCursor();
     }
 
@@ -2079,8 +2164,22 @@ private:
             .arg(qRound(devicePixelRatio() * 100.0)).arg(input));
     }
 
-    void initializeRenderer(HWND hwnd, const QSize& size) {
-        const engine::render::Win32RenderWindow window{hwnd};
+    void releaseRenderer() {
+        renderer_.reset();
+#ifdef __linux__
+        sdlWindow_.reset();
+        hiddenNativeId_ = 0;
+        hiddenNativeSize_ = {};
+#endif
+    }
+
+    void initializeRenderer(WId nativeId, const QSize& size) {
+#ifdef _WIN32
+        const engine::render::Win32RenderWindow window{reinterpret_cast<HWND>(nativeId)};
+#else
+        sdlWindow_ = std::make_unique<SdlForeignWindow>(nativeId);
+        auto* window = sdlWindow_->get();
+#endif
         const bool vsync = hiddenViewport_.isEmpty();
         // Recreating a native surface keeps the backend that owns the runtime's
         // render resources. A backend change reopens the workspace instead.
@@ -2094,8 +2193,12 @@ private:
                     renderer_ = std::make_unique<VulkanRenderBackend>(
                         window, size.width(), size.height(), vsync, std::string{}, project_.worldMaterialProfile);
                 } else {
+#ifdef _WIN32
                     renderer_ = std::make_unique<D3D12RenderBackend>(
                         window, size.width(), size.height(), vsync, std::string{}, project_.worldMaterialProfile);
+#else
+                    throw std::runtime_error("The Linux Qt editor supports Vulkan.");
+#endif
                 }
             } catch (const engine::render::PreparationCancelled&) {
                 throw;
@@ -2121,7 +2224,9 @@ private:
         return previewRuntime_ ? "Asset Preview" : game_.active() ? "Game" : "Scene";
     }
 
-    QSize drawableSize(HWND hwnd) const {
+    QSize drawableSize(WId nativeId) {
+#ifdef _WIN32
+        const auto hwnd = reinterpret_cast<HWND>(nativeId);
         RECT client{};
         if (!GetClientRect(hwnd, &client)) {
             return {};
@@ -2139,6 +2244,26 @@ private:
             throw std::runtime_error("Could not size the hidden editor viewport.");
         }
         return requested;
+#else
+        const double scale = devicePixelRatio();
+        if (hiddenViewport_.isEmpty()) {
+            return {qRound(width() * scale), qRound(height() * scale)};
+        }
+        const auto requested = ViewportFrame::fit(hiddenViewport_,
+            game_.active() || startOnFirstFrame_ ? gameAspect_ : QSize());
+        if (hiddenNativeId_ != nativeId || hiddenNativeSize_ != requested) {
+            const QSize logical(qRound(requested.width() / scale), qRound(requested.height() / scale));
+            if (logical != size()) {
+                resize(logical);
+            }
+            if (QSize(qRound(logical.width() * scale), qRound(logical.height() * scale)) != requested) {
+                sizeHiddenViewport(nativeId, requested);
+            }
+            hiddenNativeId_ = nativeId;
+            hiddenNativeSize_ = requested;
+        }
+        return requested;
+#endif
     }
 
     void observePerformance(EditorPerformanceSample sample, PerformanceClock::time_point presentedAt,
@@ -2197,8 +2322,8 @@ private:
                 return std::chrono::duration<double, std::milli>(end - start).count();
             };
             const auto frameStart = timestamp();
-            const auto hwnd = reinterpret_cast<HWND>(winId());
-            const QSize size = drawableSize(hwnd);
+            const auto nativeId = winId();
+            const QSize size = drawableSize(nativeId);
             if (size.isEmpty()) {
                 if (!hiddenViewport_.isEmpty()) {
                     throw std::runtime_error("Could not create the hidden editor viewport.");
@@ -2209,7 +2334,7 @@ private:
                 return;
             }
             if (!renderer_) {
-                initializeRenderer(hwnd, size);
+                initializeRenderer(nativeId, size);
                 sceneNeedsPrewarm_ = true;
                 updateGameControls();
             } else if (size != pixelSize_) {
@@ -2468,6 +2593,11 @@ private:
     qt::SceneCamera previewCamera_;
     qt::AssetPreviewFraming previewFraming_;
     bool previewCameraNeedsReset_ = true;
+#ifdef __linux__
+    std::unique_ptr<SdlForeignWindow> sdlWindow_;
+    WId hiddenNativeId_ = 0;
+    QSize hiddenNativeSize_;
+#endif
     std::unique_ptr<IRenderBackend> renderer_;
     QSize pixelSize_;
     std::string sceneId_;
@@ -2587,7 +2717,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* performanceDock = new QDockWidget(QStringLiteral("Performance"), &window);
     performanceDock->setObjectName(QStringLiteral("PerformanceDock"));
     auto* performancePanel = new qt::PerformancePanel(QString::fromStdString(descriptor.projectId),
-        QString::fromStdWString(project.path.parent_path().wstring()), launch.performanceRequest, performanceDock);
+        QFileInfo(project.path.parent_path()).filePath(), launch.performanceRequest, performanceDock);
     performanceDock->setWidget(performancePanel);
     window.addDockWidget(Qt::RightDockWidgetArea, performanceDock);
     performanceDock->setVisible(launch.showPerformance);
@@ -2747,7 +2877,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                std::string_view renderer, std::string_view startupScene, LaunchOptions launch, bool showOpenError) {
     const bool interactive = launch.interactive();
     const bool verifyRebuild = launch.rebuildGameplay && !interactive;
-    const std::filesystem::path path(descriptorPath.toStdWString());
+    const auto path = QFileInfo(descriptorPath).filesystemFilePath();
     EditorGameplayReload reload;
     if (interactive || launch.rebuildGameplay) {
         reload.configure(path, PHLOSION_EDITOR_BUILD_CONFIGURATION, interactive);
@@ -3251,7 +3381,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--real-time-replay requires --input-replay and cannot be combined with --fixed-delta.");
         }
         if (parser.isSet(replayOption)) {
-            launch.inputReplay = parser.value(replayOption).toStdWString();
+            launch.inputReplay = QFileInfo(parser.value(replayOption)).filesystemFilePath();
             if (launch.inputReplay.empty() || launch.frameLimit < 1 || launch.frameLimit > 10'000) {
                 throw std::runtime_error("--input-replay requires a script path and --frames between 1 and 10000.");
             }
@@ -3264,7 +3394,7 @@ int main(int argc, char** argv) {
             }
         }
         if (parser.isSet(sceneTransformScriptOption)) {
-            const auto script = parser.value(sceneTransformScriptOption).toStdWString();
+            const auto script = QFileInfo(parser.value(sceneTransformScriptOption)).filesystemFilePath();
             if (script.empty() || launch.hiddenViewport.isEmpty()) {
                 throw std::runtime_error("--scene-transform-script requires a script path and a hidden launch with --frames.");
             }

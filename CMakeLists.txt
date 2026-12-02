@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 option(PHLOSION_BUILD_EDITOR "Build the legacy Dear ImGui editor" OFF)
-option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Windows Qt Widgets editor" OFF)
+option(PHLOSION_BUILD_QT_EDITOR_PROTOTYPE "Build the Qt Widgets editor" OFF)
 option(PHLOSION_BUILD_EDITOR_TOOLS "Build the toolkit-independent scene tool and plugin probe" OFF)
 # vcpkg reads manifest features during project(). The parent owns dependency
 # selection when Phlosion is included with add_subdirectory().
@@ -11,7 +11,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND PHLOSION_BUILD_EDITOR
 endif()
 project(PhlosionEngine VERSION 0.1.0 LANGUAGES CXX)
 
-if (UNIX AND (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_EDITOR_TOOLS))
+if (UNIX AND (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE OR PHLOSION_BUILD_EDITOR_TOOLS))
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
@@ -109,13 +109,27 @@ if (PHLOSION_BUILD_EDITOR)
     find_package(imgui CONFIG REQUIRED)
 endif()
 if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
-    if (NOT WIN32)
-        message(FATAL_ERROR "The Qt editor currently requires Windows.")
+    if (NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "The Qt editor requires Windows or Linux.")
     endif()
     find_package(Qt6 6.8 CONFIG REQUIRED COMPONENTS Widgets)
     get_target_property(_phlosion_qt_core_type Qt6::Core TYPE)
-    if (NOT _phlosion_qt_core_type STREQUAL "SHARED_LIBRARY" OR NOT TARGET Qt6::QWindowsIntegrationPlugin)
-        message(FATAL_ERROR "The Qt editor requires a shared Windows Qt 6 kit with the QPA plugin.")
+    if (NOT _phlosion_qt_core_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "The Qt editor requires a shared Qt 6 kit.")
+    endif()
+    if (WIN32)
+        if (NOT TARGET Qt6::QWindowsIntegrationPlugin)
+            message(FATAL_ERROR "The Qt editor requires the Windows QPA plugin.")
+        endif()
+        set(_phlosion_qt_desktop_plugin Qt6::QWindowsIntegrationPlugin)
+        set(_phlosion_qt_hierarchy_platform windows)
+    else()
+        find_package(X11 REQUIRED COMPONENTS xcb)
+        if (NOT TARGET Qt6::QXcbIntegrationPlugin OR NOT TARGET Qt6::QOffscreenIntegrationPlugin)
+            message(FATAL_ERROR "The Linux Qt editor requires the xcb and offscreen QPA plugins.")
+        endif()
+        set(_phlosion_qt_desktop_plugin Qt6::QXcbIntegrationPlugin)
+        set(_phlosion_qt_hierarchy_platform offscreen)
     endif()
 endif()
 
@@ -787,26 +801,34 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_sdl_replay Qt6::Widgets SDL2::SDL2)
     target_compile_definitions(PhlosionQtEditor PRIVATE SDL_MAIN_HANDLED PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+    set(_phlosion_qt_directory "${CMAKE_CURRENT_BINARY_DIR}/qt-editor")
+    if (WIN32 OR CMAKE_CONFIGURATION_TYPES)
+        set(_phlosion_qt_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/qt-editor")
+    endif()
     set_target_properties(PhlosionQtEditor PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/qt-editor"
+        RUNTIME_OUTPUT_DIRECTORY "${_phlosion_qt_directory}"
     )
-    add_custom_command(TARGET PhlosionQtEditor POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:Qt6::Core>" "$<TARGET_FILE:Qt6::Gui>" "$<TARGET_FILE:Qt6::Widgets>"
-            "${_phlosion_dxc_dir}/dxcompiler.dll" "${_phlosion_dxc_dir}/dxil.dll"
-            "$<TARGET_FILE_DIR:PhlosionQtEditor>"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>"
-            "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
-        VERBATIM
-    )
+    if (WIN32)
+        add_custom_command(TARGET PhlosionQtEditor POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:Qt6::Core>" "$<TARGET_FILE:Qt6::Gui>" "$<TARGET_FILE:Qt6::Widgets>"
+                "${_phlosion_dxc_dir}/dxcompiler.dll" "${_phlosion_dxc_dir}/dxil.dll"
+                "$<TARGET_FILE_DIR:PhlosionQtEditor>"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>"
+                "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
+            VERBATIM
+        )
+        install(TARGETS PhlosionQtEditor PhlosionSceneEdit RUNTIME DESTINATION "." COMPONENT QtEditor)
+        install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
+            FILES_MATCHING PATTERN "*.dll")
+        install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS} DESTINATION "shaders/vulkan" COMPONENT QtEditor)
+        install(FILES LICENSE DESTINATION "." COMPONENT QtEditor)
+    else()
+        target_include_directories(PhlosionQtEditor PRIVATE "${X11_INCLUDE_DIR}")
+        target_link_libraries(PhlosionQtEditor PRIVATE X11::xcb)
+    endif()
     phlosion_apply_settings(PhlosionQtEditor)
-
-    install(TARGETS PhlosionQtEditor PhlosionSceneEdit RUNTIME DESTINATION "." COMPONENT QtEditor)
-    install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
-        FILES_MATCHING PATTERN "*.dll")
-    install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS} DESTINATION "shaders/vulkan" COMPONENT QtEditor)
-    install(FILES LICENSE DESTINATION "." COMPONENT QtEditor)
 endif()
 
 add_library(engine_tools_vfx_preview STATIC
@@ -1523,16 +1545,25 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
             OUTPUT_NAME "PublicAssetFixtureEditorPlugin"
         )
         phlosion_apply_settings(PublicAssetFixtureEditorPlugin)
+        set(_phlosion_fixture_project "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_phlosion_fixture_project}")
+        file(READ "${_phlosion_fixture_project}" _phlosion_fixture_descriptor)
+        string(REPLACE "PublicAssetFixtureCook.exe" "$<TARGET_FILE_NAME:PublicAssetFixtureCook>"
+            _phlosion_fixture_descriptor "${_phlosion_fixture_descriptor}")
+        string(REPLACE "PublicAssetFixtureRuntime.exe" "$<TARGET_FILE_NAME:PublicAssetFixtureRuntime>"
+            _phlosion_fixture_descriptor "${_phlosion_fixture_descriptor}")
         file(GENERATE OUTPUT "$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
-            INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
+            CONTENT "${_phlosion_fixture_descriptor}")
         if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
             add_dependencies(PhlosionQtEditor PublicAssetFixtureEditorPlugin
                 PublicAssetFixtureCook PublicAssetFixtureRuntime)
-            install(TARGETS PublicAssetFixtureEditorPlugin PublicAssetFixtureCook PublicAssetFixtureRuntime
-                RUNTIME DESTINATION "." COMPONENT QtEditorSample
-                LIBRARY DESTINATION "." COMPONENT QtEditorSample)
-            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
-                DESTINATION "." COMPONENT QtEditorSample)
+            if (WIN32)
+                install(TARGETS PublicAssetFixtureEditorPlugin PublicAssetFixtureCook PublicAssetFixtureRuntime
+                    RUNTIME DESTINATION "." COMPONENT QtEditorSample
+                    LIBRARY DESTINATION "." COMPONENT QtEditorSample)
+                install(FILES "$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                    DESTINATION "." COMPONENT QtEditorSample)
+            endif()
         endif()
     endif()
 endif()
@@ -1857,10 +1888,13 @@ if (PHLOSION_BUILD_TESTS)
             "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-package-project-test/$<CONFIG>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorPackages.cmake")
         set_tests_properties(PhlosionQtEditorPackages PROPERTIES TIMEOUT 30)
+        if (NOT WIN32)
+            set_tests_properties(PhlosionQtEditorPackages PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
         add_executable(PhlosionQtPlayFixture tests/FixtureQtProjectPlay.cpp)
         target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
         phlosion_apply_settings(PhlosionQtPlayFixture)
-        if (TARGET PublicAssetFixtureEditorPlugin)
+        if (WIN32 AND TARGET PublicAssetFixtureEditorPlugin)
             add_test(NAME PhlosionQtEditorInstall COMMAND "${CMAKE_COMMAND}"
                 "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "-DCONFIGURATION=$<CONFIG>"
@@ -1870,24 +1904,30 @@ if (PHLOSION_BUILD_TESTS)
             set_tests_properties(PhlosionQtEditorInstall PROPERTIES TIMEOUT 125)
         endif()
         if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
-            set_tests_properties(PhlosionQtEditorInstall PROPERTIES
-                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
-            add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
-            target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
-            target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
-            phlosion_apply_settings(PhlosionQtRejectedGameplayFixture)
-            foreach(api IN ITEMS d3d12 vulkan)
-                add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
-                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
-                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
-                    "-DAPI=${api}"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
-                set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
-                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+            set(_phlosion_qt_apis vulkan)
+            if (WIN32)
+                set(_phlosion_qt_apis d3d12 vulkan)
+                set_tests_properties(PhlosionQtEditorInstall PROPERTIES
+                    LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 300)
+                add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
+                target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
+                target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
+                phlosion_apply_settings(PhlosionQtRejectedGameplayFixture)
+            endif()
+            foreach(api IN LISTS _phlosion_qt_apis)
+                if (WIN32)
+                    add_test(NAME PhlosionQtEditorLaunch-${api} COMMAND "${CMAKE_COMMAND}"
+                        "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                        "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                        "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
+                        "-DAPI=${api}"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
+                    set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
+                        LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+                endif()
                 add_test(NAME PhlosionQtHiddenViewport-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-hidden-test/$<CONFIG>/${api}"
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtHiddenViewport.cmake")
@@ -1895,7 +1935,7 @@ if (PHLOSION_BUILD_TESTS)
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 60)
                 add_test(NAME PhlosionQtSceneTransformScript-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                     "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
                     "-DRUNTIME=$<TARGET_FILE:PublicAssetFixtureRuntime>"
@@ -1907,16 +1947,22 @@ if (PHLOSION_BUILD_TESTS)
                 add_test(NAME PhlosionQtSceneTransformBatch-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
                     "-DSEEDER=$<TARGET_FILE:PhlosionEditorSceneTransformTests>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-scene-transform-batch-test/$<CONFIG>/${api}"
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSceneTransformBatch.cmake")
                 set_tests_properties(PhlosionQtSceneTransformBatch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 90)
+                if (NOT WIN32)
+                    set_tests_properties(PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
+                        PhlosionQtSceneTransformBatch-${api}
+                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                    continue()
+                endif()
                 add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-performance-test/$<CONFIG>/${api}"
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtPerformanceRecording.cmake")
@@ -1924,7 +1970,7 @@ if (PHLOSION_BUILD_TESTS)
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
                 add_test(NAME PhlosionQtGameplayReload-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DWORKING_MODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                     "-DREJECTED_MODULE=$<TARGET_FILE:PhlosionQtRejectedGameplayFixture>"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-gameplay-test/$<CONFIG>/${api}"
@@ -1936,7 +1982,7 @@ if (PHLOSION_BUILD_TESTS)
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 180)
                 add_test(NAME PhlosionQtStandalonePlay-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
-                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DEDITOR_MODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                     "-DPLAY_FIXTURE=$<TARGET_FILE:PhlosionQtPlayFixture>"
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-standalone-test/$<CONFIG>/${api}"
@@ -1975,7 +2021,7 @@ if (PHLOSION_BUILD_TESTS)
         add_test(NAME PhlosionQtSceneHierarchyContracts COMMAND PhlosionQtSceneHierarchyTests)
         set_tests_properties(PhlosionQtSceneHierarchyContracts PROPERTIES
             TIMEOUT 120
-            ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_hierarchy_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
 
         add_executable(PhlosionQtProjectToolsTests
@@ -2000,19 +2046,22 @@ if (PHLOSION_BUILD_TESTS)
         endif()
         set_tests_properties(PhlosionQtProjectToolsContracts PROPERTIES
             TIMEOUT 120
-            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
 
         add_executable(PhlosionQtGameInputTests
             tests/TestQtSdlGameInput.cpp
             src/engine/editor/qt/QtSdlGameInput.cpp)
         target_link_libraries(PhlosionQtGameInputTests PRIVATE Qt6::Gui engine_sdl_replay)
+        if (NOT WIN32)
+            target_include_directories(PhlosionQtGameInputTests PRIVATE "${X11_INCLUDE_DIR}")
+        endif()
         target_compile_definitions(PhlosionQtGameInputTests PRIVATE SDL_MAIN_HANDLED)
         phlosion_apply_settings(PhlosionQtGameInputTests)
         add_test(NAME PhlosionQtGameInputContracts COMMAND PhlosionQtGameInputTests)
         set_tests_properties(PhlosionQtGameInputContracts PROPERTIES
             TIMEOUT 120
-            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::QWindowsIntegrationPlugin>"
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Gui>")
     endif()
 

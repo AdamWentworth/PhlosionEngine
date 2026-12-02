@@ -38,7 +38,7 @@ public:
                 std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
                 const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted)
         : QObject(&window), cook_(cook), projectRoot_(descriptor.parent_path()),
-          descriptor_(QString::fromStdWString(descriptor.wstring())), api_(renderer),
+          descriptor_(QFileInfo(descriptor).filePath()), api_(renderer),
           startupScene_(startupScene), currentScene_(startupScene), status_(window.statusBar()),
           standaloneStarted_(std::move(standaloneStarted)) {
         if (cook_ || std::ranges::any_of(configurations, [](const PlayConfiguration& configuration) {
@@ -170,8 +170,8 @@ private:
             auto* action = group->addAction(QString::fromStdString(config.displayName).replace('&', QStringLiteral("&&")));
             action->setToolTip(QString::fromStdString(config.description));
             const auto index = profiles_.size();
-            profiles_.push_back({&config, QString::fromStdWString(executable.wstring()),
-                QString::fromStdWString(workingDirectory.wstring()), action});
+            profiles_.push_back({&config, QFileInfo(executable).filePath(),
+                QFileInfo(workingDirectory).filePath(), action});
             connect(action, &QAction::triggered, this, [this, index] { startProfile(profiles_[index], {}); });
         }
     }
@@ -286,7 +286,7 @@ private:
         build_.reset();
         if (*code != 0) {
             fail(QStringLiteral("Standalone build failed with exit code %1. Log: %2")
-                .arg(*code).arg(QString::fromStdWString(logPath_.wstring())));
+                .arg(*code).arg(QFileInfo(logPath_).filePath()));
         } else {
             launchProfile(*buildingProfile_);
         }
@@ -469,7 +469,7 @@ std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
         if (!resolvePlayExecutablePath(descriptor, target, PHLOSION_EDITOR_BUILD_CONFIGURATION, resolved, &error)) {
             throw std::runtime_error("Invalid cook_and_play." + std::string(field) + ". " + error);
         }
-        return QString::fromStdWString(resolved.wstring());
+        return QFileInfo(resolved).filePath();
     };
     return CookAndPlayPrograms{resolve("cooker"), resolve("runtime"),
         tools->value("supports_scene_selection", false), tools->value("supports_capture", false)};
