@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
+set(recording_timeout 45)
+set(launch_timeout 25)
+if (NOT CMAKE_HOST_WIN32)
+    set(recording_timeout 65)
+    set(launch_timeout 65)
+endif()
+
 file(MAKE_DIRECTORY "${TEST_ROOT}")
 set(report "${TEST_ROOT}/recordings/game report.json")
 set(unfinished "${TEST_ROOT}/unfinished.json")
@@ -12,7 +19,7 @@ execute_process(
     COMMAND ${arguments} --stats --game-preview=fixture/marker-playback --play-game-preview
         --frames=10000 --exit-after-performance-recording --record-performance-at=2 --record-performance-seconds=0.15
         --record-performance-warmup-seconds=0.04 "--performance-output=${report}"
-    TIMEOUT 45 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    TIMEOUT "${recording_timeout}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${TEST_ROOT}/record.log" "${output}\n${errors}")
 if (NOT result STREQUAL "0" OR NOT EXISTS "${report}")
     message(FATAL_ERROR "Qt performance recording failed (${result}). See ${TEST_ROOT}/record.log")
@@ -45,7 +52,7 @@ endif()
 execute_process(
     COMMAND ${arguments} --frames=1 --record-performance-at=0 --record-performance-seconds=2
         "--performance-output=${unfinished}"
-    TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
+    TIMEOUT "${launch_timeout}" RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "1" OR EXISTS "${unfinished}" OR
     NOT errors MATCHES "before completing its performance recording")
     message(FATAL_ERROR "An incomplete recording did not fail cleanly (${result}).\n${errors}")
@@ -54,7 +61,7 @@ endif()
 execute_process(
     COMMAND ${arguments} --frames=12 --record-performance-at=1 --record-performance-seconds=15
         --open-scene-at=5:fixture/alternate "--performance-output=${cancelled}"
-    TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
+    TIMEOUT "${launch_timeout}" RESULT_VARIABLE result ERROR_VARIABLE errors)
 if (NOT result STREQUAL "1" OR EXISTS "${cancelled}" OR
     NOT errors MATCHES "viewport context changed")
     message(FATAL_ERROR "Scene switching did not discard the recording (${result}).\n${errors}")

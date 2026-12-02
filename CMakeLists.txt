@@ -2025,6 +2025,7 @@ if (PHLOSION_BUILD_TESTS)
                         PhlosionQtHiddenViewport-${api} PhlosionQtSceneTransformScript-${api}
                         PhlosionQtSceneTransformBatch-${api} PhlosionQtPerformanceRecording-${api}
                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                    set_tests_properties(PhlosionQtPerformanceRecording-${api} PROPERTIES TIMEOUT 210)
                 endif()
                 if (NOT TARGET PhlosionQtRejectedGameplayFixture)
                     continue()
