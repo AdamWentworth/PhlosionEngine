@@ -1,0 +1,236 @@
+#include "QtPerformancePanel.h"
+
+#include "engine/editor/EditorBuildProfile.h"
+#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/render/Camera3D.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSizePolicy>
+#include <QUuid>
+#include <QVBoxLayout>
+
+#include <iostream>
+#include <utility>
+
+namespace engine::editor::qt {
+namespace {
+
+QString milliseconds(double value) { return QString::number(value, 'f', 2) + QStringLiteral(" ms"); }
+
+QJsonObject timingSummary(const PerformanceMetric& metric) {
+    return {{QStringLiteral("samples"), static_cast<qint64>(metric.samples)},
+            {QStringLiteral("mean_ms"), metric.meanMs}, {QStringLiteral("p95_ms"), metric.p95Ms},
+            {QStringLiteral("max_ms"), metric.maxMs}};
+}
+
+} // namespace
+
+PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
+                                   std::optional<PerformanceRequest> request, QWidget* parent)
+    : QWidget(parent), projectId_(std::move(projectId)), projectDirectory_(std::move(projectDirectory)),
+      request_(std::move(request)) {
+    auto* layout = new QVBoxLayout(this);
+    statistics_ = new QLabel(this);
+    statistics_->setTextFormat(Qt::PlainText);
+    statistics_->setWordWrap(true);
+    statistics_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addWidget(statistics_);
+    record_ = new QPushButton(QStringLiteral("Record 30 Seconds"), this);
+    record_->setMinimumWidth(record_->sizeHint().width());
+    record_->setEnabled(!request_);
+    layout->addWidget(record_);
+    recordingStatus_ = new QLabel(this);
+    recordingStatus_->setTextFormat(Qt::PlainText);
+    recordingStatus_->setWordWrap(true);
+    layout->addWidget(recordingStatus_);
+    layout->addStretch();
+    resetLive();
+    connect(record_, &QPushButton::clicked, this, [this] {
+        if (recording_.active() || startRequested_) {
+            cancelRecording(QStringLiteral("Recording cancelled."));
+        } else {
+            startRequested_ = true;
+            recordingStatus_->setText(QStringLiteral("Waiting for the next presented frame."));
+            refreshRecordingControls();
+        }
+    });
+}
+
+bool PerformancePanel::wantsFrame() const {
+    return isVisible() || startRequested_ || recording_.active() || (request_ && !saved_ && automationError_.isEmpty());
+}
+
+bool PerformancePanel::wantsRecordingContext(int frame) const {
+    return startRequested_ || recording_.active() ||
+        (request_ && !saved_ && automationError_.isEmpty() && frame >= request_->startFrame);
+}
+
+void PerformancePanel::resetLive() {
+    live_ = {};
+    statistics_->setText(QStringLiteral("Collecting frame timings…"));
+}
+
+void PerformancePanel::cancelRecording(QString reason) {
+    if (!recording_.active() && !startRequested_) {
+        return;
+    }
+    recording_.cancel();
+    startRequested_ = false;
+    recordingContext_.reset();
+    startingSetup_ = {};
+    if (request_) {
+        automationError_ = reason;
+    }
+    recordingStatus_->setText(reason);
+    refreshRecordingControls();
+}
+
+void PerformancePanel::observe(const EditorPerformanceSample& sample, const PerformanceContext* context,
+                               const Camera3D& camera, const IEditorProjectRuntime& runtime) {
+    if (isVisible() && live_.add(sample)) {
+        const auto& live = live_.latest();
+        statistics_->setText(QStringLiteral("%1 FPS · %2 per frame\n"
+                                            "Viewport CPU %3\nGame update CPU %4\nGPU %5\n"
+                                            "Present wait %6\n%7 draws · %8 triangles")
+            .arg(QString::number(live.fps, 'f', 1), milliseconds(live.frameMs),
+                 milliseconds(live.viewportMs), milliseconds(live.simulationMs),
+                 live.gpuValid ? milliseconds(live.gpuMs) : QStringLiteral("n/a"),
+                 milliseconds(live.presentMs))
+            .arg(live.drawCalls).arg(live.triangles));
+    }
+    if (!context) {
+        return;
+    }
+    if (!recording_.active()) {
+        begin(*context, camera, runtime);
+        return;
+    }
+    if (*context != *recordingContext_) {
+        cancelRecording(QStringLiteral("Recording cancelled because the viewport context changed."));
+        return;
+    }
+    if (recording_.add(sample)) {
+        finish();
+    } else {
+        refreshRecordingControls();
+    }
+}
+
+void PerformancePanel::begin(const PerformanceContext& context, const Camera3D& camera,
+                             const IEditorProjectRuntime& runtime) {
+    recordingContext_ = context;
+    startRequested_ = false;
+    const auto position = camera.getPosition();
+    const auto target = camera.getTarget();
+    QJsonArray layout;
+    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
+        const auto object = runtime.layoutObject(index);
+        if (object.stableId) {
+            layout.append(QJsonObject{
+                {QStringLiteral("id"), QString::fromUtf8(object.stableId)},
+                {QStringLiteral("translation"), QJsonArray{object.translation[0], object.translation[1], object.translation[2]}},
+                {QStringLiteral("rotation"), QJsonArray{object.rotationDegrees[0], object.rotationDegrees[1], object.rotationDegrees[2]}},
+                {QStringLiteral("scale"), QJsonArray{object.scale[0], object.scale[1], object.scale[2]}},
+                {QStringLiteral("viewport_visible"), object.viewportVisible}
+            });
+        }
+    }
+    startingSetup_ = {
+        {QStringLiteral("camera_position"), QJsonArray{position.x, position.y, position.z}},
+        {QStringLiteral("camera_target"), QJsonArray{target.x, target.y, target.z}},
+        {QStringLiteral("layout_objects"), layout}
+    };
+    recording_.start(request_ ? request_->duration : 30, request_ ? request_->warmup : 2);
+    refreshRecordingControls();
+}
+
+void PerformancePanel::finish() {
+    const auto& context = *recordingContext_;
+    constexpr auto profile = buildProfileName(PHLOSION_EDITOR_BUILD_CONFIGURATION);
+    const QJsonObject metadata{
+        {QStringLiteral("host"), QStringLiteral("qt")}, {QStringLiteral("project"), projectId_},
+        {QStringLiteral("scene"), context.scene}, {QStringLiteral("scenario"), context.preview},
+        {QStringLiteral("view"), context.view}, {QStringLiteral("playing"), context.playing},
+        {QStringLiteral("backend"), context.backend}, {QStringLiteral("gpu_name"), context.gpu},
+        {QStringLiteral("build_configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION)},
+        {QStringLiteral("profile"), QString::fromUtf8(profile.data(), static_cast<qsizetype>(profile.size()))},
+        {QStringLiteral("viewport_width"), context.drawable.width()}, {QStringLiteral("viewport_height"), context.drawable.height()},
+        {QStringLiteral("fixed_delta_seconds"), context.fixedDelta ? QJsonValue(*context.fixedDelta) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("animation_index"), context.animation}, {QStringLiteral("graphics_quality"), context.quality},
+        {QStringLiteral("lighting_profile"), context.lighting}, {QStringLiteral("material_debug_view"), context.material}
+    };
+    std::vector<double> frames, viewport, simulation, gpu, present;
+    QJsonArray records;
+    for (const auto& sample : recording_.samples()) {
+        frames.push_back(sample.frameMs);
+        viewport.push_back(sample.viewportMs);
+        simulation.push_back(sample.simulationMs);
+        present.push_back(sample.presentMs);
+        if (sample.gpuValid) {
+            gpu.push_back(sample.gpuMs);
+        }
+        records.append(QJsonObject{
+            {QStringLiteral("frame_ms"), sample.frameMs}, {QStringLiteral("viewport_cpu_ms"), sample.viewportMs},
+            {QStringLiteral("simulation_cpu_ms"), sample.simulationMs}, {QStringLiteral("present_wait_ms"), sample.presentMs},
+            {QStringLiteral("gpu_ms"), sample.gpuValid ? QJsonValue(sample.gpuMs) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("draws"), static_cast<qint64>(sample.drawCalls)}, {QStringLiteral("triangles"), static_cast<qint64>(sample.triangles)}
+        });
+    }
+    const auto frame = summarizePerformance(std::move(frames));
+    const auto gpuSummary = summarizePerformance(std::move(gpu));
+    const QJsonObject report{
+        {QStringLiteral("schema"), QStringLiteral("phlosion-performance-recording-v1")},
+        {QStringLiteral("context"), metadata}, {QStringLiteral("starting_setup"), startingSetup_},
+        {QStringLiteral("warmup_seconds"), request_ ? request_->warmup : 2},
+        {QStringLiteral("recorded_seconds"), frame.meanMs * static_cast<double>(frame.samples) / 1000.0},
+        {QStringLiteral("frame"), timingSummary(frame)}, {QStringLiteral("gpu"), timingSummary(gpuSummary)},
+        {QStringLiteral("viewport_cpu"), timingSummary(summarizePerformance(std::move(viewport)))},
+        {QStringLiteral("simulation_cpu"), timingSummary(summarizePerformance(std::move(simulation)))},
+        {QStringLiteral("present_wait"), timingSummary(summarizePerformance(std::move(present)))},
+        {QStringLiteral("frames"), records}
+    };
+    auto path = request_ ? request_->output : QString{};
+    if (path.isEmpty()) {
+        path = QDir(projectDirectory_).filePath(QStringLiteral(".phlosion/performance/recording-%1-%2.json")
+            .arg(QDateTime::currentMSecsSinceEpoch()).arg(QUuid::createUuid().toString(QUuid::Id128).left(8)));
+    }
+    QSaveFile file(path);
+    const auto bytes = QJsonDocument(report).toJson();
+    saved_ = QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) &&
+        file.write(bytes) == bytes.size() && file.commit();
+    if (saved_) {
+        recordingStatus_->setText(QStringLiteral("Saved %1 frames\nFrame mean %2 · p95 %3 · worst %4\n%5")
+            .arg(frame.samples).arg(milliseconds(frame.meanMs), milliseconds(frame.p95Ms), milliseconds(frame.maxMs),
+                                   QDir::toNativeSeparators(path)));
+        std::clog << "[PerformanceRecording] saved=" << path.toStdString() << " samples=" << frame.samples << '\n';
+    } else {
+        const auto error = QStringLiteral("Could not write performance report to %1.").arg(QDir::toNativeSeparators(path));
+        recordingStatus_->setText(error);
+        if (request_) {
+            automationError_ = error;
+        }
+    }
+    recording_.cancel();
+    recordingContext_.reset();
+    startingSetup_ = {};
+    refreshRecordingControls();
+}
+
+void PerformancePanel::refreshRecordingControls() {
+    record_->setText(recording_.active() || startRequested_ ? QStringLiteral("Cancel Recording")
+                                                           : QStringLiteral("Record 30 Seconds"));
+    if (recording_.active()) {
+        recordingStatus_->setText((recording_.warmingUp() ? QStringLiteral("Warming up · %1 s remaining")
+                                                          : QStringLiteral("Recording · %1 s remaining"))
+            .arg(recording_.remainingSeconds(), 0, 'f', 1));
+    }
+}
+
+} // namespace engine::editor::qt

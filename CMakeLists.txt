@@ -753,6 +753,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtAssetBrowser.cpp
         src/engine/editor/qt/QtAssetPreview.cpp
         src/engine/editor/qt/QtAutomationMetrics.cpp
+        src/engine/editor/qt/QtPerformancePanel.cpp
         src/engine/editor/qt/QtProjectPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
         src/engine/editor/qt/QtProjectCommands.cpp
@@ -1770,6 +1771,14 @@ if (PHLOSION_BUILD_TESTS)
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
                 set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
+                add_test(NAME PhlosionQtPerformanceRecording-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-performance-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtPerformanceRecording.cmake")
+                set_tests_properties(PhlosionQtPerformanceRecording-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
                 add_test(NAME PhlosionQtGameplayReload-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"

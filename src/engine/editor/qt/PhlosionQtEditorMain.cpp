@@ -15,6 +15,7 @@
 #include "QtAssetPreview.h"
 #include "QtAutomationMetrics.h"
 #include "QtGamePreview.h"
+#include "QtPerformancePanel.h"
 #include "QtProjectCommands.h"
 #include "QtProjectPlay.h"
 #include "QtProjectWindow.h"
@@ -110,6 +111,8 @@ struct LaunchOptions {
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     int metricsWarmupSamples = 10;
+    bool showPerformance = false;
+    std::optional<qt::PerformanceRequest> performanceRequest;
     std::vector<ScheduledSceneOpen> sceneOpens;
     bool rebuildGameplay = false;
     QString standalonePlayId;
@@ -545,6 +548,18 @@ public:
     ~SceneViewport() override { closeProject(); }
 
     bool metricsComplete() const { return !metrics_ || metricsWritten_; }
+    bool recordingComplete() const { return !performance_ || performance_->automationComplete(); }
+
+    void bindPerformance(qt::PerformancePanel& panel, QDockWidget& dock) {
+        performance_ = &panel;
+        connect(&dock, &QDockWidget::visibilityChanged, &panel, [&panel] { panel.resetLive(); });
+    }
+
+    void cancelPerformanceRecording(const QString& reason) {
+        if (performance_) {
+            performance_->cancelRecording(reason);
+        }
+    }
 
     WorkspaceSnapshot snapshot() const {
         return {sceneId_, camera_, selectedIds_, scenario_->currentData().toString(),
@@ -592,6 +607,7 @@ public:
         }
         closed_ = true;
         timer_.stop();
+        cancelPerformanceRecording(QStringLiteral("Recording cancelled because the project closed."));
         cancelDrag();
         releasePointer();
         game_.stop();
@@ -1055,6 +1071,11 @@ private:
             }
         } else {
             timer_.stop();
+            previousPerformancePresent_.reset();
+            cancelPerformanceRecording(QStringLiteral("Recording cancelled because the viewport was hidden."));
+            if (performance_) {
+                performance_->resetLive();
+            }
             game_.suspend();
             cancelDrag();
             releasePointer();
@@ -1804,20 +1825,70 @@ private:
         throw std::runtime_error("The Qt editor could not initialize its renderer." + failures);
     }
 
+    using PerformanceClock = std::chrono::steady_clock;
+
+    void observePerformance(EditorPerformanceSample sample, PerformanceClock::time_point presentedAt,
+                            bool trackPerformance, const Camera3D& camera) {
+        IRenderBackend::BackendFrameTimings timings{};
+        const bool hasTimings = renderer_->getLastFrameTimings(timings);
+        sample.presentMs = hasTimings ? timings.presentWaitMs : 0.0;
+        sample.gpuMs = timings.gpuFrameMs;
+        sample.gpuValid = hasTimings && timings.gpuFrameValid;
+        if (metrics_) {
+            metrics_->add(sample, hasTimings);
+        }
+        if (!trackPerformance) {
+            previousPerformancePresent_.reset();
+            return;
+        }
+        sample.frameMs = previousPerformancePresent_
+            ? std::chrono::duration<double, std::milli>(presentedAt - *previousPerformancePresent_).count() : 0.0;
+        previousPerformancePresent_ = presentedAt;
+        IRenderBackend::BackendFrameStats stats{};
+        renderer_->getLastFrameStats(stats);
+        sample.drawCalls = stats.drawCalls;
+        sample.triangles = stats.triangles;
+
+        std::optional<qt::PerformanceContext> context;
+        if (performance_->wantsRecordingContext(framesRendered_)) {
+            if (standaloneBusy_ && standaloneBusy_()) {
+                cancelPerformanceRecording(QStringLiteral("Recording cancelled because standalone play is busy."));
+                return;
+            }
+            const auto info = previewRuntime_ ? previewRuntime_->assetPreviewInfo() : EditorProjectAssetPreviewInfo{};
+            context = qt::PerformanceContext{
+                .scene = QString::fromStdString(sceneId_),
+                .preview = previewAsset_ ? QString::fromStdString(previewAsset_->id)
+                    : game_.active() ? scenario_->currentData().toString() : QString{},
+                .view = previewRuntime_ ? QStringLiteral("Asset Preview")
+                    : game_.active() ? QStringLiteral("Game") : QStringLiteral("Scene"),
+                .backend = QString::fromUtf8(renderer_->backendId()),
+                .gpu = QString::fromStdString(renderer_->activeGpuName()),
+                .drawable = pixelSize_, .playing = game_.playing(), .fixedDelta = fixedDelta_,
+                .animation = info.animationIndex, .quality = info.graphicsQuality,
+                .lighting = info.lightingProfile, .material = info.materialDebugView
+            };
+        }
+        performance_->observe(sample, context ? &*context : nullptr, camera, runtime_);
+    }
+
     void renderFrame() {
         if (closed_) {
             return;
         }
         try {
-            using Clock = std::chrono::steady_clock;
-            const auto timestamp = [this] { return metrics_ ? Clock::now() : Clock::time_point{}; };
-            const auto milliseconds = [](Clock::time_point start, Clock::time_point end) {
+            const bool trackPerformance = performance_ && performance_->wantsFrame();
+            const bool sampleTimings = metrics_.has_value() || trackPerformance;
+            const auto timestamp = [sampleTimings] { return sampleTimings ? PerformanceClock::now() : PerformanceClock::time_point{}; };
+            const auto milliseconds = [](PerformanceClock::time_point start, PerformanceClock::time_point end) {
                 return std::chrono::duration<double, std::milli>(end - start).count();
             };
             const auto frameStart = timestamp();
             const auto hwnd = reinterpret_cast<HWND>(winId());
             RECT client{};
             if (!GetClientRect(hwnd, &client) || client.right <= 0 || client.bottom <= 0) {
+                previousPerformancePresent_.reset();
+                cancelPerformanceRecording(QStringLiteral("Recording cancelled because the viewport was unavailable."));
                 game_.suspend();
                 return;
             }
@@ -1942,10 +2013,16 @@ private:
             }
             const auto viewportEnd = timestamp();
             renderer_->endFrame();
-            if (metrics_) {
-                metrics_->add({.frameMs = milliseconds(frameStart, Clock::now()),
-                               .viewportMs = milliseconds(viewportStart, viewportEnd),
-                               .simulationMs = simulationMs}, *renderer_);
+            if (sampleTimings) {
+                const auto presentedAt = PerformanceClock::now();
+                observePerformance({.frameMs = milliseconds(frameStart, presentedAt),
+                                    .viewportMs = milliseconds(viewportStart, viewportEnd),
+                                    .simulationMs = simulationMs}, presentedAt, trackPerformance, activeCamera);
+            } else {
+                previousPerformancePresent_.reset();
+            }
+            if (performance_ && !performance_->automationError().isEmpty()) {
+                throw std::runtime_error(performance_->automationError().toStdString());
             }
             if (game_.active()) {
                 game_.presented();
@@ -1959,7 +2036,7 @@ private:
                     firstPresent_();
                 }
             }
-            if (frameLimit_ > 0 || nextSceneOpen_ < sceneOpens_.size()) {
+            if (frameLimit_ > 0 || nextSceneOpen_ < sceneOpens_.size() || !recordingComplete()) {
                 ++framesRendered_;
             }
             if (nextSceneOpen_ < sceneOpens_.size()) {
@@ -2021,6 +2098,8 @@ private:
     QPointer<SceneObjectInspector> inspector_;
     QPointer<QStackedWidget> inspectorStack_;
     QPointer<qt::AssetPreview> assetPreviewPanel_;
+    QPointer<qt::PerformancePanel> performance_;
+    std::optional<PerformanceClock::time_point> previousPerformancePresent_;
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
     QPointer<QPushButton> resetPreview_;
@@ -2164,6 +2243,15 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto* sceneWindow = new SceneViewport(project, *status, window, *undo, *redo, launch, showOpenError);
+    auto* performanceDock = new QDockWidget(QStringLiteral("Performance"), &window);
+    performanceDock->setObjectName(QStringLiteral("PerformanceDock"));
+    auto* performancePanel = new qt::PerformancePanel(QString::fromStdString(descriptor.projectId),
+        QString::fromStdWString(project.path.parent_path().wstring()), launch.performanceRequest, performanceDock);
+    performanceDock->setWidget(performancePanel);
+    window.addDockWidget(Qt::RightDockWidgetArea, performanceDock);
+    performanceDock->setVisible(launch.showPerformance);
+    view->addAction(performanceDock->toggleViewAction());
+    sceneWindow->bindPerformance(*performancePanel, *performanceDock);
     auto* viewport = new ViewportFrame(sceneWindow, *central);
     window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] { if (viewport) viewport->closeProject(); });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, sceneWindow, &SceneViewport::closeProject);
@@ -2356,6 +2444,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             } else {
                 window.restoreWorkspace();
             }
+            if (launch.showPerformance) {
+                window.findChild<QDockWidget*>(QStringLiteral("PerformanceDock"))->show();
+            }
             viewport.holdFrameLimit((verifyRebuild && launch.rebuildGameplay) || !launch.standalonePlayId.isEmpty());
             const auto saveRenderer = [&](const std::string& preference) {
                 rendererPreference = preference;
@@ -2464,6 +2555,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                         startupBuildIssued = true;
                     }
                     reload.tick();
+                    if (reload.building()) {
+                        viewport.cancelPerformanceRecording(QStringLiteral("Recording cancelled because gameplay is building."));
+                    }
                     controls->update(reload);
                     if (play.setGameplayBuilding) {
                         play.setGameplayBuilding(reload.building() || reload.ready() || launch.rebuildGameplay);
@@ -2505,6 +2599,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             if (exitCode == 0 && !viewport.metricsComplete()) {
                 throw std::runtime_error("The editor exited before completing its metrics capture.");
             }
+            if ((exitCode == 0 || exitCode == replaceWorkspace) && !viewport.recordingComplete()) {
+                throw std::runtime_error("The editor exited before completing its performance recording.");
+            }
             activationError = viewport.renderError();
         } catch (const std::exception& error) {
             if (!previous || replacement) {
@@ -2513,6 +2610,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             activationError = error.what();
         }
         if (exitCode == replaceWorkspace && replacement) {
+            launch.performanceRequest.reset();
             project = std::move(replacement);
         } else if (exitCode != 0 && previous) {
             auto lastGood = std::move(*previous);
@@ -2563,6 +2661,11 @@ int main(int argc, char** argv) {
     const QCommandLineOption offsetOption(QStringLiteral("asset-preview-target-offset-y"), QStringLiteral("Offset the preview target by asset radii"), QStringLiteral("radii"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
+    const QCommandLineOption statsOption(QStringLiteral("stats"), QStringLiteral("Show the Performance dock"));
+    const QCommandLineOption recordAtOption(QStringLiteral("record-performance-at"), QStringLiteral("Start recording after this zero-based presented frame"), QStringLiteral("frame"));
+    const QCommandLineOption durationOption(QStringLiteral("record-performance-seconds"), QStringLiteral("Record this many real-time seconds"), QStringLiteral("seconds"), QStringLiteral("30"));
+    const QCommandLineOption warmupOption(QStringLiteral("record-performance-warmup-seconds"), QStringLiteral("Skip this much time before recording performance"), QStringLiteral("seconds"), QStringLiteral("2"));
+    const QCommandLineOption performanceOutputOption(QStringLiteral("performance-output"), QStringLiteral("Write the completed performance recording to this file"), QStringLiteral("path"));
     const QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Exit after presenting this many frames"), QStringLiteral("count"));
     const QCommandLineOption switchOption(QStringLiteral("open-scene-at"), QStringLiteral("Open a scene after this many frames. Repeat in ascending order."), QStringLiteral("frame:id"));
     const QCommandLineOption stateOption(QStringLiteral("state-directory"), QStringLiteral("Directory for editor workspace state"), QStringLiteral("path"));
@@ -2574,6 +2677,7 @@ int main(int argc, char** argv) {
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, metricsOption, metricsWarmupOption,
+                       statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption,
                        framesOption, switchOption, stateOption, projectsOption, rebuildOption,
@@ -2614,6 +2718,36 @@ int main(int argc, char** argv) {
             if (launch.metricsOutput.isEmpty() || !parsed || launch.metricsWarmupSamples < 0) {
                 throw std::runtime_error("--metrics-warmup-samples requires --metrics-output and a non-negative integer.");
             }
+        }
+        launch.showPerformance = parser.isSet(statsOption);
+        if (parser.isSet(recordAtOption)) {
+            auto& recording = launch.performanceRequest.emplace();
+            bool parsed = false;
+            recording.startFrame = parser.value(recordAtOption).toInt(&parsed);
+            if (!parsed || recording.startFrame < 0 ||
+                (launch.frameLimit > 0 && recording.startFrame >= launch.frameLimit) ||
+                launch.rebuildGameplay || !launch.standalonePlayId.isEmpty()) {
+                throw std::runtime_error("--record-performance-at requires a non-negative frame within a single editor run.");
+            }
+            recording.duration = parser.value(durationOption).toDouble(&parsed);
+            if (!parsed || !std::isfinite(recording.duration) || recording.duration < 0.1 || recording.duration > 300) {
+                throw std::runtime_error("--record-performance-seconds must be between 0.1 and 300.");
+            }
+            recording.warmup = parser.value(warmupOption).toDouble(&parsed);
+            if (!parsed || !std::isfinite(recording.warmup) || recording.warmup < 0 || recording.warmup > 30) {
+                throw std::runtime_error("--record-performance-warmup-seconds must be between 0 and 30.");
+            }
+            recording.output = parser.value(performanceOutputOption);
+            if (parser.isSet(performanceOutputOption) && recording.output.isEmpty()) {
+                throw std::runtime_error("--performance-output requires a file path.");
+            }
+            if (!recording.output.isEmpty() && !launch.metricsOutput.isEmpty() &&
+                QFileInfo(recording.output).absoluteFilePath().compare(
+                    QFileInfo(launch.metricsOutput).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
+                throw std::runtime_error("Use separate paths for performance recording and metrics output.");
+            }
+        } else if (parser.isSet(durationOption) || parser.isSet(warmupOption) || parser.isSet(performanceOutputOption)) {
+            throw std::runtime_error("Performance recording options require --record-performance-at.");
         }
         int previousFrame = 0;
         for (const auto& request : parser.values(switchOption)) {
@@ -2772,7 +2906,8 @@ int main(int argc, char** argv) {
         const bool chooseAtStartup = interactive && !parser.isSet(projectOption);
         const bool useProjectSetup = !parser.isSet(rendererOption) && !parser.isSet(sceneOption) &&
             !parser.isSet(previewOption) && !launch.playGamePreview && launch.gameAspect.isEmpty() &&
-            !launch.assetPreview && !launch.fixedDelta && launch.sceneOpens.empty() && !launch.rebuildGameplay &&
+            !launch.assetPreview && !launch.fixedDelta && !launch.showPerformance && !launch.performanceRequest &&
+            launch.sceneOpens.empty() && !launch.rebuildGameplay &&
             launch.standalonePlayId.isEmpty();
         if (!interactive && !parser.isSet(projectOption)) {
             descriptorPath = browserPaths.sampleDescriptor;

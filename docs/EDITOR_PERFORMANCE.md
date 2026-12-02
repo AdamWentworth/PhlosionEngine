@@ -1,6 +1,26 @@
 # Editor performance and startup
 
-## Live viewport statistics
+## Qt editor
+
+Open **View > Performance** or launch with `--stats` to see FPS, frame time,
+viewport CPU, Game update CPU, GPU time, present wait, and submission counts.
+FPS and frame time use the interval between presents. GPU timing appears when
+the renderer returns a valid sample.
+
+**Record 30 Seconds** skips two seconds of warmup, then records presented
+frames. Reports contain the project, scene, view, renderer, drawable size,
+starting camera and layout, plus timing summaries and individual frames.
+Reports save under `.phlosion/performance` in the project. Changing the viewport
+context, hiding the viewport, or building gameplay cancels an in-progress
+recording.
+
+For a scripted run, use `--record-performance-at=<frame>` to begin after the
+specified zero-based presented frame. Set `--record-performance-seconds`,
+`--record-performance-warmup-seconds`, and `--performance-output` as needed.
+A bounded run fails if it reaches `--frames` before completing the recording.
+Use separate output paths when also requesting `--metrics-output`.
+
+## Legacy live viewport statistics
 
 Enable **Stats** next to Play in the viewport toolbar, or launch with `--stats`.
 The top-right overlay works in Scene and Game views, including Edit/Pause.

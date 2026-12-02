@@ -34,7 +34,7 @@ struct AutomationMetricsContext {
 class AutomationMetrics {
 public:
     AutomationMetrics(QString output, std::size_t warmupSamples);
-    void add(EditorPerformanceSample sample, const IRenderBackendFrame& renderer);
+    void add(const EditorPerformanceSample& sample, bool hasTimings);
     void write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const;
 
 private:

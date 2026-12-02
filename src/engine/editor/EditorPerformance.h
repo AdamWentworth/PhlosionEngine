@@ -24,8 +24,8 @@ struct EditorPerformanceSnapshot : EditorPerformanceSample {
 
 class EditorPerformanceWindow {
 public:
-    void add(const EditorPerformanceSample& sample) {
-        if (!std::isfinite(sample.frameMs) || sample.frameMs <= 0) return;
+    bool add(const EditorPerformanceSample& sample) {
+        if (!std::isfinite(sample.frameMs) || sample.frameMs <= 0) return false;
         sum_.frameMs += sample.frameMs;
         sum_.viewportMs += sample.viewportMs;
         sum_.simulationMs += sample.simulationMs;
@@ -35,7 +35,7 @@ public:
             ++gpuSamples_;
         }
         ++samples_;
-        if (sum_.frameMs < 500) return;
+        if (sum_.frameMs < 500) return false;
         latest_.frameMs = sum_.frameMs / samples_;
         latest_.fps = 1000.0 / latest_.frameMs;
         latest_.viewportMs = sum_.viewportMs / samples_;
@@ -48,6 +48,7 @@ public:
         latest_.samples = samples_;
         sum_ = {};
         samples_ = gpuSamples_ = 0;
+        return true;
     }
     const EditorPerformanceSnapshot& latest() const { return latest_; }
 private:

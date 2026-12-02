@@ -18,12 +18,7 @@ namespace engine::editor::qt {
 AutomationMetrics::AutomationMetrics(QString output, std::size_t warmupSamples)
     : output_(std::move(output)), warmupSamples_(warmupSamples) {}
 
-void AutomationMetrics::add(EditorPerformanceSample sample, const IRenderBackendFrame& renderer) {
-    IRenderBackendFrame::BackendFrameTimings timings{};
-    const bool hasTimings = renderer.getLastFrameTimings(timings);
-    sample.presentMs = timings.presentWaitMs;
-    sample.gpuMs = timings.gpuFrameMs;
-    sample.gpuValid = hasTimings && timings.gpuFrameValid;
+void AutomationMetrics::add(const EditorPerformanceSample& sample, bool hasTimings) {
     frames_.push_back({sample, hasTimings});
 }
 
