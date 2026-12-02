@@ -807,6 +807,12 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtSdlGameInput.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_sdl_replay Qt6::Widgets SDL2::SDL2)
+    qt6_add_resources(PhlosionQtEditor project_picker_branding
+        PREFIX "/phlosion/branding"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/editor/branding"
+        FILES
+            src/engine/editor/branding/phlosion-lockup-cream-300.png
+            src/engine/editor/branding/phlosion-mark-64.png)
     target_compile_definitions(PhlosionQtEditor PRIVATE SDL_MAIN_HANDLED PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
     set(_phlosion_qt_directory "${CMAKE_CURRENT_BINARY_DIR}/qt-editor")
     if (WIN32 OR CMAKE_CONFIGURATION_TYPES)

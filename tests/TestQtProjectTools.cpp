@@ -25,8 +25,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -447,23 +449,29 @@ bool projectBrowser(const QString& fixture) {
     saveRecent(QStringLiteral("Second"), root.filePath(QStringLiteral("Games/B Local/../B Local/phlosion.project.json")), 2);
     saveRecent(QStringLiteral("Current"), current, 1);
     saveRecent(QStringLiteral("Missing"), root.filePath(QStringLiteral("Missing.phlosion.project.json")), 4);
+    saveRecent(QStringLiteral("Sample"), sample, 5);
     settings.sync();
 
     QWidget parent;
     bool rowsMatch = false;
     const auto checkProjects = [&](const QStringList& expected, int select) {
         auto* dialog = parent.findChild<QDialog*>();
-        auto* projects = dialog->findChild<QTreeWidget*>();
+        auto* projects = dialog->findChild<QListWidget*>(QStringLiteral("projectPickerList"));
         QStringList paths;
-        for (int index = 0; index < projects->topLevelItemCount(); ++index) {
-            paths.append(projects->topLevelItem(index)->data(0, Qt::UserRole).toString());
+        for (int index = 0; index < projects->count(); ++index) {
+            paths.append(projects->item(index)->data(Qt::UserRole).toString());
         }
-        rowsMatch = paths == expected;
+        const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        rowsMatch = paths == expected && buttons->button(QDialogButtonBox::Open)->isEnabled() == !expected.isEmpty();
         if (rowsMatch && select >= 0) {
-            projects->itemActivated(projects->topLevelItem(select), 0);
-        } else {
-            dialog->reject();
+            projects->setCurrentRow(select);
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(projects, &enter);
+            if (dialog->result() == QDialog::Accepted) {
+                return;
+            }
         }
+        dialog->reject();
     };
     const auto paths = [&](const QStringList& files) {
         QStringList canonical;
@@ -473,12 +481,21 @@ bool projectBrowser(const QString& fixture) {
         return canonical;
     };
     const qt::ProjectBrowserPaths browserPaths{state, root.filePath(QStringLiteral("Games")), sample};
-    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, current, sample}), 1); });
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, current}), 1); });
     if (qt::chooseProject(&parent, browserPaths) != QFileInfo(local).canonicalFilePath() || !rowsMatch) {
         return false;
     }
-    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, sample}), -1); });
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local}), -1); });
     if (!qt::chooseProject(&parent, browserPaths, current).isEmpty() || !rowsMatch) {
+        return false;
+    }
+    const qt::ProjectBrowserPaths sampleOnly{root.filePath(QStringLiteral("Empty workspace")), {}, sample};
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({sample}), 0); });
+    if (qt::chooseProject(&parent, sampleOnly) != QFileInfo(sample).canonicalFilePath() || !rowsMatch) {
+        return false;
+    }
+    QTimer::singleShot(0, &parent, [&] { checkProjects({}, -1); });
+    if (!qt::chooseProject(&parent, sampleOnly, current).isEmpty() || !rowsMatch) {
         return false;
     }
 #ifdef __linux__
@@ -486,7 +503,7 @@ bool projectBrowser(const QString& fixture) {
     if (!QDir().mkpath(QFileInfo(caseVariant).absolutePath()) || !QFile::copy(fixture, caseVariant)) {
         return false;
     }
-    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, caseVariant, sample}), -1); });
+    QTimer::singleShot(0, &parent, [&] { checkProjects(paths({recent, local, caseVariant}), -1); });
     return qt::chooseProject(&parent, browserPaths, current).isEmpty() && rowsMatch;
 #else
     return true;

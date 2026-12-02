@@ -138,9 +138,11 @@ the editor's help, scene inspection, and cooking. With native GPU tests
 enabled and an X11 display, it also renders the sample and cooks and captures
 the alternate scene after a guarded edit.
 
-The project browser shows recently opened projects and the built sample. Use
-**Browse** to open another descriptor. Pass `--projects-directory=<path>` to
-list `phlosion.project.json` files in that directory and its immediate
+The project browser shows recently opened and discovered projects. Public Asset
+Fixture is the bundled test project for rendering, editor commands, and cooking.
+It appears at startup when there are no recent or discovered projects. Use
+**Browse** to open any project descriptor. Pass `--projects-directory=<path>`
+to list `phlosion.project.json` files in that directory and its immediate
 subdirectories. **File > Open Project** uses the same browser.
 **File > Close Project** saves the workspace and returns to the browser.
 **File > Reload Scene** rereads the active scene and restores its camera and

@@ -12,18 +12,23 @@
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QHeaderView>
+#include <QFontMetrics>
+#include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
-#include <QTreeWidget>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -32,6 +37,9 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -91,6 +99,11 @@ std::vector<ProjectEntry> recentProjects(const QString& directory) {
 
 std::vector<ProjectEntry> availableProjects(const ProjectBrowserPaths& paths, const QString& currentDescriptor) {
     QSet<QString> seen;
+    const auto sampleKey = paths.sampleDescriptor.isEmpty() ? QString{}
+        : projectKey(canonicalProjectPath(paths.sampleDescriptor));
+    if (!sampleKey.isEmpty()) {
+        seen.insert(sampleKey);
+    }
     if (!currentDescriptor.isEmpty()) {
         seen.insert(projectKey(canonicalProjectPath(currentDescriptor)));
     }
@@ -122,9 +135,54 @@ std::vector<ProjectEntry> availableProjects(const ProjectBrowserPaths& paths, co
             addDescriptor(QDir(child.absoluteFilePath()).filePath(descriptorName));
         }
     }
-    addDescriptor(paths.sampleDescriptor);
+    if (projects.empty() && currentDescriptor.isEmpty() && !sampleKey.isEmpty()) {
+        seen.remove(sampleKey);
+        addDescriptor(paths.sampleDescriptor);
+    }
     return projects;
 }
+
+class ProjectCardDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override {
+        return {0, std::max(62, 2 * option.fontMetrics.height() + 20)};
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+        const auto orange = QColor(QStringLiteral("#ff5a00"));
+        const auto card = option.rect.adjusted(0, 0, -1, -1);
+        painter->save();
+        painter->setClipRect(option.rect);
+        painter->setPen(selected ? orange : QColor(QStringLiteral("#284059")));
+        painter->setBrush(QColor(selected || hovered ? QStringLiteral("#14273a") : QStringLiteral("#0b1826")));
+        painter->drawRect(card);
+        if (selected) {
+            painter->fillRect(QRect(card.left() + 1, card.top() + 1, 4, card.height() - 1), orange);
+        }
+
+        auto titleFont = option.font;
+        titleFont.setPointSizeF(std::max(10.0, titleFont.pointSizeF() + 2.0));
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetrics titleMetrics(titleFont);
+        const QFontMetrics detailMetrics(option.font);
+        const auto baseline = card.center().y() - (titleMetrics.height() + detailMetrics.height() + 3) / 2;
+        const auto left = card.left() + 18;
+        const auto textWidth = std::max(0, card.width() - 36);
+        painter->setFont(titleFont);
+        painter->setPen(QColor(QStringLiteral("#f7efd9")));
+        painter->drawText(left, baseline + titleMetrics.ascent(),
+            titleMetrics.elidedText(index.data().toString(), Qt::ElideRight, textWidth));
+        painter->setFont(option.font);
+        painter->setPen(QColor(QStringLiteral("#a5b7c6")));
+        painter->drawText(left, baseline + titleMetrics.height() + 3 + detailMetrics.ascent(),
+            detailMetrics.elidedText(index.data(Qt::AccessibleDescriptionRole).toString(), Qt::ElideMiddle, textWidth));
+        painter->restore();
+    }
+};
 
 } // namespace
 
@@ -416,47 +474,108 @@ void showProjectOpenError(QWidget* parent, const QString& path, const QString& e
 QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const QString& currentDescriptor) {
     QDialog dialog(parent);
     dialog.setWindowTitle(QStringLiteral("Open Phlosion Project"));
-    dialog.resize(700, 340);
+    dialog.setWindowIcon(QIcon(QStringLiteral(":/phlosion/branding/phlosion-mark-64.png")));
+    dialog.setObjectName(QStringLiteral("projectPicker"));
+    dialog.resize(760, 470);
+    dialog.setMinimumSize(480, 350);
+    const auto style = QStringLiteral(R"(
+        #projectPicker { background: #050b13; }
+        #projectPickerHeader { background: #081421; border-bottom: 1px solid #284059; }
+        #projectPickerTitle { color: #f7efd9; }
+        #projectPickerEmpty { color: #a5b7c6; }
+        #projectPickerList { background: #050b13; color: #f7efd9; border: 1px solid transparent; }
+        #projectPickerList:focus { border-color: #284059; }
+        #projectPickerButtons QPushButton {
+            color: #f7efd9; background: #0b1826; border: 1px solid #284059;
+            min-height: 32px; padding: 0 18px; border-radius: 4px;
+        }
+        #projectPickerButtons QPushButton:hover { background: #14273a; }
+        #projectPickerButtons QPushButton:focus { border-color: #ffb41f; }
+        #projectPickerButtons #openProjectButton {
+            color: #050b13; background: #ff5a00; min-width: 96px; font-weight: 600;
+        }
+        #projectPickerButtons #openProjectButton:hover { background: #ff7b32; }
+        #projectPickerButtons #openProjectButton:disabled { color: #91a3b5; background: #14273a; }
+    )");
     auto* layout = new QVBoxLayout(&dialog);
-    auto* projects = new QTreeWidget(&dialog);
-    projects->setAccessibleName(QStringLiteral("Projects"));
-    projects->setRootIsDecorated(false);
-    projects->setUniformRowHeights(true);
-    projects->setHeaderLabels({QStringLiteral("Project"), QStringLiteral("Descriptor")});
-    projects->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    for (const auto& project : availableProjects(paths, currentDescriptor)) {
-        const auto path = QDir::toNativeSeparators(project.path);
-        auto* row = new QTreeWidgetItem(projects, {project.name, path});
-        row->setData(0, Qt::UserRole, project.path);
-        row->setToolTip(1, path);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto* header = new QWidget(&dialog);
+    header->setObjectName(QStringLiteral("projectPickerHeader"));
+    auto* headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(28, 10, 28, 10);
+    const QPixmap logo(QStringLiteral(":/phlosion/branding/phlosion-lockup-cream-300.png"));
+    if (!logo.isNull()) {
+        auto* brand = new QLabel(header);
+        brand->setPixmap(logo.scaledToWidth(268, Qt::SmoothTransformation));
+        headerLayout->addWidget(brand);
     }
-    layout->addWidget(projects);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(header);
+
+    auto* body = new QWidget(&dialog);
+    auto* bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(28, 18, 28, 20);
+    bodyLayout->setSpacing(10);
+    auto* heading = new QLabel(QStringLiteral("Choose a project"), body);
+    heading->setObjectName(QStringLiteral("projectPickerTitle"));
+    auto headingFont = heading->font();
+    headingFont.setPointSizeF(std::max(15.0, headingFont.pointSizeF() + 7.0));
+    headingFont.setWeight(QFont::DemiBold);
+    heading->setFont(headingFont);
+    bodyLayout->addWidget(heading);
+
+    auto* projects = new QListWidget(body);
+    projects->setObjectName(QStringLiteral("projectPickerList"));
+    projects->setAccessibleName(QStringLiteral("Projects"));
+    projects->setItemDelegate(new ProjectCardDelegate(projects));
+    projects->setSpacing(3);
+    projects->setUniformItemSizes(true);
+    projects->setMouseTracking(true);
+    projects->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    projects->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    const auto sample = paths.sampleDescriptor.isEmpty() ? QString{} : canonicalProjectPath(paths.sampleDescriptor);
+    for (const auto& project : availableProjects(paths, currentDescriptor)) {
+        auto* row = new QListWidgetItem(project.name, projects);
+        row->setData(Qt::UserRole, project.path);
+        row->setData(Qt::AccessibleDescriptionRole, project.path == sample
+            ? QStringLiteral("Sample project for testing the editor")
+            : QDir::toNativeSeparators(QFileInfo(project.path).absolutePath()));
+        row->setToolTip(QDir::toNativeSeparators(project.path));
+    }
+    bodyLayout->addWidget(projects, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, body);
+    buttons->setObjectName(QStringLiteral("projectPickerButtons"));
     auto* open = buttons->button(QDialogButtonBox::Open);
+    open->setObjectName(QStringLiteral("openProjectButton"));
+    open->setText(QStringLiteral("&Open Project"));
     auto* browse = buttons->addButton(QStringLiteral("&Browse…"), QDialogButtonBox::ActionRole);
-    layout->addWidget(buttons);
+    bodyLayout->addWidget(buttons);
+    layout->addWidget(body, 1);
     open->setDefault(true);
-    open->setEnabled(projects->topLevelItemCount() > 0);
+    open->setEnabled(projects->count() > 0);
     if (open->isEnabled()) {
-        projects->setCurrentItem(projects->topLevelItem(0));
+        projects->setCurrentRow(0);
         projects->setFocus();
     } else {
-        auto* empty = new QLabel(QStringLiteral("Browse to a phlosion.project.json to open a project."), &dialog);
-        layout->insertWidget(0, empty);
+        auto* empty = new QLabel(QStringLiteral("No projects found. Browse to a project file."), body);
+        empty->setObjectName(QStringLiteral("projectPickerEmpty"));
+        projects->hide();
+        bodyLayout->insertWidget(1, empty, 1, Qt::AlignTop);
         browse->setDefault(true);
         browse->setFocus();
     }
-    QObject::connect(projects, &QTreeWidget::itemSelectionChanged, open, [projects, open] {
+    QObject::connect(projects, &QListWidget::itemSelectionChanged, open, [projects, open] {
         open->setEnabled(!projects->selectedItems().isEmpty());
     });
     QString selected;
-    const auto openProject = [&](QTreeWidgetItem* item) {
+    const auto openProject = [&](QListWidgetItem* item) {
         if (item) {
-            selected = item->data(0, Qt::UserRole).toString();
+            selected = item->data(Qt::UserRole).toString();
             dialog.accept();
         }
     };
-    QObject::connect(projects, &QTreeWidget::itemActivated, &dialog, openProject);
+    QObject::connect(projects, &QListWidget::itemActivated, &dialog, openProject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] { openProject(projects->currentItem()); });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
@@ -469,6 +588,7 @@ QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const Q
             dialog.accept();
         }
     });
+    dialog.setStyleSheet(style);
     return dialog.exec() == QDialog::Accepted ? selected : QString{};
 }
 
