@@ -141,6 +141,19 @@ cook, and standalone rendering. Cyberpunk's station fixture exercises the
 editing sequence on disposable layout copies on D3D12 and Vulkan.
 [Editor architecture](EDITOR_ARCHITECTURE.md#first-vertical-slice)
 
+The terminal `PhlosionSceneEdit` tool uses the same transform and asset
+catalog contracts as Qt. It can list scene objects, prepare guarded edits, and
+inspect a cooked model's geometry, clips, and declared dependencies. Qt can
+reload the active scene and restore its camera and surviving selections after
+another tool saves it.
+
+An installed Qt editor can cook the active saved scene and capture its
+standalone playback on either Windows renderer. The public fixture also has a
+runtime-only Windows package. Its verification cooks two separate source
+copies, compares every cooked file by SHA-256, and renders the relocated
+package on D3D12 and Vulkan.
+[Cook and run the fixture](DEVELOPMENT.md#cook-and-run-the-fixture)
+
 The Qt host currently targets Windows x64. The legacy editor build remains
 available for Dear ImGui packages and legacy OpenGL capture work. Engine-only
 builds use the same runtime targets independently of the editor.
