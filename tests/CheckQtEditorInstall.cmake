@@ -16,8 +16,26 @@ if (NOT EXISTS "${prefix}/platforms/qwindows.dll" AND NOT EXISTS "${prefix}/plat
     message(FATAL_ERROR "The staged editor is missing the Windows Qt platform plugin.")
 endif()
 if (NOT EXISTS "${prefix}/shaders/vulkan/debug.vert.spv" OR
-    NOT EXISTS "${prefix}/PublicAssetFixtureEditorPlugin.dll")
-    message(FATAL_ERROR "The staged editor is missing its shaders or sample plugin.")
+    NOT EXISTS "${prefix}/PublicAssetFixtureEditorPlugin.dll" OR
+    NOT EXISTS "${prefix}/PublicAssetFixture.phlosion.project.json" OR
+    NOT EXISTS "${prefix}/PublicAssetFixtureCook.exe" OR
+    NOT EXISTS "${prefix}/PublicAssetFixtureRuntime.exe")
+    message(FATAL_ERROR "The staged editor is missing its shaders or sample files.")
+endif()
+
+set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
+unset(ENV{QT_PLUGIN_PATH})
+unset(ENV{QT_QPA_PLATFORM_PLUGIN_PATH})
+set(ENV{QT_QPA_PLATFORM} "windows")
+execute_process(
+    COMMAND "${prefix}/PhlosionQtEditor.exe" --help
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT output MATCHES "--viewport-size")
+    message(FATAL_ERROR "The relocated Qt editor could not start (${result}).\n${output}\n${errors}")
+endif()
+if (NOT CHECK_RENDERS)
+    return()
 endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "")

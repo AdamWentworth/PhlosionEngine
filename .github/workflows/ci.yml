@@ -19,8 +19,13 @@ defaults:
 
 jobs:
   windows:
+    name: ${{ matrix.editor == 'legacy' && 'windows' || 'Windows Qt editor' }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [qt, legacy]
     env:
       VCPKG_ROOT: ${{ github.workspace }}\vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg_cache,readwrite
@@ -32,7 +37,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}\vcpkg_cache
-          key: engine-vcpkg-${{ runner.os }}-vs2026-${{ hashFiles('vcpkg.json') }}
+          key: engine-vcpkg-${{ runner.os }}-vs2026-${{ matrix.editor }}-${{ hashFiles('vcpkg.json') }}
       - name: Bootstrap pinned vcpkg
         run: |
           $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
@@ -42,13 +47,42 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Configure engine and editor
+      - name: Install Qt 6.8.3 base SDK
+        if: matrix.editor == 'qt'
+        run: |
+          $qtRepository = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64'
+          $qtPackage = '6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z'
+          $qtArchive = Join-Path $env:RUNNER_TEMP $qtPackage
+          Invoke-WebRequest -Uri "$qtRepository/$qtPackage" -OutFile $qtArchive
+          $qtDigest = '41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f'
+          if ((Get-FileHash -LiteralPath $qtArchive).Hash -ne $qtDigest) { throw 'Qt base SDK SHA-256 mismatch' }
+          $qtRoot = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'qt-6.8.3')
+          Push-Location $qtRoot
+          try {
+            cmake -E tar xf $qtArchive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          "Qt6_ROOT=$($qtRoot.FullName)" >> $env:GITHUB_ENV
+      - name: Build and verify the Qt editor
+        if: matrix.editor == 'qt'
+        run: |
+          cmake --preset vs2026-qt-contracts -DPHLOSION_WARNINGS_AS_ERRORS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset qt-contracts --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset qt-contracts
+      - name: Configure engine and legacy editor
+        if: matrix.editor == 'legacy'
         run: |
           $fixturePowerShell = Join-Path $PSHOME 'pwsh.exe'
           cmake --preset vs2026 -DPHLOSION_BUILD_EDITOR=ON -DPHLOSION_BUILD_TESTS=ON `
             -DPHLOSION_WARNINGS_AS_ERRORS=ON -DPHLOSION_BUILD_GPU_TESTS=OFF `
             "-DPHLOSION_POWERSHELL:FILEPATH=$fixturePowerShell"
-      - name: Build
+      - name: Build legacy checks
+        if: matrix.editor == 'legacy'
         run: cmake --build --preset debug --parallel 4
       - name: Engine contracts
+        if: matrix.editor == 'legacy'
         run: ctest --preset debug

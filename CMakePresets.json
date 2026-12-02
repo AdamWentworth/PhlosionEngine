@@ -22,15 +22,23 @@
       }
     },
     {
-      "name": "vs2026-qt-checks",
-      "displayName": "Visual Studio 18 2026 x64 with Qt editor verification",
+      "name": "vs2026-qt-contracts",
+      "displayName": "Visual Studio 18 2026 x64 with Qt editor CPU contracts",
       "inherits": "vs2026-qt",
+      "binaryDir": "${sourceDir}/build-qt-contracts",
       "cacheVariables": {
         "PHLOSION_BUILD_TESTS": "ON",
-        "PHLOSION_BUILD_GPU_TESTS": "ON",
+        "PHLOSION_BUILD_GPU_TESTS": "OFF",
         "PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE": "ON",
         "PHLOSION_BUILD_SCENE_FIXTURE": "ON"
       }
+    },
+    {
+      "name": "vs2026-qt-checks",
+      "displayName": "Visual Studio 18 2026 x64 with Qt editor verification",
+      "inherits": "vs2026-qt-contracts",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": { "PHLOSION_BUILD_GPU_TESTS": "ON" }
     },
     {
       "name": "vs2026-legacy",
@@ -67,9 +75,9 @@
     { "name": "editor", "displayName": "Development Qt editor", "configurePreset": "vs2026-qt", "configuration": "RelWithDebInfo", "targets": ["PhlosionQtEditor", "PhlosionEditorPluginProbe"] },
     { "name": "qt-editor", "inherits": "editor" },
     {
-      "name": "qt-checks",
-      "displayName": "Build the Qt editor contract and renderer fixtures",
-      "configurePreset": "vs2026-qt-checks",
+      "name": "qt-contracts",
+      "displayName": "Build the Qt editor and CPU contract tests",
+      "configurePreset": "vs2026-qt-contracts",
       "configuration": "RelWithDebInfo",
       "targets": [
         "PhlosionQtEditor",
@@ -78,7 +86,6 @@
         "PhlosionQtSceneHierarchyTests",
         "PhlosionQtProjectToolsTests",
         "PhlosionQtGameInputTests",
-        "PhlosionQtRejectedGameplayFixture",
         "PhlosionEditorPluginProbe",
         "PhlosionInputTests",
         "PhlosionSdlInputTests",
@@ -86,6 +93,12 @@
         "MalformedSdlExtensionPlugin",
         "SceneFixtureEditorPlugin"
       ]
+    },
+    {
+      "name": "qt-checks",
+      "inherits": "qt-contracts",
+      "displayName": "Build the Qt editor contract and renderer fixtures",
+      "configurePreset": "vs2026-qt-checks"
     },
     { "name": "legacy-editor", "displayName": "Development legacy Dear ImGui editor", "configurePreset": "vs2026-legacy", "configuration": "RelWithDebInfo", "targets": ["PhlosionEditor", "PhlosionEditorPluginProbe"] },
     { "name": "development", "configurePreset": "vs2026", "configuration": "RelWithDebInfo" },
@@ -98,13 +111,19 @@
   ],
   "testPresets": [
     {
-      "name": "qt-checks",
-      "displayName": "Run Qt editor and input checks on D3D12 and Vulkan",
-      "configurePreset": "vs2026-qt-checks",
+      "name": "qt-contracts",
+      "displayName": "Run Qt editor and input contracts without a GPU context",
+      "configurePreset": "vs2026-qt-contracts",
       "configuration": "RelWithDebInfo",
       "filter": { "include": { "name": "^Phlosion(Qt|Sdl(Extension|InputContracts$)|InputContracts$)" } },
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "qt-checks",
+      "inherits": "qt-contracts",
+      "displayName": "Run Qt editor and input checks on D3D12 and Vulkan",
+      "configurePreset": "vs2026-qt-checks"
     },
     {
       "name": "debug",

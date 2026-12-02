@@ -61,7 +61,8 @@ Windows CI workflow.
 configure with `vs2026`. When reusing a build directory, pass
 `-DPHLOSION_BUILD_EDITOR=OFF -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=OFF`
 to disable the editor hosts. The `vs2026-qt` preset enables the Qt host.
-Windows CI explicitly enables the legacy host, tests, and warnings as errors.
+Windows CI builds the Qt editor and the legacy host in separate jobs with
+warnings as errors. The Qt job uses the pinned Qt 6.8.3 Windows base SDK.
 
 ## Run the editor
 
@@ -415,6 +416,15 @@ and can select [world material profiles](MATERIAL_PROFILES.md). Rebuild generate
 project artifacts when the corresponding ABI or material interface changes.
 
 ## Verify a change
+
+To reproduce the Qt CI checks locally, build and run the CPU contracts. These
+include starting a relocated Qt install with the staged Windows platform plugin.
+
+```powershell
+cmake --preset vs2026-qt-contracts -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64 -DPHLOSION_WARNINGS_AS_ERRORS=ON
+cmake --build --preset qt-contracts
+ctest --preset qt-contracts
+```
 
 On a Windows workstation with D3D12 and Vulkan, use the Qt verification presets
 to build and run the editor, its plugin and input contracts, and native

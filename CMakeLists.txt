@@ -1785,14 +1785,18 @@ if (PHLOSION_BUILD_TESTS)
         add_executable(PhlosionQtPlayFixture tests/FixtureQtProjectPlay.cpp)
         target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
         phlosion_apply_settings(PhlosionQtPlayFixture)
-        if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
+        if (TARGET PublicAssetFixtureEditorPlugin)
             add_test(NAME PhlosionQtEditorInstall COMMAND "${CMAKE_COMMAND}"
                 "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "-DCONFIGURATION=$<CONFIG>"
                 "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-install-test/$<CONFIG>"
+                "-DCHECK_RENDERS=${PHLOSION_BUILD_GPU_TESTS}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorInstall.cmake")
+            set_tests_properties(PhlosionQtEditorInstall PROPERTIES TIMEOUT 100)
+        endif()
+        if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
             set_tests_properties(PhlosionQtEditorInstall PROPERTIES
-                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 230)
+                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 250)
             add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
             target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
             target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
@@ -1885,6 +1889,9 @@ if (PHLOSION_BUILD_TESTS)
             src/engine/editor/qt/QtProjectPlay.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
         add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture)
+        if (TARGET PhlosionQtRejectedGameplayFixture)
+            add_dependencies(PhlosionQtProjectToolsTests PhlosionQtRejectedGameplayFixture)
+        endif()
         target_link_libraries(PhlosionQtProjectToolsTests PRIVATE Qt6::Widgets engine_editor_core)
         target_compile_definitions(PhlosionQtProjectToolsTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
