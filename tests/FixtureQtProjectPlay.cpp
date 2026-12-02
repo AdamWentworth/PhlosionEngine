@@ -29,9 +29,34 @@ int waitForCaptureDeadline(const std::filesystem::path& stage) {
 
 int main(int argc, char** argv) {
     constexpr std::string_view cookedRoot = "--cooked-root=";
+    constexpr std::string_view handshake = "--handshake=";
     const auto blocked = engine::env::get("PHLOSION_PLAY_TEST_BLOCK");
-    if (blocked == "runtime" && argc == 8 && std::string_view(argv[1]).starts_with(cookedRoot)) {
-        return waitForCaptureDeadline(std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size())));
+    if ((argc == 7 || argc == 8) && std::string_view(argv[1]).starts_with(cookedRoot) &&
+        std::string_view(argv[3]).starts_with(handshake)) {
+        const auto stage = std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size()));
+        {
+            std::ofstream report(std::filesystem::path(std::string_view(argv[3]).substr(handshake.size())));
+            if (!(report << "{\"source\":\"fixture\"}\n")) {
+                return 1;
+            }
+        }
+        if (blocked == "runtime") {
+            return waitForCaptureDeadline(stage);
+        }
+        const auto behavior = engine::env::get("PHLOSION_PLAY_TEST_CAPTURE");
+        if (behavior == "partial") {
+            return 1;
+        }
+        const auto png = engine::env::get("PHLOSION_BACKEND_SCREENSHOT_PATH");
+        if (!png || !(std::ofstream(*png) << "fixture image\n")) {
+            return 1;
+        }
+        if (const auto collision = engine::env::get("PHLOSION_PLAY_TEST_COLLISION")) {
+            if (!(std::ofstream(*collision) << "existing report\n")) {
+                return 1;
+            }
+        }
+        return 0;
     }
     if (argc == 5 && std::string_view(argv[1]).starts_with(cookedRoot)) {
         const auto stage = std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size()));

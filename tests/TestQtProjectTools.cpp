@@ -431,7 +431,7 @@ bool projectSetup() {
 bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     QMainWindow window;
     auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
-    const qt::CookAndPlayPrograms programs{fixture, fixture, true};
+    const qt::CookAndPlayPrograms programs{fixture, fixture, true, true};
     int standaloneStarts = 0;
     const auto play = qt::addProjectPlayControls(window, *view, programs, {},
         QFileInfo(descriptor).filesystemFilePath(), QStringLiteral("vulkan"), "fixture/scene",
@@ -461,9 +461,49 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     poll.start(20);
     wait.exec();
     const auto log = output->toPlainText();
-    return !play.busy() && cook->isEnabled() && standaloneStarts == 1 &&
-        log.contains(QStringLiteral("Cooked --scene=fixture/alternate")) &&
-        log.contains(QStringLiteral("Playing --api=vulkan --scene=fixture/alternate"));
+    if (play.busy() || !cook->isEnabled() || standaloneStarts != 1 ||
+        !log.contains(QStringLiteral("Cooked --scene=fixture/alternate")) ||
+        !log.contains(QStringLiteral("Playing --api=vulkan --scene=fixture/alternate"))) {
+        return false;
+    }
+
+    QTemporaryDir destination;
+    if (!destination.isValid()) {
+        return false;
+    }
+    const auto prefix = destination.filePath(QStringLiteral("capture result"));
+    const auto png = prefix + QStringLiteral(".png");
+    const auto json = prefix + QStringLiteral(".json");
+    const auto capture = [&](const QByteArray& behavior = {}, const QByteArray& collision = {}) {
+        qputenv("PHLOSION_PLAY_TEST_CAPTURE", behavior);
+        if (!collision.isEmpty()) qputenv("PHLOSION_PLAY_TEST_COLLISION", collision);
+        std::optional<bool> result;
+        QEventLoop completed;
+        QTimer::singleShot(8000, &completed, &QEventLoop::quit);
+        play.captureCooked({prefix, QSize(128, 72), std::nullopt}, [&](bool success) {
+            result = success;
+            completed.quit();
+        });
+        if (!result) completed.exec();
+        qunsetenv("PHLOSION_PLAY_TEST_CAPTURE");
+        qunsetenv("PHLOSION_PLAY_TEST_COLLISION");
+        return result;
+    };
+    const auto cleaned = [&] {
+        return QDir(destination.path()).entryList({QStringLiteral(".phlosion-capture-*")}, QDir::Dirs | QDir::Hidden).isEmpty();
+    };
+    if (capture("partial") != false || QFile::exists(png) || QFile::exists(json) || !cleaned()) {
+        return false;
+    }
+    if (capture({}, json.toLocal8Bit()) != false || QFile::exists(png) || !cleaned()) {
+        return false;
+    }
+    QFile existing(json);
+    if (!existing.open(QIODevice::ReadOnly) || existing.readAll().trimmed() != "existing report") {
+        return false;
+    }
+    existing.close();
+    return existing.remove() && capture() == true && QFile::exists(png) && QFile::exists(json) && cleaned() && standaloneStarts == 1;
 }
 
 bool rendererPreferences(const QString& fixture) {

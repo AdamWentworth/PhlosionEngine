@@ -8,6 +8,7 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QDockWidget>
+#include <QFile>
 #include <QFileInfo>
 #include <QMainWindow>
 #include <QMenu>
@@ -245,6 +246,14 @@ private:
             fail(stage_->errorString());
             return;
         }
+        if (capture_) {
+            const auto directory = QFileInfo(capture_->output).absolutePath();
+            captureStage_ = std::make_unique<QTemporaryDir>(directory + QStringLiteral("/.phlosion-capture-XXXXXX"));
+            if (!captureStage_->isValid()) {
+                fail(QStringLiteral("Could not stage the standalone capture. %1").arg(captureStage_->errorString()));
+                return;
+            }
+        }
         phase_ = Phase::Cooking;
         updateActions();
         status_->showMessage(QStringLiteral("Cooking saved scene…"));
@@ -397,12 +406,12 @@ private:
             };
             if (capture_) {
                 auto environment = process_.processEnvironment();
-                environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_PATH"), capture_->output + QStringLiteral(".png"));
+                environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_PATH"), captureStage_->filePath(QStringLiteral("frame.png")));
                 environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_FRAME"), QStringLiteral("2"));
                 environment.insert(QStringLiteral("PHLOSION_BACKEND_SCREENSHOT_DEFER"), QStringLiteral("0"));
                 process_.setProcessEnvironment(environment);
                 arguments.append({
-                    QStringLiteral("--handshake=") + capture_->output + QStringLiteral(".json"),
+                    QStringLiteral("--handshake=") + captureStage_->filePath(QStringLiteral("frame.json")),
                     QStringLiteral("--width=") + QString::number(capture_->viewport.width()),
                     QStringLiteral("--height=") + QString::number(capture_->viewport.height()),
                     QStringLiteral("--screenshot-frame=2")
@@ -415,9 +424,8 @@ private:
             }
             process_.start(cook_->runtime, arguments);
         } else if (capture_) {
-            if (!QFileInfo(capture_->output + QStringLiteral(".json")).isFile() ||
-                !QFileInfo(capture_->output + QStringLiteral(".png")).isFile()) {
-                fail(QStringLiteral("The standalone runtime did not write its capture and report."));
+            if (const auto error = publishCapture(); !error.isEmpty()) {
+                fail(error);
             } else {
                 std::cout << "[Qt Play] Captured cooked scene at " << capture_->output.toStdString() << '\n';
                 complete(QStringLiteral("Cooked scene captured."), true);
@@ -425,6 +433,22 @@ private:
         } else {
             complete(QStringLiteral("Play session ended."));
         }
+    }
+
+    QString publishCapture() const {
+        QFile image(captureStage_->filePath(QStringLiteral("frame.png")));
+        QFile report(captureStage_->filePath(QStringLiteral("frame.json")));
+        if (!QFileInfo(image).isFile() || image.size() == 0 || !QFileInfo(report).isFile() || report.size() == 0) {
+            return QStringLiteral("The standalone runtime did not write its capture and report.");
+        }
+        if (!image.rename(capture_->output + QStringLiteral(".png"))) {
+            return QStringLiteral("Could not publish the standalone capture image. %1").arg(image.errorString());
+        }
+        if (!report.rename(capture_->output + QStringLiteral(".json"))) {
+            const auto error = QStringLiteral("Could not publish the standalone capture report. %1").arg(report.errorString());
+            return image.remove() ? error : error + QStringLiteral(" Could not remove the published image. %1").arg(image.errorString());
+        }
+        return {};
     }
 
     void readOutput() {
@@ -452,6 +476,7 @@ private:
         stopTimer_.stop();
         captureTimer_.stop();
         stage_.reset();
+        captureStage_.reset();
         capture_.reset();
         phase_ = Phase::Idle;
         buildingProfile_ = nullptr;
@@ -485,6 +510,7 @@ private:
     std::filesystem::path logPath_;
     QTimer buildTimer_;
     std::unique_ptr<QTemporaryDir> stage_;
+    std::unique_ptr<QTemporaryDir> captureStage_;
     QProcess process_;
     QTimer stopTimer_;
     QTimer captureTimer_;

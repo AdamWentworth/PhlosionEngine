@@ -497,6 +497,9 @@ runtime must accept `--handshake`, `--width`, `--height`, and
 `PHLOSION_BACKEND_SCREENSHOT_PATH` in the child process.
 
 Pass `--cook-capture-timeout-ms=<ms>` to set a deadline from editor startup.
+Qt publishes the PNG and report after the runtime exits successfully and both
+files are present. Failed captures discard their temporary files so the same
+output prefix can be used again.
 On expiry, Qt ends the active cooker or runtime, removes the staging directory,
 and returns an error.
 
