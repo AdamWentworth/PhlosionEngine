@@ -2964,10 +2964,12 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--projects-directory requires a path.");
         }
         const QDir applicationDirectory(QCoreApplication::applicationDirPath());
+        const auto sampleName = QStringLiteral("PublicAssetFixture.phlosion.project.json");
+        const auto bundledSample = applicationDirectory.absoluteFilePath(sampleName);
         const qt::ProjectBrowserPaths browserPaths{
             stateDirectory,
             projectsDirectory.isEmpty() ? QString{} : QDir(projectsDirectory).absolutePath(),
-            applicationDirectory.absoluteFilePath(QStringLiteral("../PublicAssetFixture.phlosion.project.json"))
+            QFileInfo(bundledSample).isFile() ? bundledSample : applicationDirectory.absoluteFilePath(QStringLiteral("../") + sampleName)
         };
         application.setStyle(QStringLiteral("Fusion"));
         auto palette = application.palette();

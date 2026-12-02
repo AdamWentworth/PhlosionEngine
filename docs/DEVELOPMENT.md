@@ -86,6 +86,19 @@ subdirectories. **File > Open Project** uses the same browser.
 Use **View > Reset Dock Layout** to restore the original panel placement
 and visibility for the current window.
 
+To stage the Development editor in a separate local directory, build the
+`editor` preset, then install the editor and optional public sample:
+
+```powershell
+cmake --install build --config RelWithDebInfo --component QtEditor --prefix .\out\editor
+cmake --install build --config RelWithDebInfo --component QtEditorSample --prefix .\out\editor
+.\out\editor\PhlosionQtEditor.exe
+```
+
+Keep the staged executable with its DLLs, `platforms` directory, and
+`shaders/vulkan` directory. Vulkan uses the adjacent shaders by default.
+`PHLOSION_VULKAN_SHADER_DIR` selects an explicit shader directory.
+
 Run `tools/Install-EditorPicker.ps1` to add **Phlosion Editor** shortcuts
 on the Desktop and Start menu. The Qt picker discovers projects in the
 workstation's sibling `Games` directory. Use `-LegacyPicker` to install a

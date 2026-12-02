@@ -46,6 +46,27 @@
 
 namespace {
 
+std::filesystem::path vulkanShaderDirectory() {
+    if (const auto override = engine::env::get("PHLOSION_VULKAN_SHADER_DIR"); override && !override->empty()) {
+        return *override;
+    }
+    static const auto defaultDirectory = [] {
+#ifdef _WIN32
+        std::array<wchar_t, 32768> executable{};
+        const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (length > 0 && length < executable.size()) {
+            const auto bundled = std::filesystem::path(executable.data()).parent_path() / "shaders" / "vulkan";
+            std::error_code error;
+            if (std::filesystem::is_directory(bundled, error)) {
+                return bundled;
+            }
+        }
+#endif
+        return std::filesystem::path(PHLOSION_VULKAN_SHADER_DIR);
+    }();
+    return defaultDirectory;
+}
+
 std::filesystem::path pipelineCachePath(const VkPhysicalDeviceProperties& device) {
     std::ostringstream name;
     name<<std::hex<<device.vendorID<<'-'<<device.deviceID<<'-'<<device.driverVersion;
@@ -1513,10 +1534,7 @@ VkShaderModule VulkanRenderBackendImpl::loadShaderModule(const char* fileName) {
                 << " bytes=" << info.codeSize << " module=" << module << " project=1\n";
         return module;
     }
-    const auto shaderDirectory=engine::env::get("PHLOSION_VULKAN_SHADER_DIR");
-    const std::filesystem::path path =
-        std::filesystem::path(shaderDirectory && !shaderDirectory->empty()
-            ? *shaderDirectory : PHLOSION_VULKAN_SHADER_DIR) / fileName;
+    const auto path = vulkanShaderDirectory() / fileName;
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input.is_open()) {
         throw std::runtime_error("Unable to open Vulkan shader: " + path.string());

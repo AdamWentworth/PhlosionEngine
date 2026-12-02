@@ -786,6 +786,12 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         VERBATIM
     )
     phlosion_apply_settings(PhlosionQtEditor)
+
+    install(TARGETS PhlosionQtEditor RUNTIME DESTINATION "." COMPONENT QtEditor)
+    install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
+        FILES_MATCHING PATTERN "*.dll")
+    install(FILES ${PHLOSION_VULKAN_SHADER_OUTPUTS} DESTINATION "shaders/vulkan" COMPONENT QtEditor)
+    install(FILES LICENSE DESTINATION "." COMPONENT QtEditor)
 endif()
 
 add_library(engine_tools_vfx_preview STATIC
@@ -1485,6 +1491,11 @@ if (PHLOSION_BUILD_PUBLIC_ASSET_FIXTURE)
                 PublicAssetFixtureCook PublicAssetFixtureRuntime)
             file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
                 INPUT "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json")
+            install(TARGETS PublicAssetFixtureEditorPlugin PublicAssetFixtureCook PublicAssetFixtureRuntime
+                RUNTIME DESTINATION "." COMPONENT QtEditorSample
+                LIBRARY DESTINATION "." COMPONENT QtEditorSample)
+            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/PublicAssetFixture.phlosion.project.json"
+                DESTINATION "." COMPONENT QtEditorSample)
         endif()
     endif()
 endif()
@@ -1769,6 +1780,13 @@ if (PHLOSION_BUILD_TESTS)
         target_link_libraries(PhlosionQtPlayFixture PRIVATE engine_core)
         phlosion_apply_settings(PhlosionQtPlayFixture)
         if (PHLOSION_BUILD_GPU_TESTS AND TARGET PublicAssetFixtureEditorPlugin)
+            add_test(NAME PhlosionQtEditorInstall COMMAND "${CMAKE_COMMAND}"
+                "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+                "-DCONFIGURATION=$<CONFIG>"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-install-test/$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorInstall.cmake")
+            set_tests_properties(PhlosionQtEditorInstall PROPERTIES
+                LABELS "gpu;d3d12;vulkan" RUN_SERIAL TRUE TIMEOUT 230)
             add_library(PhlosionQtRejectedGameplayFixture MODULE tests/FixtureQtGameplayReloadRejected.cpp)
             target_link_libraries(PhlosionQtRejectedGameplayFixture PRIVATE engine_editor_core)
             target_compile_definitions(PhlosionQtRejectedGameplayFixture PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
