@@ -2812,6 +2812,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption elevationOption(QStringLiteral("asset-preview-elevation"), QStringLiteral("Set the preview camera elevation"), QStringLiteral("degrees"));
     const QCommandLineOption zoomOption(QStringLiteral("asset-preview-zoom"), QStringLiteral("Move the preview camera closer"), QStringLiteral("amount"));
     const QCommandLineOption offsetOption(QStringLiteral("asset-preview-target-offset-y"), QStringLiteral("Offset the preview target by asset radii"), QStringLiteral("radii"));
+    const QCommandLineOption fieldOfViewOption(QStringLiteral("asset-preview-fov"),
+        QStringLiteral("Set the asset preview camera's vertical field of view"), QStringLiteral("degrees"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption statsOption(QStringLiteral("stats"), QStringLiteral("Show the Performance dock"));
@@ -2835,7 +2837,7 @@ int main(int argc, char** argv) {
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
-                       frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption,
+                       frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, showOpenErrorOption});
     parser.process(application);
@@ -3079,10 +3081,18 @@ int main(int argc, char** argv) {
             if (parser.isSet(offsetOption)) {
                 asset.framing.targetOffsetY = std::clamp(number(offsetOption), -2.0f, 2.0f);
             }
+            if (parser.isSet(fieldOfViewOption)) {
+                const float degrees = number(fieldOfViewOption);
+                if (degrees <= 0.0f || degrees >= 179.0f) {
+                    throw std::runtime_error("--asset-preview-fov must be greater than 0 and less than 179 degrees.");
+                }
+                asset.framing.verticalFovDegrees = degrees;
+            }
         } else if (parser.isSet(animationOption) || parser.isSet(timeOption) || parser.isSet(qualityOption) ||
                    parser.isSet(materialOption) || parser.isSet(lightingOption) ||
                    parser.isSet(frontOption) || parser.isSet(backOption) || parser.isSet(yawOption) ||
-                   parser.isSet(elevationOption) || parser.isSet(zoomOption) || parser.isSet(offsetOption)) {
+                   parser.isSet(elevationOption) || parser.isSet(zoomOption) || parser.isSet(offsetOption) ||
+                   parser.isSet(fieldOfViewOption)) {
             throw std::runtime_error("Asset preview settings require --asset-preview.");
         }
         if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {

@@ -13,6 +13,7 @@ struct AssetPreviewFraming {
     float elevationDegrees = 0;
     float zoom = 0;
     float targetOffsetY = 0;
+    std::optional<float> verticalFovDegrees;
 };
 
 EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsRadius, float boundsCenterY,

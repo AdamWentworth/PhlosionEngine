@@ -36,6 +36,7 @@ EditorSceneCameraPose assetPreviewHome(EditorSceneCameraPose lens, float boundsR
     const auto position = target + offset;
     lens.target = {target.x, target.y, target.z};
     lens.position = {position.x, position.y, position.z};
+    lens.verticalFovDegrees = framing.verticalFovDegrees.value_or(lens.verticalFovDegrees);
     return lens;
 }
 

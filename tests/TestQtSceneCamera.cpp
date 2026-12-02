@@ -120,10 +120,11 @@ bool testAssetFraming() {
         return false;
     }
     const auto close = assetPreviewHome(lens, 2.0f, 3.0f, 1.25f, {
-        .back = true, .yawDegrees = 90.0f, .elevationDegrees = 30, .zoom = 5, .targetOffsetY = -0.5f
+        .back = true, .yawDegrees = 90.0f, .elevationDegrees = 30, .zoom = 5, .targetOffsetY = -0.5f,
+        .verticalFovDegrees = 30.0f
     });
     if (!preview.setHome(close) || !near(preview.view().getTarget(), {0, 2, 0}) ||
-        !near(preview.view().getPosition(), {3.6f * std::sqrt(0.75f), 3.8f, 0})) {
+        !near(preview.view().getPosition(), {3.6f * std::sqrt(0.75f), 3.8f, 0}) || preview.home().verticalFovDegrees != 30.0f) {
         return false;
     }
     preview.orbit(25, -15);
@@ -150,7 +151,7 @@ int main() {
         return 1;
     }
     if (!testAssetFraming()) {
-        std::cerr << "Asset framing must honor the requested orientation, zoom, and target.\n";
+        std::cerr << "Asset framing must honor the requested orientation, zoom, target, and lens.\n";
         return 1;
     }
     return 0;

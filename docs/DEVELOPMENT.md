@@ -232,7 +232,8 @@ drawable.
 For fixed capture framing, use `--asset-preview-front` or
 `--asset-preview-back` and optionally set `--asset-preview-yaw=<degrees>`,
 `--asset-preview-elevation=<degrees>`, `--asset-preview-zoom=<amount>`,
-and `--asset-preview-target-offset-y=<radii>`. The timing report records
+`--asset-preview-target-offset-y=<radii>`, and `--asset-preview-fov=<degrees>`.
+The field of view is vertical. The timing report records
 the camera position and target used to render the preview.
 
 Select the **Marker** mesh and click **Add to Scene** from Scene or Asset
