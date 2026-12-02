@@ -47,7 +47,7 @@ contracts link it.
 | Verification | `tools/public_asset_fixture/FixtureImageGuard.h/.cpp` | PNG load/save, viewport detection, image metrics, checker/expected-content checks, synthetic capture builder and contact-sheet composition |
 | Verification | `tools/public_asset_fixture/FixtureGuardMain.cpp` | `PublicAssetFixtureGuard detect|compare|expect|matrix|synth|echo` |
 | Verification | `tools/public_asset_fixture/FixtureProcess.psm1` | Shared native-process launcher, screenshot-log parser and PNG-size helper |
-| Verification | `tools/public_asset_fixture/run_capture_matrix.ps1` | Native PowerShell runner for the 24-capture matrix |
+| Verification | `tools/public_asset_fixture/run_capture_matrix.ps1` | Native PowerShell runner for the visual matrix |
 | Tests | `tests/public_asset_fixture/test_fixture_harness.ps1` | Adversarial CLI/validator and process-launcher tests (registered as `PhlosionPublicAssetFixtureHarness`) |
 | Tests | `tests/TestPublicAssetFixtureRendering.cpp` | C++ CPU contracts for fixture validation, lifecycle and image guards |
 
@@ -149,8 +149,9 @@ Both hosts write a handshake JSON document with:
 
 ## Capture matrix and provenance
 
-The matrix is four cases x three native APIs x two hosts = 24 deterministic
-captures. Existing backend capture controls are used
+The Qt matrix runs four cases on D3D12 and Vulkan in both standalone and Qt,
+for 16 deterministic captures. The legacy matrix includes OpenGL and has
+24 captures. Existing backend capture controls are used
 (`PHLOSION_BACKEND_SCREENSHOT_PATH` / `PHLOSION_BACKEND_SCREENSHOT_FRAME`).
 The runtime captures at frame 6, the editor at frame 8 (editor frames 14).
 Logical frame selection comes from `PHLOSION_FIXTURE_LOGICAL_FRAME`; it is
@@ -158,7 +159,7 @@ never inferred from wall time or host frame counters.
 
 The runner records, in `manifest.json`:
 
-- the engine source revision and dirty state, build configuration, PowerShell
+- the engine source revision and dirty state, editor host, build configuration, PowerShell
   and .NET versions, and the requested capture/editor frames;
 - SHA-256, byte count and modification time for the runtime, editor, plugin and
   guard binaries;
@@ -179,10 +180,11 @@ every entry it requires:
   `renderer.backend` matches the requested API, whose frame count reaches the
   requested editor frames and whose viewport matches the handshake surface.
 
-Editor captures are full-window screenshots. The guard detects the viewport
-from the fixture's saturated-green background, crops it, and uses one crop per
-host for every case and API on that host; the full screenshots are retained.
-Standalone captures fill the whole window and resolve to the full image.
+Qt and the standalone runtime capture the full 640 × 360 viewport. The guard
+checks that Qt metrics describe a hidden Qt capture and uses the full image.
+Legacy editor captures include the dock layout. For those captures the guard
+detects the viewport from the fixture's saturated-green background and uses the
+same crop for each case and API.
 
 ## Guard thresholds and expected content
 
@@ -218,10 +220,16 @@ marker) and that A frame 30 differs visibly from B frame 30.
 ## Running
 
 ```powershell
-cmake --build build-presentation --config Debug --parallel 4
-ctest --test-dir build-presentation -C Debug --output-on-failure
+cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build --preset editor
+cmake --build build --config RelWithDebInfo --target PublicAssetFixtureGuard
 .\tools\public_asset_fixture\run_capture_matrix.ps1 -RunId my-run
 ```
+
+To reproduce the legacy three-API matrix, use a build with
+`PHLOSION_BUILD_EDITOR=ON` and `PHLOSION_ENABLE_OPENGL=ON`. Run the capture
+script with `-EditorHost legacy -Apis opengl,vulkan,d3d12` and pass
+`-Configuration` or `-BuildDirectory` when using a different build.
 
 The runner writes captures, logs, `manifest.json`, `matrix.json` and
 `contact-sheet.png` under a fresh `artifacts/m1-d/<run-id>/` directory. It uses
@@ -245,8 +253,8 @@ metacharacters, nonzero child exit codes and timeout tree cleanup.
 ## Limits
 
 This fixture establishes content-driven rendering, depth, blending, rigid
-motion and a texture/geometry replacement at one logical identity on all three
-native APIs in both hosts. It does not claim skeletal animation, production
+motion and a texture/geometry replacement at one logical identity in the
+tested APIs and hosts. It does not claim skeletal animation, production
 PBR/material interoperability, private Pokemon assets, streaming, physics,
 UI/audio, performance budgets or game readiness.
 

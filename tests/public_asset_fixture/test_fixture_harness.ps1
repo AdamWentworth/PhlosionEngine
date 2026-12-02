@@ -291,6 +291,16 @@ Check-Fixture (
     (Get-GuardFailureText $unknownApiResult) -match 'API is unknown') `
     'unknown API was not reported'
 
+$legacyAsQtPath = Copy-And-MutateManifest 'legacy-as-qt' {
+    param($document)
+    $document | Add-Member -NotePropertyName editor_host -NotePropertyValue 'qt'
+    $document.entries = @($document.entries | Where-Object { $_.api -ne 'opengl' })
+}
+$legacyAsQtResult = Invoke-GuardMatrix -ManifestPath $legacyAsQtPath -Name 'legacy-as-qt' -ExpectSuccess $false
+Check-Fixture (
+    (Get-GuardFailureText $legacyAsQtResult) -match 'does not describe a hidden Qt editor capture') `
+    'legacy editor images were accepted as native Qt viewport evidence'
+
 $looseThresholdPath = Copy-And-MutateManifest 'loose-threshold' {
     param($document)
     $document.thresholds.mae = 0.5

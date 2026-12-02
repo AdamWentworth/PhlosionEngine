@@ -11,8 +11,9 @@
 [CmdletBinding()]
 param(
     [string]$EngineRoot = '',
-    [string]$BuildDirectory = 'build-presentation',
-    [string]$Configuration = 'Debug',
+    [string]$BuildDirectory = '',
+    [string]$Configuration = 'RelWithDebInfo',
+    [ValidateSet('qt', 'legacy')][string]$EditorHost = 'qt',
     [string]$ArtifactsRoot = 'artifacts/m1-d',
     [string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'),
     [string[]]$Apis = @(& (Join-Path $PSScriptRoot "../Get-ProjectRenderers.ps1")),
@@ -29,7 +30,7 @@ if ([string]::IsNullOrWhiteSpace($EngineRoot)) {
 }
 Import-Module (Join-Path $PSScriptRoot 'FixtureProcess.psm1') -Force
 
-$allowedApis = @('opengl', 'vulkan', 'd3d12')
+$allowedApis = if ($EditorHost -eq 'qt') { @('vulkan', 'd3d12') } else { @('opengl', 'vulkan', 'd3d12') }
 $allowedHosts = @('runtime', 'editor')
 $approvedThresholds = @{
     mae = 0.01
@@ -80,9 +81,10 @@ if ($Configuration -notmatch '^[A-Za-z0-9._-]+$') {
 }
 
 $engineRootPath = (Resolve-Path -LiteralPath $EngineRoot).Path
+if (!$BuildDirectory) { $BuildDirectory = if ($EditorHost -eq 'qt') { 'build' } else { 'build-presentation' } }
 $buildOutput = Join-Path $engineRootPath (Join-Path $BuildDirectory $Configuration)
 $runtimeExe = Join-Path $buildOutput 'PublicAssetFixtureRuntime.exe'
-$editorExe = Join-Path $buildOutput 'PhlosionEditor.exe'
+$editorExe = Join-Path $buildOutput $(if ($EditorHost -eq 'qt') { 'qt-editor/PhlosionQtEditor.exe' } else { 'PhlosionEditor.exe' })
 $guardExe = Join-Path $buildOutput 'PublicAssetFixtureGuard.exe'
 $pluginDll = Join-Path $buildOutput 'PublicAssetFixtureEditorPlugin.dll'
 
@@ -253,6 +255,7 @@ foreach ($hostName in $Hosts) {
                     '--fixed-delta=0.016666667',
                     "--frames=$EditorFrames",
                     "--metrics-output=$metricsPath")
+                if ($EditorHost -eq 'qt') { $arguments += '--viewport-size=640x360' }
                 $processResult = Invoke-FixtureProcess `
                     -FilePath $editorExe `
                     -Arguments $arguments `
@@ -336,6 +339,9 @@ foreach ($hostName in $Hosts) {
                         if ($metrics.renderer.backend -ne $api) {
                             $failures.Add("$label editor metrics backend is $($metrics.renderer.backend)")
                         }
+                        if ($EditorHost -eq 'qt' -and ($metrics.capture.host -ne 'qt' -or !$metrics.capture.hidden)) {
+                            $failures.Add("$label did not run the hidden Qt editor")
+                        }
                         if ([int]$metrics.capture.frames -lt $EditorFrames) {
                             $failures.Add("$label editor metrics frame count is below the requested frames")
                         }
@@ -373,6 +379,7 @@ $manifest = [ordered]@{
     engine_root = $engineRootPath
     build_directory = $BuildDirectory
     configuration = $Configuration
+    editor_host = $EditorHost
     generated_utc = (Get-Date).ToUniversalTime().ToString('o')
     powershell_version = $PSVersionTable.PSVersion.ToString()
     dotnet_version = [System.Environment]::Version.ToString()
