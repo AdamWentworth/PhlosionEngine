@@ -451,7 +451,8 @@ public:
     QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
 
-    void showObject(const EditorProjectLayoutObject& object, qsizetype selectedCount = 0) {
+    void showObject(const EditorProjectLayoutObject& object, qsizetype selectedCount = 0,
+                    std::optional<Qt::CheckState> groupEnabled = std::nullopt) {
         const bool multiple = selectedCount > 1;
         const auto label = multiple ? QStringLiteral("%1 objects selected").arg(selectedCount)
             : object.stableId ? objectDisplayName(object) : QStringLiteral("Select an object");
@@ -463,8 +464,11 @@ public:
         const bool canReparent = (object.capabilities & EditorProjectLayoutReparent) != 0;
         form_->setRowVisible(folder_, canReparent);
         folder_->setText(canReparent ? QString::fromUtf8(object.categoryPath) : QString{});
-        enabled_->setVisible((object.capabilities & EditorProjectLayoutSuppress) != 0);
-        enabled_->setChecked(!object.suppressed);
+        const bool canSuppress = (object.capabilities & EditorProjectLayoutSuppress) != 0;
+        const auto enabledState = groupEnabled.value_or(object.suppressed ? Qt::Unchecked : Qt::Checked);
+        enabled_->setVisible(multiple ? groupEnabled.has_value() : canSuppress);
+        enabled_->setTristate(enabledState == Qt::PartiallyChecked);
+        enabled_->setCheckState(enabledState);
         reset_->setText(QString::fromUtf8(object.resetLabel ? object.resetLabel : "Reset Transform"));
         reset_->setVisible((object.capabilities & EditorProjectLayoutReset) != 0);
         reset_->setEnabled(object.hasOverride);
@@ -1635,8 +1639,15 @@ private:
 
     void setSelectedObjectEnabled(bool enabled) {
         cancelDrag();
+        if (!editingScene()) {
+            return;
+        }
+        if (selectedIds_.size() > 1) {
+            setSelectionEnabled(enabled);
+            return;
+        }
         const auto* selected = singleSelectedId();
-        if (!editingScene() || !selected) {
+        if (!selected) {
             return;
         }
         const auto target = sceneTransforms_.inspect(selected);
@@ -1653,6 +1664,70 @@ private:
         }
         refreshPlacementControls();
         const auto message = enabled ? QStringLiteral("Object enabled.") : QStringLiteral("Object disabled.");
+        showMessage(saved ? message : QString::fromStdString(error), 5000);
+    }
+
+    std::optional<Qt::CheckState> selectionEnabledState() const {
+        if (!project_.applySceneTransforms || selectedIds_.size() < 2) {
+            return std::nullopt;
+        }
+        qsizetype matched = 0;
+        qsizetype enabled = 0;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (!object.stableId || !std::ranges::binary_search(selectedIds_, QByteArray(object.stableId))) {
+                continue;
+            }
+            if (!(object.capabilities & EditorProjectLayoutSuppress)) {
+                return std::nullopt;
+            }
+            ++matched;
+            if (!object.suppressed) {
+                ++enabled;
+            }
+        }
+        if (matched != selectedIds_.size()) {
+            return std::nullopt;
+        }
+        if (enabled == 0) {
+            return Qt::Unchecked;
+        }
+        return enabled == matched ? Qt::Checked : Qt::PartiallyChecked;
+    }
+
+    void setSelectionEnabled(bool enabled) {
+        if (!project_.applySceneTransforms) {
+            return;
+        }
+        std::vector<SceneTransformEdit> edits;
+        edits.reserve(static_cast<std::size_t>(selectedIds_.size()));
+        for (const auto& id : selectedIds_) {
+            const auto target = sceneTransforms_.inspect(id.toStdString());
+            if (!target || !(target->capabilities & EditorProjectLayoutSuppress)) {
+                refreshPlacementControls();
+                showMessage(QStringLiteral("The selection is no longer editable together."), 5000);
+                return;
+            }
+            if (target->transform.suppressed == enabled) {
+                auto edit = target->transform;
+                edit.suppressed = !enabled;
+                edits.push_back({*target, edit});
+            }
+        }
+        if (edits.empty()) {
+            refreshPlacementControls();
+            return;
+        }
+        std::string error;
+        const bool saved = sceneTransforms_.applyBatch(edits, error);
+        if (saved) {
+            hoveredHandle_.reset();
+            refreshHierarchy();
+        }
+        refreshPlacementControls();
+        const auto message = enabled ? QStringLiteral("Enabled %1 objects and saved the scene.").arg(edits.size())
+                                     : QStringLiteral("Disabled %1 objects and saved the scene.").arg(edits.size());
         showMessage(saved ? message : QString::fromStdString(error), 5000);
     }
 
@@ -1871,7 +1946,7 @@ private:
 
     void refreshInspector() {
         if (inspector_) {
-            inspector_->showObject(selectedObject(), selectedIds_.size());
+            inspector_->showObject(selectedObject(), selectedIds_.size(), selectionEnabledState());
         }
     }
 
@@ -1899,7 +1974,7 @@ private:
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
-            inspector_->showObject(object, selectedIds_.size());
+            inspector_->showObject(object, selectedIds_.size(), selectionEnabledState());
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);

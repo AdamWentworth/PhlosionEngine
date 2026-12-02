@@ -290,6 +290,10 @@ Select multiple objects in **Hierarchy**, then use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
 and the project supports saving a batch. One undo restores the whole selection.
+When every selected object supports visibility edits, the Inspector's
+**Enabled in Scene** checkbox also edits the selection in one save. A mixed
+checkbox enables the group on the first click. Undo restores each object's
+previous state.
 
 Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
 preselect a scenario offered by that scene. Add `--play-game-preview` to start
