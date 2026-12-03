@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -142,6 +143,7 @@ public:
         packageNote_->setWordWrap(true);
         packageNote_->setTextFormat(Qt::PlainText);
         packageNote_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        packageNote_->setStyleSheet(QStringLiteral("QLabel { background: palette(base); color: palette(text); padding: 3px; }"));
         packageNote_->hide();
         packageLayout->addWidget(packageNote_);
         detailTabs_->addTab(package, QStringLiteral("Package Contents"));
@@ -332,9 +334,10 @@ private:
         detailTabs_->tabBar()->setVisible(hasPackageFiles);
         if (hasPackageFiles && packageFiles_->topLevelItemCount() == 0) {
             for (const auto& file : inspection_.files) {
-                auto* row = new QTreeWidgetItem(packageFiles_, {file.name, file.status, file.size, file.hash});
-                row->setToolTip(0, file.note.isEmpty() ? file.name : file.name + QStringLiteral("\n") + file.note);
-                row->setToolTip(1, file.note);
+                const auto fileName = QFileInfo(file.name).fileName();
+                auto* row = new QTreeWidgetItem(packageFiles_, {fileName, file.status, file.size, file.hash});
+                row->setToolTip(0, file.name);
+                row->setToolTip(1, file.note.isEmpty() && fileName != file.name ? file.name : file.note);
             }
         }
         if (!asset) {
