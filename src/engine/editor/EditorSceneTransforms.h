@@ -40,6 +40,8 @@ struct SceneTransformTarget {
     SceneTransform transform;
     std::uint32_t capabilities = 0;
     std::uint64_t sceneGeneration = 0;
+    std::string coordinateSystem{};
+    bool usesGridTranslation = false;
     bool operator==(const SceneTransformTarget&) const = default;
 };
 

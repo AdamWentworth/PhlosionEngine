@@ -97,7 +97,8 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem:
         throw std::runtime_error("Use the phlosion-scene-transform-plan-v1 schema.");
     }
     for (const auto& field : document.items()) {
-        if (field.key() != "schema" && field.key() != "project_id" && field.key() != "scene_id" && field.key() != "edits") {
+        if (field.key() != "schema" && field.key() != "project_id" && field.key() != "scene_id" &&
+            field.key() != "edits" && field.key() != "arrangement") {
             throw std::runtime_error("Unexpected scene transform plan field " + field.key() + '.');
         }
     }
@@ -106,6 +107,28 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem:
     plan.sceneId_ = document.value("scene_id", "");
     if (plan.projectId_.empty() || plan.sceneId_.empty()) {
         throw std::runtime_error("Scene transform plans require project_id and scene_id.");
+    }
+    if (const auto value = document.find("arrangement"); value != document.end()) {
+        if (!value->is_object() || value->size() != 3 || !value->contains("coordinate_system") ||
+            !value->contains("axis") || !value->contains("mode")) {
+            throw std::runtime_error("A scene arrangement requires coordinate_system, axis, and mode.");
+        }
+        auto coordinateSystem = value->at("coordinate_system").get<std::string>();
+        const auto axis = value->at("axis").get<std::string>();
+        const auto mode = value->at("mode").get<std::string>();
+        constexpr std::array modes{
+            std::pair{"minimum", ScenePositionArrangement::AlignMinimum},
+            std::pair{"midpoint", ScenePositionArrangement::AlignCenter},
+            std::pair{"maximum", ScenePositionArrangement::AlignMaximum},
+            std::pair{"distribute", ScenePositionArrangement::Distribute}
+        };
+        const auto arrangement = std::ranges::find(modes, mode, [](const auto& item) { return item.first; });
+        constexpr std::string_view axes = "xyz";
+        const auto index = axis.size() == 1 ? axes.find(axis.front()) : std::string_view::npos;
+        if (coordinateSystem.empty() || index == std::string_view::npos || arrangement == modes.end()) {
+            throw std::runtime_error("Use a nonempty coordinate_system, axis x/y/z, and mode minimum/midpoint/maximum/distribute.");
+        }
+        plan.arrangement_ = Arrangement{std::move(coordinateSystem), index, arrangement->second};
     }
     const auto& edits = document.at("edits");
     if (!edits.is_array() || edits.empty() || edits.size() > 128) {
@@ -130,8 +153,10 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem:
     };
     std::unordered_set<std::string> objects;
     for (const auto& item : edits) {
-        if (!item.is_object() || item.size() != 3 || !item.contains("object_id") || !item.contains("expected") || !item.contains("update")) {
-            throw std::runtime_error("Each scene transform plan edit requires object_id, expected, and update.");
+        if (!item.is_object() || item.size() != (plan.arrangement_ ? 2u : 3u) ||
+            !item.contains("object_id") || !item.contains("expected") || (!plan.arrangement_ && !item.contains("update"))) {
+            throw std::runtime_error(plan.arrangement_ ? "Each arrangement edit accepts only object_id and expected."
+                                                      : "Each scene transform plan edit requires object_id, expected, and update.");
         }
         auto object = item.at("object_id").get<std::string>();
         if (object.empty() || !objects.insert(object).second) {
@@ -141,7 +166,7 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem:
         if (!expected.translation || !expected.rotationDegrees || !expected.scale || !expected.suppressed) {
             throw std::runtime_error("Every scene transform plan edit requires the full expected transform.");
         }
-        auto change = fields(item.at("update"), true);
+        auto change = plan.arrangement_ ? SceneTransformChange{} : fields(item.at("update"), true);
         change.object = std::move(object);
         plan.edits_.push_back({std::move(change), std::move(expected)});
     }
@@ -153,7 +178,19 @@ std::vector<SceneTransformEdit> GuardedSceneTransformPlan::resolve(std::string_v
     if (projectId_ != projectId || sceneId_ != sceneId) {
         throw std::runtime_error("The plan belongs to a different project or scene.");
     }
-    return resolveBatch(edits_, commands);
+    auto edits = resolveBatch(edits_, commands);
+    if (arrangement_) {
+        if (std::ranges::any_of(edits, [&](const auto& edit) {
+                return edit.before.coordinateSystem != arrangement_->coordinateSystem;
+            })) {
+            throw std::runtime_error("The scene objects do not match the plan's expected coordinate system.");
+        }
+        std::string error;
+        if (!arrangeScenePositions(edits, arrangement_->axis, arrangement_->mode, error)) {
+            throw std::runtime_error(error);
+        }
+    }
+    return edits;
 }
 
 EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesystem::path& path, int frameLimit) {

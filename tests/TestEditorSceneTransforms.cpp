@@ -123,7 +123,7 @@ void testPositionArrangement() {
     const auto entry = [](std::string id, float coordinate) {
         const SceneTransform original{.translation = {coordinate, 3.0f, -2.0f},
             .rotationDegrees = {10.0f, 12.0f, 15.0f}, .scale = {2.0f, 1.0f, 1.0f}, .suppressed = true};
-        return SceneTransformEdit{{std::move(id), original, EditorProjectLayoutTranslate, 1}, original};
+        return SceneTransformEdit{{std::move(id), original, EditorProjectLayoutTranslate, 1, "fixture metres"}, original};
     };
     std::array edits{entry("second", -4.0f), entry("last", 8.0f), entry("first", -4.0f), entry("third", 0.0f)};
     std::string error;
@@ -145,6 +145,14 @@ void testPositionArrangement() {
         }
     }
     const auto proposed = edits[0].after;
+    edits[3].before.coordinateSystem = "other metres";
+    check(!arrangeScenePositions(edits, 0, ScenePositionArrangement::AlignMinimum, error) &&
+          edits[0].after == proposed, "arrangement mixed coordinate systems");
+    edits[3].before.coordinateSystem = edits[0].before.coordinateSystem;
+    edits[3].before.usesGridTranslation = true;
+    check(!arrangeScenePositions(edits, 0, ScenePositionArrangement::AlignMinimum, error) &&
+          edits[0].after == proposed, "arrangement allowed grid translation");
+    edits[3].before.usesGridTranslation = false;
     edits[3].before.capabilities |= EditorProjectLayoutLockTranslationX;
     check(!arrangeScenePositions(edits, 0, ScenePositionArrangement::AlignMinimum, error) &&
           !error.empty() && edits[0].after == proposed, "arrangement changed a proposal with a locked axis");

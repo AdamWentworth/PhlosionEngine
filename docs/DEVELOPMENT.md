@@ -372,6 +372,14 @@ bridge. Qt checks the project, active scene, and every expected transform. The
 review shows saved and proposed values. Projects with the matching preview
 capability also show the draft in the Scene viewport. **Cancel** discards the
 draft. **Save Changes** writes the whole plan as one undoable scene edit.
+To align or distribute origins from a plan, add `arrangement` with the objects'
+`coordinate_system`, an `axis` of `x`, `y` or `z`, and a `mode` of `minimum`,
+`midpoint`, `maximum` or `distribute`. Each edit supplies its `object_id` and
+full `expected` transform. The editor computes the positions using the same
+rules as **Arrange Selected Objects**. The plan requires a shared continuous
+coordinate system and an editable axis on every object. A terminal dry run
+with `PhlosionSceneEdit --plan=<file>` reports the same positions. Add `--write`
+to save them.
 
 Use **Edit > Review Asset Placement…** to open a plan from
 `prepare_asset_placement`. Qt checks the project, scene, current object IDs,

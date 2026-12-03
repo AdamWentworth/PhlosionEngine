@@ -110,6 +110,7 @@ public:
     std::size_t layoutObjectCount() const noexcept override { return saved.size(); }
     EditorProjectLayoutObject layoutObject(std::size_t index) const noexcept override {
         return {.stableId = index == 0 ? "first" : "second",
+            .coordinateSystem = "Fixture metres",
             .capabilities = EditorProjectLayoutTranslate | EditorProjectLayoutLockTranslationY,
             .translation = (draft ? *draft : saved)[index]};
     }
@@ -228,13 +229,20 @@ bool groupArrangement(bool save, bool previewSupport) {
         runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? aligned : GroupRuntime::original);
 }
 
-bool reviewTransformPlan(bool save) {
+bool reviewTransformPlan(bool save, bool arrangement = false) {
     QTemporaryDir folder;
     if (!folder.isValid()) {
         return false;
     }
     QFile input(folder.filePath(QStringLiteral("proposed edits.json")));
-    const QByteArray planJson = R"({
+    const QByteArray planJson = arrangement ? R"({
+        "project_id":"fixture-project", "scene_id":"fixture/scene",
+        "arrangement":{"coordinate_system":"Fixture metres","axis":"x","mode":"midpoint"},
+        "edits":[
+            {"object_id":"first", "expected":{"translation":[0,2,-3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}},
+            {"object_id":"second", "expected":{"translation":[1,2,3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}}
+        ]
+    })" : R"({
         "project_id":"fixture-project", "scene_id":"fixture/scene",
         "edits":[
             {"object_id":"first", "expected":{"translation":[0,2,-3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false},
@@ -252,7 +260,9 @@ bool reviewTransformPlan(bool save) {
     EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage);
     const auto plan = GuardedSceneTransformPlan::read(QFileInfo(input).filesystemFilePath());
     const auto edits = plan.resolve("fixture-project", "fixture/scene", commands);
-    constexpr GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    constexpr GroupRuntime::Positions translated{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    constexpr GroupRuntime::Positions aligned{{{0.5f, 2.f, -3.f}, {0.5f, 2.f, 3.f}}};
+    const auto& moved = arrangement ? aligned : translated;
     QMainWindow window;
     bool inspected = false;
     QTimer::singleShot(0, &window, [&] {
@@ -267,7 +277,8 @@ bool reviewTransformPlan(bool save) {
         const auto* object = table->topLevelItem(0);
         inspected = runtime.saved == GroupRuntime::original && runtime.draft == moved && runtime.saves == 0 &&
             object->text(0) == QStringLiteral("first") && object->childCount() == 1 &&
-            object->child(0)->text(1) == QStringLiteral("0, 2, -3") && object->child(0)->text(2) == QStringLiteral("0.5, 2, -4");
+            object->child(0)->text(1) == QStringLiteral("0, 2, -3") &&
+            object->child(0)->text(2) == (arrangement ? QStringLiteral("0.5, 2, -3") : QStringLiteral("0.5, 2, -4"));
         buttons->button(save ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
     });
     QTimer::singleShot(2000, &window, [&] {
@@ -1146,7 +1157,8 @@ int main(int argc, char** argv) {
         std::cerr << "Qt group arrangement failed to respect axes, preview, discard, or save the selection.\n";
         return 1;
     }
-    if (!reviewTransformPlan(false) || !reviewTransformPlan(true)) {
+    if (!reviewTransformPlan(false) || !reviewTransformPlan(true) ||
+        !reviewTransformPlan(false, true) || !reviewTransformPlan(true, true)) {
         std::cerr << "Qt failed to review, cancel, or save a guarded scene transform plan.\n";
         return 1;
     }

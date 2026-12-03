@@ -31,9 +31,16 @@ public:
                                            const EditorSceneTransforms& commands) const;
 
 private:
+    struct Arrangement {
+        std::string coordinateSystem;
+        std::size_t axis;
+        ScenePositionArrangement mode;
+    };
+
     std::string projectId_;
     std::string sceneId_;
     std::vector<SceneTransformBatchEdit> edits_;
+    std::optional<Arrangement> arrangement_;
 };
 
 class EditorSceneTransformScript {

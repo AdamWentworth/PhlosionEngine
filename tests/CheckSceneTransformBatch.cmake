@@ -122,4 +122,69 @@ if (TOOL AND NOT EDITOR)
         OR NOT after_rejected STREQUAL saved)
         message(FATAL_ERROR "A stale batch guard did not preserve the scene. See ${root}/stale-guard.log")
     endif()
+
+    set(plan "${root}/arrangement.json")
+    set(edits "[]")
+    foreach(index RANGE 0 1)
+        math(EXPR inspection "6 + ${index}")
+        string(JSON expected GET "${inspections}" "${inspection}")
+        string(JSON id GET "${expected}" id)
+        foreach(field id capabilities frame)
+            string(JSON expected REMOVE "${expected}" "${field}")
+        endforeach()
+        string(JSON edits SET "${edits}" "${index}" "{\"object_id\":\"${id}\",\"expected\":${expected}}")
+    endforeach()
+    set(arrangement "{
+      \"schema\":\"phlosion-scene-transform-plan-v1\",
+      \"project_id\":\"phlosion-public-asset-fixture\",\"scene_id\":\"fixture/scene\",
+      \"arrangement\":{\"coordinate_system\":\"Fixture world units\",\"axis\":\"x\",\"mode\":\"midpoint\"},
+      \"edits\":${edits}}
+    ")
+    string(JSON wrong_system SET "${arrangement}" arrangement coordinate_system "\"Wrong units\"")
+    file(WRITE "${plan}" "${wrong_system}")
+    execute_process(COMMAND "${TOOL}" "--project=${project}" "--plan=${plan}" --write
+        WORKING_DIRECTORY "${root}" TIMEOUT 15
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/arrangement-coordinate-guard.log" "${output}\n${errors}")
+    file(READ "${scene}" after_rejected)
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "expected coordinate system" OR NOT after_rejected STREQUAL saved)
+        message(FATAL_ERROR "A plan with the wrong coordinate system modified the scene. See ${root}")
+    endif()
+
+    file(WRITE "${plan}" "${arrangement}")
+    execute_process(COMMAND "${TOOL}" "--project=${project}" "--plan=${plan}"
+        WORKING_DIRECTORY "${root}" TIMEOUT 15
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/arrangement-dry-run.log" "${output}\n${errors}")
+    file(READ "${scene}" after_dry_run)
+    if (NOT result STREQUAL "0" OR NOT output MATCHES "\\[PhlosionSceneEdit\\] ([^\r\n]+)" OR NOT after_dry_run STREQUAL saved)
+        message(FATAL_ERROR "A dry arrangement did not report or preserve the scene. See ${root}")
+    endif()
+    set(report "${CMAKE_MATCH_1}")
+    foreach(index RANGE 0 1)
+        string(JSON position GET "${report}" scene_transform_plan "${index}" after translation 0)
+        if (NOT position EQUAL 1.875)
+            message(FATAL_ERROR "A dry arrangement reported the wrong positions. See ${root}")
+        endif()
+    endforeach()
+
+    execute_process(COMMAND "${TOOL}" "--project=${project}" "--plan=${plan}" --write
+        WORKING_DIRECTORY "${root}" TIMEOUT 15
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/arrangement-save.log" "${output}\n${errors}")
+    file(READ "${scene}" aligned)
+    string(JSON marker_aligned GET "${aligned}" nodes 0 components transform translation 0)
+    string(JSON copy_aligned GET "${aligned}" nodes "${copy_index}" components transform translation 0)
+    if (NOT result STREQUAL "0" OR NOT marker_aligned EQUAL 1.875 OR NOT copy_aligned EQUAL 1.875)
+        message(FATAL_ERROR "A guarded arrangement did not save both positions. See ${root}")
+    endif()
+
+    execute_process(COMMAND "${TOOL}" "--project=${project}" "--plan=${plan}" --write
+        WORKING_DIRECTORY "${root}" TIMEOUT 15
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/arrangement-stale-guard.log" "${output}\n${errors}")
+    file(READ "${scene}" after_rejected)
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "scene transform changed for marker" OR NOT after_rejected STREQUAL aligned)
+        message(FATAL_ERROR "A stale arrangement changed the saved scene. See ${root}")
+    endif()
 endif()

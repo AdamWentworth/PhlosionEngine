@@ -46,7 +46,8 @@ bool permits(const SceneTransformTarget& before, const SceneTransform& after) {
 
 SceneTransformTarget transformTarget(const EditorProjectLayoutObject& object, std::uint64_t generation) {
     return {object.stableId, {object.translation, object.rotationDegrees, object.scale, object.suppressed},
-            object.capabilities, generation};
+            object.capabilities, generation, object.coordinateSystem ? object.coordinateSystem : "",
+            object.useGridTranslationEditor};
 }
 
 bool validateFields(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) {
@@ -76,8 +77,13 @@ bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis
     std::unordered_set<std::string_view> identities;
     std::vector<SceneTransformEdit*> ordered;
     ordered.reserve(edits.size());
+    const auto& coordinateSystem = edits.front().before.coordinateSystem;
     for (auto& edit : edits) {
         const auto& before = edit.before;
+        if (coordinateSystem.empty() || before.coordinateSystem != coordinateSystem || before.usesGridTranslation) {
+            error = "Selected objects must share a position coordinate system and use continuous translation.";
+            return false;
+        }
         if (before.stableId.empty() || !identities.insert(before.stableId).second ||
             !finite(before.transform.translation) || !editorProjectLayoutCanTranslateAxis(before.capabilities, axis)) {
             error = "Each selected object needs a distinct identity and an editable position on this axis.";
