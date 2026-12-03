@@ -296,6 +296,10 @@ In Asset Preview, the Inspector shows asset statistics and the controls exposed
 by the preview kind. Animated previews can select a clip, pause, scrub, and
 change playback speed. Model previews also expose quality, lighting, and
 material views.
+Use **Favorite** to keep a frequently used asset in the project's local list.
+**Favorites only** combines with the other Asset Browser filters. Right-click
+an asset and choose **Copy Asset ID** to reuse its exact catalog ID in a scene
+plan or a preview command.
 
 Right-drag to orbit the asset. Middle-drag or Shift-right-drag pans, and
 scrolling zooms. With the viewport focused, the arrow keys orbit and

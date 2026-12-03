@@ -1,18 +1,23 @@
 #include "QtAssetBrowser.h"
+#include "QtProjectWindow.h"
 
 #include "engine/editor/EditorAssetBrowser.h"
 
 #include <nlohmann/json.hpp>
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMainWindow>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStatusBar>
 #include <QThread>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -26,10 +31,10 @@ namespace {
 
 class AssetBrowser final : public QWidget {
 public:
-    AssetBrowser(const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
+    AssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
                  std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
                  std::function<void(const WorkspaceAsset&)> place, QWidget* parent)
-        : QWidget(parent), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
+        : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
           preview_(std::move(preview)), place_(std::move(place)) {
         auto* layout = new QVBoxLayout(this);
         auto* filters = new QHBoxLayout;
@@ -67,6 +72,7 @@ public:
         results_->header()->setStretchLastSection(false);
         results_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         results_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        results_->setContextMenuPolicy(Qt::CustomContextMenu);
         body->addWidget(results_, 3);
 
         auto* details = new QVBoxLayout;
@@ -79,24 +85,45 @@ public:
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
         addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
+        favorite_ = new QPushButton(QStringLiteral("Favorite"), this);
+        favorite_->setObjectName(QStringLiteral("FavoriteAsset"));
+        favorite_->setCheckable(true);
         actions->addWidget(previewButton_);
         actions->addWidget(addButton_);
         actions->addWidget(inspectButton_);
+        actions->addWidget(favorite_);
         actions->addStretch();
         details->addLayout(actions);
         body->addLayout(details, 2);
         layout->addLayout(body, 1);
 
         matches_ = new QLabel(this);
-        layout->addWidget(matches_);
+        auto* footer = new QHBoxLayout;
+        footer->addWidget(matches_, 1);
+        favoritesOnly_ = new QCheckBox(QStringLiteral("Favorites only"), this);
+        favoritesOnly_->setObjectName(QStringLiteral("FavoriteAssetsOnly"));
+        footer->addWidget(favoritesOnly_);
+        layout->addLayout(footer);
 
         connect(refresh, &QPushButton::clicked, this, [this] { reload(true); });
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
         connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(source_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(use_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(favoritesOnly_, &QCheckBox::toggled, this, &AssetBrowser::filter);
+        connect(favorite_, &QPushButton::clicked, this, &AssetBrowser::setFavorite);
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
         connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
+        connect(results_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+            const auto* asset = assetFor(results_->itemAt(position));
+            if (!asset) return;
+            const auto id = QString::fromStdString(asset->id);
+            QMenu actions(results_);
+            auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
+            if (actions.exec(results_->viewport()->mapToGlobal(position)) == copy) {
+                QApplication::clipboard()->setText(id);
+            }
+        });
         connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(results_->currentItem()); });
         connect(inspectButton_, &QPushButton::clicked, this, &AssetBrowser::inspectCookedFile);
         connect(addButton_, &QPushButton::clicked, this, [this] {
@@ -160,10 +187,14 @@ private:
     void showFilteredAssets(std::string_view selectedId) {
         const QSignalBlocker block(results_);
         results_->clear();
-        const auto indices = filterAssetBrowser(assets_, category_->currentData().toString().toStdString(),
+        favorites_ = window_.favoriteAssets();
+        auto indices = filterAssetBrowser(assets_, category_->currentData().toString().toStdString(),
             search_->text().trimmed().toStdString(), 0,
             {static_cast<AssetBrowserSource>(source_->currentData().toInt()),
              static_cast<AssetBrowserUse>(use_->currentData().toInt())});
+        if (favoritesOnly_->isChecked()) {
+            std::erase_if(indices, [&](const auto index) { return !favorites_.contains(QString::fromStdString(assets_[index].id)); });
+        }
         for (const auto index : indices) {
             const auto& asset = assets_[index];
             auto* item = new QTreeWidgetItem(results_, {
@@ -183,6 +214,8 @@ private:
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setEnabled(asset && asset->previewable3d);
         inspectButton_->setEnabled(!inspectionBusy_ && asset && !asset->projectRuntimeAsset);
+        favorite_->setEnabled(asset && !asset->id.empty());
+        favorite_->setChecked(asset && favorites_.contains(QString::fromStdString(asset->id)));
         updatePlacementButton(asset);
         if (!asset) {
             details_->setPlainText(QStringLiteral("Select an asset to see its details."));
@@ -198,6 +231,16 @@ private:
             text += QStringLiteral("\n\n") + inspection_;
         }
         details_->setPlainText(text);
+    }
+
+    void setFavorite(bool favorite) {
+        const auto id = currentAssetId();
+        if (window_.setAssetFavorite(QString::fromStdString(id), favorite)) {
+            showFilteredAssets(id);
+        } else {
+            showDetails();
+            window_.statusBar()->showMessage(QStringLiteral("The asset favorite could not be saved."), 5000);
+        }
     }
 
     void inspectCookedFile() {
@@ -243,6 +286,7 @@ private:
         }
     }
 
+    ProjectWindow& window_;
     const IEditorProjectRuntime& runtime_;
     const ProjectDescriptor& descriptor_;
     std::filesystem::path projectRoot_;
@@ -259,6 +303,9 @@ private:
     QPushButton* previewButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
+    QPushButton* favorite_ = nullptr;
+    QCheckBox* favoritesOnly_ = nullptr;
+    QStringList favorites_;
     std::uint64_t catalogRevision_ = 0;
     std::string inspectedId_;
     QString inspection_;
@@ -268,13 +315,13 @@ private:
 
 } // namespace
 
-QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
+QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime,
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place) {
     auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
-    dock->setWidget(new AssetBrowser(runtime, descriptor, projectRoot, std::move(preview), std::move(place), dock));
+    dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }

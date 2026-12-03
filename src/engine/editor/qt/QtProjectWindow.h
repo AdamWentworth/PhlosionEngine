@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QMainWindow>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -57,6 +58,8 @@ public:
     std::vector<SceneSelectionSet> sceneSelectionSets(const QString& scene) const;
     bool saveSceneSelectionSet(const QString& scene, const QString& name, QList<QByteArray> objectIds);
     bool removeSceneSelectionSet(const QString& scene, const QString& name);
+    QStringList favoriteAssets() const;
+    bool setAssetFavorite(const QString& id, bool favorite);
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);

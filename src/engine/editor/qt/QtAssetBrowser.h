@@ -5,7 +5,6 @@
 #include <span>
 
 class QDockWidget;
-class QMainWindow;
 
 namespace engine::editor {
 
@@ -15,7 +14,9 @@ struct WorkspaceAsset;
 
 namespace qt {
 
-QDockWidget* addAssetBrowser(QMainWindow& window, const IEditorProjectRuntime& runtime,
+class ProjectWindow;
+
+QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime,
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place);

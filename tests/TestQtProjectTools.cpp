@@ -323,20 +323,26 @@ bool assetBrowser() {
 
     Runtime runtime;
     ProjectDescriptor descriptor;
-    descriptor.contentMounts.push_back({.id = "fixture", .root = "."});
-    QMainWindow window;
+    descriptor.contentMounts.push_back({.id = "fixture", .root = ".", .assetBrowserExcludePatterns = {}});
+    const auto descriptorPath = folder.filePath(QStringLiteral("phlosion.project.json"));
+    const qt::ProjectBrowserPaths profile{folder.filePath(QStringLiteral("state")), {}, {}};
+    qt::ProjectWindow window(descriptorPath, QStringLiteral("Fixture"), profile, true);
+    window.recordProjectOpened();
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
     auto* results = dock->findChild<QTreeWidget*>();
     auto* search = dock->findChild<QLineEdit*>();
     auto* details = dock->findChild<QPlainTextEdit*>();
     auto* inspect = dock->findChild<QPushButton*>(QStringLiteral("InspectCookedAsset"));
+    auto* favorite = dock->findChild<QPushButton*>(QStringLiteral("FavoriteAsset"));
+    auto* favoritesOnly = dock->findChild<QCheckBox*>(QStringLiteral("FavoriteAssetsOnly"));
     QComboBox* source = nullptr;
     QComboBox* use = nullptr;
     for (auto* filter : dock->findChildren<QComboBox*>()) {
         if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
         if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
     }
-    if (!results || !search || !details || !inspect || !source || !use || results->topLevelItemCount() != 3) {
+    if (!results || !search || !details || !inspect || !favorite || !favoritesOnly || !source || !use ||
+        results->topLevelItemCount() != 3 || favorite->isEnabled()) {
         return false;
     }
     use->setCurrentIndex(2);
@@ -344,9 +350,34 @@ bool assetBrowser() {
         return false;
     }
     results->setCurrentItem(results->topLevelItem(0));
-    if (inspect->isEnabled()) {
+    if (inspect->isEnabled() || !favorite->isEnabled() || favorite->isChecked()) {
         return false;
     }
+    favorite->click();
+    const qt::ProjectWindow reopened(descriptorPath, QStringLiteral("Fixture"), profile, true);
+    const qt::ProjectWindow other(folder.filePath(QStringLiteral("other.project.json")), QStringLiteral("Other"), profile, true);
+    const qt::ProjectWindow bounded(descriptorPath, QStringLiteral("Fixture"), profile, false);
+    if (!favorite->isChecked() || reopened.favoriteAssets().size() != 1 ||
+        !other.favoriteAssets().isEmpty() || !bounded.favoriteAssets().isEmpty()) {
+        return false;
+    }
+    use->setCurrentIndex(0);
+    favoritesOnly->setChecked(true);
+    if (results->topLevelItemCount() != 1 || !results->currentItem() || !favorite->isChecked()) {
+        return false;
+    }
+    search->setText(QStringLiteral("not an asset"));
+    if (results->topLevelItemCount() != 0 || favorite->isEnabled()) {
+        return false;
+    }
+    search->clear();
+    results->setCurrentItem(results->topLevelItem(0));
+    favorite->click();
+    if (results->topLevelItemCount() != 0 || !reopened.favoriteAssets().isEmpty()) {
+        return false;
+    }
+    favoritesOnly->setChecked(false);
+    use->setCurrentIndex(2);
     source->setCurrentIndex(1);
     if (results->topLevelItemCount() != 0) {
         return false;

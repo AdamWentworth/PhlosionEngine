@@ -604,6 +604,31 @@ bool ProjectWindow::removeSceneSelectionSet(const QString& scene, const QString&
     return settings.status() == QSettings::NoError;
 }
 
+QStringList ProjectWindow::favoriteAssets() const {
+    if (!rememberWorkspace_) {
+        return {};
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    return settings.value(QStringLiteral("favoriteAssets")).toStringList();
+}
+
+bool ProjectWindow::setAssetFavorite(const QString& id, bool favorite) {
+    if (!projectOpened_ || id.isEmpty()) {
+        return false;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    auto ids = settings.value(QStringLiteral("favoriteAssets")).toStringList();
+    ids.removeAll(id);
+    if (favorite) {
+        ids.push_back(id);
+    }
+    settings.setValue(QStringLiteral("favoriteAssets"), ids);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
 void ProjectWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
     if (event->isAccepted() && beforeClose_) {
