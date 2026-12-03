@@ -330,6 +330,10 @@ Preview. The editor saves and selects a new enabled instance using the asset's
 default transform and an open placement position. **Undo Scene Edit** removes
 the new instance and **Redo Scene Edit** restores it.
 
+Projects can also accept a drag from the Asset Browser into the Scene viewport.
+The project plugin decides how the drop position maps into its scene and saves
+the new instance through the same editing history as **Add to Scene**.
+
 Find commands published by the active project under **View > Project Commands**
 or in **Find Command**. A command with options opens the **Project Tools** dock.
 Each command supplies any required confirmation. Results appear in the status

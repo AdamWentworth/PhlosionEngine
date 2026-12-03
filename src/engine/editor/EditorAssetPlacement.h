@@ -11,6 +11,18 @@ namespace engine::editor {
 class IEditorProjectRuntime;
 struct WorkspaceAsset;
 
+// Coordinates are relative to the last rendered native Scene surface, in physical pixels.
+struct EditorSceneAssetDrop {
+    float x = 0;
+    float y = 0;
+    int width = 0;
+    int height = 0;
+};
+
+using DropEditorSceneAssetFn = bool (*)(IEditorProjectRuntime*, const char*, const EditorSceneAssetDrop*,
+                                       std::string*, std::string*);
+inline constexpr char kDropEditorSceneAssetSymbol[] = "phlosionDropEditorSceneAssetV1";
+
 class GuardedAssetPlacementPlan {
 public:
     static GuardedAssetPlacementPlan read(const std::filesystem::path& path);

@@ -9,12 +9,14 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QDrag>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -46,6 +48,27 @@ struct CookedInspection {
     std::vector<PackageFile> files;
 };
 
+class AssetResults final : public QTreeWidget {
+public:
+    AssetResults(QWidget* parent, std::function<QByteArray()> currentPlaceableId)
+        : QTreeWidget(parent), currentPlaceableId_(std::move(currentPlaceableId)) {}
+
+private:
+    void startDrag(Qt::DropActions actions) override {
+        const auto id = currentPlaceableId_();
+        if (id.isEmpty() || !actions.testFlag(Qt::CopyAction)) {
+            return;
+        }
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kSceneAssetDragMime), id);
+        auto* drag = new QDrag(this);
+        drag->setMimeData(mime);
+        drag->exec(Qt::CopyAction);
+    }
+
+    std::function<QByteArray()> currentPlaceableId_;
+};
+
 void appendPackageFiles(std::vector<PackageFile>& out, const nlohmann::json& entries, bool packed) {
     for (const auto& entry : entries) {
         const auto name = QString::fromStdString(entry.at(packed ? "path" : "id").get<std::string>());
@@ -67,9 +90,9 @@ class AssetBrowser final : public QWidget {
 public:
     AssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
                  std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
-                 std::function<void(const WorkspaceAsset&)> place, QWidget* parent)
+                 std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
-          preview_(std::move(preview)), place_(std::move(place)) {
+          preview_(std::move(preview)), place_(std::move(place)), viewportPlacement_(viewportPlacement) {
         auto* layout = new QVBoxLayout(this);
         auto* filters = new QHBoxLayout;
         search_ = new QLineEdit(this);
@@ -99,7 +122,11 @@ public:
         layout->addLayout(filters);
 
         auto* body = new QHBoxLayout;
-        results_ = new QTreeWidget(this);
+        results_ = new AssetResults(this, [this] {
+            const auto* asset = assetFor(results_->currentItem());
+            return placementEnabled_ && asset && asset->sceneInstantiable ? QByteArray::fromStdString(asset->id) : QByteArray{};
+        });
+        results_->setDragDropMode(viewportPlacement_ ? QAbstractItemView::DragOnly : QAbstractItemView::NoDragDrop);
         results_->setObjectName(QStringLiteral("AssetCatalogResults"));
         results_->setHeaderLabels({QStringLiteral("Asset"), QStringLiteral("Type")});
         results_->setAccessibleName(QStringLiteral("Assets"));
@@ -312,6 +339,10 @@ private:
                 QString::fromStdString(asset.displayName), QString::fromStdString(asset.typeName)
             });
             item->setData(0, Qt::UserRole, static_cast<qulonglong>(index));
+            item->setFlags(item->flags().setFlag(Qt::ItemIsDragEnabled, viewportPlacement_ && asset.sceneInstantiable));
+            if (viewportPlacement_ && asset.sceneInstantiable) {
+                item->setToolTip(0, QStringLiteral("Drag into the Scene viewport to position this asset."));
+            }
             if (asset.id == selectedId && !selectedId.empty()) {
                 results_->setCurrentItem(item);
             }
@@ -427,6 +458,7 @@ private:
     std::filesystem::path projectRoot_;
     std::function<void(const WorkspaceAsset&)> preview_;
     std::function<void(const WorkspaceAsset&)> place_;
+    bool viewportPlacement_;
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
     QComboBox* category_ = nullptr;
@@ -459,10 +491,11 @@ private:
 QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime,
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
-                             std::function<void(const WorkspaceAsset&)> place) {
+                             std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement) {
     auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
-    dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place), dock));
+    dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
+                                     viewportPlacement, dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }

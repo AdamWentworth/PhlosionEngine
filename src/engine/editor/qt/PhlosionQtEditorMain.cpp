@@ -47,6 +47,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
@@ -62,6 +63,7 @@
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPlainTextEdit>
@@ -274,6 +276,7 @@ public:
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
+        dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -408,6 +411,7 @@ public:
     qt::SceneSourceVersion loadedSceneSource;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
+    DropEditorSceneAssetFn dropSceneAsset = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -646,13 +650,14 @@ private:
 
 class ViewportFrame final : public QWidget {
 public:
-    ViewportFrame(std::unique_ptr<QWindow> viewport, bool hidden, QWidget& parent) : QWidget(&parent) {
+    ViewportFrame(std::unique_ptr<QWindow> viewport, bool hidden, bool acceptsAssetDrops, QWidget& parent) : QWidget(&parent) {
         if (hidden) {
             hiddenSurface_ = std::move(viewport);
         } else {
             container_ = QWidget::createWindowContainer(viewport.release(), this);
             container_->setFocusPolicy(Qt::StrongFocus);
             container_->setAccessibleName(QStringLiteral("Scene and Game viewport"));
+            container_->setAcceptDrops(acceptsAssetDrops);
             setFocusProxy(container_);
         }
         setMinimumSize(240, 160);
@@ -1214,18 +1219,21 @@ public:
         updateStatus();
     }
 
-    void placeAsset(const WorkspaceAsset& asset) {
+    bool placeAsset(const WorkspaceAsset& asset, const EditorSceneAssetDrop* position = nullptr) {
         if (game_.active() || !asset.sceneInstantiable) {
-            return;
+            return false;
         }
         cancelDrag();
         releasePointer();
         std::string createdId;
         std::string error;
-        if (!sceneSaved(runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error))) {
+        const bool saved = position
+            ? project_.dropSceneAsset(&runtime_, asset.id.c_str(), position, &createdId, &error)
+            : runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error);
+        if (!sceneSaved(saved)) {
             showMessage(error.empty() ? QStringLiteral("Could not add the asset to the scene.")
                                       : QString::fromStdString(error), 8000);
-            return;
+            return false;
         }
         showScene();
         if (createdId.empty()) {
@@ -1235,6 +1243,7 @@ public:
         }
         refreshPlacementControls();
         showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
+        return true;
     }
 
     void runProjectCommand(const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
@@ -1492,6 +1501,9 @@ private:
         if (closed_) {
             return QWindow::event(event);
         }
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop) {
+            return handleAssetDrop(*static_cast<QDropEvent*>(event));
+        }
         if (event->type() == QEvent::ShortcutOverride && game_.active() && game_.usesSdlInput()) {
             const auto* key = static_cast<const QKeyEvent*>(event);
             if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab || key->key() == Qt::Key_Escape) {
@@ -1518,6 +1530,34 @@ private:
             hoveredHandle_.reset();
         }
         return QWindow::event(event);
+    }
+
+    bool handleAssetDrop(QDropEvent& event) {
+        const auto* source = qobject_cast<QWidget*>(event.source());
+        if (!project_.dropSceneAsset || !editingScene() || !renderer_ || !assets_ || !source ||
+            !assets_->widget()->isAncestorOf(source) || !event.possibleActions().testFlag(Qt::CopyAction)) {
+            event.ignore();
+            return true;
+        }
+        const auto id = event.mimeData()->data(QString::fromLatin1(qt::kSceneAssetDragMime)).toStdString();
+        const auto catalog = qt::assetBrowserAssets(*assets_);
+        const auto asset = std::ranges::find(catalog, id, &WorkspaceAsset::id);
+        if (asset == catalog.end() || !asset->sceneInstantiable || asset->id.empty()) {
+            event.ignore();
+            return true;
+        }
+        if (event.type() == QEvent::Drop) {
+            const auto pixel = event.position() * devicePixelRatio();
+            const EditorSceneAssetDrop position{static_cast<float>(pixel.x()), static_cast<float>(pixel.y()),
+                                                pixelSize_.width(), pixelSize_.height()};
+            if (!placeAsset(*asset, &position)) {
+                event.ignore();
+                return true;
+            }
+        }
+        event.setDropAction(Qt::CopyAction);
+        event.accept();
+        return true;
     }
 
     void focusInEvent(QFocusEvent*) override {
@@ -3290,7 +3330,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     view->addAction(performanceDock->toggleViewAction());
     view->addAction(&performancePanel->comparisonAction());
     sceneWindow->bindPerformance(*performancePanel, *performanceDock);
-    auto* viewport = new ViewportFrame(std::move(surface), !launch.hiddenViewport.isEmpty(), *central);
+    const bool viewportPlacement = project.dropSceneAsset != nullptr;
+    auto* viewport = new ViewportFrame(std::move(surface), !launch.hiddenViewport.isEmpty(), viewportPlacement, *central);
     window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] {
         if (viewport) {
             viewport->saveSceneCamera();
@@ -3313,7 +3354,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     layout->addWidget(viewport, 1);
     auto* assets = qt::addAssetBrowser(window, runtime, descriptor, project.path.parent_path(),
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
-        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); });
+        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement);
     sceneWindow->bindAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);
