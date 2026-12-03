@@ -15,9 +15,19 @@ set(metrics "${TEST_ROOT}/metrics.json")
 file(REMOVE "${screenshot}" "${saved_viewport}" "${metrics}")
 string(RANDOM LENGTH 12 profile_id)
 set(profile "${TEST_ROOT}/state-${profile_id}")
+set(rejected_capture "${TEST_ROOT}/rejected.png")
+file(REMOVE "${rejected_capture}")
+execute_process(
+    COMMAND "${EDITOR}" "--project=${PROJECT}" --hidden --frames=3
+        "--capture-viewport=${rejected_capture}" --capture-viewport-frame=3
+    TIMEOUT 10 RESULT_VARIABLE rejected OUTPUT_QUIET ERROR_VARIABLE rejection)
+if (NOT rejected STREQUAL "1" OR NOT rejection MATCHES "--capture-viewport-frame requires" OR EXISTS "${rejected_capture}")
+    message(FATAL_ERROR "The editor did not reject a viewport capture past its last frame: ${rejection}")
+endif()
+
 set(ENV{QT_SCALE_FACTOR} "1.5")
 set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
-set(ENV{PHLOSION_BACKEND_SCREENSHOT_FRAME} "2")
+set(ENV{PHLOSION_BACKEND_SCREENSHOT_FRAME} "3")
 set(ENV{PHLOSION_BACKEND_SCREENSHOT_DEFER} "0")
 
 execute_process(
@@ -26,13 +36,14 @@ execute_process(
         --game-preview=fixture/marker-playback --play-game-preview --fixed-delta=0.016666667
         --open-scene-at=5:fixture/alternate --frames=8
         "--state-directory=${profile}" "--metrics-output=${metrics}" "--capture-viewport=${saved_viewport}"
+        --capture-viewport-frame=2
     TIMEOUT ${game_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${TEST_ROOT}/editor.log" "${output}\n${errors}")
 if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}" OR NOT EXISTS "${saved_viewport}")
     message(FATAL_ERROR "Hidden Qt viewport failed (${result}). See ${TEST_ROOT}/editor.log")
 endif()
-if (EXISTS "${profile}" OR NOT output MATCHES "size=756x324 frame=2" OR
-    NOT output MATCHES "\\[Qt Capture\\] size=756x324" OR
+if (EXISTS "${profile}" OR NOT output MATCHES "size=756x324 frame=3" OR
+    NOT output MATCHES "\\[Qt Capture\\] size=756x324 frame=2" OR
     NOT output MATCHES "opened=fixture/alternate after-frame=5")
     message(FATAL_ERROR "Hidden Game capture or scene switch failed. See ${TEST_ROOT}/editor.log")
 endif()
@@ -73,10 +84,11 @@ check_startup("${data}" "Game" 756 324)
 string(JSON hidden GET "${data}" capture hidden)
 string(JSON host GET "${data}" capture host)
 string(JSON frames GET "${data}" capture frames)
+string(JSON captured_frame GET "${data}" capture viewport_capture_frame)
 string(JSON scene GET "${data}" capture scene)
 string(JSON width GET "${data}" capture viewport_width)
 string(JSON height GET "${data}" capture viewport_height)
-if (NOT hidden OR NOT host STREQUAL "qt" OR NOT frames EQUAL 8 OR
+if (NOT hidden OR NOT host STREQUAL "qt" OR NOT frames EQUAL 8 OR NOT captured_frame EQUAL 2 OR
     NOT scene STREQUAL "fixture/alternate" OR NOT width EQUAL 756 OR NOT height EQUAL 480)
     message(FATAL_ERROR "Hidden viewport metrics report an unexpected scene or size. See ${metrics}")
 endif()

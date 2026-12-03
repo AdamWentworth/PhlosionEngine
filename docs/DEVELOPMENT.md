@@ -405,7 +405,9 @@ inside the viewport. Scene and asset previews still use the full viewport.
 
 Use **View > Save Viewport Image…** to save a PNG of the Scene, Game, or Asset
 Preview at its native drawable size. For a bounded hidden run, pass
-`--capture-viewport=<file.png>` to save the first presented frame.
+`--capture-viewport=<file.png>` to save the first presented frame. Add
+`--capture-viewport-frame=<index>` to choose a later zero-based frame within
+`--frames`. When requested, the metrics report includes the image's frame index.
 
 For a repeatable capture, `--fixed-delta=<seconds>` gives Game simulation
 and asset preview playback a fixed time per frame. Use `--frames=<count>` to

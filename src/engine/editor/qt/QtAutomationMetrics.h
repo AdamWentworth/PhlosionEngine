@@ -60,6 +60,7 @@ struct AutomationMetricsContext {
     std::string_view sceneId;
     QString gamePreview;
     std::optional<std::uint64_t> gameTicks;
+    std::optional<int> viewportCaptureFrame;
     std::optional<float> fixedDelta;
     std::span<const WorkspaceAsset> assets;
     std::string_view requestedAsset;

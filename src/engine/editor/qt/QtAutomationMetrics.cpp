@@ -155,6 +155,9 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
     if (context.gameTicks) {
         document["capture"]["game_ticks"] = *context.gameTicks;
     }
+    if (context.viewportCaptureFrame) {
+        document["capture"]["viewport_capture_frame"] = *context.viewportCaptureFrame;
+    }
     for (const auto& id : context.selection) {
         selection.push_back(id.toStdString());
     }

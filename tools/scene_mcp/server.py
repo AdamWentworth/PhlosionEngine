@@ -307,8 +307,7 @@ class SceneCommand:
                 # Give Qt time to reap its native child and remove the staging directory.
                 timeout += 2
             else:
-                environment.update(PHLOSION_BACKEND_SCREENSHOT_PATH=str(snapshot),
-                                   PHLOSION_BACKEND_SCREENSHOT_FRAME=str(render_frame), PHLOSION_BACKEND_SCREENSHOT_DEFER="0")
+                command += [f"--capture-viewport={snapshot}", f"--capture-viewport-frame={render_frame}"]
             if asset_id is not None:
                 command += [f"--asset-preview={asset_id}", "--asset-preview-time=0"]
             if plan is not None:
@@ -344,6 +343,8 @@ class SceneCommand:
                 capture.get("requested_asset") != (asset_id or "") or
                 backend not in {"d3d12", "vulkan"} or (renderer != "auto" and renderer != backend)):
             raise ToolError("Qt returned a different project, scene, renderer, or viewport.")
+        if not cooked and capture.get("viewport_capture_frame") != render_frame:
+            raise ToolError("Qt returned an image from a different viewport frame.")
         if (not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) < 24 or
                 struct.unpack(">II", image[16:24]) != (width, height)):
             raise ToolError("Qt returned an invalid viewport image.")

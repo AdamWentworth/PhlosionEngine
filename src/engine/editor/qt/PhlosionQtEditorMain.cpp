@@ -147,6 +147,7 @@ struct LaunchOptions {
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     QString viewportCapture;
+    int viewportCaptureFrame = 0;
     int metricsWarmupSamples = 10;
     bool showPerformance = false;
     std::optional<qt::PerformanceRequest> performanceRequest;
@@ -713,6 +714,7 @@ public:
             metrics_.emplace(launch.metricsOutput, launch.metricsWarmupSamples);
         }
         captureOutput_ = launch.viewportCapture;
+        captureFrame_ = launch.viewportCaptureFrame;
         scriptedCapture_ = !captureOutput_.isEmpty();
         setTitle(QStringLiteral("Scene"));
         if (!hiddenViewport_.isEmpty()) {
@@ -2663,7 +2665,9 @@ private:
             finishViewportCapture(QStringLiteral("Could not save the viewport image to %1.").arg(QDir::toNativeSeparators(captureOutput_)));
             return;
         }
-        std::cout << "[Qt Capture] size=" << frame.width << 'x' << frame.height << '\n' << std::flush;
+        std::cout << "[Qt Capture] size=" << frame.width << 'x' << frame.height;
+        if (scriptedCapture_) std::cout << " frame=" << framesRendered_;
+        std::cout << '\n' << std::flush;
         finishViewportCapture();
     }
 
@@ -2834,7 +2838,8 @@ private:
                 }
             }
             const auto viewportEnd = timestamp();
-            auto* capture = captureOutput_.isEmpty() ? nullptr : dynamic_cast<engine::render::IFrameCapture*>(renderer_.get());
+            const bool captureDue = !captureOutput_.isEmpty() && (!scriptedCapture_ || framesRendered_ == captureFrame_);
+            auto* capture = captureDue ? dynamic_cast<engine::render::IFrameCapture*>(renderer_.get()) : nullptr;
             if (capture && !captureQueued_) {
                 captureQueued_ = capture->requestFrameCapture();
             }
@@ -2857,11 +2862,13 @@ private:
             } else {
                 previousPerformancePresent_.reset();
             }
-            if (!captureOutput_.isEmpty()) {
+            if (captureDue) {
                 if (!captureQueued_) {
                     finishViewportCapture(QStringLiteral("The active renderer could not start a viewport capture."));
                 } else if (auto frame = capture->takeFrameCapture()) {
                     writeViewportCapture(std::move(*frame));
+                } else if (scriptedCapture_) {
+                    finishViewportCapture(QStringLiteral("The renderer did not return an image for the requested frame."));
                 }
             }
             if (pendingSceneOpen_) {
@@ -2926,6 +2933,8 @@ private:
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .gameTicks = game_.active() ? std::optional{game_.fixedTicks()} : std::nullopt,
+                        .viewportCaptureFrame = scriptedCapture_ && viewportCaptureComplete()
+                            ? std::optional{captureFrame_} : std::nullopt,
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
@@ -2998,6 +3007,7 @@ private:
     std::optional<qt::AutomationMetrics> metrics_;
     bool metricsWritten_ = false;
     QString captureOutput_;
+    int captureFrame_ = 0;
     bool captureQueued_ = false;
     bool scriptedCapture_ = false;
     const bool showOpenError_;
@@ -3684,7 +3694,9 @@ int main(int argc, char** argv) {
         QStringLiteral("Set the asset preview camera's vertical field of view"), QStringLiteral("degrees"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption viewportCaptureOption(QStringLiteral("capture-viewport"),
-        QStringLiteral("Save the first presented viewport as a PNG in a bounded hidden run"), QStringLiteral("path"));
+        QStringLiteral("Save the presented viewport as a PNG in a bounded hidden run"), QStringLiteral("path"));
+    const QCommandLineOption viewportCaptureFrameOption(QStringLiteral("capture-viewport-frame"),
+        QStringLiteral("Save this zero-based presented frame (default 0)"), QStringLiteral("index"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption statsOption(QStringLiteral("stats"), QStringLiteral("Show the Performance dock"));
     const QCommandLineOption recordAtOption(QStringLiteral("record-performance-at"), QStringLiteral("Start recording after this zero-based presented frame"), QStringLiteral("frame"));
@@ -3717,7 +3729,8 @@ int main(int argc, char** argv) {
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
                        selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
-                       aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption, viewportCaptureOption,
+                       aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
+                       viewportCaptureOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
@@ -3859,6 +3872,14 @@ int main(int argc, char** argv) {
                         QFileInfo(launch.viewportCapture).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
                     throw std::runtime_error("Use separate paths for the viewport image and performance output.");
                 }
+            }
+        }
+        if (parser.isSet(viewportCaptureFrameOption)) {
+            bool parsed = false;
+            launch.viewportCaptureFrame = parser.value(viewportCaptureFrameOption).toInt(&parsed);
+            if (launch.viewportCapture.isEmpty() || !parsed ||
+                launch.viewportCaptureFrame < 0 || launch.viewportCaptureFrame >= launch.frameLimit) {
+                throw std::runtime_error("--capture-viewport-frame requires --capture-viewport and an index within --frames.");
             }
         }
         launch.showPerformance = parser.isSet(statsOption);
