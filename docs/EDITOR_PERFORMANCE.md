@@ -7,6 +7,10 @@ viewport CPU, Game update CPU, GPU time, present wait, and submission counts.
 FPS and frame time use the interval between presents. GPU timing appears when
 the renderer returns a valid sample.
 
+The Performance dock also shows the time to the first submitted frame after
+opening the project. Hover over the summary for project open, workspace setup,
+renderer initialization, and Scene prewarm timings.
+
 **Record 30 Seconds** skips two seconds of warmup, then records presented
 frames. Reports contain the project, scene, view, renderer, drawable size,
 starting camera and layout, plus timing summaries and individual frames.

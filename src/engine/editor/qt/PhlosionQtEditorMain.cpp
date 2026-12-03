@@ -2675,6 +2675,9 @@ private:
             }
             if (!presented_) {
                 presented_ = true;
+                if (performance_) {
+                    performance_->setStartupTimings(project_.startup);
+                }
                 if (workspace_) {
                     workspace_->recordProjectOpened();
                 }

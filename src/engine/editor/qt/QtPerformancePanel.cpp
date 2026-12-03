@@ -1,4 +1,5 @@
 #include "QtPerformancePanel.h"
+#include "QtAutomationMetrics.h"
 
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorProjectPlugin.h"
@@ -24,6 +25,10 @@ namespace {
 
 QString milliseconds(double value) { return QString::number(value, 'f', 2) + QStringLiteral(" ms"); }
 
+QString startupDuration(double value) {
+    return value < 1000.0 ? milliseconds(value) : QString::number(value / 1000.0, 'f', 2) + QStringLiteral(" s");
+}
+
 QJsonObject timingSummary(const PerformanceMetric& metric) {
     return {{QStringLiteral("samples"), static_cast<qint64>(metric.samples)},
             {QStringLiteral("mean_ms"), metric.meanMs}, {QStringLiteral("p50_ms"), metric.p50Ms},
@@ -43,6 +48,14 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     statistics_->setWordWrap(true);
     statistics_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(statistics_);
+    startup_ = new QLabel(this);
+    startup_->setAccessibleName(QStringLiteral("Project startup timings"));
+    startup_->setTextFormat(Qt::PlainText);
+    startup_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    startup_->setWordWrap(true);
+    startup_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    startup_->hide();
+    layout->addWidget(startup_);
     record_ = new QPushButton(QStringLiteral("Record 30 Seconds"), this);
     record_->setMinimumWidth(record_->sizeHint().width());
     record_->setEnabled(!request_);
@@ -62,6 +75,18 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
             refreshRecordingControls();
         }
     });
+}
+
+void PerformancePanel::setStartupTimings(const StartupTimings& timings) {
+    startup_->setText(QStringLiteral("First %1 frame %2")
+        .arg(QString::fromUtf8(timings.firstView.data(), static_cast<qsizetype>(timings.firstView.size())),
+             startupDuration(timings.firstPresentMs)));
+    const auto stages = QStringLiteral("Project open %1\nWorkspace %2\nRenderer initialization %3\nScene prewarm %4")
+        .arg(startupDuration(timings.projectOpenMs), startupDuration(timings.workspaceSetupMs),
+             startupDuration(timings.rendererInitMs), startupDuration(timings.scenePrewarmMs));
+    startup_->setToolTip(stages);
+    startup_->setAccessibleDescription(stages);
+    startup_->show();
 }
 
 bool PerformancePanel::wantsFrame() const {
