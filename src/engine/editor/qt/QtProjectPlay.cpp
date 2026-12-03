@@ -302,7 +302,7 @@ private:
     }
 
     bool canCookCurrentScene() const {
-        return cook_ && (cook_->supportsSceneSelection || currentScene_ == startupScene_);
+        return cook_ && cook_->canCookScene(currentScene_, startupScene_);
     }
 
     void chooseCookFolder(QMainWindow& window) {

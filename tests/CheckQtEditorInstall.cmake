@@ -83,6 +83,24 @@ execute_process(
 if (NOT result STREQUAL "0" OR NOT EXISTS "${cooked}/fixture/scene-a.phscene")
     message(FATAL_ERROR "The relocated sample could not cook its scene (${result}).\n${output}\n${errors}")
 endif()
+
+file(READ "${project}" startup_only)
+string(JSON startup_only SET "${startup_only}" cook_and_play supports_scene_selection false)
+file(WRITE "${bin}/StartupOnly.phlosion.project.json" "${startup_only}")
+set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${prefix}/explicit-missing-shaders")
+foreach(action IN ITEMS cook-and-capture cook-scene-to)
+    set(invalid "${prefix}/invalid-${action}")
+    execute_process(
+        COMMAND "${editor}" "--project=${bin}/StartupOnly.phlosion.project.json"
+            --renderer=vulkan --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2
+            "--${action}=${invalid}"
+        WORKING_DIRECTORY "${cwd}"
+        TIMEOUT 25 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "1" OR NOT errors MATCHES "active scene cannot start Cook & Play" OR
+        EXISTS "${invalid}" OR EXISTS "${invalid}.json" OR EXISTS "${invalid}.png")
+        message(FATAL_ERROR "Startup-only ${action} should reject a different scene before rendering (${result}).\n${output}\n${errors}")
+    endif()
+endforeach()
 if (NOT CHECK_RENDERS)
     return()
 endif()
@@ -179,20 +197,6 @@ execute_process(
 if (NOT result STREQUAL "0" OR NOT output MATCHES [["matches":true]] OR
     NOT output MATCHES [["scene_id":"fixture/alternate"]])
     message(FATAL_ERROR "Headless verification from the relocated editor failed (${result}).\n${output}\n${errors}")
-endif()
-
-file(READ "${project}" startup_only)
-string(JSON startup_only SET "${startup_only}" cook_and_play supports_scene_selection false)
-file(WRITE "${bin}/StartupOnly.phlosion.project.json" "${startup_only}")
-execute_process(
-    COMMAND "${editor}" "--project=${bin}/StartupOnly.phlosion.project.json"
-        "--renderer=${renderer}" --scene=fixture/alternate --hidden --viewport-size=640x360 --frames=2
-        "--cook-and-capture=${prefix}/invalid-capture"
-    WORKING_DIRECTORY "${cwd}"
-    TIMEOUT 25 RESULT_VARIABLE result ERROR_VARIABLE errors)
-if (NOT result STREQUAL "1" OR NOT errors MATCHES "active scene cannot start Cook & Play" OR
-    EXISTS "${prefix}/invalid-capture.json" OR EXISTS "${prefix}/invalid-capture.png")
-    message(FATAL_ERROR "Startup-only play tools accepted a different scene (${result}).\n${errors}")
 endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${prefix}/explicit-missing-shaders")

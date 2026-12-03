@@ -3515,6 +3515,11 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     if (!launch.cookedExportDirectory.isEmpty() && !project->cookAndPlay) {
         throw std::runtime_error("The project does not configure a scene cooker.");
     }
+    if ((!launch.cookedCaptureOutput.isEmpty() || !launch.cookedExportDirectory.isEmpty()) &&
+        launch.sceneOpens.empty() &&
+        !project->cookAndPlay->canCookScene(project->descriptor.startupSceneId, project->defaultSceneId)) {
+        throw std::runtime_error("The active scene cannot start Cook & Play.");
+    }
     std::optional<WorkspaceSnapshot> workspace;
     std::optional<PreviousWorkspace> previous;
     std::string rendererPreference = project->rendererPreference;

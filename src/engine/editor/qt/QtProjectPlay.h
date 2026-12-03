@@ -25,6 +25,10 @@ struct CookAndPlayPrograms {
     QString runtime;
     bool supportsSceneSelection = false;
     bool supportsCapture = false;
+
+    bool canCookScene(std::string_view scene, std::string_view startupScene) const {
+        return supportsSceneSelection || scene == startupScene;
+    }
 };
 
 std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
