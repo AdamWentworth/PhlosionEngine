@@ -131,7 +131,8 @@ public:
            <<",\"frames\":[";
         bool first=true;
         for(const auto& f:frames_) {
-            if(!first)out<<',';first=false;
+            if(!first)out<<',';
+            first=false;
             out<<"{\"frame\":"<<f.serial<<",\"gpu_ms\":"<<f.gpuMs<<",\"cpu_frame_ms\":"<<f.cpuMs
                <<",\"begin_wait_ms\":"<<f.beginWaitMs<<",\"present_ms\":"<<f.presentMs
                <<",\"dropped_spans\":"<<f.dropped<<",\"spans\":[";

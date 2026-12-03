@@ -73,7 +73,9 @@ public:
     bool finishFilterStep() {
         if(!active() || probes_[active_].mask!=63)throw std::logic_error("Incomplete probe filter");
         auto& p=probes_[active_];const bool done=++p.filterStep==10;
-        if(done)publish(p,true);active_=-1;return done;
+        if(done)publish(p,true);
+        active_=-1;
+        return done;
     }
 private:
     static void publish(Probe& p,bool blend) {

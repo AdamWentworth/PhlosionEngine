@@ -244,7 +244,8 @@ public:
         generation_=generation;seconds_=seconds;remainder_=0;nextId_=0;
         for(std::size_t i=0;i<states_.size();++i){
             auto& s=states_[i];s=State{};s.random=seed^(std::uint32_t(i+1)*2654435761u);
-            if(!s.random)s.random=1;s.particles.reserve(program_[i].capacity);
+            if(!s.random)s.random=1;
+            s.particles.reserve(program_[i].capacity);
             s.delay=glm::mix(program_[i].delay.x,program_[i].delay.y,particleRandom(s.random));
             s.duration=glm::mix(program_[i].duration.x,program_[i].duration.y,particleRandom(s.random));
         }
@@ -280,7 +281,8 @@ private:
     void spawn(std::size_t index,glm::vec3 origin,float normalizedTime) {
         auto& s=states_[index];const auto& e=program_[index];
         WeatherParticle p;p.id=nextId_++;p.random=s.random^std::uint32_t(p.id*747796405ull+2891336453u);
-        if(!p.random)p.random=1;p.position=origin;
+        if(!p.random)p.random=1;
+        p.position=origin;
         for(const auto& m:e.modules){
             const auto eval=[&](const ParticleEvaluator& v){return v.sample(normalizedTime,p.random);};
             switch(m.op){

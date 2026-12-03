@@ -157,7 +157,8 @@ private:
         for(unsigned attempt=0;attempt<2;++attempt) {
             for(auto it=free_.begin();it!=free_.end();++it)if(it->second>=size) {
                 Range r{it->first,size,serial_};const auto remaining=it->second-size;free_.erase(it);
-                if(remaining)free_.emplace(r.offset+size,remaining);return r;
+                if(remaining)free_.emplace(r.offset+size,remaining);
+                return r;
             }
             // Only cold, completed allocations may be evicted. Admission acts
             // as KeepAlive for unchanged poses even when no draw follows.
