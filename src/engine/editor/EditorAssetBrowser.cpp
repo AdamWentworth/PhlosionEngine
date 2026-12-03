@@ -4,11 +4,13 @@
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
 #include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
+#include "engine/models/PhlosionTextureDependencyStore.h"
 #include "EditorProjectPlugin.h"
 
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -148,6 +150,30 @@ nlohmann::json describeDependencies(const std::vector<assets::phrc::Dependency>&
         records.push_back({{"id", dependency.assetId},
             {"expected_content_hash", cookedHashText(dependency.expectedContentHash)},
             {"required", (dependency.flags & assets::phrc::kDependencyRequired) != 0}});
+    }
+    return records;
+}
+
+nlohmann::json inspectMaterialReferences(const std::filesystem::path& projectRoot,
+    const std::filesystem::path& directory, const std::vector<assets::phrc::Dependency>& dependencies) {
+    auto records = describeDependencies(dependencies);
+    std::set<std::string> seen;
+    for (std::size_t index = 0; index < dependencies.size(); ++index) {
+        const auto& dependency = dependencies[index];
+        auto& record = records[index];
+        models::ModelTextureDependency verified;
+        std::string error;
+        if (!seen.insert(dependency.assetId).second) {
+            error = "PHMAT repeats texture dependency: " + dependency.assetId;
+        } else if (models::texture_dependency_store::verifyDependency(directory, dependency, verified, &error)) {
+            record["status"] = "verified";
+            record["bytes"] = verified.byteCount;
+            record["project_path"] = std::filesystem::path(verified.physicalPath)
+                .lexically_relative(projectRoot.lexically_normal()).generic_string();
+            continue;
+        }
+        record["status"] = "unavailable";
+        record["diagnostic"] = std::move(error);
     }
     return records;
 }
@@ -307,6 +333,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
         int sortOrder = 0;
     };
     std::vector<PendingAsset> pending;
+    std::set<std::string> listedPaths;
     for (const auto& mount : descriptor.contentMounts) {
         const std::filesystem::path mountRoot =
             (projectRoot / mount.root)
@@ -359,6 +386,10 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 *relativeToProject.begin() == "..") {
                 continue;
             }
+            const std::string projectPath = relativeToProject.generic_string();
+            if (!listedPaths.insert(projectPath).second) {
+                continue;
+            }
             const bool prefab = discoveredType->typeName == std::string_view("Prefab");
             const auto metadata = prefab ? inspectCookedPrefab(entry.path()) : std::nullopt;
             const auto type = metadata && !metadata->kind.empty()
@@ -366,8 +397,6 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             std::error_code sizeError;
             const std::uintmax_t bytes =
                 entry.file_size(sizeError);
-            const std::string projectPath =
-                relativeToProject.generic_string();
             pending.push_back(PendingAsset{
                 .view =
                     engine::editor::WorkspaceAsset{
@@ -528,7 +557,7 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
         {"vertex_count", package.vertexCount}, {"index_count", package.indexCount},
         {"submesh_count", package.submeshCount}, {"node_count", package.nodeCount}, {"skin_count", package.skinCount},
         {"clips", std::move(clips)}, {"dependencies", describeDependencies(package.root.dependencies)},
-        {"material_references", describeDependencies(package.materials.dependencies)}
+        {"material_references", inspectMaterialReferences(projectRoot, path.parent_path(), package.materials.dependencies)}
     };
     return result;
 }

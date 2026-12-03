@@ -334,7 +334,8 @@ bool assetBrowser() {
     qt::ProjectWindow window(descriptorPath, QStringLiteral("Fixture"), profile, true);
     window.recordProjectOpened();
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
-    auto* results = dock->findChild<QTreeWidget*>();
+    auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
+    auto* package = dock->findChild<QTreeWidget*>(QStringLiteral("CookedPackageFiles"));
     auto* search = dock->findChild<QLineEdit*>();
     auto* details = dock->findChild<QPlainTextEdit*>();
     auto* inspect = dock->findChild<QPushButton*>(QStringLiteral("InspectCookedAsset"));
@@ -347,7 +348,7 @@ bool assetBrowser() {
         if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
         if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
     }
-    if (!results || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly || !source || !use ||
+    if (!results || !package || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly || !source || !use ||
         results->topLevelItemCount() != 3 || favorite->isEnabled()) {
         return false;
     }
@@ -441,7 +442,10 @@ bool assetBrowser() {
     };
     const auto manifest = inspectFile();
     if (!manifest.contains(QStringLiteral("Cooked archive\n")) || !manifest.contains(QStringLiteral("marker.phmesh")) ||
-        !manifest.contains(QStringLiteral("marker.glb"))) {
+        !manifest.contains(QStringLiteral("marker.glb")) || package->topLevelItemCount() != 1 ||
+        package->topLevelItem(0)->text(0) != QStringLiteral("marker.phmesh") ||
+        package->topLevelItem(0)->text(1) != QStringLiteral("Required") ||
+        package->topLevelItem(0)->text(3) != QStringLiteral("86")) {
         return false;
     }
     use->setCurrentIndex(0);

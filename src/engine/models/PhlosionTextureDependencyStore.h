@@ -6,7 +6,18 @@
 #include <string_view>
 #include <vector>
 
-namespace engine::models::texture_dependency_store {
+namespace engine::assets::phrc { struct Dependency; }
+
+namespace engine::models {
+
+struct ModelTextureDependency {
+    std::string assetId;
+    std::string physicalPath;
+    std::uint64_t expectedContentHash = 0u;
+    std::uint64_t byteCount = 0u;
+};
+
+namespace texture_dependency_store {
 
 // Shared texture identities partition byte-identical KTX2 payloads when their
 // sampling or material semantics are incompatible.
@@ -30,4 +41,9 @@ bool readDependency(
     std::vector<std::uint8_t>& outBytes,
     std::string* outError = nullptr);
 
-} // namespace engine::models::texture_dependency_store
+bool verifyDependency(const std::filesystem::path& materialDirectory,
+    const assets::phrc::Dependency& dependency, ModelTextureDependency& out,
+    std::string* outError = nullptr);
+
+} // namespace texture_dependency_store
+} // namespace engine::models

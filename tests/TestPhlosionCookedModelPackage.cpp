@@ -39,7 +39,7 @@ struct TempObject {
     ~TempObject() {
         for (const char* name : {
                  "sample.phlo", "model.phmesh", "model.phskel",
-                 "model.phanim", "model.phmat"}) {
+                 "model.phanim", "model.phmat", "textures/palette.ktx2", "textures"}) {
             std::error_code ignored;
             fs::remove(directory / name, ignored);
         }
@@ -75,6 +75,14 @@ bool test_phlosion_cooked_model_package_contract(std::string& outFail) {
     root.magic = phrc::magic("PHLO");
     root.schemaVersion = 3u;
     root.manifestJson = R"json({"schema_version":3,"root_type":"Prefab","object_id":"test/model","prefab_kind":"Character","counts":{"vertices":3,"indices":3,"submeshes":1,"nodes":1,"skins":0,"animations":2},"resources":{"mesh":"model.phmesh","skeleton":"model.phskel","animations":"model.phanim","materials":"model.phmat"}})json";
+    const std::string palette(70 * 1024, 'x');
+    const auto paletteHash = phrc::contentHash64(palette.data(), palette.size());
+    fs::create_directory(temporary.directory / "textures");
+    const auto palettePath = temporary.directory / "textures/palette.ktx2";
+    if (!(std::ofstream(palettePath, std::ios::binary) << palette)) {
+        outFail = "Could not create a mounted texture dependency.";
+        return false;
+    }
     for (const Child& child : children) {
         Document typed;
         typed.magic = phrc::magic(child.magic);
@@ -91,6 +99,10 @@ bool test_phlosion_cooked_model_package_contract(std::string& outFail) {
                 animation.u32(0u); // channels
             }
             payload = animation.take();
+        }
+        if (std::string_view(child.magic) == "PHMT") {
+            typed.dependencies.push_back({"textures/palette.ktx2", paletteHash, phrc::kDependencyRequired});
+            typed.dependencies.push_back({"textures/missing.ktx2", paletteHash, phrc::kDependencyRequired});
         }
         typed.chunks.push_back(Chunk{
             phrc::magic("DATA"), 0u, 16u, std::move(payload)});
@@ -126,6 +138,26 @@ bool test_phlosion_cooked_model_package_contract(std::string& outFail) {
             model.at("dependencies").at(0).at("id") != "model.phmesh" ||
             model.at("dependencies").at(0).at("required") != true) {
             outFail = "Asset inspection lost the model's validated graph or animation metadata.";
+            return false;
+        }
+        const auto& references = model.at("material_references");
+        if (references.size() != 2 || references.at(0).at("status") != "verified" ||
+            references.at(0).at("bytes") != palette.size() ||
+            references.at(0).at("project_path") != "textures/palette.ktx2" ||
+            references.at(1).at("status") != "unavailable" ||
+            references.at(1).at("diagnostic").get<std::string>().find("missing.ktx2") == std::string::npos) {
+            outFail = "Asset inspection lost a verified or missing texture dependency.";
+            return false;
+        }
+        if (!(std::ofstream(palettePath, std::ios::binary | std::ios::app) << 'z')) {
+            outFail = "Could not corrupt the mounted texture fixture.";
+            return false;
+        }
+        const auto changed = engine::editor::inspectWorkspaceAsset(temporary.directory, asset);
+        const auto& mismatched = changed.at("cooked_model").at("material_references").at(0);
+        if (mismatched.at("status") != "unavailable" ||
+            mismatched.at("diagnostic").get<std::string>().find("hash mismatch") == std::string::npos) {
+            outFail = "Asset inspection accepted a changed texture payload.";
             return false;
         }
     } catch (const std::exception& exception) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/models/ModelData.h"
+#include "engine/models/PhlosionTextureDependencyStore.h"
 
 #include <cstdint>
 #include <string>
@@ -15,13 +16,6 @@ struct ModelCookStats {
     std::uint64_t sourceBytes = 0u;
     std::uint64_t cookedBytes = 0u;
     std::uint32_t textureCount = 0u;
-};
-
-struct ModelTextureDependency {
-    std::string assetId;
-    std::string physicalPath;
-    std::uint64_t expectedContentHash = 0u;
-    std::uint64_t byteCount = 0u;
 };
 
 std::string objectPathForModel(

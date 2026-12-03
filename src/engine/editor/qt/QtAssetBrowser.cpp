@@ -18,6 +18,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QThread>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -29,6 +31,36 @@
 
 namespace engine::editor::qt {
 namespace {
+
+struct PackageFile {
+    QString name;
+    QString status;
+    QString hash;
+    QString size;
+    QString note;
+};
+
+struct CookedInspection {
+    QString text;
+    std::vector<PackageFile> files;
+};
+
+void appendPackageFiles(std::vector<PackageFile>& out, const nlohmann::json& entries, bool packed) {
+    for (const auto& entry : entries) {
+        const auto name = QString::fromStdString(entry.at(packed ? "path" : "id").get<std::string>());
+        auto status = packed ? QStringLiteral("Packed") : entry.at("required").get<bool>()
+            ? QStringLiteral("Required") : QStringLiteral("Optional");
+        const auto check = entry.value("status", std::string{});
+        if (check == "verified") status += QStringLiteral(" · Verified");
+        if (check == "unavailable") status += QStringLiteral(" · Unavailable");
+        auto note = entry.value("diagnostic", std::string{});
+        if (note.empty()) note = entry.value("project_path", std::string{});
+        out.push_back({name, status,
+            QString::fromStdString(entry.at(packed ? "content_hash" : "expected_content_hash").get<std::string>()),
+            entry.contains("bytes") ? QString::number(entry.at("bytes").get<qulonglong>()) : QString{},
+            QString::fromStdString(note)});
+    }
+}
 
 class AssetBrowser final : public QWidget {
 public:
@@ -67,6 +99,7 @@ public:
 
         auto* body = new QHBoxLayout;
         results_ = new QTreeWidget(this);
+        results_->setObjectName(QStringLiteral("AssetCatalogResults"));
         results_->setHeaderLabels({QStringLiteral("Asset"), QStringLiteral("Type")});
         results_->setAccessibleName(QStringLiteral("Assets"));
         results_->setRootIsDecorated(false);
@@ -78,10 +111,43 @@ public:
         body->addWidget(results_, 3);
 
         auto* details = new QVBoxLayout;
-        details_ = new QPlainTextEdit(this);
+        detailTabs_ = new QTabWidget(this);
+        detailTabs_->tabBar()->setStyleSheet(QStringLiteral(
+            "QTabBar::tab { background: palette(window); color: palette(window-text);"
+            " padding: 3px 8px; border: 1px solid palette(mid); }"
+            "QTabBar::tab:selected { background: palette(base); border-bottom: 2px solid palette(highlight); }"
+            "QTabBar::tab:focus { border: 1px solid palette(highlight); }"));
+        details_ = new QPlainTextEdit(detailTabs_);
         details_->setAccessibleName(QStringLiteral("Asset details"));
         details_->setReadOnly(true);
-        details->addWidget(details_, 1);
+        detailTabs_->addTab(details_, QStringLiteral("Details"));
+        auto* package = new QWidget(detailTabs_);
+        auto* packageLayout = new QVBoxLayout(package);
+        packageLayout->setContentsMargins(0, 0, 0, 0);
+        packageFiles_ = new QTreeWidget(package);
+        packageFiles_->setObjectName(QStringLiteral("CookedPackageFiles"));
+        packageFiles_->setAccessibleName(QStringLiteral("Cooked files and dependencies"));
+        packageFiles_->setHeaderLabels({QStringLiteral("File"), QStringLiteral("Status"),
+            QStringLiteral("Bytes"), QStringLiteral("Hash")});
+        packageFiles_->setRootIsDecorated(false);
+        packageFiles_->setUniformRowHeights(true);
+        auto* header = packageFiles_->header();
+        header->setStretchLastSection(false);
+        header->setSectionResizeMode(0, QHeaderView::Stretch);
+        header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        header->resizeSection(3, 113);
+        packageLayout->addWidget(packageFiles_, 1);
+        packageNote_ = new QLabel(package);
+        packageNote_->setWordWrap(true);
+        packageNote_->setTextFormat(Qt::PlainText);
+        packageNote_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        packageNote_->hide();
+        packageLayout->addWidget(packageNote_);
+        detailTabs_->addTab(package, QStringLiteral("Package Contents"));
+        detailTabs_->setTabVisible(1, false);
+        detailTabs_->tabBar()->hide();
+        details->addWidget(detailTabs_, 1);
         auto* actions = new QHBoxLayout;
         inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
@@ -115,6 +181,10 @@ public:
         connect(favoritesOnly_, &QCheckBox::toggled, this, &AssetBrowser::filter);
         connect(favorite_, &QPushButton::clicked, this, &AssetBrowser::setFavorite);
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
+        connect(packageFiles_, &QTreeWidget::currentItemChanged, this, [this](const QTreeWidgetItem* selected) {
+            packageNote_->setText(selected ? selected->toolTip(1) : QString{});
+            packageNote_->setVisible(!packageNote_->text().isEmpty());
+        });
         connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
         connect(results_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
             const auto* asset = assetFor(results_->itemAt(position));
@@ -141,7 +211,7 @@ public:
         const auto selectedId = currentAssetId();
         ++catalogRevision_;
         inspectedId_.clear();
-        inspection_.clear();
+        inspection_ = {};
         const QSignalBlocker block(category_);
         {
             const QSignalBlocker blockResults(results_);
@@ -256,6 +326,17 @@ private:
         favorite_->setEnabled(asset && !asset->id.empty());
         favorite_->setChecked(asset && favorites_.contains(QString::fromStdString(asset->id)));
         updatePlacementButton(asset);
+        const bool inspected = asset && asset->id == inspectedId_;
+        const bool hasPackageFiles = inspected && !inspection_.files.empty();
+        detailTabs_->setTabVisible(1, hasPackageFiles);
+        detailTabs_->tabBar()->setVisible(hasPackageFiles);
+        if (hasPackageFiles && packageFiles_->topLevelItemCount() == 0) {
+            for (const auto& file : inspection_.files) {
+                auto* row = new QTreeWidgetItem(packageFiles_, {file.name, file.status, file.size, file.hash});
+                row->setToolTip(0, file.note.isEmpty() ? file.name : file.name + QStringLiteral("\n") + file.note);
+                row->setToolTip(1, file.note);
+            }
+        }
         if (!asset) {
             details_->setPlainText(QStringLiteral("Select an asset to see its details."));
             return;
@@ -266,8 +347,8 @@ private:
         for (const auto& property : asset->properties) {
             text += QStringLiteral("\n%1  %2").arg(QString::fromStdString(property.name), QString::fromStdString(property.value));
         }
-        if (asset->id == inspectedId_) {
-            text += QStringLiteral("\n\n") + inspection_;
+        if (inspected) {
+            text += QStringLiteral("\n\n") + inspection_.text;
         }
         details_->setPlainText(text);
     }
@@ -289,19 +370,28 @@ private:
         }
         inspectionBusy_ = true;
         inspectedId_ = selected->id;
-        inspection_ = QStringLiteral("Inspecting cooked file…");
+        inspection_ = {QStringLiteral("Inspecting cooked file…"), {}};
+        packageFiles_->clear();
         showDetails();
 
-        auto result = std::make_shared<QString>();
+        auto result = std::make_shared<CookedInspection>();
         auto* worker = QThread::create([root = projectRoot_, asset = *selected, result] {
             try {
                 const auto report = inspectWorkspaceAsset(root, asset);
                 const bool archive = report.contains("cooked_archive");
                 const auto& details = report.at(archive ? "cooked_archive" : "cooked_model");
-                *result = (archive ? QStringLiteral("Cooked archive\n") : QStringLiteral("Cooked model\n")) +
+                result->text = (archive ? QStringLiteral("Cooked archive\n") : QStringLiteral("Cooked model\n")) +
                     QString::fromStdString(details.dump(2));
+                if (archive) {
+                    appendPackageFiles(result->files, details.at("files"), true);
+                    appendPackageFiles(result->files, details.at("declared_dependencies"), false);
+                } else {
+                    appendPackageFiles(result->files, details.at("dependencies"), false);
+                    appendPackageFiles(result->files, details.at("material_references"), false);
+                }
             } catch (const std::exception& error) {
-                *result = QStringLiteral("Cooked file inspection failed. %1").arg(QString::fromUtf8(error.what()));
+                result->text = QStringLiteral("Cooked file inspection failed. %1").arg(QString::fromUtf8(error.what()));
+                result->files.clear();
             }
         });
         connect(worker, &QThread::finished, this, [this, result, revision = catalogRevision_] {
@@ -310,6 +400,9 @@ private:
                 inspection_ = std::move(*result);
             }
             showDetails();
+            if (currentAssetId() == inspectedId_ && !inspection_.files.empty()) {
+                detailTabs_->setCurrentIndex(1);
+            }
         });
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
         worker->start();
@@ -338,7 +431,10 @@ private:
     QComboBox* use_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QTreeWidget* results_ = nullptr;
+    QTabWidget* detailTabs_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
+    QTreeWidget* packageFiles_ = nullptr;
+    QLabel* packageNote_ = nullptr;
     QPushButton* inspectButton_ = nullptr;
     QPushButton* previewButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
@@ -348,7 +444,7 @@ private:
     QStringList favorites_;
     std::uint64_t catalogRevision_ = 0;
     std::string inspectedId_;
-    QString inspection_;
+    CookedInspection inspection_;
     bool inspectionBusy_ = false;
     bool scanning_ = false;
     bool rescanRequested_ = false;

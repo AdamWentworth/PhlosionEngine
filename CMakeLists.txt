@@ -415,6 +415,7 @@ add_library(engine_core STATIC
     src/engine/assets/phlosion/PhlosionArchiveSession.cpp
     src/engine/assets/phlosion/PhlosionAuthoredScene.cpp
     src/engine/assets/phlosion/PhlosionCookedModelPackage.cpp
+    src/engine/models/PhlosionTextureDependencyStore.cpp
     src/engine/assets/phlosion/PhlosionEnvironmentPatch.cpp
     src/engine/assets/phlosion/PhlosionMeshAsset.cpp
     src/engine/assets/phlosion/PhlosionResourceContainer.cpp
@@ -444,8 +445,7 @@ add_library(engine_models_core STATIC
     src/engine/render/ModelPoseSampler.cpp
     src/engine/render/AnimationTrackSampler.cpp
     src/engine/models/ModelTracks.cpp
-    src/engine/models/PhlosionModelObject.cpp
-    src/engine/models/PhlosionTextureDependencyStore.cpp)
+    src/engine/models/PhlosionModelObject.cpp)
 target_link_libraries(engine_models_core PUBLIC engine_core PRIVATE KTX::ktx)
 phlosion_apply_settings(engine_models_core)
 add_library(Phlosion::ModelsCore ALIAS engine_models_core)

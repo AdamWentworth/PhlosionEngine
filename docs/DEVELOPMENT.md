@@ -490,14 +490,18 @@ Combine these with `--asset-source=cooked|project` and
 `--asset-use=previewable|placeable` to match the corresponding Qt filters.
 Use `--asset=<id-or-path>` to inspect one catalog entry. For a mounted PHLO
 model, the tool verifies the prefab and its mesh, material, skeleton, and
-animation containers. The report includes geometry counts, clips, dependency
-hashes, and the references declared by its material container.
+animation containers. The report includes geometry counts, clips, and hashes
+for its dependencies. Material references include the actual texture file and
+size when its content hash matches, or the diagnostic when the check fails.
 For a PHSC scene or a PHLO prefab archive, the tool verifies the embedded file
 table and reports each file's path, size, and hash. It also reports the hashes
 declared for external dependencies.
-In Qt, select a mounted asset and choose **Inspect Cooked File** to read the
-same archive or model report. Inspection runs in the background. **Refresh**
-rescans mounted assets and retains the selected asset when it is still listed.
+In Qt, select a mounted asset and choose **Inspect Cooked File**. **Package
+Contents** lists packed files and declared dependencies, with hash check
+results for model textures. Select a row to see its path or diagnostic when
+available. **Details** includes the complete archive or model report.
+Inspection runs in the background. **Refresh** rescans mounted assets and
+retains the selected asset when it is still listed.
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

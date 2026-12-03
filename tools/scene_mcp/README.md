@@ -45,7 +45,9 @@ project, plugin, and environment file you trust to run locally.
   `source`, and `use` to narrow the results before paging. `source` accepts
   `cooked` or `project`. `use` accepts `previewable` or `placeable`. `total`
   counts matches across all pages. `inspect_asset` reads one entry and checks
-  its cooked dependencies where supported.
+  its cooked dependencies where supported. A cooked model's material references
+  include a hash-check status, with the project path and size on success or a
+  file diagnostic on failure.
 - `prepare_transforms` reads current values and returns a plan with the
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,

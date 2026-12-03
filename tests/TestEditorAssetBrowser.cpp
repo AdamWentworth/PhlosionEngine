@@ -82,15 +82,17 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     }
     ProjectDescriptor descriptor;
     descriptor.contentMounts.push_back({.id = "example", .root = "cooked", .assetBrowserExcludePatterns = {"hidden.*"}});
+    descriptor.contentMounts.push_back({.id = "overlap", .root = ".", .assetBrowserExcludePatterns = {"cooked/hidden.*"}});
     const auto mounted = discoverCookedAssets(temp, descriptor);
     if (mounted.size() != 2 || mounted[0].id != "cooked/saved.phscene" || mounted[0].previewable3d
         || mounted[1].id != "cooked/prop_model.phlo" || !mounted[1].previewable3d
         || mounted[1].displayName != "prop model" || mounted[1].projectRuntimeAsset
         || mounted[1].typeName != "Object Prefab") {
-        return fail("The shared mounted catalog must honor exclusions and expose project-relative cooked assets.");
+        return fail("The mounted catalog must honor exclusions and give overlapping mounts a unique asset entry.");
     }
     const auto report = describeWorkspaceAsset(mounted[1]);
     if (report.at("properties").at("Declared dependencies") != "2" ||
+        report.at("properties").at("Content mount") != "example" ||
         report.at("properties").at("Declared content hash").get<std::string>().empty()) {
         return fail("The mounted catalog must report metadata from the prefab header.");
     }

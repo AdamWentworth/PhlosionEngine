@@ -2,6 +2,7 @@
 
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
 
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <system_error>
@@ -275,6 +276,32 @@ bool readDependency(
     return
         resolve(materialDirectory, assetId, outPhysicalPath, outError) &&
         readFile(outPhysicalPath, outBytes, outError);
+}
+
+bool verifyDependency(const fs::path& materialDirectory, const assets::phrc::Dependency& dependency,
+    ModelTextureDependency& out, std::string* outError) {
+    fs::path path;
+    if (!resolve(materialDirectory, dependency.assetId, path, outError)) return false;
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return fail(outError, "Could not open Phlosion resource: " + path.string());
+
+    std::array<char, 64u * 1024u> bytes;
+    auto hash = assets::phrc::contentHash64(nullptr, 0u);
+    std::uint64_t total = 0u;
+    while (input.read(bytes.data(), bytes.size()) || input.gcount()) {
+        const auto count = static_cast<std::size_t>(input.gcount());
+        hash = assets::phrc::contentHash64(bytes.data(), count, hash);
+        total += count;
+    }
+    if (input.bad() || !input.eof()) {
+        return fail(outError, "Could not read Phlosion resource: " + path.string());
+    }
+    if (hash != dependency.expectedContentHash) {
+        return fail(outError, "KTX2 dependency hash mismatch: " + dependency.assetId);
+    }
+    out = {dependency.assetId, path.lexically_normal().generic_string(), dependency.expectedContentHash, total};
+    if (outError) outError->clear();
+    return true;
 }
 
 } // namespace engine::models::texture_dependency_store

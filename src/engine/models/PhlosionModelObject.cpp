@@ -2276,28 +2276,11 @@ bool listModelObjectTextureDependencies(
                     "PHMAT repeats texture dependency: " +
                         dependency.assetId);
             }
-            fs::path physicalPath;
-            std::vector<std::uint8_t> bytes;
-            if (!texture_dependency_store::readDependency(
-                    directory,
-                    dependency.assetId,
-                    physicalPath,
-                    bytes,
-                    outError)) {
+            ModelTextureDependency verified;
+            if (!texture_dependency_store::verifyDependency(directory, dependency, verified, outError)) {
                 return false;
             }
-            if (engine::assets::phrc::contentHash64(bytes) !=
-                dependency.expectedContentHash) {
-                return fail(
-                    outError,
-                    "KTX2 dependency hash mismatch: " +
-                        dependency.assetId);
-            }
-            out.push_back(ModelTextureDependency{
-                dependency.assetId,
-                physicalPath.lexically_normal().generic_string(),
-                dependency.expectedContentHash,
-                static_cast<std::uint64_t>(bytes.size())});
+            out.push_back(std::move(verified));
         }
         return true;
     } catch (const std::exception& exception) {
