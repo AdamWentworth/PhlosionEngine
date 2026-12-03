@@ -1359,13 +1359,21 @@ private:
     bool startGame(const QSize& size, std::string& error, std::optional<qt::GameReplayReview> review = std::nullopt) {
         cancelDrag();
         releasePointer();
+        const bool preparing = frameLimit_ == 0 && hiddenViewport_.isEmpty() &&
+            statusBar_ && statusBar_->isVisible() && !runtime_.gamePreviewReady();
+        if (preparing) {
+            showMessage(QStringLiteral("Preparing Game…"));
+            statusBar_->repaint();
+        }
         const auto id = scenario_->currentData().toString().toUtf8();
         if (!game_.start(id.constData(), *renderer_, size.width(), size.height(), error, std::move(review))) {
+            if (preparing) statusBar_->clearMessage();
             if (error.empty()) {
                 error = "The game preview could not be opened.";
             }
             return false;
         }
+        if (preparing) showMessage(QStringLiteral("Game preview ready."), 3000);
         closeAssetPreview();
         if (commands_) {
             qt::reloadProjectCommands(*commands_);

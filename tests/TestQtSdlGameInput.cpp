@@ -41,9 +41,14 @@ public:
     void render(const EditorProjectRenderContext&) override {}
     EditorProjectStats stats() const override { return {}; }
     const char* status() const noexcept override { return ""; }
-    bool initializeGamePreview(const EditorProjectGamePreviewContext&, std::string*) override { return true; }
-    bool selectGamePreview(const char*, std::string*) override { return true; }
-    bool gamePreviewReady() const noexcept override { return true; }
+    bool initializeGamePreview(const EditorProjectGamePreviewContext&, std::string* error) override {
+        ++initializations;
+        previewReady = !rejectInitialization;
+        if (error) *error = previewReady ? "" : "Missing Game fixture data.";
+        return previewReady;
+    }
+    bool selectGamePreview(const char*, std::string*) override { return previewReady; }
+    bool gamePreviewReady() const noexcept override { return previewReady; }
     void resetGamePreview() override { movingTicks = 0; }
     void fixedUpdateGamePreview(float) override { movingTicks += tick("move").down; }
 
@@ -59,6 +64,9 @@ public:
     EditorSdlGameInputContext current;
     std::vector<SDL_Event> events;
     bool dispatching = false;
+    bool previewReady = true;
+    bool rejectInitialization = false;
+    int initializations = 0;
     int frames = 0;
     int movingTicks = 0;
 };
@@ -322,6 +330,25 @@ void reviewReplay() {
         "Review left scripted input active in the next Game preview");
 }
 
+void prepareStoppedGameAgain() {
+    Runtime runtime;
+    ReplayBackend renderer;
+    qt::GamePreview game(runtime, &extension, std::nullopt, {});
+    std::string error;
+    require(game.start("fixture", renderer, 960, 540, error) && runtime.initializations == 1,
+        "Could not initialize Game");
+    game.stop();
+    runtime.previewReady = false;
+    runtime.rejectInitialization = true;
+    require(!game.start("fixture", renderer, 960, 540, error) &&
+        runtime.initializations == 2 && !game.active() && error == "Missing Game fixture data.",
+        "A stopped Game did not report preparation failure after the project invalidated it");
+    runtime.rejectInitialization = false;
+    require(game.start("fixture", renderer, 960, 540, error) &&
+        runtime.initializations == 3 && game.active() && error.empty(),
+        "Game could not retry preparation after the project was corrected");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -339,6 +366,7 @@ int main(int argc, char** argv) {
         }
         scriptedInput();
         reviewReplay();
+        prepareStoppedGameAgain();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

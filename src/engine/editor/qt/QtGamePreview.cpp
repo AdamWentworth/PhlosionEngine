@@ -83,7 +83,7 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
         error = "Reload the scene before returning to live Game input.";
         return false;
     }
-    if (!initialized_) {
+    if (!initialized_ || !runtime_.gamePreviewReady()) {
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
         camera_.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
