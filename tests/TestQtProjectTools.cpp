@@ -10,6 +10,7 @@
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
 #include "engine/editor/qt/QtScenePlanReview.h"
+#include "engine/editor/qt/QtSceneSourceMonitor.h"
 
 #include <QAction>
 #include <QApplication>
@@ -36,6 +37,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSlider>
 #include <QTemporaryDir>
@@ -1172,6 +1174,71 @@ bool workspaceCommandPalette(const QString& fixture) {
     return !window.triggerWorkspaceShortcut(gameKey) && window.triggerWorkspaceShortcut(paletteKey) && filtered && invoked == 2;
 }
 
+bool sceneSourceMonitor() {
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        return false;
+    }
+    const auto path = folder.filePath(QStringLiteral("authored scene.json"));
+    const auto source = QFileInfo(path).filesystemFilePath();
+    const auto write = [&](const QByteArray& bytes) {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    };
+    bool changed = false;
+    int notifications = 0;
+    qt::SceneSourceMonitor monitor([&](bool externalChange) { changed = externalChange; ++notifications; });
+    const auto awaitNotice = [&](bool expected) {
+        QEventLoop wait;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+            if (changed == expected) wait.quit();
+        });
+        QTimer::singleShot(3000, &wait, &QEventLoop::quit);
+        poll.start(10);
+        wait.exec();
+        return changed == expected;
+    };
+    if (!write("loaded")) {
+        return false;
+    }
+    const auto originallyLoaded = qt::snapshotSceneSource(source);
+    if (!write("external while opening")) {
+        return false;
+    }
+    monitor.sceneLoaded(originallyLoaded);
+    if (!changed || notifications != 1) {
+        return false;
+    }
+    monitor.sceneLoaded(qt::snapshotSceneSource(source));
+    if (changed || !write("editor save")) {
+        return false;
+    }
+    monitor.sceneSaved();
+    QEventLoop localSave;
+    QTimer::singleShot(250, &localSave, &QEventLoop::quit);
+    localSave.exec();
+    if (changed || notifications != 2 || !write("external after save") || !awaitNotice(true)) {
+        return false;
+    }
+    monitor.sceneLoaded(qt::snapshotSceneSource(source));
+    if (!QFile::remove(path) || !awaitNotice(true) || !write("external after save") || !awaitNotice(false)) {
+        return false;
+    }
+    if (!write("external after replacement") || !awaitNotice(true)) {
+        return false;
+    }
+    monitor.sceneLoaded({});
+    if (changed) {
+        return false;
+    }
+    const auto pending = folder.filePath(QStringLiteral("new source/scene.json"));
+    monitor.sceneLoaded(qt::snapshotSceneSource(QFileInfo(pending).filesystemFilePath()));
+    QSaveFile destination(pending);
+    return QDir().mkpath(QFileInfo(pending).absolutePath()) && destination.open(QIODevice::WriteOnly) &&
+        destination.write("{}") == 2 && destination.commit() && awaitNotice(true);
+}
+
 bool sceneCameraBookmarks(const QString& fixture) {
     QTemporaryDir state;
     if (!state.isValid()) {
@@ -1320,6 +1387,10 @@ int main(int argc, char** argv) {
     }
     if (!workspaceCommandPalette(app.arguments().value(1))) {
         std::cerr << "Qt command search did not find actionable menu commands or handle keyboard selection.\n";
+        return 1;
+    }
+    if (!sceneSourceMonitor()) {
+        std::cerr << "Qt did not reconcile saved scene files across local saves, external replacement and reload.\n";
         return 1;
     }
     if (!sceneCameraBookmarks(app.arguments().value(1))) {

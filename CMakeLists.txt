@@ -807,6 +807,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtSceneGizmo.cpp
         src/engine/editor/qt/QtSceneHierarchy.cpp
         src/engine/editor/qt/QtScenePlanReview.cpp
+        src/engine/editor/qt/QtSceneSourceMonitor.cpp
         src/engine/editor/qt/QtSdlGameInput.cpp
     )
     target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_sdl_replay Qt6::Widgets SDL2::SDL2)
@@ -2126,6 +2127,7 @@ if (PHLOSION_BUILD_TESTS)
             src/engine/editor/qt/QtProjectCommands.cpp
             src/engine/editor/qt/QtProjectPlay.cpp
             src/engine/editor/qt/QtScenePlanReview.cpp
+            src/engine/editor/qt/QtSceneSourceMonitor.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
         add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture)
         if (TARGET PhlosionQtRejectedGameplayFixture)

@@ -154,6 +154,8 @@ subdirectories. **File > Open Project** uses the same browser.
 **File > Close Project** saves the workspace and returns to the browser.
 **File > Reload Scene** rereads the active scene and restores its camera and
 the selection of any objects that are still present.
+When another tool saves the active authored scene file, use **Reload Changed
+Scene** in the status bar to see the saved changes.
 Use **View > Scene Camera > Save Bookmark** to name the current camera pose,
 and **Go to Bookmark** to restore it. Saving with the same name updates the
 bookmark. Bookmarks are stored in the project's local workspace by scene.

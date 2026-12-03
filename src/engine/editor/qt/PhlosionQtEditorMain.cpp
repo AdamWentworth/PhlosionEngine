@@ -29,6 +29,7 @@
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
 #include "QtScenePlanReview.h"
+#include "QtSceneSourceMonitor.h"
 
 #include <glm/gtc/type_ptr.hpp>
 #include <nlohmann/json.hpp>
@@ -293,6 +294,11 @@ public:
             .projectRoot = projectRoot_.c_str(),
             .startupScenePath = scenePath_.c_str()
         };
+        const auto startupDescriptor = std::ranges::find(descriptor.scenes, descriptor.startupSceneId, &ProjectScene::sceneId);
+        std::filesystem::path authoredPath;
+        if (startupDescriptor != descriptor.scenes.end() && resolveAuthoredScenePath(path, *startupDescriptor, authoredPath)) {
+            loadedSceneSource = qt::snapshotSceneSource(authoredPath);
+        }
         const auto sceneOpenFailure = [&](std::string_view fallback) {
             const auto message = error.empty() ? std::string(fallback) : error;
             if (restoreScene && descriptor.startupSceneId != defaultSceneId) {
@@ -379,7 +385,12 @@ public:
             .runtimePath = runtimeFile.c_str(),
             .status = scene.status.c_str()
         };
-        return runtime_->openScene(context, &error);
+        auto source = qt::snapshotSceneSource(authoredPath);
+        if (!runtime_->openScene(context, &error)) {
+            return false;
+        }
+        loadedSceneSource = std::move(source);
+        return true;
     }
 
     const EditorClock::time_point startupBegan;
@@ -393,6 +404,7 @@ public:
     std::string renderer;
     engine::render::WorldMaterialProfile worldMaterialProfile;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
+    qt::SceneSourceVersion loadedSceneSource;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
 
@@ -845,6 +857,7 @@ public:
         cancelPerformanceRecording(QStringLiteral("Recording cancelled because the project closed."));
         cancelDrag();
         sceneTransforms_.cancel();
+        sourceMonitor_.reset();
         releasePointer();
         game_.stop();
         closeAssetPreview();
@@ -1032,6 +1045,15 @@ public:
         }
     }
 
+    void bindSceneSource(QPushButton& reloadChangedScene) {
+        sourceMonitor_ = std::make_unique<qt::SceneSourceMonitor>([button = QPointer<QPushButton>(&reloadChangedScene)](bool changed) {
+            if (button) {
+                button->setVisible(changed);
+            }
+        });
+        sourceMonitor_->sceneLoaded(project_.loadedSceneSource);
+    }
+
     void addGameControls(QHBoxLayout& row, QWidget& parent, ViewportFrame& frame, const QString& previewId) {
         viewportFrame_ = &frame;
         scenario_ = new QComboBox(&parent);
@@ -1093,6 +1115,9 @@ public:
         if (pendingReplayReview_) {
             pendingReplayReview_.reset();
             startOnFirstFrame_ = false;
+        }
+        if (sourceMonitor_) {
+            sourceMonitor_->sceneLoaded(project_.loadedSceneSource);
         }
         pendingSceneOpen_ = PendingSceneOpen{requestedAt, {
             .scene = scene.sceneId, .title = QString::fromStdString(scene.displayName),
@@ -1196,7 +1221,7 @@ public:
         releasePointer();
         std::string createdId;
         std::string error;
-        if (!runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error)) {
+        if (!sceneSaved(runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error))) {
             showMessage(error.empty() ? QStringLiteral("Could not add the asset to the scene.")
                                       : QString::fromStdString(error), 8000);
             return;
@@ -1908,7 +1933,7 @@ private:
             return;
         }
         std::string error;
-        if (!sceneTransforms_.commit(error)) {
+        if (!sceneSaved(sceneTransforms_.commit(error))) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return;
@@ -1939,10 +1964,17 @@ private:
         unsetCursor();
     }
 
+    bool sceneSaved(bool saved) {
+        if (saved && sourceMonitor_) {
+            sourceMonitor_->sceneSaved();
+        }
+        return saved;
+    }
+
     void changeHistory(bool redo) {
         cancelDrag();
         std::string error;
-        const bool saved = redo ? sceneTransforms_.redo(error) : sceneTransforms_.undo(error);
+        const bool saved = sceneSaved(redo ? sceneTransforms_.redo(error) : sceneTransforms_.undo(error));
         if (saved) {
             refreshHierarchy();
             if (commands_) {
@@ -1968,7 +2000,7 @@ private:
         auto edit = target->transform;
         (edit.*channel.edit)[axis] = value;
         std::string error;
-        const bool saved = sceneTransforms_.apply(*target, edit, error);
+        const bool saved = sceneSaved(sceneTransforms_.apply(*target, edit, error));
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Transform saved.") : QString::fromStdString(error), 5000);
     }
@@ -1981,7 +2013,7 @@ private:
         }
         const auto name = inspector_->nameField()->text().trimmed().toUtf8();
         std::string error;
-        const bool saved = !name.isEmpty() && runtime_.renameLayoutObject({singleSelectedId(), name.constData()}, &error);
+        const bool saved = sceneSaved(!name.isEmpty() && runtime_.renameLayoutObject({singleSelectedId(), name.constData()}, &error));
         if (saved) {
             refreshHierarchy();
         }
@@ -2010,7 +2042,7 @@ private:
         auto edit = target->transform;
         edit.suppressed = !enabled;
         std::string error;
-        const bool saved = sceneTransforms_.apply(*target, edit, error);
+        const bool saved = sceneSaved(sceneTransforms_.apply(*target, edit, error));
         if (saved) {
             hoveredHandle_.reset();
             refreshHierarchy();
@@ -2073,7 +2105,7 @@ private:
             return;
         }
         std::string error;
-        const bool saved = sceneTransforms_.applyBatch(edits, error);
+        const bool saved = sceneSaved(sceneTransforms_.applyBatch(edits, error));
         if (saved) {
             hoveredHandle_.reset();
             refreshHierarchy();
@@ -2174,7 +2206,7 @@ private:
         }
         const auto path = inspector_->folderField()->text().trimmed().toUtf8();
         std::string error;
-        const bool saved = runtime_.reparentLayoutObject({singleSelectedId(), path.constData()}, &error);
+        const bool saved = sceneSaved(runtime_.reparentLayoutObject({singleSelectedId(), path.constData()}, &error));
         if (saved) {
             refreshHierarchy(selectedIds_, true);
         }
@@ -2189,7 +2221,7 @@ private:
         }
         std::string createdId;
         std::string error;
-        const bool saved = runtime_.duplicateLayoutObject(singleSelectedId(), &createdId, &error);
+        const bool saved = sceneSaved(runtime_.duplicateLayoutObject(singleSelectedId(), &createdId, &error));
         if (saved) {
             if (createdId.empty()) {
                 refreshHierarchy();
@@ -2260,7 +2292,7 @@ private:
         }
 
         const auto showDialog = arrange ? qt::showArrangeSelectionDialog : qt::showTranslateSelectionDialog;
-        if (showDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_)) {
+        if (sceneSaved(showDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_))) {
             refreshHierarchy();
             refreshPlacementControls();
             const auto operation = arrange ? QStringLiteral("Arranged %1 objects and saved the scene.")
@@ -2283,7 +2315,7 @@ private:
             const auto plan = GuardedSceneTransformPlan::read(QFileInfo(path).filesystemFilePath());
             const auto edits = plan.resolve(project_.descriptor.projectId, sceneId_, sceneTransforms_);
             QString error;
-            if (qt::reviewSceneTransformPlan(*workspace_, edits, sceneTransforms_, error)) {
+            if (sceneSaved(qt::reviewSceneTransformPlan(*workspace_, edits, sceneTransforms_, error))) {
                 refreshHierarchy();
                 refreshPlacementControls();
                 showMessage(QStringLiteral("Scene transform plan saved."), 5000);
@@ -2377,7 +2409,7 @@ private:
         refreshPlacementControls();
         const auto message = count == 1 ? QStringLiteral("Object deleted and saved.")
             : QStringLiteral("%1 objects deleted and saved.").arg(count);
-        showMessage(saved ? message : QString::fromStdString(error), 5000);
+        showMessage(sceneSaved(saved) ? message : QString::fromStdString(error), 5000);
     }
 
     void refreshHierarchy() { refreshHierarchy(selectedIds_); }
@@ -2395,7 +2427,7 @@ private:
             return;
         }
         std::string error;
-        const bool saved = runtime_.resetLayoutObjectOverride(singleSelectedId(), &error);
+        const bool saved = sceneSaved(runtime_.resetLayoutObjectOverride(singleSelectedId(), &error));
         if (saved) {
             refreshHierarchy();
         }
@@ -3039,6 +3071,7 @@ private:
     QPointer<QLabel> status_;
     QPointer<QStatusBar> statusBar_;
     QPointer<qt::ProjectWindow> workspace_;
+    std::unique_ptr<qt::SceneSourceMonitor> sourceMonitor_;
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
     QPointer<QAction> duplicate_;
@@ -3230,6 +3263,14 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     layout->addLayout(headingRow);
     auto surface = std::make_unique<SceneViewport>(project, *status, window, *undo, *redo, launch, showOpenError);
     auto* sceneWindow = surface.get();
+    if (launch.frameLimit == 0 && launch.hiddenViewport.isEmpty()) {
+        auto* reloadChangedScene = new QPushButton(QStringLiteral("Reload Changed Scene"), statusBar);
+        reloadChangedScene->setToolTip(QStringLiteral("The authored scene file changed on disk. Reload it to see the saved changes."));
+        statusBar->addPermanentWidget(reloadChangedScene);
+        reloadChangedScene->hide();
+        QObject::connect(reloadChangedScene, &QPushButton::clicked, &window.reloadSceneAction(), &QAction::trigger);
+        sceneWindow->bindSceneSource(*reloadChangedScene);
+    }
     auto* performanceDock = new QDockWidget(QStringLiteral("Performance"), &window);
     performanceDock->setObjectName(QStringLiteral("PerformanceDock"));
     auto* performancePanel = new qt::PerformancePanel(QString::fromStdString(descriptor.projectId),
