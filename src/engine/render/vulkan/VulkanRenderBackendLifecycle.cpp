@@ -2225,7 +2225,12 @@ void VulkanRenderBackendImpl::endFrame() {
         endWorldRecordingRenderPass(frame.commandBuffer);
         mainRenderPassActive = false;
     }
-    const bool capturedThisFrame = recordScreenshotCopy(frame.commandBuffer);
+    const bool writeScreenshotFile = screenshotCaptureConfigured && !screenshotCaptured && !screenshotCaptureDeferred &&
+        frameCounter >= screenshotFrameTarget;
+    const bool capturedThisFrame = (writeScreenshotFile || frameCapture.pending()) && recordScreenshotCopy(frame.commandBuffer);
+    if (writeScreenshotFile && !capturedThisFrame) {
+        screenshotCaptured = true;
+    }
     if (frame.timestampIssued) {
         vkCmdWriteTimestamp(worldRecordingCommand(frame.commandBuffer),
                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
@@ -2254,8 +2259,9 @@ void VulkanRenderBackendImpl::endFrame() {
     if (!canDeferPresent || capturedThisFrame || frameCounter == 1u)
         requireVk(presentPendingFrame(), "vkQueuePresentKHR(frame)");
     if (capturedThisFrame) {
-        finishScreenshotCapture(frame.inFlight);
+        finishScreenshotCapture(frame.inFlight, writeScreenshotFile);
     }
+    frameCapture.complete();
 
     if(phaseProfile.detailed()){worldRecordingStats.print(std::clog,"vulkan",frameCounter);preparedWorldResourceStats.print(std::clog,"vulkan",frameCounter);frameSkinPalettes.print(std::clog,"vulkan",frameCounter);frameMaterialConstants.print(std::clog,"vulkan",frameCounter);}
     maybeLogWorldFrameCache();
@@ -2606,13 +2612,13 @@ void VulkanRenderBackendImpl::configureScreenshotCapture() {
 }
 
 bool VulkanRenderBackendImpl::recordScreenshotCopy(VkCommandBuffer commandBuffer) {
-    if (!screenshotCaptureConfigured || screenshotCaptured || screenshotCopyPending || screenshotCaptureDeferred ||
-        frameCounter < screenshotFrameTarget) {
-        return false;
-    }
     if (!swapchainTransferSourceSupported) {
         std::cout << "[Screenshot][Vulkan] FAILED swapchain does not support transfer source usage\n";
-        screenshotCaptured = true;
+        return false;
+    }
+    if (swapchainFormat != VK_FORMAT_B8G8R8A8_UNORM && swapchainFormat != VK_FORMAT_B8G8R8A8_SRGB &&
+        swapchainFormat != VK_FORMAT_R8G8B8A8_UNORM && swapchainFormat != VK_FORMAT_R8G8B8A8_SRGB) {
+        std::cout << "[Screenshot][Vulkan] FAILED unsupported swapchain pixel format\n";
         return false;
     }
     screenshotWidth = swapchainExtent.width;
@@ -2620,11 +2626,13 @@ bool VulkanRenderBackendImpl::recordScreenshotCopy(VkCommandBuffer commandBuffer
     const VkDeviceSize byteCount = static_cast<VkDeviceSize>(screenshotWidth) *
                                    static_cast<VkDeviceSize>(screenshotHeight) * 4u;
     destroyBuffer(screenshotReadback);
-    screenshotReadback = createBuffer(
-        byteCount,
-        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    try {
+        screenshotReadback = createBuffer(byteCount, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    } catch (const std::exception& error) {
+        std::cout << "[Screenshot][Vulkan] FAILED exception=" << error.what() << '\n';
+        return false;
+    }
 
     VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     toTransfer.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -2678,14 +2686,20 @@ bool VulkanRenderBackendImpl::recordScreenshotCopy(VkCommandBuffer commandBuffer
                          nullptr,
                          1u,
                          &toPresent);
-    screenshotCopyPending = true;
     return true;
 }
 
-void VulkanRenderBackendImpl::finishScreenshotCapture(VkFence frameFence) {
-    if (!screenshotCopyPending || screenshotReadback.mapped == nullptr) return;
+void VulkanRenderBackendImpl::finishScreenshotCapture(VkFence frameFence, bool writeFile) {
     requireVk(vkWaitForFences(device, 1u, &frameFence, VK_TRUE, UINT64_MAX),
               "vkWaitForFences(screenshot)");
+    if (screenshotReadback.mapped == nullptr) {
+        destroyBuffer(screenshotReadback);
+        if (writeFile) {
+            screenshotCaptured = true;
+            std::cout << "[Screenshot][Vulkan] FAILED readback memory is unavailable\n";
+        }
+        return;
+    }
     if (!screenshotReadback.coherent) {
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
         range.memory = screenshotReadback.memory;
@@ -2704,27 +2718,22 @@ void VulkanRenderBackendImpl::finishScreenshotCapture(VkFence frameFence) {
         }
     }
 
-    int wrote = 0;
-    try {
-        const std::filesystem::path outputPath(screenshotPath);
-        if (!outputPath.parent_path().empty()) {
-            std::filesystem::create_directories(outputPath.parent_path());
+    if (writeFile) {
+        try {
+            const std::filesystem::path outputPath(screenshotPath);
+            if (!outputPath.parent_path().empty()) {
+                std::filesystem::create_directories(outputPath.parent_path());
+            }
+            const int wrote = stbi_write_png(outputPath.string().c_str(), static_cast<int>(screenshotWidth),
+                static_cast<int>(screenshotHeight), 4, rgba.data(), static_cast<int>(screenshotWidth * 4u));
+            std::cout << "[Screenshot][Vulkan] " << (wrote != 0 ? "WROTE " : "FAILED ") << outputPath.string()
+                      << " size=" << screenshotWidth << "x" << screenshotHeight << " frame=" << frameCounter << '\n';
+        } catch (const std::exception& error) {
+            std::cout << "[Screenshot][Vulkan] FAILED exception=" << error.what() << '\n';
         }
-        wrote = stbi_write_png(outputPath.string().c_str(),
-                               static_cast<int>(screenshotWidth),
-                               static_cast<int>(screenshotHeight),
-                               4,
-                               rgba.data(),
-                               static_cast<int>(screenshotWidth * 4u));
-        std::cout << "[Screenshot][Vulkan] " << (wrote != 0 ? "WROTE " : "FAILED ")
-                  << outputPath.string()
-                  << " size=" << screenshotWidth << "x" << screenshotHeight
-                  << " frame=" << frameCounter << "\n";
-    } catch (const std::exception& exception) {
-        std::cout << "[Screenshot][Vulkan] FAILED exception=" << exception.what() << "\n";
+        screenshotCaptured = true;
     }
-    screenshotCaptured = true;
-    screenshotCopyPending = false;
+    frameCapture.complete({static_cast<int>(screenshotWidth), static_cast<int>(screenshotHeight), std::move(rgba)});
     destroyBuffer(screenshotReadback);
 }
 

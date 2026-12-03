@@ -10,8 +10,9 @@ endif()
 
 file(MAKE_DIRECTORY "${TEST_ROOT}")
 set(screenshot "${TEST_ROOT}/game.png")
+set(saved_viewport "${TEST_ROOT}/saved viewport.png")
 set(metrics "${TEST_ROOT}/metrics.json")
-file(REMOVE "${screenshot}" "${metrics}")
+file(REMOVE "${screenshot}" "${saved_viewport}" "${metrics}")
 string(RANDOM LENGTH 12 profile_id)
 set(profile "${TEST_ROOT}/state-${profile_id}")
 set(ENV{QT_SCALE_FACTOR} "1.5")
@@ -24,15 +25,20 @@ execute_process(
         --hidden --viewport-size=756x480 --game-aspect=21:9
         --game-preview=fixture/marker-playback --play-game-preview --fixed-delta=0.016666667
         --open-scene-at=5:fixture/alternate --frames=8
-        "--state-directory=${profile}" "--metrics-output=${metrics}"
+        "--state-directory=${profile}" "--metrics-output=${metrics}" "--capture-viewport=${saved_viewport}"
     TIMEOUT ${game_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 file(WRITE "${TEST_ROOT}/editor.log" "${output}\n${errors}")
-if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}")
+if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}" OR NOT EXISTS "${saved_viewport}")
     message(FATAL_ERROR "Hidden Qt viewport failed (${result}). See ${TEST_ROOT}/editor.log")
 endif()
 if (EXISTS "${profile}" OR NOT output MATCHES "size=756x324 frame=2" OR
+    NOT output MATCHES "\\[Qt Capture\\] size=756x324" OR
     NOT output MATCHES "opened=fixture/alternate after-frame=5")
     message(FATAL_ERROR "Hidden Game capture or scene switch failed. See ${TEST_ROOT}/editor.log")
+endif()
+file(READ "${saved_viewport}" header LIMIT 24 HEX)
+if (NOT header STREQUAL "89504e470d0a1a0a0000000d49484452000002f400000144")
+    message(FATAL_ERROR "Saving the native viewport did not produce a PNG at its physical Game size.")
 endif()
 
 file(READ "${metrics}" data)

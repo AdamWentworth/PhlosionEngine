@@ -10,6 +10,7 @@
 #include "engine/editor/EditorSceneView.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/D3D12RenderBackend.h"
+#include "engine/render/FrameCapture.h"
 #include "engine/render/PreparationProgress.h"
 #include "engine/render/RendererPolicy.h"
 #include "engine/render/VulkanRenderBackend.h"
@@ -51,6 +52,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
@@ -64,6 +66,7 @@
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScreen>
 #include <QScrollArea>
 #include <QShortcut>
@@ -143,6 +146,7 @@ struct LaunchOptions {
     std::optional<EditorSceneTransformScript> sceneTransformScript;
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
+    QString viewportCapture;
     int metricsWarmupSamples = 10;
     bool showPerformance = false;
     std::optional<qt::PerformanceRequest> performanceRequest;
@@ -708,6 +712,8 @@ public:
         if (!launch.metricsOutput.isEmpty()) {
             metrics_.emplace(launch.metricsOutput, launch.metricsWarmupSamples);
         }
+        captureOutput_ = launch.viewportCapture;
+        scriptedCapture_ = !captureOutput_.isEmpty();
         setTitle(QStringLiteral("Scene"));
         if (!hiddenViewport_.isEmpty()) {
             setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
@@ -732,6 +738,26 @@ public:
 
     bool metricsComplete() const { return !metrics_ || metricsWritten_; }
     bool recordingComplete() const { return !performance_ || performance_->automationComplete(); }
+    bool viewportCaptureComplete() const { return !scriptedCapture_ || captureOutput_.isEmpty(); }
+
+    void saveViewportImage() {
+        if (!captureOutput_.isEmpty()) {
+            return;
+        }
+        QFileDialog dialog(workspace_, QStringLiteral("Save Viewport Image"),
+            QFileInfo(project_.path).absolutePath(), QStringLiteral("PNG images (*.png)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QStringLiteral("png"));
+        dialog.selectFile(QStringLiteral("viewport.png"));
+        if (dialog.exec() == QDialog::Accepted) {
+            const auto path = dialog.selectedFiles().value(0);
+            if (path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
+                captureOutput_ = path;
+            } else {
+                showMessage(QStringLiteral("Use a .png filename to save a viewport image."), 5000);
+            }
+        }
+    }
 
     void startHidden() {
         previewClock_.start();
@@ -2469,6 +2495,7 @@ private:
     }
 
     void releaseRenderer() {
+        captureQueued_ = false;
         renderer_.reset();
 #ifdef __linux__
         sdlWindow_.reset();
@@ -2612,6 +2639,32 @@ private:
             };
         }
         performance_->observe(sample, context ? &*context : nullptr, camera, runtime_);
+    }
+
+    void finishViewportCapture(const QString& error = {}) {
+        const auto path = std::exchange(captureOutput_, {});
+        captureQueued_ = false;
+        if (!error.isEmpty()) {
+            if (scriptedCapture_) throw std::runtime_error(error.toStdString());
+            showMessage(error, 7000);
+            return;
+        }
+        showMessage(QStringLiteral("Saved viewport image to %1.").arg(QDir::toNativeSeparators(path)), 7000);
+    }
+
+    void writeViewportCapture(engine::render::CapturedFrame frame) {
+        if (frame.rgba.empty()) {
+            finishViewportCapture(QStringLiteral("Could not read the viewport pixels."));
+            return;
+        }
+        const QImage image(frame.rgba.data(), frame.width, frame.height, qsizetype(frame.width) * 4, QImage::Format_RGBA8888);
+        QSaveFile output(captureOutput_);
+        if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit()) {
+            finishViewportCapture(QStringLiteral("Could not save the viewport image to %1.").arg(QDir::toNativeSeparators(captureOutput_)));
+            return;
+        }
+        std::cout << "[Qt Capture] size=" << frame.width << 'x' << frame.height << '\n' << std::flush;
+        finishViewportCapture();
     }
 
     void renderFrame() {
@@ -2781,6 +2834,10 @@ private:
                 }
             }
             const auto viewportEnd = timestamp();
+            auto* capture = captureOutput_.isEmpty() ? nullptr : dynamic_cast<engine::render::IFrameCapture*>(renderer_.get());
+            if (capture && !captureQueued_) {
+                captureQueued_ = capture->requestFrameCapture();
+            }
             renderer_->endFrame();
             if (pendingSceneOpen_) {
                 pendingSceneOpen_->timings.firstPresentMs = elapsedMilliseconds(pendingSceneOpen_->requestedAt);
@@ -2799,6 +2856,13 @@ private:
                                     .simulationMs = simulationMs}, presentedAt, trackPerformance, activeCamera);
             } else {
                 previousPerformancePresent_.reset();
+            }
+            if (!captureOutput_.isEmpty()) {
+                if (!captureQueued_) {
+                    finishViewportCapture(QStringLiteral("The active renderer could not start a viewport capture."));
+                } else if (auto frame = capture->takeFrameCapture()) {
+                    writeViewportCapture(std::move(*frame));
+                }
             }
             if (pendingSceneOpen_) {
                 const auto& timings = pendingSceneOpen_->timings;
@@ -2933,6 +2997,9 @@ private:
     const std::string requestedAsset_;
     std::optional<qt::AutomationMetrics> metrics_;
     bool metricsWritten_ = false;
+    QString captureOutput_;
+    bool captureQueued_ = false;
+    bool scriptedCapture_ = false;
     const bool showOpenError_;
     std::function<bool(std::optional<int>)> openScene_;
     std::function<bool()> standaloneBusy_;
@@ -3137,6 +3204,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     window.addFocusAction(*focus, QStringLiteral("&Asset Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
         *assets->widget(), assets);
     window.addCommandPaletteAction(*view);
+    auto* capture = view->addAction(QStringLiteral("Save &Viewport Image…"));
+    QObject::connect(capture, &QAction::triggered, sceneWindow, &SceneViewport::saveViewportImage);
     auto* commands = qt::addProjectCommands(window, runtime,
         [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             sceneWindow->runProjectCommand(id, values);
@@ -3517,6 +3586,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             if (exitCode == 0 && !viewport.metricsComplete()) {
                 throw std::runtime_error("The editor exited before completing its metrics capture.");
             }
+            if (exitCode == 0 && !viewport.viewportCaptureComplete()) {
+                throw std::runtime_error("The editor exited before saving its viewport image.");
+            }
             if ((exitCode == 0 || exitCode == replaceWorkspace) && !viewport.recordingComplete()) {
                 throw std::runtime_error("The editor exited before completing its performance recording.");
             }
@@ -3611,6 +3683,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption fieldOfViewOption(QStringLiteral("asset-preview-fov"),
         QStringLiteral("Set the asset preview camera's vertical field of view"), QStringLiteral("degrees"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
+    const QCommandLineOption viewportCaptureOption(QStringLiteral("capture-viewport"),
+        QStringLiteral("Save the first presented viewport as a PNG in a bounded hidden run"), QStringLiteral("path"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption statsOption(QStringLiteral("stats"), QStringLiteral("Show the Performance dock"));
     const QCommandLineOption recordAtOption(QStringLiteral("record-performance-at"), QStringLiteral("Start recording after this zero-based presented frame"), QStringLiteral("frame"));
@@ -3643,7 +3717,7 @@ int main(int argc, char** argv) {
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
                        selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
-                       aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
+                       aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption, viewportCaptureOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
                        assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
@@ -3771,6 +3845,20 @@ int main(int argc, char** argv) {
             launch.metricsWarmupSamples = parser.value(metricsWarmupOption).toInt(&parsed);
             if (launch.metricsOutput.isEmpty() || !parsed || launch.metricsWarmupSamples < 0) {
                 throw std::runtime_error("--metrics-warmup-samples requires --metrics-output and a non-negative integer.");
+            }
+        }
+        if (parser.isSet(viewportCaptureOption)) {
+            launch.viewportCapture = parser.value(viewportCaptureOption);
+            if (!launch.viewportCapture.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive) || launch.hiddenViewport.isEmpty() ||
+                parser.isSet(rebuildOption) || parser.isSet(launchPlayOption) || parser.isSet(cookedCaptureOption) ||
+                parser.isSet(cookedExportOption)) {
+                throw std::runtime_error("--capture-viewport requires a PNG path and a bounded hidden viewport launch.");
+            }
+            for (const auto& option : {metricsOption, performanceOutputOption}) {
+                if (parser.isSet(option) && QFileInfo(parser.value(option)).absoluteFilePath().compare(
+                        QFileInfo(launch.viewportCapture).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
+                    throw std::runtime_error("Use separate paths for the viewport image and performance output.");
+                }
             }
         }
         launch.showPerformance = parser.isSet(statsOption);

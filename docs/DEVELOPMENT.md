@@ -402,6 +402,10 @@ preselect a scenario offered by that scene. Add `--play-game-preview` to start
 Game on launch. Use `--game-aspect=16:9` or `--game-aspect=21:9` to fit Game
 inside the viewport. Scene and asset previews still use the full viewport.
 
+Use **View > Save Viewport Image…** to save a PNG of the Scene, Game, or Asset
+Preview at its native drawable size. For a bounded hidden run, pass
+`--capture-viewport=<file.png>` to save the first presented frame.
+
 For a repeatable capture, `--fixed-delta=<seconds>` gives Game simulation
 and asset preview playback a fixed time per frame. Use `--frames=<count>` to
 exit after that many presented frames without activating the editor window. A bounded run without

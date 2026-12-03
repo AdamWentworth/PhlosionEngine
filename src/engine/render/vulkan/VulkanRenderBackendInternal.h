@@ -13,6 +13,8 @@
 #include "engine/render/WorldPlacedProbeCache.h"
 #include "engine/render/WorldProbeResidency.h"
 #pragma once
+
+#include "engine/render/FrameCapture.h"
 #include "engine/render/WorldDisplay.h"
 #include "engine/render/WorldPreparedResources.h"
 #include "engine/render/WorldPreparedView.h"
@@ -211,9 +213,9 @@ struct VulkanRenderBackendImpl {
     bool transientOverflowLogged = false;
     bool swapchainTransferSourceSupported = false;
     bool screenshotCaptureDeferred = false;
+    engine::render::FrameCaptureState frameCapture;
     bool screenshotCaptureConfigured = false;
     bool screenshotCaptured = false;
-    bool screenshotCopyPending = false;
     int requestedWidth = 1;
     int requestedHeight = 1;
     std::uint32_t currentFrame = 0u;
@@ -723,7 +725,7 @@ struct VulkanRenderBackendImpl {
     void destroyPipelines();
     void configureScreenshotCapture();
     bool recordScreenshotCopy(VkCommandBuffer commandBuffer);
-    void finishScreenshotCapture(VkFence frameFence);
+    void finishScreenshotCapture(VkFence frameFence, bool writeFile);
 
     std::uint32_t findMemoryType(std::uint32_t typeBits,
                                  VkMemoryPropertyFlags required,

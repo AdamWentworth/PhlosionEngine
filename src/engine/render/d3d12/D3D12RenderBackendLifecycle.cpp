@@ -204,11 +204,12 @@ void D3D12RenderBackend::endFrame() {
     flushWorldDrawPackets();
     lastPresentWaitMs_ = 0.0f;
 
-    const bool captureThisFrame =
+    const bool writeScreenshotFile =
         screenshotCaptureConfigured_ &&
         !screenshotCaptureDeferred_ &&
         !screenshotCaptured_ &&
         frameCounter_ >= screenshotFrameTarget_;
+    const bool captureThisFrame = writeScreenshotFile || frameCapture_.pending();
     Microsoft::WRL::ComPtr<ID3D12Resource> screenshotReadbackBuffer;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT screenshotFootprint{};
     int screenshotWidth = 0;
@@ -318,6 +319,7 @@ void D3D12RenderBackend::endFrame() {
 
     if (FAILED(commandList_->Close())) {
         recording_ = false;
+        frameCapture_.complete();
         return;
     }
 
@@ -370,36 +372,30 @@ void D3D12RenderBackend::endFrame() {
                         const D3D12_RANGE writtenRange{0, 0};
                         screenshotReadbackBuffer->Unmap(0, &writtenRange);
 
-                        try {
-                            const std::filesystem::path outPath(screenshotPath_);
-                            if (!outPath.parent_path().empty()) {
-                                std::filesystem::create_directories(outPath.parent_path());
+                        if (writeScreenshotFile) {
+                            try {
+                                const std::filesystem::path outPath(screenshotPath_);
+                                if (!outPath.parent_path().empty()) {
+                                    std::filesystem::create_directories(outPath.parent_path());
+                                }
+                                const int wrote = stbi_write_png(
+                                    outPath.string().c_str(), screenshotWidth, screenshotHeight, 4, rgba.data(), screenshotWidth * 4);
+                                std::ostringstream msg;
+                                msg << "[Screenshot][D3D12] " << (wrote != 0 ? "WROTE " : "FAILED ") << outPath.string()
+                                    << " size=" << screenshotWidth << "x" << screenshotHeight << " frame=" << frameCounter_;
+                                d3d12LifecycleLog().info(msg.str());
+                            } catch (const std::exception& ex) {
+                                d3d12LifecycleLog().error(std::string("[Screenshot][D3D12] FAILED exception=") + ex.what());
                             }
-                            const int wrote = stbi_write_png(
-                                outPath.string().c_str(),
-                                screenshotWidth,
-                                screenshotHeight,
-                                4,
-                                rgba.data(),
-                                screenshotWidth * 4);
-                            std::ostringstream msg;
-                            msg << "[Screenshot][D3D12] "
-                                << (wrote != 0 ? "WROTE " : "FAILED ")
-                                << outPath.string()
-                                << " size=" << screenshotWidth << "x" << screenshotHeight
-                                << " frame=" << frameCounter_;
-                            d3d12LifecycleLog().info(msg.str());
-                        } catch (const std::exception& ex) {
-                            d3d12LifecycleLog().error(
-                                std::string("[Screenshot][D3D12] FAILED exception=") + ex.what());
+                            screenshotCaptured_ = true;
                         }
-
-                        screenshotCaptured_ = true;
+                        frameCapture_.complete({screenshotWidth, screenshotHeight, std::move(rgba)});
                     }
                 }
             }
         }
     }
+    frameCapture_.complete();
 
     if (engine::env::flagEnabled("PHLOSION_D3D12_VALIDATION")) {
         waitForFenceValue(fenceValue_);

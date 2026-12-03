@@ -12,6 +12,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/render/IRenderBackend.h"
+#include "engine/render/FrameCapture.h"
 #include "engine/render/RenderPhaseProfile.h"
 #include "engine/render/IWorldDepthControl.h"
 #include "engine/render/IWorldContactVisibility.h"
@@ -45,7 +46,8 @@ struct SDL_Window;
 struct VulkanRenderBackendImpl;
 
 class VulkanRenderBackend final : public IRenderBackend, public IWorldResourceScope, public IWorldDepthControl, public engine::render::IWorldContactVisibility, public engine::render::IWorldScreenReflection, public engine::render::IWorldLocalReflection, public engine::render::IWorldProbeScheduling, public IWorldDirectionalShadow, public IWorldLocalShadow, public engine::render::IWorldBloom, public engine::render::IWorldSceneRadiance, public engine::render::IWorldDiffuseProbes, public engine::render::IWorldIndirectLighting, public engine::render::IWorldPlanarReflection, public engine::render::IWorldLocalHaze, public engine::render::IWorldPrecipitationLighting, public engine::render::IWorldClouds, public engine::render::IWorldWindField, public engine::render::IWorldParticleLighting,
-                             public engine::render::IWorldLayeredMaterials, public engine::render::IWorldWetSurfaces, public engine::render::IWorldRainMap, public engine::render::IWorldSurfaceBuffer, public engine::render::IWorldLocalShadowCache, public engine::render::IWorldLocalShadowPlan, public engine::render::IWorldShadowScheduling, public engine::render::IRenderPhaseProfile, public engine::render::IRenderCpuPhaseProfile, public engine::render::IWorldPreparedResources, public engine::render::IWorldDeformationPreparation {
+                             public engine::render::IWorldLayeredMaterials, public engine::render::IWorldWetSurfaces, public engine::render::IWorldRainMap, public engine::render::IWorldSurfaceBuffer, public engine::render::IWorldLocalShadowCache, public engine::render::IWorldLocalShadowPlan, public engine::render::IWorldShadowScheduling, public engine::render::IRenderPhaseProfile, public engine::render::IRenderCpuPhaseProfile, public engine::render::IWorldPreparedResources, public engine::render::IWorldDeformationPreparation,
+                             public engine::render::IFrameCapture {
 public:
     engine::render::WorldPreparedResourceToken prepareWorldGeometry(const char*,const WorldMeshVertex*,std::size_t,const std::uint32_t*,std::size_t) override;
     engine::render::WorldPreparedResourceToken prepareWorldMaterial(const WorldTextureData&) override;
@@ -231,6 +233,8 @@ public:
     void beginFrame(float r, float g, float b, float a) override;
     void endFrame() override;
     bool beginScreenshotCaptureSequence() override;
+    bool requestFrameCapture() override;
+    std::optional<engine::render::CapturedFrame> takeFrameCapture() override;
     void onResize(int width, int height) override;
     bool requiresOpenGLContext() const override { return false; }
     bool handlesPresentation() const override { return true; }

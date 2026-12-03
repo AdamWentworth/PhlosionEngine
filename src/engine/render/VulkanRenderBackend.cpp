@@ -100,6 +100,14 @@ bool VulkanRenderBackend::beginScreenshotCaptureSequence() {
     return true;
 }
 
+bool VulkanRenderBackend::requestFrameCapture() {
+    return impl_ && impl_->swapchainTransferSourceSupported && impl_->frameCapture.request();
+}
+
+std::optional<engine::render::CapturedFrame> VulkanRenderBackend::takeFrameCapture() {
+    return impl_ ? impl_->frameCapture.take() : std::nullopt;
+}
+
 void VulkanRenderBackend::setWorldDiffuseProbes(const engine::render::WorldDiffuseProbeUniforms& value) {
     engine::render::WorldPreparedViewBoundary preparedViewBoundary([&] { if (impl_) { impl_->flushWorldDrawPackets(); impl_->preparedWorldViews.invalidate(); } });
     IWorldDiffuseProbes::setWorldDiffuseProbes(value);
