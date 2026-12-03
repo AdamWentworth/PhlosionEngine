@@ -797,6 +797,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtAutomationMetrics.cpp
         src/engine/editor/qt/QtCookManifest.cpp
         src/engine/editor/qt/QtPerformanceComparison.cpp
+        src/engine/editor/qt/QtViewportImageComparison.cpp
         src/engine/editor/qt/QtPerformancePanel.cpp
         src/engine/editor/qt/QtProjectPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
@@ -2128,6 +2129,7 @@ if (PHLOSION_BUILD_TESTS)
             src/engine/editor/qt/QtProjectPlay.cpp
             src/engine/editor/qt/QtScenePlanReview.cpp
             src/engine/editor/qt/QtSceneSourceMonitor.cpp
+            src/engine/editor/qt/QtViewportImageComparison.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
         add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture)
         if (TARGET PhlosionQtRejectedGameplayFixture)

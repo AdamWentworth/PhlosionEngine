@@ -11,6 +11,7 @@
 #include "engine/editor/qt/QtProjectWindow.h"
 #include "engine/editor/qt/QtScenePlanReview.h"
 #include "engine/editor/qt/QtSceneSourceMonitor.h"
+#include "engine/editor/qt/QtViewportImageComparison.h"
 
 #include <QAction>
 #include <QApplication>
@@ -304,6 +305,29 @@ bool reviewTransformPlan(bool save, bool arrangement = false) {
         return false;
     }
     return true;
+}
+
+bool viewportImageComparison() {
+    QImage reference(2, 2, QImage::Format_RGBA8888);
+    reference.fill(QColor(25, 50, 75, 200));
+    QImage candidate = reference;
+    candidate.setPixelColor(0, 1, QColor(25, 50, 75, 192));
+    candidate.setPixelColor(1, 0, QColor(180, 20, 75, 200));
+    const auto result = qt::compareViewportImagePixels(reference, candidate);
+    const auto identical = qt::compareViewportImagePixels(reference, reference);
+    if (result.changedPixels != 2 || result.maximumChannelError != 155 ||
+        result.meanChannelError != 193.0 / 16.0 ||
+        qGray(result.amplified.pixel(0, 1)) != 32 || qGray(result.amplified.pixel(1, 0)) != 255 ||
+        qGray(result.amplified.pixel(0, 0)) != 0 ||
+        identical.changedPixels != 0 || identical.meanChannelError != 0 || identical.maximumChannelError != 0) {
+        return false;
+    }
+    try {
+        qt::compareViewportImagePixels(reference, QImage(1, 2, QImage::Format_RGB888));
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
 }
 
 bool assetBrowser() {
@@ -1344,6 +1368,10 @@ int main(int argc, char** argv) {
     }
     if (!assetBrowser()) {
         std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
+        return 1;
+    }
+    if (!viewportImageComparison()) {
+        std::cerr << "Qt viewport image comparison lost a pixel or channel difference.\n";
         return 1;
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {

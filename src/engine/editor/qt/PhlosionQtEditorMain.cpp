@@ -17,6 +17,7 @@
 #include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
 #include "QtAssetPreview.h"
+#include "QtViewportImageComparison.h"
 #include "QtAutomationMetrics.h"
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
@@ -3340,6 +3341,10 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->addReplayReviewAction(*view);
     auto* capture = view->addAction(QStringLiteral("Save &Viewport Image…"));
     QObject::connect(capture, &QAction::triggered, sceneWindow, &SceneViewport::saveViewportImage);
+    auto* compareImages = view->addAction(QStringLiteral("Compare Viewport &Images…"));
+    QObject::connect(compareImages, &QAction::triggered, &window, [&window, folder = QFileInfo(project.path).absolutePath()] {
+        qt::showViewportImageComparison(window, folder);
+    });
     auto* commands = qt::addProjectCommands(window, runtime,
         [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             sceneWindow->runProjectCommand(id, values);

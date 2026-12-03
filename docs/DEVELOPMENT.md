@@ -412,6 +412,12 @@ Preview at its native drawable size. For a bounded hidden run, pass
 `--capture-viewport-frame=<index>` to choose a later zero-based frame within
 `--frames`. When requested, the metrics report includes the image's frame index.
 
+Use **View > Compare Viewport Images…** to open a reference and candidate PNG.
+For images with matching pixel dimensions, use the wipe or the amplified
+difference view to locate changes. The count and channel error values use the
+decoded RGBA values before amplification. **100%** shows the captured pixels
+at their native scale.
+
 For a repeatable capture, `--fixed-delta=<seconds>` gives Game simulation
 and asset preview playback a fixed time per frame. Use `--frames=<count>` to
 exit after that many presented frames without activating the editor window. A bounded run without
