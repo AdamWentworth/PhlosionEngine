@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -64,6 +65,56 @@ bool validateFields(const SceneTransformTarget& before, const SceneTransform& af
 constexpr auto kStaleObject = "The scene object changed or is unavailable. Inspect it again before editing.";
 
 } // namespace
+
+bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis,
+                           ScenePositionArrangement arrangement, std::string& error) {
+    const bool distribute = arrangement == ScenePositionArrangement::Distribute;
+    if (axis >= 3 || edits.size() < (distribute ? 3u : 2u)) {
+        error = "Choose a position axis and enough objects for the arrangement.";
+        return false;
+    }
+    std::unordered_set<std::string_view> identities;
+    std::vector<SceneTransformEdit*> ordered;
+    ordered.reserve(edits.size());
+    for (auto& edit : edits) {
+        const auto& before = edit.before;
+        if (before.stableId.empty() || !identities.insert(before.stableId).second ||
+            !finite(before.transform.translation) || !editorProjectLayoutCanTranslateAxis(before.capabilities, axis)) {
+            error = "Each selected object needs a distinct identity and an editable position on this axis.";
+            return false;
+        }
+        ordered.push_back(&edit);
+    }
+    std::ranges::sort(ordered, [axis](const auto* a, const auto* b) {
+        const auto left = a->before.transform.translation[axis];
+        const auto right = b->before.transform.translation[axis];
+        return left == right ? a->before.stableId < b->before.stableId : left < right;
+    });
+    const auto minimum = static_cast<double>(ordered.front()->before.transform.translation[axis]);
+    const auto maximum = static_cast<double>(ordered.back()->before.transform.translation[axis]);
+    double aligned = 0.0;
+    switch (arrangement) {
+    case ScenePositionArrangement::AlignMinimum: aligned = minimum; break;
+    case ScenePositionArrangement::AlignCenter: aligned = std::midpoint(minimum, maximum); break;
+    case ScenePositionArrangement::AlignMaximum: aligned = maximum; break;
+    case ScenePositionArrangement::Distribute: break;
+    default:
+        error = "Choose a scene arrangement.";
+        return false;
+    }
+    const auto last = ordered.size() - 1;
+    const auto spacing = (maximum - minimum) / static_cast<double>(last);
+    for (std::size_t index = 0; index < ordered.size(); ++index) {
+        auto& edit = *ordered[index];
+        edit.after = edit.before.transform;
+        if (!distribute || (index != 0 && index != last)) {
+            const auto position = distribute ? std::fma(spacing, static_cast<double>(index), minimum) : aligned;
+            edit.after.translation[axis] = static_cast<float>(position);
+        }
+    }
+    error.clear();
+    return true;
+}
 
 void EditorSceneTransforms::sceneOpened() {
     pending_.reset();

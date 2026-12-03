@@ -48,6 +48,13 @@ struct SceneTransformEdit {
     SceneTransform after;
 };
 
+enum class ScenePositionArrangement { AlignMinimum, AlignCenter, AlignMaximum, Distribute };
+
+// Build an arrangement from the original object positions in a shared coordinate system.
+// On failure, leave the proposed edits untouched.
+bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis,
+                           ScenePositionArrangement arrangement, std::string& error);
+
 enum class SceneTransformPreview { Unchanged, Updated, Rejected };
 
 // One per project runtime, on its owning thread. The runtime owns persistence

@@ -119,6 +119,39 @@ void testValidation() {
           "a batch validated against an ambiguous stable ID");
 }
 
+void testPositionArrangement() {
+    const auto entry = [](std::string id, float coordinate) {
+        const SceneTransform original{.translation = {coordinate, 3.0f, -2.0f},
+            .rotationDegrees = {10.0f, 12.0f, 15.0f}, .scale = {2.0f, 1.0f, 1.0f}, .suppressed = true};
+        return SceneTransformEdit{{std::move(id), original, EditorProjectLayoutTranslate, 1}, original};
+    };
+    std::array edits{entry("second", -4.0f), entry("last", 8.0f), entry("first", -4.0f), entry("third", 0.0f)};
+    std::string error;
+    check(arrangeScenePositions(edits, 0, ScenePositionArrangement::Distribute, error) && error.empty(),
+          "could not distribute editable object origins");
+    const std::array expected{0.0f, 8.0f, -4.0f, 4.0f};
+    for (std::size_t index = 0; index < edits.size(); ++index) {
+        auto transform = edits[index].before.transform;
+        transform.translation[0] = expected[index];
+        check(edits[index].after == transform, "distribution changed an endpoint, tie order or another transform field");
+    }
+    for (const auto& [arrangement, value] : std::array{
+            std::pair{ScenePositionArrangement::AlignMinimum, -4.0f},
+            std::pair{ScenePositionArrangement::AlignCenter, 2.0f},
+            std::pair{ScenePositionArrangement::AlignMaximum, 8.0f}}) {
+        check(arrangeScenePositions(edits, 0, arrangement, error), "could not align editable object origins");
+        for (const auto& edit : edits) {
+            check(edit.after.translation[0] == value, "alignment reused a previously proposed position");
+        }
+    }
+    const auto proposed = edits[0].after;
+    edits[3].before.capabilities |= EditorProjectLayoutLockTranslationX;
+    check(!arrangeScenePositions(edits, 0, ScenePositionArrangement::AlignMinimum, error) &&
+          !error.empty() && edits[0].after == proposed, "arrangement changed a proposal with a locked axis");
+    check(!arrangeScenePositions(std::span(edits).first(2), 0, ScenePositionArrangement::Distribute, error) &&
+          edits[0].after == proposed, "arrangement distributed fewer than three objects");
+}
+
 void testFixture(const std::filesystem::path& module, const std::filesystem::path& testRoot) {
     DynamicLibrary library;
     std::string error;
@@ -308,6 +341,7 @@ int main(int argc, char** argv) {
             testFixture(argv[1], argv[2]);
         } else {
             testValidation();
+            testPositionArrangement();
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

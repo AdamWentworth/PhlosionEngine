@@ -5,7 +5,7 @@
 #include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtCookManifest.h"
-#include "engine/editor/qt/QtGroupTranslation.h"
+#include "engine/editor/qt/QtGroupTransform.h"
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
@@ -191,6 +191,41 @@ bool groupTranslation(bool save, bool previewSupport) {
         {true, false, true}, edits, commands);
     return inspected && saved == save && !commands.hasPreview() && !runtime.draft &&
         runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? moved : GroupRuntime::original);
+}
+
+bool groupArrangement(bool save, bool previewSupport) {
+    GroupRuntime runtime;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
+    const auto first = commands.inspect("first").value();
+    const auto second = commands.inspect("second").value();
+    std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
+    constexpr GroupRuntime::Positions centered{{{0.5f, 2.f, -3.f}, {0.5f, 2.f, 3.f}}};
+    constexpr GroupRuntime::Positions aligned{{{0.f, 2.f, 3.f}, {1.f, 2.f, 3.f}}};
+    QMainWindow window;
+    bool inspected = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto fields = dialog->findChildren<QComboBox*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!buttons || fields.size() != 2 || fields[0]->count() != 2 || fields[0]->itemText(1) != QStringLiteral("Z") ||
+            fields[1]->count() != 3 || (previewSupport ? runtime.draft != centered : runtime.draft.has_value())) {
+            dialog->reject();
+            return;
+        }
+        fields[0]->setCurrentIndex(1);
+        fields[1]->setCurrentIndex(2);
+        inspected = runtime.saved == GroupRuntime::original && runtime.saves == 0 &&
+            (previewSupport ? runtime.draft == aligned : !runtime.draft);
+        buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    const bool saved = qt::showArrangeSelectionDialog(window, QStringLiteral("Fixture metres"),
+        {true, false, true}, edits, commands);
+    return inspected && saved == save && !commands.hasPreview() && !runtime.draft &&
+        runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? aligned : GroupRuntime::original);
 }
 
 bool reviewTransformPlan(bool save) {
@@ -1060,6 +1095,10 @@ int main(int argc, char** argv) {
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
+        return 1;
+    }
+    if (!groupArrangement(false, true) || !groupArrangement(true, true) || !groupArrangement(true, false)) {
+        std::cerr << "Qt group arrangement failed to respect axes, preview, discard, or save the selection.\n";
         return 1;
     }
     if (!reviewTransformPlan(false) || !reviewTransformPlan(true)) {

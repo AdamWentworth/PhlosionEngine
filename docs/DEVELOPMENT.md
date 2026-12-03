@@ -356,6 +356,10 @@ when all selected objects support translation in the same coordinate system
 and the project supports saving a batch. Projects with batch preview show the
 offsets in the Scene viewport before saving. **Cancel** discards the preview.
 **Move Objects** saves all offsets together, and one undo restores the selection.
+**Edit > Arrange Selected Objects** aligns object origins to the minimum,
+midpoint, or maximum along a shared editable axis. With at least three
+objects, it can space their origins evenly while keeping both endpoints.
+The arrangement uses the same preview, save, and undo workflow as translation.
 When every selected object supports visibility edits, the Inspector's
 **Enabled in Scene** checkbox also edits the selection in one save. A mixed
 checkbox enables the group on the first click. Undo restores each object's

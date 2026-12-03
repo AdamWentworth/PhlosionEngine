@@ -19,7 +19,7 @@
 #include "QtAutomationMetrics.h"
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
-#include "QtGroupTranslation.h"
+#include "QtGroupTransform.h"
 #include "QtPerformancePanel.h"
 #include "QtProjectCommands.h"
 #include "QtProjectPlay.h"
@@ -847,16 +847,18 @@ public:
         refreshPlacementControls();
     }
 
-    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& reviewPlan,
-                           QAction& reviewPlacement) {
+    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
+                           QAction& reviewPlan, QAction& reviewPlacement) {
         duplicate_ = &duplicate;
         remove_ = &remove;
         translateSelection_ = &translateSelection;
+        arrangeSelection_ = &arrangeSelection;
         reviewPlan_ = &reviewPlan;
         reviewPlacement_ = &reviewPlacement;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
-        connect(&translateSelection, &QAction::triggered, this, &SceneViewport::translateSelectedObjects);
+        connect(&translateSelection, &QAction::triggered, this, [this] { editSelectedPositions(false); });
+        connect(&arrangeSelection, &QAction::triggered, this, [this] { editSelectedPositions(true); });
         connect(&reviewPlan, &QAction::triggered, this, &SceneViewport::reviewTransformPlan);
         connect(&reviewPlacement, &QAction::triggered, this, &SceneViewport::reviewAssetPlacement);
         refreshPlacementControls();
@@ -2024,17 +2026,17 @@ private:
         showMessage(saved ? QStringLiteral("Object duplicated and saved.") : QString::fromStdString(error), 5000);
     }
 
-    struct TranslationSelection {
+    struct PositionSelection {
         QString coordinateSystem;
         std::array<bool, 3> editableAxes{true, true, true};
     };
 
-    std::optional<TranslationSelection> translationSelection() const {
+    std::optional<PositionSelection> positionSelection() const {
         if (!project_.applySceneTransforms || selectedIds_.size() < 2) {
             return std::nullopt;
         }
         std::string coordinateSystem;
-        TranslationSelection selection;
+        PositionSelection selection;
         qsizetype eligible = 0;
         const auto count = runtime_.layoutObjectCount();
         for (std::size_t index = 0; index < count; ++index) {
@@ -2064,9 +2066,9 @@ private:
         return selection;
     }
 
-    void translateSelectedObjects() {
+    void editSelectedPositions(bool arrange) {
         cancelDrag();
-        const auto selection = translationSelection();
+        const auto selection = positionSelection();
         if (!editingScene() || !selection) {
             return;
         }
@@ -2082,10 +2084,13 @@ private:
             edits.push_back({std::move(*target), transform});
         }
 
-        if (qt::showTranslateSelectionDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_)) {
+        const auto showDialog = arrange ? qt::showArrangeSelectionDialog : qt::showTranslateSelectionDialog;
+        if (showDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_)) {
             refreshHierarchy();
             refreshPlacementControls();
-            showMessage(QStringLiteral("Moved %1 objects and saved the scene.").arg(edits.size()), 5000);
+            const auto operation = arrange ? QStringLiteral("Arranged %1 objects and saved the scene.")
+                                           : QStringLiteral("Moved %1 objects and saved the scene.");
+            showMessage(operation.arg(edits.size()), 5000);
         }
     }
 
@@ -2251,8 +2256,10 @@ private:
                                                     : QStringLiteral("De&lete Object"));
             remove_->setEnabled(editing && canDeleteSelection());
         }
-        if (translateSelection_) {
-            translateSelection_->setEnabled(editing && translationSelection().has_value());
+        if (translateSelection_ && arrangeSelection_) {
+            const bool editablePositions = editing && positionSelection().has_value();
+            translateSelection_->setEnabled(editablePositions);
+            arrangeSelection_->setEnabled(editablePositions);
         }
         if (reviewPlan_) {
             reviewPlan_->setEnabled(editing && runtime_.layoutObjectCount() > 0);
@@ -2792,6 +2799,7 @@ private:
     QPointer<QAction> duplicate_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
+    QPointer<QAction> arrangeSelection_;
     QPointer<QAction> reviewPlan_;
     QPointer<QAction> reviewPlacement_;
     QPointer<QMenu> sceneCameraMenu_;
@@ -2943,6 +2951,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* duplicate = edit->addAction(QStringLiteral("&Duplicate Object"));
     auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
     auto* translateSelection = edit->addAction(QStringLiteral("&Translate Selected Objects…"));
+    auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
     auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
     auto* reviewPlacement = edit->addAction(QStringLiteral("Review Asset &Placement…"));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
@@ -2988,7 +2997,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *reviewPlan, *reviewPlacement);
+    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement);
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);
