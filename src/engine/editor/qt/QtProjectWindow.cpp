@@ -18,11 +18,13 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressDialog>
@@ -214,6 +216,125 @@ public:
     }
 };
 
+QString commandLabel(const QString& menuText) {
+    QString label;
+    for (qsizetype index = 0; index < menuText.size(); ++index) {
+        const auto character = menuText[index];
+        if (character != u'&') {
+            label.append(character);
+        } else if (index + 1 < menuText.size() && menuText[index + 1] == u'&') {
+            label.append(character);
+            ++index;
+        }
+    }
+    return label;
+}
+
+struct WorkspaceCommand {
+    QPointer<QAction> action;
+    QString path;
+    QString shortcut;
+};
+
+void collectWorkspaceCommands(const QList<QAction*>& actions, const QString& menuPath,
+                              const QAction* palette, std::vector<WorkspaceCommand>& commands) {
+    for (auto* action : actions) {
+        if (action == palette || !action->isEnabled() || !action->isVisible() || action->isSeparator()) {
+            continue;
+        }
+        const auto label = commandLabel(action->text());
+        if (label.isEmpty()) {
+            continue;
+        }
+        const auto path = menuPath.isEmpty() ? label : menuPath + QStringLiteral(" › ") + label;
+        if (const auto* menu = action->menu()) {
+            collectWorkspaceCommands(menu->actions(), path, palette, commands);
+        } else {
+            commands.push_back({action, path, action->shortcut().toString(QKeySequence::NativeText)});
+        }
+    }
+}
+
+class CommandSearch final : public QLineEdit {
+public:
+    CommandSearch(QListWidget& results, QWidget& parent) : QLineEdit(&parent), results_(results) {}
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->modifiers() == Qt::NoModifier && results_.count() > 0 &&
+            (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
+            const int step = event->key() == Qt::Key_Up ? -1 : 1;
+            results_.setCurrentRow(std::clamp(results_.currentRow() + step, 0, results_.count() - 1));
+            event->accept();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+
+private:
+    QListWidget& results_;
+};
+
+void findWorkspaceCommand(ProjectWindow& window, const QAction& palette) {
+    std::vector<WorkspaceCommand> commands;
+    collectWorkspaceCommands(window.menuBar()->actions(), {}, &palette, commands);
+    QDialog dialog(&window);
+    dialog.setWindowTitle(QStringLiteral("Find Command"));
+    dialog.resize(580, 390);
+    QVBoxLayout layout(&dialog);
+    auto* results = new QListWidget(&dialog);
+    results->setAccessibleName(QStringLiteral("Available commands"));
+    results->setUniformItemSizes(true);
+    auto* search = new CommandSearch(*results, dialog);
+    search->setAccessibleName(QStringLiteral("Search commands"));
+    search->setPlaceholderText(QStringLiteral("Search commands"));
+    search->setClearButtonEnabled(true);
+    auto* empty = new QLabel(QStringLiteral("No matching commands."), &dialog);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    auto* run = buttons->button(QDialogButtonBox::Ok);
+    run->setText(QStringLiteral("Run"));
+    layout.addWidget(search);
+    layout.addWidget(results, 1);
+    layout.addWidget(empty);
+    layout.addWidget(buttons);
+    const auto filter = [&](const QString& query) {
+        const auto words = query.simplified().split(u' ', Qt::SkipEmptyParts);
+        results->clear();
+        for (std::size_t index = 0; index < commands.size(); ++index) {
+            const auto& command = commands[index];
+            const auto text = command.path + u' ' + command.shortcut;
+            if (!std::ranges::all_of(words, [&](const auto& word) { return text.contains(word, Qt::CaseInsensitive); })) {
+                continue;
+            }
+            auto* item = new QListWidgetItem(command.path, results);
+            item->setData(Qt::UserRole, static_cast<qulonglong>(index));
+            item->setToolTip(command.shortcut);
+        }
+        results->setCurrentRow(results->count() > 0 ? 0 : -1);
+        empty->setVisible(results->count() == 0);
+        run->setEnabled(results->count() > 0);
+    };
+    const auto accept = [&] {
+        if (results->currentItem()) {
+            dialog.accept();
+        }
+    };
+    QObject::connect(search, &QLineEdit::textChanged, &dialog, filter);
+    QObject::connect(search, &QLineEdit::returnPressed, &dialog, accept);
+    QObject::connect(results, &QListWidget::itemActivated, &dialog, accept);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    filter({});
+    search->setFocus();
+    if (dialog.exec() == QDialog::Accepted) {
+        const auto index = results->currentItem()->data(Qt::UserRole).toULongLong();
+        const auto& selected = commands.at(static_cast<std::size_t>(index)).action;
+        if (selected && selected->isEnabled() && selected->isVisible()) {
+            selected->trigger();
+        }
+    }
+}
+
 } // namespace
 
 ProjectWindow::ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace)
@@ -267,16 +388,25 @@ QAction& ProjectWindow::addFocusAction(QMenu& menu, const QString& label, const 
         }
         target.setFocus(Qt::ShortcutFocusReason);
     });
-    focusActions_.push_back(action);
+    workspaceShortcuts_.push_back(action);
     return *action;
 }
 
-bool ProjectWindow::focusFromViewport(const QKeyEvent& event) {
+QAction& ProjectWindow::addCommandPaletteAction(QMenu& view) {
+    auto* action = view.addAction(QStringLiteral("Find &Command…"));
+    action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+    action->setAutoRepeat(false);
+    connect(action, &QAction::triggered, this, [this, action] { findWorkspaceCommand(*this, *action); });
+    workspaceShortcuts_.push_back(action);
+    return *action;
+}
+
+bool ProjectWindow::triggerWorkspaceShortcut(const QKeyEvent& event) {
     const QKeySequence key(event.keyCombination());
-    const auto match = std::ranges::find_if(focusActions_, [&](const auto* action) {
+    const auto match = std::ranges::find_if(workspaceShortcuts_, [&](const auto* action) {
         return action->isEnabled() && action->shortcut() == key;
     });
-    if (match == focusActions_.end()) {
+    if (match == workspaceShortcuts_.end()) {
         return false;
     }
     if (!event.isAutoRepeat()) {

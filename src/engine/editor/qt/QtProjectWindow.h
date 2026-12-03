@@ -37,7 +37,8 @@ public:
     QAction& addResetDockLayoutAction(QMenu& view);
     QAction& addFocusAction(QMenu& menu, const QString& label, const QKeySequence& shortcut,
                             QWidget& target, QDockWidget* dock = nullptr);
-    bool focusFromViewport(const QKeyEvent& event);
+    QAction& addCommandPaletteAction(QMenu& view);
+    bool triggerWorkspaceShortcut(const QKeyEvent& event);
     void restoreWorkspace();
     void recordProjectOpened();
     void recordScenePresented(const QString& scene);
@@ -66,7 +67,7 @@ private:
     QString projectKey_;
     QMenu* recentProjects_ = nullptr;
     QAction* reloadScene_ = nullptr;
-    std::vector<QAction*> focusActions_;
+    std::vector<QAction*> workspaceShortcuts_;
     std::function<void()> beforeClose_;
     bool rememberWorkspace_;
     bool projectOpened_ = false;

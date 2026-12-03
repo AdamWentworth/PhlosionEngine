@@ -198,7 +198,9 @@ The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. **View > Focus** moves the keyboard between the viewport
 (Ctrl+Shift+F6), Hierarchy (Ctrl+Shift+F7), Inspector (Ctrl+Shift+F8), and
 Asset Browser search (Ctrl+Shift+F9). The dock shortcuts also reveal hidden
-docks. Use **Edit > Preferences > Rendering** to change the renderer
+docks. Use **View > Find Command** or Ctrl+Shift+P to search available menu
+commands. Use the arrow keys to move through the matches and Enter to run one.
+Use **Edit > Preferences > Rendering** to change the renderer
 for the current project. **Auto** uses the project's enrollment order and
 tries the remaining enrolled backends if initialization fails. A successful
 switch reopens the active scene with its camera, selection, and dock layout,

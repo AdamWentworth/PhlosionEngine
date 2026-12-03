@@ -1467,7 +1467,7 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (workspace_ && workspace_->focusFromViewport(*event)) {
+        if (workspace_ && workspace_->triggerWorkspaceShortcut(*event)) {
             event->accept();
         } else if (workspace_ && event->matches(QKeySequence::Open)) {
             workspace_->openProjectDialog();
@@ -3032,6 +3032,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         *inspectorScroll, inspectorDock);
     window.addFocusAction(*focus, QStringLiteral("&Asset Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
         *assets->widget(), assets);
+    window.addCommandPaletteAction(*view);
     auto* commands = qt::addProjectCommands(window, runtime,
         [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             sceneWindow->runProjectCommand(id, values);

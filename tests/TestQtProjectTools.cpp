@@ -1023,12 +1023,57 @@ bool workspaceFocusShortcuts(const QString& fixture) {
     const QKeyEvent gameKey(QEvent::KeyPress, Qt::Key_F9, Qt::NoModifier);
     const QKeyEvent focusKey(QEvent::KeyPress, Qt::Key_F9, modifiers);
     const QKeyEvent repeatedKey(QEvent::KeyPress, Qt::Key_F9, modifiers, {}, true);
-    if (window.focusFromViewport(gameKey) || !window.focusFromViewport(repeatedKey) || !panel->isHidden()
-        || !window.focusFromViewport(focusKey) || panel->isHidden() || window.focusWidget() != search) {
+    if (window.triggerWorkspaceShortcut(gameKey) || !window.triggerWorkspaceShortcut(repeatedKey) || !panel->isHidden()
+        || !window.triggerWorkspaceShortcut(focusKey) || panel->isHidden() || window.focusWidget() != search) {
         return false;
     }
     returnToViewport.trigger();
     return window.focusWidget() == viewport;
+}
+
+bool workspaceCommandPalette(const QString& fixture) {
+    qt::ProjectWindow window(fixture, QStringLiteral("Fixture"), {}, false);
+    auto* tools = window.menuBar()->addMenu(QStringLiteral("&Tools"));
+    auto* frameViewport = tools->addAction(QStringLiteral("&Frame Viewport"));
+    auto* frameSelection = tools->addAction(QStringLiteral("Frame && Select"));
+    tools->addAction(QStringLiteral("Frame Disabled"))->setEnabled(false);
+    tools->addAction(QStringLiteral("Frame Hidden"))->setVisible(false);
+    auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
+    window.addCommandPaletteAction(*view);
+    int invoked = 0;
+    QObject::connect(frameViewport, &QAction::triggered, &window, [&] { invoked = 1; });
+    QObject::connect(frameSelection, &QAction::triggered, &window, [&] { invoked = 2; });
+    bool filtered = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) {
+            return;
+        }
+        auto* search = dialog->findChild<QLineEdit*>();
+        auto* results = dialog->findChild<QListWidget*>();
+        if (!search || !results) {
+            dialog->reject();
+            return;
+        }
+        search->setText(QStringLiteral("tools frame"));
+        if (results->count() != 2 || results->currentRow() != 0) {
+            dialog->reject();
+            return;
+        }
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+        QApplication::sendEvent(search, &down);
+        filtered = results->currentItem()->text() == QStringLiteral("Tools › Frame & Select");
+        QKeyEvent accept(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(search, &accept);
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            dialog->reject();
+        }
+    });
+    const QKeyEvent gameKey(QEvent::KeyPress, Qt::Key_P, Qt::NoModifier);
+    const QKeyEvent paletteKey(QEvent::KeyPress, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    return !window.triggerWorkspaceShortcut(gameKey) && window.triggerWorkspaceShortcut(paletteKey) && filtered && invoked == 2;
 }
 
 bool sceneCameraBookmarks(const QString& fixture) {
@@ -1133,6 +1178,10 @@ int main(int argc, char** argv) {
     }
     if (!workspaceFocusShortcuts(app.arguments().value(1))) {
         std::cerr << "Qt workspace focus did not reveal the dock or return focus to the viewport.\n";
+        return 1;
+    }
+    if (!workspaceCommandPalette(app.arguments().value(1))) {
+        std::cerr << "Qt command search did not find actionable menu commands or handle keyboard selection.\n";
         return 1;
     }
     if (!sceneCameraBookmarks(app.arguments().value(1))) {
