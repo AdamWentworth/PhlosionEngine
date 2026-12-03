@@ -96,11 +96,14 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     requested = [{"object_id": object_id, "update": {"translation": [x, 0.25, 0], "suppressed": False}}
                  for object_id, x in zip(ids, (1.625, 2.5), strict=True)]
     tool = binary / f"PhlosionSceneEdit{executable_suffix}"
+    project_environment = root / "scene environment.json"
+    project_environment.write_text(json.dumps({"PHLOSION_FIXTURE_CASE": "a-frame0", "PHLOSION_FIXTURE_LOGICAL_FRAME": None}),
+                                   encoding="utf-8")
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
-                 "--project", str(descriptor), "--scene", "fixture/scene"]
+                 "--project", str(descriptor), "--scene", "fixture/scene", "--environment-file", str(project_environment)]
     read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews", "list_project_commands",
                   "prepare_transforms", "prepare_arrangement", "prepare_asset_placement"}
-    environment = None
+    environment = {"PHLOSION_FIXTURE_CASE": "not-an-authored-case", "PHLOSION_FIXTURE_LOGICAL_FRAME": "invalid"}
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
             shutil.copy2(binary / f"{name}{executable_suffix}", root)
@@ -110,11 +113,11 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         if sys.platform == "win32":
             for name in ("dxcompiler.dll", "dxil.dll"):
                 shutil.copy2(binary / name, root)
-            environment = {"PATH": os.pathsep.join((str(binary), os.environ.get("PATH", "")))}
+            environment["PATH"] = os.pathsep.join((str(binary), os.environ.get("PATH", "")))
         elif sys.platform == "linux":
             names = ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER",
                      "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES")
-            environment = {name: os.environ[name] for name in names if name in os.environ}
+            environment.update({name: os.environ[name] for name in names if name in os.environ})
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
     cooked_baseline = {}

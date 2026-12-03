@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -187,6 +188,25 @@ def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[st
     return completed.stdout
 
 
+def native_environment(source: Path | None) -> dict[str, str]:
+    environment = dict(os.environ)
+    if source is None:
+        return environment
+    bindings = json.loads(source.read_text(encoding="utf-8-sig"))
+    if not isinstance(bindings, dict):
+        raise ValueError("The environment file must contain a JSON object.")
+    for key, value in bindings.items():
+        if not key or "=" in key or "\0" in key or (
+                value is not None and (not isinstance(value, str) or "\0" in value)):
+            raise ValueError("The environment file requires valid variable names and string or null values.")
+        name = key.upper() if sys.platform == "win32" else key
+        if value is None:
+            environment.pop(name, None)
+        else:
+            environment[name] = value
+    return environment
+
+
 @dataclass(frozen=True)
 class SceneCommand:
     executable: Path
@@ -195,10 +215,11 @@ class SceneCommand:
     scene_id: str
     working_directory: Path
     timeout: float
+    environment: dict[str, str]
 
     def run(self, *arguments: str) -> dict[str, Any]:
         command = [str(self.executable), f"--project={self.project}", f"--scene={self.scene_id}", *arguments]
-        output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command")
+        output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command", self.environment)
         reports = [line[len(REPORT_PREFIX):] for line in output.splitlines()
                    if line.startswith(REPORT_PREFIX)]
         if len(reports) != 1:
@@ -259,7 +280,7 @@ class SceneCommand:
                         f"--performance-output={output}"]
             if game_preview is not None:
                 command += [f"--game-preview={game_preview}", "--game-aspect=16:9", "--play-game-preview"]
-            environment = dict(os.environ)
+            environment = self.environment.copy()
             environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
             run_native(command, self.working_directory, self.timeout, (QT_REPORT_PREFIX, QT_SCENE_REPORT_PREFIX),
                        "Qt performance recording", environment)
@@ -299,7 +320,7 @@ class SceneCommand:
             command = self.qt_command(editor, renderer, temp, width, height, frames, camera)
             command.append(f"--metrics-output={metrics}")
             timeout = self.timeout
-            environment = dict(os.environ)
+            environment = self.environment.copy()
             environment.pop("PHLOSION_BACKEND_SCREENSHOT_PATH", None)
             if cooked:
                 command += [f"--cook-and-capture={snapshot.with_suffix('')}", "--cook-manifest",
@@ -543,6 +564,7 @@ def main() -> None:
     parser.add_argument("--scene", required=True, help="Stable scene ID.")
     parser.add_argument("--qt-editor", type=Path, help="Path to PhlosionQtEditor to enable viewport capture.")
     parser.add_argument("--working-directory", type=Path, help="Native scene tool working directory.")
+    parser.add_argument("--environment-file", type=Path, help="Project environment overrides for native tools as JSON.")
     parser.add_argument("--timeout", default=120.0, type=float, help="Native scene tool timeout in seconds.")
     parser.add_argument("--allow-write", action="store_true", help="Expose the guarded scene save tool.")
     args = parser.parse_args()
@@ -565,9 +587,10 @@ def main() -> None:
         qt_editor = args.qt_editor.resolve(strict=True) if args.qt_editor else None
         if qt_editor is not None and not qt_editor.is_file():
             raise ValueError("The Qt editor must be an executable file.")
+        environment = native_environment(args.environment_file)
     except (OSError, TypeError, ValueError, KeyError) as error:
         parser.error(str(error))
-    scene = SceneCommand(executable, project, project_id, args.scene, working_dir, args.timeout)
+    scene = SceneCommand(executable, project, project_id, args.scene, working_dir, args.timeout, environment)
     play = descriptor.get("cook_and_play")
     startup = descriptor.get("startup_scene")
     startup_id = startup.get("scene_id") if isinstance(startup, dict) else None

@@ -32,7 +32,10 @@ fixture/scene
 
 The bridge uses the project directory as the scene tool's working directory.
 Set `--working-directory` if the project uses a separate content working
-directory. Use a project and plugin you trust to run locally.
+directory. Use `--environment-file` to give the terminal tool and Qt the same
+prepared project paths or renderer settings. The JSON file maps environment
+variable names to strings. Use `null` to clear an inherited value. Use a
+project, plugin, and environment file you trust to run locally.
 
 ## Inspect and edit
 
