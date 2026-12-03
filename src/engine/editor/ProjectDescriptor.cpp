@@ -422,6 +422,10 @@ bool parseProjectDescriptor(
                     playJson.value("description", std::string{});
                 configuration.executable =
                     playJson.at("executable").get<std::string>();
+                const std::filesystem::path linuxExecutable = playJson.value("linux_executable", std::string{});
+                if (!linuxExecutable.empty() && !isPortableRelativePath(linuxExecutable)) {
+                    return fail("Play configuration linux_executable must be a portable relative path.", outError);
+                }
                 configuration.workingDirectory =
                     playJson.value(
                         "working_directory",
@@ -447,6 +451,11 @@ bool parseProjectDescriptor(
                         "Play configurations require an id, display name, portable relative executable, and portable relative working directory.",
                         outError);
                 }
+#ifdef __linux__
+                if (!linuxExecutable.empty()) {
+                    configuration.executable = linuxExecutable;
+                }
+#endif
                 const auto duplicate = std::find_if(
                     parsed.playConfigurations.begin(),
                     parsed.playConfigurations.end(),

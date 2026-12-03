@@ -514,6 +514,9 @@ launch profiles. A profile can build a CMake target first. **Play Output**
 shows the compiler output, and **Stop** cancels an in-progress build.
 Qt passes the configured arguments, working directory, and environment to the
 game, including the current renderer for a `{renderer}` environment value.
+Use `linux_executable` to select a different project-relative path on Linux.
+`{config}` selects the active editor build configuration in either executable
+path.
 Launching a standalone game pauses the embedded preview. The standalone game
 can keep running after the editor closes.
 

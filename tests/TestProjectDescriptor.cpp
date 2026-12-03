@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 bool test_project_descriptor_contract(std::string& outFail) {
     constexpr char kProject[] = R"({
@@ -270,6 +271,28 @@ bool test_project_descriptor_contract(std::string& outFail) {
         outFail =
             "play executable resolution failed: " + error +
             " path=" + executablePath.generic_string();
+        return false;
+    }
+
+    constexpr std::string_view linuxRuntime = ".phlosion/editor/{config}/TestGame";
+    std::string platformJson(kProject);
+    platformJson.insert(platformJson.find("\"working_directory\""),
+        "\"linux_executable\": \"" + std::string(linuxRuntime) + "\", ");
+    engine::editor::ProjectDescriptor portableProject;
+#ifdef __linux__
+    const auto platformRuntime = projectRoot / ".phlosion/editor/Debug/TestGame";
+#else
+    const auto platformRuntime = projectRoot / "build/Debug/TestGame.exe";
+#endif
+    if (!engine::editor::parseProjectDescriptor(platformJson, portableProject, &error) ||
+        !engine::editor::resolvePlayExecutablePath(descriptorPath, portableProject.playConfigurations.front(),
+                                                  "Debug", executablePath, &error) || executablePath != platformRuntime) {
+        outFail = "platform play executable resolution failed: " + error;
+        return false;
+    }
+    platformJson.replace(platformJson.find(linuxRuntime), linuxRuntime.size(), "../outside");
+    if (engine::editor::parseProjectDescriptor(platformJson, portableProject, &error)) {
+        outFail = "descriptor accepted a Linux play executable outside the project";
         return false;
     }
 
