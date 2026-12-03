@@ -194,12 +194,18 @@ std::array<float, 3> parseCameraPoint(const QCommandLineParser& parser, const QC
     return point;
 }
 
+class SavedSceneRejected : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Project {
 public:
     Project(const std::filesystem::path& descriptorPath, std::string_view requestedRenderer,
             std::string_view startupScene, bool copyModules, ProjectModuleCopies copies = {},
-            bool savedRenderer = false, std::string_view rememberedScene = {})
-        : path(descriptorPath), moduleCopies_(std::move(copies)) {
+            bool savedRenderer = false, std::string_view rememberedScene = {},
+            EditorClock::time_point start = EditorClock::now())
+        : startupBegan(start), path(descriptorPath), moduleCopies_(std::move(copies)) {
         std::string error;
         std::filesystem::path scenePath;
         std::filesystem::path pluginPath;
@@ -282,9 +288,16 @@ public:
             .projectRoot = projectRoot_.c_str(),
             .startupScenePath = scenePath_.c_str()
         };
+        const auto sceneOpenFailure = [&](std::string_view fallback) {
+            const auto message = error.empty() ? std::string(fallback) : error;
+            if (restoreScene && descriptor.startupSceneId != defaultSceneId) {
+                throw SavedSceneRejected(message);
+            }
+            throw std::runtime_error("Could not open scene " + descriptor.startupSceneId + ". " + message);
+        };
         const auto runtimeStarted = EditorClock::now();
         if (!runtime_->open(context, &error)) {
-            throw std::runtime_error(error);
+            sceneOpenFailure("The editor plugin could not open the project scene.");
         }
         startup.projectRuntimeOpenMs = elapsedMilliseconds(runtimeStarted);
         if (!descriptor.assetPreviewPlugin.library.empty()) {
@@ -299,7 +312,7 @@ public:
                                                        PHLOSION_EDITOR_BUILD_CONFIGURATION);
             const auto previewStarted = EditorClock::now();
             if (!assetRuntime_->open(context, &error)) {
-                throw std::runtime_error(error.empty() ? "The asset-preview plugin could not open the project." : error);
+                sceneOpenFailure("The asset-preview plugin could not open the project.");
             }
             startup.assetRuntimeOpenMs = elapsedMilliseconds(previewStarted);
         }
@@ -364,7 +377,7 @@ public:
         return runtime_->openScene(context, &error);
     }
 
-    const EditorClock::time_point startupBegan = EditorClock::now();
+    const EditorClock::time_point startupBegan;
     qt::StartupTimings startup;
     ProjectDescriptor descriptor;
     std::string defaultSceneId;
@@ -3258,8 +3271,25 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     const auto rememberedScene = interactive && startupScene.empty() && launch.gamePreview.isEmpty()
         ? qt::savedStartupScene(descriptorPath, paths.stateDirectory).toStdString()
         : std::string{};
-    auto project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
-                                             ProjectModuleCopies{}, readPreference, rememberedScene);
+    const auto projectStarted = EditorClock::now();
+    std::unique_ptr<Project> project;
+    QString sceneRecovery;
+    try {
+        project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
+            ProjectModuleCopies{}, readPreference, rememberedScene, projectStarted);
+    } catch (const SavedSceneRejected& failure) {
+        try {
+            project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
+                ProjectModuleCopies{}, readPreference, std::string_view{}, projectStarted);
+        } catch (const std::exception& startupFailure) {
+            throw std::runtime_error("Could not reopen " + rememberedScene + ". " + failure.what() +
+                "\nCould not open the startup scene. " + startupFailure.what());
+        }
+        std::cerr << "[Qt Scene] Could not reopen " << rememberedScene << ". " << failure.what() << '\n';
+        std::cout << "[Qt Scene] saved-scene-recovery requested=" << rememberedScene
+            << " opened=" << project->descriptor.startupSceneId << '\n' << std::flush;
+        sceneRecovery = QStringLiteral("Opened the startup scene after the saved scene failed to load.");
+    }
     if (launch.sceneTransformScript) {
         launch.sceneTransformScript->checkContext(project->descriptor.projectId, project->descriptor.startupSceneId);
     }
@@ -3347,6 +3377,9 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
                 } else if (!rendererRecovery.empty()) {
                     window.statusBar()->showMessage(QString::fromStdString(rendererRecovery), 12000);
                     rendererRecovery.clear();
+                } else if (!sceneRecovery.isEmpty()) {
+                    window.statusBar()->showMessage(sceneRecovery, 12000);
+                    sceneRecovery.clear();
                 } else if (rebuildFailed) {
                     std::cout << "[Qt Gameplay] restored previous module scene=" << workspace->sceneId << '\n' << std::flush;
                     rebuildFailed = verifyRebuild;

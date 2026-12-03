@@ -1987,6 +1987,19 @@ if (PHLOSION_BUILD_TESTS)
                     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-launch-test/$<CONFIG>/${api}"
                     "-DAPI=${api}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtEditorLaunch.cmake")
+                add_test(NAME PhlosionQtSceneWorkspace-${api} COMMAND "${CMAKE_COMMAND}"
+                    "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
+                    "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
+                    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/qt-scene-workspace-test/$<CONFIG>/${api}"
+                    "-DAPI=${api}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckQtSceneWorkspace.cmake")
+                set_tests_properties(PhlosionQtSceneWorkspace-${api} PROPERTIES
+                    LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 240)
+                if (NOT WIN32)
+                    set_tests_properties(PhlosionQtSceneWorkspace-${api} PROPERTIES
+                        ENVIRONMENT "QT_QPA_PLATFORM=xcb;SDL_VIDEODRIVER=x11")
+                endif()
                 set_tests_properties(PhlosionQtEditorLaunch-${api} PROPERTIES
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 120)
                 add_test(NAME PhlosionQtHiddenViewport-${api} COMMAND "${CMAKE_COMMAND}"

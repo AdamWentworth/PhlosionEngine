@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.22)
+
+string(RANDOM LENGTH 12 suffix)
+set(root "${TEST_ROOT}/workspace ${suffix}")
+set(project "${root}/phlosion.project.json")
+set(state "${root}/settings")
+set(authored "${root}/scenes/fixture-alt.scene.json")
+file(MAKE_DIRECTORY "${root}/scenes")
+file(COPY_FILE "${PROJECT}" "${project}")
+file(COPY "${MODULE}" DESTINATION "${root}")
+if (CMAKE_HOST_WIN32)
+    find_program(shell NAMES powershell pwsh REQUIRED)
+endif()
+
+function(run_interactive case expected)
+    set(record "${root}/${case}.json")
+    set(command "${EDITOR}" "--project=${project}" "--renderer=${API}" "--state-directory=${state}"
+        --record-performance-at=0 --record-performance-warmup-seconds=0 --record-performance-seconds=0.1
+        "--performance-output=${record}" --exit-after-performance-recording ${ARGN})
+    if (CMAKE_HOST_WIN32)
+        # CMake hides subprocess windows on Windows. Launch the interactive
+        # editor through the shell so its viewport receives an expose event.
+        set(invoke "&")
+        foreach(argument IN LISTS command)
+            string(REPLACE "'" "''" literal "${argument}")
+            string(APPEND invoke " '${literal}'")
+        endforeach()
+        string(APPEND invoke "\nexit $LASTEXITCODE")
+        set(command "${shell}" -NoProfile -NonInteractive -Command "${invoke}")
+    endif()
+    execute_process(COMMAND ${command}
+        WORKING_DIRECTORY "${root}" TIMEOUT 60 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    file(WRITE "${root}/${case}.log" "${output}\n${errors}")
+    if (NOT result STREQUAL "0" OR NOT EXISTS "${record}")
+        message(FATAL_ERROR "${case} did not present the scene (${result}). See ${root}/${case}.log")
+    endif()
+    file(READ "${record}" data)
+    string(JSON scene GET "${data}" context scene)
+    string(JSON backend GET "${data}" context backend)
+    if (NOT scene STREQUAL expected OR NOT backend STREQUAL API)
+        message(FATAL_ERROR "${case} presented ${scene} on ${backend}. See ${record}")
+    endif()
+    set(last_output "${output}" PARENT_SCOPE)
+endfunction()
+
+run_interactive(initial fixture/alternate --scene=fixture/alternate)
+run_interactive(resume fixture/alternate)
+file(WRITE "${authored}" "{this is an invalid scene document")
+run_interactive(recover fixture/scene)
+if (NOT last_output MATCHES "saved-scene-recovery requested=fixture/alternate opened=fixture/scene")
+    message(FATAL_ERROR "The recovery did not report the saved scene and startup fallback. See ${root}/recover.log")
+endif()
+
+execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" "--state-directory=${state}"
+    --scene=fixture/alternate --hidden --frames=1
+    WORKING_DIRECTORY "${root}" TIMEOUT 30 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${root}/explicit-invalid.log" "${output}\n${errors}")
+if (NOT result STREQUAL "1" OR output MATCHES "saved-scene-recovery" OR NOT errors MATCHES "Could not open scene fixture/alternate")
+    message(FATAL_ERROR "The editor did not report the explicitly selected invalid scene. See ${root}/explicit-invalid.log")
+endif()
+
+file(REMOVE "${authored}")
+run_interactive(remember-recovery fixture/scene)
+if (last_output MATCHES "saved-scene-recovery")
+    message(FATAL_ERROR "The workspace did not remember the recovered scene. See ${root}/remember-recovery.log")
+endif()
