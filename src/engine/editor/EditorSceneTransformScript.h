@@ -27,6 +27,7 @@ struct SceneTransformBatchEdit {
 class GuardedSceneTransformPlan {
 public:
     static GuardedSceneTransformPlan read(const std::filesystem::path& path);
+    static GuardedSceneTransformPlan parse(const nlohmann::json& document);
     std::vector<SceneTransformEdit> resolve(std::string_view projectId, std::string_view sceneId,
                                            const EditorSceneTransforms& commands) const;
 
@@ -59,13 +60,14 @@ private:
         SceneTransformTarget target;
     };
 
-    enum class Operation { Inspect, Expect, Preview, PreviewBatch, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
+    enum class Operation { Inspect, Expect, Preview, PreviewBatch, PreviewPlan, Apply, ApplyBatch, Commit, Cancel, Undo, Redo };
 
     struct Step {
         int frame;
         Operation operation;
         SceneTransformChange change;
         std::vector<SceneTransformBatchEdit> batch;
+        std::optional<GuardedSceneTransformPlan> plan;
     };
 
     std::string projectId_;

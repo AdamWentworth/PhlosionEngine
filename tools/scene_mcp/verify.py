@@ -99,7 +99,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
     read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews",
-                  "prepare_transforms", "prepare_asset_placement"}
+                  "prepare_transforms", "prepare_arrangement", "prepare_asset_placement"}
     environment = None
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
@@ -175,6 +175,12 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             rejected = subprocess.run(placement_command, capture_output=True, text=True, timeout=30)
             assert rejected.returncode == 1 and diagnostic in rejected.stderr, rejected.stderr
         assert authored.read_bytes() == original
+        arrange = {"object_ids": ids, "axis": "x", "mode": "midpoint"}
+        arrangement = await call(client, "prepare_arrangement", arrange)
+        assert arrangement["arrangement"] == {"coordinate_system": "Fixture world units", "axis": "x", "mode": "midpoint"}
+        assert [edit["object_id"] for edit in arrangement["edits"]] == ids
+        await rejects(client, "prepare_arrangement", arrange | {"object_ids": [ids[0], ids[0]]}, "distinct object IDs")
+        await rejects(client, "prepare_arrangement", arrange | {"mode": "distribute"}, "enough objects")
         plan = await call(client, "prepare_transforms", {"edits": requested})
         plan_path = root / "prepared plan.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
@@ -280,6 +286,30 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             assert all(object_id in objects and objects[object_id] != previous_objects.get(object_id)
                        for object_id in ids)
         await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
+        await rejects(client, "apply_transforms", {"plan": arrangement}, "transform changed")
+        assert authored.read_bytes() == saved
+
+        visible_arrangement = await call(client, "prepare_arrangement", arrange)
+        midpoint = sum(edit["update"]["translation"][0] for edit in requested) / 2
+        if qt_editor is not None:
+            arranged_view, arranged_report = await capture(client, "preview_transforms",
+                                                           {"renderer": "vulkan", "plan": visible_arrangement})
+            assert arranged_view != previews["vulkan"]
+            assert all(item["translation"][0] == midpoint for item in arranged_report["objects"].values())
+            wrong_coordinates = copy.deepcopy(visible_arrangement)
+            wrong_coordinates["arrangement"]["coordinate_system"] = "Other world units"
+            await rejects(client, "preview_transforms", {"renderer": "vulkan", "plan": wrong_coordinates},
+                          "expected coordinate system")
+        assert authored.read_bytes() == saved
+        arranged = await call(client, "apply_transforms", {"plan": visible_arrangement})
+        assert all(item["translation"][0] == midpoint for item in arranged["objects"].values())
+        arranged_bytes = authored.read_bytes()
+        assert arranged_bytes != saved
+        await rejects(client, "apply_transforms", {"plan": visible_arrangement}, "transform changed")
+        assert authored.read_bytes() == arranged_bytes
+        if qt_editor is not None:
+            assert await viewport(client, "vulkan") == arranged_view
+        await call(client, "apply_transforms", {"plan": arranged["reverse"]})
         assert authored.read_bytes() == saved
         await call(client, "apply_transforms", {"plan": applied["reverse"]})
         assert authored.read_bytes() == original

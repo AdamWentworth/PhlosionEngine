@@ -22,6 +22,9 @@ AssetSearch = Annotated[str, Field(max_length=512)]
 Component = Annotated[FiniteFloat, Field(strict=True, ge=-3.4028234663852886e38, le=3.4028234663852886e38)]
 Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
+ArrangementObjectIds = Annotated[list[ObjectId], Field(min_length=2, max_length=128)]
+PositionAxis = Literal["x", "y", "z"]
+ArrangementMode = Literal["minimum", "midpoint", "maximum", "distribute"]
 Renderer = Literal["auto", "d3d12", "vulkan"]
 GameRenderFrame = Annotated[int, Field(ge=2, le=9999)]
 RecordingSeconds = Annotated[FiniteFloat, Field(ge=1, le=30)]
@@ -122,6 +125,40 @@ class AppliedTransforms(BaseModel):
     reverse: EditPlan
 
 
+class ArrangementEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_id: ObjectId
+    expected: Transform
+
+
+class Arrangement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    coordinate_system: ObjectId
+    axis: PositionAxis
+    mode: ArrangementMode
+
+
+class ArrangementPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    scene_id: str
+    arrangement: Arrangement
+    edits: Annotated[list[ArrangementEdit], Field(min_length=2, max_length=128)]
+
+    def preview_script(self) -> dict[str, Any]:
+        return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
+                "scene_id": self.scene_id, "steps": [
+                    {"frame": 0, "op": "preview_plan", "plan": self.model_dump(mode="json")},
+                    {"frame": 10, "op": "cancel"},
+                ]}
+
+
+TransformPlan = EditPlan | ArrangementPlan
+
+
 class GameKey(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -172,16 +209,22 @@ class SceneCommand:
             raise ToolError("The scene command returned a different project or scene.")
         return report
 
-    def check_plan(self, plan: EditPlan) -> None:
+    def check_plan(self, plan: TransformPlan) -> None:
         if (plan.project_id, plan.scene_id) != (self.project_id, self.scene_id):
             raise ToolError("The plan belongs to a different project or scene.")
 
-    def apply(self, plan: EditPlan) -> AppliedTransforms:
+    def plan_report(self, plan: TransformPlan, *, write: bool = False) -> dict[str, Any]:
         self.check_plan(plan)
         with TemporaryDirectory(prefix="phlosion-scene-mcp-") as directory:
             source = Path(directory, "edit.json")
             source.write_text(plan.model_dump_json(), encoding="utf-8")
-            report = self.run(f"--plan={source}", "--write")
+            arguments = [f"--plan={source}"]
+            if write:
+                arguments.append("--write")
+            return self.run(*arguments)
+
+    def apply(self, plan: TransformPlan) -> AppliedTransforms:
+        report = self.plan_report(plan, write=True)
         items = {item["id"]: item for item in report["layout_objects"]}
         updated = {edit.object_id: Transform.from_report(items[edit.object_id]) for edit in plan.edits}
         reverse = EditPlan(project_id=plan.project_id, scene_id=plan.scene_id, edits=[
@@ -242,7 +285,7 @@ class SceneCommand:
         report["schema"] = "phlosion-performance-summary-v1"
         return report
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
-                *, cooked: bool = False, plan: EditPlan | None = None, game_preview: str | None = None,
+                *, cooked: bool = False, plan: TransformPlan | None = None, game_preview: str | None = None,
                 render_frame: int = 8, key_events: list[GameKey] | None = None,
                 camera: CameraPose | None = None) -> list[TextContent | ImageContent]:
         if plan is not None:
@@ -409,6 +452,21 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                                        expected=Transform.from_report(objects[edit.object_id])))
         return EditPlan(project_id=scene.project_id, scene_id=scene.scene_id, edits=guarded)
 
+    @server.tool(annotations=read_only)
+    def prepare_arrangement(object_ids: ArrangementObjectIds, axis: PositionAxis,
+                            mode: ArrangementMode) -> ArrangementPlan:
+        """Prepare and validate an alignment or distribution for the selected saved objects."""
+        objects = inspect_scene(object_ids)["layout_objects"]
+        coordinate_system = objects[0]["coordinate_system"]
+        if not coordinate_system:
+            raise ToolError("Selected objects need a shared position coordinate system.")
+        plan = ArrangementPlan(project_id=scene.project_id, scene_id=scene.scene_id,
+                               arrangement=Arrangement(coordinate_system=coordinate_system, axis=axis, mode=mode),
+                               edits=[ArrangementEdit(object_id=item["id"], expected=Transform.from_report(item))
+                                      for item in objects])
+        scene.plan_report(plan)
+        return plan
+
     if qt_editor is not None:
         def require_game_preview(preview_id: str) -> None:
             previews = list_game_previews()["scenarios"]
@@ -436,7 +494,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             return scene.capture(qt_editor, renderer, asset_id, camera=camera)
 
         @server.tool(annotations=read_only, structured_output=False)
-        def preview_transforms(plan: EditPlan, renderer: Renderer = "auto",
+        def preview_transforms(plan: TransformPlan, renderer: Renderer = "auto",
                                camera: CameraPose | None = None) -> list[ImageContent | TextContent]:
             """Render a guarded transform plan in a hidden Qt Scene and return its PNG and preview poses.
 
@@ -466,7 +524,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
     if allow_write:
         @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False, open_world_hint=False))
-        def apply_transforms(plan: EditPlan) -> AppliedTransforms:
+        def apply_transforms(plan: TransformPlan) -> AppliedTransforms:
             """Save a prepared plan as one batch and return a guarded reverse plan."""
             return scene.apply(plan)
     return server

@@ -92,7 +92,10 @@ SceneTransform SceneTransformChange::applyTo(const SceneTransform& before) const
 }
 
 GuardedSceneTransformPlan GuardedSceneTransformPlan::read(const std::filesystem::path& path) {
-    const auto document = readTransformDocument(path, "plan");
+    return parse(readTransformDocument(path, "plan"));
+}
+
+GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document) {
     if (!document.is_object() || document.value("schema", "phlosion-scene-transform-plan-v1") != "phlosion-scene-transform-plan-v1") {
         throw std::runtime_error("Use the phlosion-scene-transform-plan-v1 schema.");
     }
@@ -207,7 +210,8 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
     }
     const std::array operations{
         std::pair{"inspect", Operation::Inspect}, std::pair{"expect", Operation::Expect}, std::pair{"preview", Operation::Preview},
-        std::pair{"preview_batch", Operation::PreviewBatch}, std::pair{"apply", Operation::Apply},
+        std::pair{"preview_batch", Operation::PreviewBatch}, std::pair{"preview_plan", Operation::PreviewPlan},
+        std::pair{"apply", Operation::Apply},
         std::pair{"apply_batch", Operation::ApplyBatch},
         std::pair{"commit", Operation::Commit},
         std::pair{"cancel", Operation::Cancel}, std::pair{"undo", Operation::Undo}, std::pair{"redo", Operation::Redo}
@@ -231,20 +235,27 @@ EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesyste
         if (operation == operations.end()) {
             throw std::runtime_error("Unknown scene transform operation " + name);
         }
-        Step entry{.frame = frame.get<int>(), .operation = operation->second, .change = {}, .batch = {}};
+        Step entry{.frame = frame.get<int>(), .operation = operation->second, .change = {}, .batch = {}, .plan = {}};
         const bool batch = entry.operation == Operation::ApplyBatch || entry.operation == Operation::PreviewBatch;
+        const bool plan = entry.operation == Operation::PreviewPlan;
         const bool usesFields = entry.operation == Operation::Expect || entry.operation == Operation::Preview ||
             entry.operation == Operation::Apply;
         for (const auto& field : step.items()) {
             const auto& key = field.key();
-            if (key == "frame" || key == "op" || (batch && key == "edits") || (!batch && key == "object")) {
+            if (key == "frame" || key == "op" || (batch && key == "edits") || (plan && key == "plan") ||
+                (!batch && !plan && key == "object")) {
                 continue;
             }
             if (!usesFields || !transformField(key)) {
                 throw std::runtime_error("Unexpected scene transform field " + key + " for " + name);
             }
         }
-        if (batch) {
+        if (plan) {
+            if (script.projectId_.empty() || script.sceneId_.empty() || !step.contains("plan")) {
+                throw std::runtime_error("Scene transform preview_plan requires project_id, scene_id, and a guarded plan.");
+            }
+            entry.plan = GuardedSceneTransformPlan::parse(step.at("plan"));
+        } else if (batch) {
             const auto edits = step.find("edits");
             if (edits == step.end() || !edits->is_array() || edits->empty()) {
                 throw std::runtime_error("Scene transform " + name + " requires a nonempty edits array.");
@@ -359,9 +370,11 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
         break;
     }
     case Operation::ApplyBatch:
+    case Operation::PreviewPlan:
     case Operation::PreviewBatch: {
-        const auto edits = resolveBatch(step.batch, commands, "Scene transform script frame " + std::to_string(frame) + " failed. ");
-        if (step.operation == Operation::PreviewBatch) {
+        const auto edits = step.plan ? step.plan->resolve(projectId_, sceneId_, commands)
+            : resolveBatch(step.batch, commands, "Scene transform script frame " + std::to_string(frame) + " failed. ");
+        if (step.operation != Operation::ApplyBatch) {
             if (!commands.previewBatch(edits, error)) fail(error);
             std::vector<std::string_view> ids;
             ids.reserve(edits.size());

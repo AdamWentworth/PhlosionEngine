@@ -47,15 +47,21 @@ directory. Use a project and plugin you trust to run locally.
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,
   `rotation_degrees`, `scale`, or `suppressed`.
+- `prepare_arrangement` takes `object_ids`, an `axis` of `x`, `y`, or `z`, and
+  a `mode` of `minimum`, `midpoint`, `maximum`, or `distribute`. The engine
+  computes the aligned or spaced positions from guarded saved transforms.
+  Distribution needs at least three objects. All selected objects must share
+  a continuous position coordinate system and allow editing along the axis.
 - `prepare_asset_placement` returns a plan for a placeable asset ID. It
   records the scene's existing object IDs and the asset reference.
 - `list_game_previews` returns the Game scenarios available in the selected
   scene, including their IDs and descriptions.
 
-Save the structured result from `prepare_transforms` as a JSON file and open
-it from **Edit > Review Transform Plan…** in Qt. The editor checks its guards
-and shows which values would change. You can preview and save a plan from a
-read-only bridge through this explicit review. Cancel keeps the saved scene.
+Save the structured result from `prepare_transforms` or `prepare_arrangement`
+as a JSON file and open it from **Edit > Review Transform Plan…** in Qt. The
+editor checks its guards and shows which values would change. You can preview
+and save a plan from a read-only bridge through this explicit review. Cancel
+keeps the saved scene.
 
 Save the structured result from `prepare_asset_placement` as JSON and open
 it from **Edit > Review Asset Placement…**. Qt checks the plan, shows the
