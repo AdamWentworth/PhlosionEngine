@@ -128,24 +128,40 @@ The editor supports Scene and Game workflows, input replay, gameplay reload,
 asset inspection, and live performance recording. The desktop build stages
 its Qt runtime and Vulkan shaders for local use from a separate directory.
 
+Qt can review a Game replay through a chosen frame and save a viewport PNG.
+The editor and headless comparison both measure differences in decoded pixels.
+Performance recordings show comparative frame-time percentiles and stalls.
+Cyberpunk's Scene-first launch schedules
+battle preparation for Play. On the Windows station benchmark, the median
+first Scene frame fell from about 18–19 seconds to 8.5–9.4 seconds.
+[Editor performance](EDITOR_PERFORMANCE.md)
+
 Windows CI builds the Qt editor with a pinned SDK and checks the relocated
 editor and its sample cooker. The workstation verification preset covers both
 renderers, project plugins, input, reload, and relocated standalone playback.
 The public asset, animation, material, and glTF scene matrices use hidden Qt
 viewports at fixed physical sizes. The glTF lifecycle matrix also checks
-resource release. [Development guide](DEVELOPMENT.md#verify-a-change)
+resource release. The local Windows Development build passed 872 CTest cases.
+The Ubuntu 24.04 WSL build passed 81 CPU-side cases and rendered the relocated
+Qt sample through standalone Cook & Play on software Vulkan.
+[Development guide](DEVELOPMENT.md#verify-a-change)
 
 Qt's gizmo, Inspector, and hidden scene scripts share the EditorCore transform
 service. The public fixture verifies preview, cancel, save, undo, redo, reopen,
 cook, and standalone rendering. Cyberpunk's station fixture exercises the
 editing sequence on disposable layout copies on D3D12 and Vulkan.
+The scene MCP check qualified a guarded Outskirt boundary preview, save,
+stale-plan rejection, and reverse save on both Windows renderers and local
+Ubuntu WSL software Vulkan. In each case, the saved viewport matched its
+draft and the reversed viewport matched the original.
 [Editor architecture](EDITOR_ARCHITECTURE.md#first-vertical-slice)
+[Scene MCP bridge](../tools/scene_mcp/README.md)
 
 The terminal `PhlosionSceneEdit` tool uses the same transform and asset
 catalog contracts as Qt. It can list scene objects, prepare guarded edits, and
-inspect a cooked model's geometry, clips, and declared dependencies. Qt can
-reload the active scene and restore its camera and surviving selections after
-another tool saves it.
+inspect a cooked model's geometry, clips, and declared dependencies. Texture
+references show their verified hash status and file details. Qt flags saved
+scene changes and restores the camera and surviving selections on reload.
 
 The optional stdio MCP bridge exposes scene and asset inspection to a local
 client. A client can prepare a guarded transform or asset placement plan for
