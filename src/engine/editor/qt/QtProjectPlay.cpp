@@ -1,5 +1,6 @@
 #include "QtProjectPlay.h"
 #include "QtCookManifest.h"
+#include "QtProjectWindow.h"
 
 #include "engine/editor/EditorGameplayReload.h"
 #include "engine/editor/ProjectDescriptor.h"
@@ -47,11 +48,11 @@ class ProjectPlay final : public QObject {
 public:
     QMenu* profilesMenu() const { return profilesMenu_; }
 
-    ProjectPlay(QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    ProjectPlay(ProjectWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
                 const std::optional<ReviewExportProgram>& review,
                 std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
                 const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted)
-        : QObject(&window), cook_(cook), review_(review), projectRoot_(descriptor.parent_path()),
+        : QObject(&window), window_(window), cook_(cook), review_(review), projectRoot_(descriptor.parent_path()),
           descriptor_(QFileInfo(descriptor).filePath()), api_(renderer),
           startupScene_(startupScene), currentScene_(startupScene), status_(window.statusBar()),
           standaloneStarted_(std::move(standaloneStarted)) {
@@ -66,7 +67,7 @@ public:
                 toolbar->widgetForAction(play_)->setFocusPolicy(Qt::StrongFocus);
                 connect(play_, &QAction::triggered, this, [this] { startCook(); });
                 exportCook_ = toolbar->addAction(QStringLiteral("Cook to Folder…"));
-                connect(exportCook_, &QAction::triggered, this, [this, &window] { chooseCookFolder(window); });
+                connect(exportCook_, &QAction::triggered, this, &ProjectPlay::chooseCookFolder);
                 verifyCook_ = toolbar->addAction(QStringLiteral("Verify Cooked Folder…"));
                 connect(verifyCook_, &QAction::triggered, this, [this, &window] {
                     const auto folder = QFileDialog::getExistingDirectory(&window, QStringLiteral("Verify Cooked Folder"),
@@ -83,22 +84,19 @@ public:
             addProfiles(window, configurations, descriptor);
         }
         if (review_) {
+            lastReviewFolder_ = window_.lastReviewFolder();
             if (!configurations.empty()) {
                 profilesMenu_->addSeparator();
             }
+            connect(profilesMenu_, &QMenu::aboutToShow, this, &ProjectPlay::updateActions);
             exportReview_ = profilesMenu_->addAction(QStringLiteral("Export Review Build…"));
-            connect(exportReview_, &QAction::triggered, this, [this, &window] {
-                const auto folder = chooseNewFolder(window, QStringLiteral("Export Review Build"),
-                    review_->folderName, QStringLiteral("Export"));
-                if (!folder.isEmpty()) {
-                    startReviewExport(folder);
-                }
-            });
+            connect(exportReview_, &QAction::triggered, this, &ProjectPlay::chooseReviewFolder);
             cancelReview_ = profilesMenu_->addAction(QStringLiteral("Cancel Review Export"));
             connect(cancelReview_, &QAction::triggered, this, &ProjectPlay::stop);
             openReview_ = profilesMenu_->addAction(QStringLiteral("Open Review Folder"));
             connect(openReview_, &QAction::triggered, this, [this] {
-                if (!QDesktopServices::openUrl(QUrl::fromLocalFile(lastReviewFolder_))) {
+                if (!lastReviewAvailable() || !QDesktopServices::openUrl(QUrl::fromLocalFile(lastReviewFolder_))) {
+                    updateActions();
                     status_->showMessage(QStringLiteral("Could not open %1.").arg(lastReviewFolder_), 8000);
                 }
             });
@@ -257,7 +255,7 @@ public:
     }
 
 private:
-    enum class Phase { Idle, Building, Cooking, Exporting, Reviewing, Verifying, Playing, Stopping, CaptureTimedOut };
+    enum class Phase { Idle, Building, Cooking, Exporting, ExportingReview, Verifying, Playing, Stopping, CaptureTimedOut };
 
     bool stopping() const { return phase_ == Phase::Stopping || phase_ == Phase::CaptureTimedOut; }
 
@@ -330,8 +328,8 @@ private:
             exportReview_->setEnabled(!busy() && !gameplayBuilding_ && supportedScene);
             exportReview_->setToolTip(supportedScene ? QStringLiteral("Export the saved scene to a new playable folder")
                 : QStringLiteral("This project exports a review build of its startup scene."));
-            cancelReview_->setEnabled(phase_ == Phase::Reviewing);
-            openReview_->setEnabled(!lastReviewFolder_.isEmpty() && QFileInfo(lastReviewFolder_).isDir());
+            cancelReview_->setEnabled(phase_ == Phase::ExportingReview);
+            openReview_->setEnabled(lastReviewAvailable());
         }
         if (stop_) {
             stop_->setEnabled(busy() && !stopping());
@@ -345,8 +343,8 @@ private:
         return cook_ && cook_->canCookScene(currentScene_, startupScene_);
     }
 
-    QString chooseNewFolder(QMainWindow& window, const QString& title, const QString& name, const QString& accept) {
-        QFileDialog dialog(&window, title, QFileInfo(descriptor_).absolutePath());
+    QString chooseNewFolder(const QString& title, const QString& parent, const QString& name, const QString& accept) {
+        QFileDialog dialog(&window_, title, parent);
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setFileMode(QFileDialog::AnyFile);
         dialog.setOption(QFileDialog::DontConfirmOverwrite);
@@ -356,10 +354,29 @@ private:
         return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().constFirst() : QString{};
     }
 
-    void chooseCookFolder(QMainWindow& window) {
+    void chooseCookFolder() {
         auto name = QString::fromStdString(currentScene_).section(QLatin1Char('/'), -1);
-        exportCooked(chooseNewFolder(window, QStringLiteral("Cook Scene to Folder"),
+        exportCooked(chooseNewFolder(QStringLiteral("Cook Scene to Folder"), QFileInfo(descriptor_).absolutePath(),
             name + QStringLiteral("-cooked"), QStringLiteral("Cook")), {});
+    }
+
+    bool lastReviewAvailable() const {
+        return !lastReviewFolder_.isEmpty() && QFileInfo(lastReviewFolder_).isDir() &&
+            QFileInfo(QDir(lastReviewFolder_).filePath(review_->entrypoint)).isFile();
+    }
+
+    void chooseReviewFolder() {
+        const auto parent = lastReviewAvailable() ? QFileInfo(lastReviewFolder_).absolutePath()
+            : QFileInfo(descriptor_).absolutePath();
+        const QDir directory(parent);
+        auto suggested = review_->folderName;
+        for (int suffix = 2; QFileInfo::exists(directory.filePath(suggested)); ++suffix) {
+            suggested = QStringLiteral("%1 (%2)").arg(review_->folderName).arg(suffix);
+        }
+        const auto folder = chooseNewFolder(QStringLiteral("Export Review Build"), parent, suggested, QStringLiteral("Export"));
+        if (!folder.isEmpty()) {
+            startReviewExport(folder);
+        }
     }
 
     void startReviewExport(const QString& folder) {
@@ -384,7 +401,7 @@ private:
         reviewDestination_ = destination.absoluteFilePath();
         auto arguments = review_->arguments;
         arguments.append({QStringLiteral("--output"), stage_->filePath(QStringLiteral("review"))});
-        phase_ = Phase::Reviewing;
+        phase_ = Phase::ExportingReview;
         updateActions();
         status_->showMessage(QStringLiteral("Exporting review build…"));
         output_->appendPlainText(QStringLiteral("Exporting the saved scene to %1").arg(reviewDestination_));
@@ -407,6 +424,7 @@ private:
             return;
         }
         lastReviewFolder_ = reviewDestination_;
+        window_.saveReviewFolder(lastReviewFolder_);
         const auto message = QStringLiteral("Review build ready in %1.").arg(lastReviewFolder_);
         output_->appendPlainText(message);
         std::cout << "[Qt Play] " << message.toStdString() << '\n' << std::flush;
@@ -610,13 +628,13 @@ private:
             phase_ = Phase::CaptureTimedOut;
             finishStopping();
         } else if (code != 0 || exitStatus != QProcess::NormalExit) {
-            if (phase_ == Phase::Reviewing) {
+            if (phase_ == Phase::ExportingReview) {
                 fail(QStringLiteral("Review export failed. See Play Output for details."));
             } else {
                 fail(phase_ == Phase::Cooking ? QStringLiteral("Scene cook failed.")
                                              : QStringLiteral("The standalone runtime exited with an error."));
             }
-        } else if (phase_ == Phase::Reviewing) {
+        } else if (phase_ == Phase::ExportingReview) {
             publishReview();
         } else if (phase_ == Phase::Cooking) {
             if (!exportDirectory_.isEmpty()) {
@@ -808,6 +826,7 @@ private:
         }
     }
 
+    ProjectWindow& window_;
     std::optional<CookAndPlayPrograms> cook_;
     std::optional<ReviewExportProgram> review_;
     std::filesystem::path projectRoot_;
@@ -910,7 +929,7 @@ std::optional<ReviewExportProgram> readReviewExportProgram(const std::string& pr
 }
 
 ProjectPlayControls addProjectPlayControls(
-    QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    ProjectWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
     const std::optional<ReviewExportProgram>& review,
     std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
     const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted) {

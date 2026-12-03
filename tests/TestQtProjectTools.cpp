@@ -858,7 +858,7 @@ bool projectSetup() {
 }
 
 bool cookAndPlay(const QString& descriptor, const QString& fixture) {
-    QMainWindow window;
+    qt::ProjectWindow window(descriptor, QStringLiteral("Fixture"), {}, false);
     auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
     const qt::CookAndPlayPrograms programs{fixture, fixture, true, true};
     int standaloneStarts = 0;
@@ -1022,7 +1022,7 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
 
 bool reviewExport(const QString& descriptor, const QString& fixture) {
     constexpr auto config = R"({"review_export":{"program_environment":"PHLOSION_TEST_REVIEW_PROGRAM",
-        "arguments":["--review-fixture"],"folder_name":"Review Build","entrypoint":"Launch review.cmd"}})";
+        "arguments":["--review-fixture"],"folder_name":"review with spaces","entrypoint":"Launch review.cmd"}})";
     if (qt::readReviewExportProgram(config)) {
         return false;
     }
@@ -1037,7 +1037,9 @@ bool reviewExport(const QString& descriptor, const QString& fixture) {
     const bool skipNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     const auto restoreDialogs = qScopeGuard([&] { QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, skipNative); });
-    QMainWindow window;
+    const qt::ProjectBrowserPaths paths{root.path(), {}, {}};
+    qt::ProjectWindow window(descriptor, QStringLiteral("Fixture"), paths, true);
+    window.recordProjectOpened();
     auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
     int standaloneStarts = 0;
     const auto controls = qt::addProjectPlayControls(window, *view, {}, program, {},
@@ -1102,7 +1104,35 @@ bool reviewExport(const QString& descriptor, const QString& fixture) {
         !QFile::remove(sentinel) || !QDir().rmdir(package)) {
         return false;
     }
-    return pollExport({}) && QFile::exists(launch) && actions[2]->isEnabled() && standaloneStarts == 0;
+    if (!pollExport({}) || !QFile::exists(launch) || !actions[2]->isEnabled() || standaloneStarts != 0) {
+        return false;
+    }
+    qt::ProjectWindow reopened(descriptor, QStringLiteral("Fixture"), paths, true);
+    qt::ProjectWindow other(root.filePath(QStringLiteral("other.project.json")), QStringLiteral("Other"), paths, true);
+    qt::ProjectWindow bounded(descriptor, QStringLiteral("Fixture"), paths, false);
+    if (reopened.lastReviewFolder() != package || !other.lastReviewFolder().isEmpty() || !bounded.lastReviewFolder().isEmpty()) {
+        return false;
+    }
+    auto* reopenedView = reopened.menuBar()->addMenu(QStringLiteral("View"));
+    const auto restored = qt::addProjectPlayControls(reopened, *reopenedView, {}, program, {},
+        QFileInfo(descriptor).filesystemFilePath(), QStringLiteral("vulkan"), "fixture/scene", [] {});
+    const auto restoredActions = restored.profilesMenu->actions();
+    if (!restoredActions[2]->isEnabled()) {
+        return false;
+    }
+    bool suggestedNewFolder = false;
+    QTimer::singleShot(0, &reopened, [&] {
+        if (auto* picker = reopened.findChild<QFileDialog*>()) {
+            suggestedNewFolder = picker->selectedFiles().value(0) == package + QStringLiteral(" (2)");
+            picker->reject();
+        }
+    });
+    restoredActions[0]->trigger();
+    if (!QFile::remove(launch)) {
+        return false;
+    }
+    restored.selectScene("fixture/scene");
+    return suggestedNewFolder && !restoredActions[2]->isEnabled();
 }
 
 #ifdef __linux__

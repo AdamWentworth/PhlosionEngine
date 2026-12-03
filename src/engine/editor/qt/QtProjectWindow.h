@@ -60,6 +60,8 @@ public:
     bool removeSceneSelectionSet(const QString& scene, const QString& name);
     QStringList favoriteAssets() const;
     bool setAssetFavorite(const QString& id, bool favorite);
+    QString lastReviewFolder() const;
+    void saveReviewFolder(const QString& folder);
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);

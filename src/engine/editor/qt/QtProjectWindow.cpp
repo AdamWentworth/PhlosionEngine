@@ -629,6 +629,25 @@ bool ProjectWindow::setAssetFavorite(const QString& id, bool favorite) {
     return settings.status() == QSettings::NoError;
 }
 
+QString ProjectWindow::lastReviewFolder() const {
+    if (!rememberWorkspace_) {
+        return {};
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    return settings.value(QStringLiteral("lastReviewFolder")).toString();
+}
+
+void ProjectWindow::saveReviewFolder(const QString& folder) {
+    if (!projectOpened_ || !QFileInfo(folder).isAbsolute()) {
+        return;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    settings.setValue(QStringLiteral("lastReviewFolder"), folder);
+    settings.sync();
+}
+
 void ProjectWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
     if (event->isAccepted() && beforeClose_) {

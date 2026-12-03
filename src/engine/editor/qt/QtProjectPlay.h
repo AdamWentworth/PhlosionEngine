@@ -12,7 +12,6 @@
 #include <string>
 #include <string_view>
 
-class QMainWindow;
 class QMenu;
 
 namespace engine::editor {
@@ -20,6 +19,8 @@ struct PlayConfiguration;
 }
 
 namespace engine::editor::qt {
+
+class ProjectWindow;
 
 struct CookAndPlayPrograms {
     QString cooker;
@@ -67,7 +68,7 @@ struct ProjectPlayControls {
 };
 
 ProjectPlayControls addProjectPlayControls(
-    QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    ProjectWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
     const std::optional<ReviewExportProgram>& review,
     std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
     const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted);
