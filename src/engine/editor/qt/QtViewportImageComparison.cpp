@@ -21,7 +21,6 @@
 #include <array>
 #include <cstdlib>
 #include <stdexcept>
-#include <utility>
 
 namespace engine::editor::qt {
 namespace {
@@ -79,6 +78,20 @@ private:
 };
 
 } // namespace
+
+QImage readViewportPng(const QString& path) {
+    QImageReader reader(path, "png");
+    if (!supportedSize(reader.size())) {
+        throw std::runtime_error(QStringLiteral("Could not read %1 as a PNG of at most 16,777,216 pixels.")
+            .arg(QFileInfo(path).fileName()).toStdString());
+    }
+    auto image = reader.read();
+    if (image.isNull() || !supportedSize(image.size())) {
+        throw std::runtime_error(QStringLiteral("Could not read %1. %2")
+            .arg(QFileInfo(path).fileName(), reader.errorString()).toStdString());
+    }
+    return image;
+}
 
 ViewportImageDifference compareViewportImagePixels(const QImage& reference, const QImage& candidate) {
     if (!supportedSize(reference.size()) || reference.size() != candidate.size()) {
@@ -197,18 +210,13 @@ void showViewportImageComparison(QWidget& parent, const QString& folder) {
             const auto path = QFileDialog::getOpenFileName(&dialog, QStringLiteral("Open Viewport Image"),
                 previous.isEmpty() ? folder : QFileInfo(previous).absolutePath(), QStringLiteral("PNG images (*.png)"));
             if (path.isEmpty()) return;
-            QImageReader reader(path, "png");
-            if (!supportedSize(reader.size())) {
-                status->setText(QStringLiteral("Choose a readable PNG with at most 16,777,216 pixels."));
-                return;
-            }
-            auto image = reader.read();
-            if (image.isNull() || !supportedSize(image.size())) {
-                status->setText(QStringLiteral("Could not read %1. %2").arg(QFileInfo(path).fileName(), reader.errorString()));
+            try {
+                images[slot] = readViewportPng(path);
+            } catch (const std::exception& error) {
+                status->setText(QString::fromUtf8(error.what()));
                 return;
             }
             paths[slot] = path;
-            images[slot] = std::move(image);
             name->setText(QStringLiteral("%1 · %2 × %3").arg(QFileInfo(path).fileName())
                 .arg(images[slot].width()).arg(images[slot].height()));
             name->setToolTip(path);

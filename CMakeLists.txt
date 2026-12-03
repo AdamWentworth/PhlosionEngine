@@ -2131,7 +2131,7 @@ if (PHLOSION_BUILD_TESTS)
             src/engine/editor/qt/QtSceneSourceMonitor.cpp
             src/engine/editor/qt/QtViewportImageComparison.cpp
             src/engine/editor/qt/QtProjectWindow.cpp)
-        add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture)
+        add_dependencies(PhlosionQtProjectToolsTests PhlosionQtPlayFixture PhlosionQtEditor)
         if (TARGET PhlosionQtRejectedGameplayFixture)
             add_dependencies(PhlosionQtProjectToolsTests PhlosionQtRejectedGameplayFixture)
         endif()
@@ -2140,7 +2140,7 @@ if (PHLOSION_BUILD_TESTS)
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
         add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
-            "$<TARGET_FILE:PhlosionQtPlayFixture>")
+            "$<TARGET_FILE:PhlosionQtPlayFixture>" "$<TARGET_FILE:PhlosionQtEditor>")
         set(_phlosion_qt_test_platform windows)
         if (TARGET Qt6::QOffscreenIntegrationPlugin)
             set(_phlosion_qt_test_platform offscreen)

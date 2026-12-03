@@ -28,6 +28,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
@@ -307,7 +308,7 @@ bool reviewTransformPlan(bool save, bool arrangement = false) {
     return true;
 }
 
-bool viewportImageComparison() {
+bool viewportImageComparison(const QString& editor) {
     QImage reference(2, 2, QImage::Format_RGBA8888);
     reference.fill(QColor(25, 50, 75, 200));
     QImage candidate = reference;
@@ -322,12 +323,48 @@ bool viewportImageComparison() {
         identical.changedPixels != 0 || identical.meanChannelError != 0 || identical.maximumChannelError != 0) {
         return false;
     }
-    try {
-        qt::compareViewportImagePixels(reference, QImage(1, 2, QImage::Format_RGB888));
-    } catch (const std::invalid_argument&) {
-        return true;
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        return false;
     }
-    return false;
+    const auto before = folder.filePath(QStringLiteral("Reference à.png"));
+    const auto after = folder.filePath(QStringLiteral("Candidate photo.png"));
+    const auto other = folder.filePath(QStringLiteral("Different size.png"));
+    QImage smaller(1, 2, QImage::Format_RGB888);
+    smaller.fill(Qt::black);
+    if (!reference.save(before, "png") || !candidate.save(after, "png") || !smaller.save(other, "png")) {
+        return false;
+    }
+    const auto compare = [&](const QString& path, bool requireIdentical, int expectedExit) {
+        QStringList args{QStringLiteral("--compare-viewport-images=") + before, path};
+        if (requireIdentical) {
+            args.push_back(QStringLiteral("--require-identical"));
+        }
+        QProcess process;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("unused-in-headless-compare"));
+        process.setProcessEnvironment(environment);
+        process.start(editor, args);
+        if (!process.waitForFinished(10000) || process.exitStatus() != QProcess::NormalExit ||
+            process.exitCode() != expectedExit) {
+            std::cerr << process.errorString().toStdString() << '\n' << process.readAllStandardError().toStdString();
+            return false;
+        }
+        const auto output = process.readAllStandardOutput();
+        if (expectedExit == 2) {
+            return output.isEmpty() && !process.readAllStandardError().isEmpty();
+        }
+        const bool same = path == before;
+        const auto report = QJsonDocument::fromJson(output).object();
+        return report.value(QStringLiteral("schema")).toString() == QStringLiteral("phlosion-viewport-image-comparison-v1") &&
+            report.value(QStringLiteral("identical")).toBool(!same) == same &&
+            report.value(QStringLiteral("width")).toInt() == 2 && report.value(QStringLiteral("height")).toInt() == 2 &&
+            report.value(QStringLiteral("changed_pixels")).toInt(-1) == (same ? 0 : 2) &&
+            report.value(QStringLiteral("maximum_channel_error")).toInt(-1) == (same ? 0 : 155) &&
+            report.value(QStringLiteral("mean_channel_error")).toDouble(-1) == (same ? 0.0 : 193.0 / 16.0);
+    };
+    return compare(before, true, 0) && compare(after, false, 0) && compare(after, true, 1) &&
+        compare(other, false, 2) && compare(folder.filePath(QStringLiteral("missing.png")), false, 2);
 }
 
 bool assetBrowser() {
@@ -1370,7 +1407,7 @@ int main(int argc, char** argv) {
         std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
         return 1;
     }
-    if (!viewportImageComparison()) {
+    if (!viewportImageComparison(app.arguments().value(3))) {
         std::cerr << "Qt viewport image comparison lost a pixel or channel difference.\n";
         return 1;
     }

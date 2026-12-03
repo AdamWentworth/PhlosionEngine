@@ -418,6 +418,11 @@ difference view to locate changes. The count and channel error values use the
 decoded RGBA values before amplification. **100%** shows the captured pixels
 at their native scale.
 
+For automation, run `PhlosionQtEditor --compare-viewport-images=reference.png
+candidate.png` to print the same decoded pixel measurements as JSON without a
+display or renderer. Add `--require-identical` to return code 1 when pixels
+differ. Missing, invalid, or differently sized images return code 2.
+
 For a repeatable capture, `--fixed-delta=<seconds>` gives Game simulation
 and asset preview playback a fixed time per frame. Use `--frames=<count>` to
 exit after that many presented frames without activating the editor window. A bounded run without

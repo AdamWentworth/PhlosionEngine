@@ -13,6 +13,7 @@ struct ViewportImageDifference {
     double meanChannelError = 0;
 };
 
+QImage readViewportPng(const QString& path);
 ViewportImageDifference compareViewportImagePixels(const QImage& reference, const QImage& candidate);
 void showViewportImageComparison(QWidget& parent, const QString& folder);
 

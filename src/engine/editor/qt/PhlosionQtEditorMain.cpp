@@ -3772,6 +3772,10 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
 int main(int argc, char** argv) {
     const QCommandLineOption verifyCookOption(QStringLiteral("verify-cook"),
         QStringLiteral("Verify an exported cooked folder without opening the editor"), QStringLiteral("directory"));
+    const QCommandLineOption compareImagesOption(QStringLiteral("compare-viewport-images"),
+        QStringLiteral("Compare this reference PNG with a candidate PNG without opening the editor"), QStringLiteral("reference.png"));
+    const QCommandLineOption requireIdenticalOption(QStringLiteral("require-identical"),
+        QStringLiteral("Return a failure code when compared viewport images differ"));
     const std::string_view first = argc > 1 ? argv[1] : "";
     if (first == "--verify-cook" || first.starts_with("--verify-cook=")) {
         QCoreApplication application(argc, argv);
@@ -3787,6 +3791,36 @@ int main(int argc, char** argv) {
         const auto check = qt::verifyCookManifest(directory);
         std::cout << "[Phlosion Cook Verify] " << check.report.toStdString() << '\n';
         return check.matches ? 0 : 1;
+    }
+    if (first == "--compare-viewport-images" || first.starts_with("--compare-viewport-images=")) {
+        QCoreApplication application(argc, argv);
+        QCommandLineParser parser;
+        parser.addHelpOption();
+        parser.addOptions({compareImagesOption, requireIdenticalOption});
+        parser.addPositionalArgument(QStringLiteral("candidate.png"), QStringLiteral("Candidate viewport PNG"));
+        parser.process(application);
+        const auto references = parser.values(compareImagesOption);
+        const auto candidates = parser.positionalArguments();
+        if (references.size() != 1 || references.front().isEmpty() || candidates.size() != 1 || candidates.front().isEmpty()) {
+            std::cerr << "Use --compare-viewport-images=<reference.png> <candidate.png> [--require-identical].\n";
+            return 2;
+        }
+        try {
+            const auto reference = qt::readViewportPng(references.front());
+            const auto candidate = qt::readViewportPng(candidates.front());
+            const auto difference = qt::compareViewportImagePixels(reference, candidate);
+            const bool identical = difference.changedPixels == 0;
+            std::cout << nlohmann::json{
+                {"schema", "phlosion-viewport-image-comparison-v1"}, {"identical", identical},
+                {"width", reference.width()}, {"height", reference.height()},
+                {"changed_pixels", difference.changedPixels}, {"mean_channel_error", difference.meanChannelError},
+                {"maximum_channel_error", difference.maximumChannelError}
+            }.dump() << '\n';
+            return parser.isSet(requireIdenticalOption) && !identical ? 1 : 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 2;
+        }
     }
     const auto started = std::chrono::steady_clock::now();
     QApplication application(argc, argv);
@@ -3870,7 +3904,8 @@ int main(int argc, char** argv) {
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
-                       cookedCaptureManifestOption, cookedExportOption, verifyCookOption, showOpenErrorOption});
+                       cookedCaptureManifestOption, cookedExportOption, verifyCookOption,
+                       compareImagesOption, requireIdenticalOption, showOpenErrorOption});
     parser.process(application);
 
     auto descriptorPath = parser.value(projectOption);
@@ -3878,6 +3913,9 @@ int main(int argc, char** argv) {
     try {
         if (parser.isSet(verifyCookOption)) {
             throw std::runtime_error("Run --verify-cook by itself with the path to an exported cooked folder.");
+        }
+        if (parser.isSet(compareImagesOption) || parser.isSet(requireIdenticalOption)) {
+            throw std::runtime_error("Start with --compare-viewport-images=<reference.png> <candidate.png> to compare captures.");
         }
         LaunchOptions launch;
         if (parser.isSet(cameraPositionOption)) {
