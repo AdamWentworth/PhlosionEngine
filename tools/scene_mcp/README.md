@@ -120,6 +120,9 @@ Use the same scene, camera, renderer, and hardware when comparing runs.
 `preview_transforms` accepts a prepared plan and uses the same hidden Scene
 viewport to render it before saving. It checks the full expected transforms,
 returns the observed transforms with the PNG, and discards the preview.
+Pass `compare_saved: true` to add a `saved_comparison` report with the decoded
+RGBA differences. This captures the saved scene using the draft's actual camera
+and renderer. Allow time for two native captures in the client's request budget.
 The plugin must support batch previews when a plan changes multiple objects.
 Use the same plan with `apply_transforms` to save it when writing is enabled.
 

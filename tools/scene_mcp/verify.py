@@ -116,7 +116,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             environment["PATH"] = os.pathsep.join((str(binary), os.environ.get("PATH", "")))
         elif sys.platform == "linux":
             names = ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER",
-                     "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+                     "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LP_NUM_THREADS")
             environment.update({name: os.environ[name] for name in names if name in os.environ})
     read_only = StdioServerParameters(command=sys.executable, args=arguments, env=environment)
     baseline = {}
@@ -125,7 +125,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     previews = {}
     alternate_views = {}
     camera = {"position": [-4, 3, 4], "target": [0, 0.5, 0]}
-    async with Client(read_only, read_timeout_seconds=125) as client:
+    async with Client(read_only, read_timeout_seconds=245) as client:
         assert client.protocol_version == "2026-07-28"
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools
@@ -232,8 +232,13 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                 alternate, seen = await capture(client, "capture_viewport", {"renderer": renderer, "camera": camera})
                 assert seen["camera"] == camera and alternate != baseline[renderer]
                 proposed, seen = await capture(client, "preview_transforms",
-                                               {"renderer": renderer, "camera": camera, "plan": plan})
+                                               {"renderer": renderer, "camera": camera, "plan": plan, "compare_saved": True})
                 assert seen["camera"] == camera and proposed != alternate
+                comparison = seen["saved_comparison"]
+                assert comparison["schema"] == "phlosion-viewport-image-comparison-v1"
+                assert (comparison["width"], comparison["height"]) == (640, 360) and comparison["identical"] is False
+                assert 0 < comparison["changed_pixels"] <= 640 * 360
+                assert 0 < comparison["mean_channel_error"] <= comparison["maximum_channel_error"] <= 255
                 alternate_views[renderer] = (alternate, proposed)
                 game, playback = await capture(client, "capture_game_preview", {"preview_id": scenario["id"], "renderer": renderer})
                 assert playback["game_preview"] == scenario["id"] and playback["render_frame"] == 8

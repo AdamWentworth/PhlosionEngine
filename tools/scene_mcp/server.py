@@ -209,6 +209,11 @@ def native_environment(source: Path | None) -> dict[str, str]:
     return environment
 
 
+def capture_response(report: dict[str, Any], image: bytes) -> list[TextContent | ImageContent]:
+    return [TextContent(type="text", text=json.dumps(report)),
+            ImageContent(type="image", data=base64.b64encode(image).decode("ascii"), mime_type="image/png")]
+
+
 @dataclass(frozen=True)
 class SceneCommand:
     executable: Path
@@ -315,7 +320,7 @@ class SceneCommand:
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
                 *, cooked: bool = False, plan: TransformPlan | None = None, game_preview: str | None = None,
                 render_frame: int = 8, key_events: list[GameKey] | None = None,
-                camera: CameraPose | None = None) -> list[TextContent | ImageContent]:
+                camera: CameraPose | None = None) -> tuple[dict[str, Any], bytes]:
         if plan is not None:
             self.check_plan(plan)
         width, height = 640, 360
@@ -401,8 +406,23 @@ class SceneCommand:
             result.update(game_preview=game_preview, render_frame=render_frame, game_ticks=ticks)
         else:
             result["asset_id"] = asset_id
-        return [TextContent(type="text", text=json.dumps(result)),
-                ImageContent(type="image", data=base64.b64encode(image).decode("ascii"), mime_type="image/png")]
+        return result, image
+
+    def compare_captures(self, editor: Path, saved: bytes, draft: bytes) -> dict[str, Any]:
+        with TemporaryDirectory(prefix="phlosion-viewport-comparison-") as directory:
+            reference, candidate = (Path(directory, name) for name in ("saved.png", "draft.png"))
+            reference.write_bytes(saved)
+            candidate.write_bytes(draft)
+            output = run_native([str(editor), f"--compare-viewport-images={reference}", str(candidate)],
+                                self.working_directory, self.timeout, (), "Qt viewport comparison", self.environment)
+        try:
+            report = json.loads(output)
+        except ValueError as error:
+            raise ToolError("Qt did not produce a valid viewport comparison.") from error
+        if (not isinstance(report, dict) or report.get("schema") != "phlosion-viewport-image-comparison-v1" or
+                (report.get("width"), report.get("height")) != (640, 360)):
+            raise ToolError("Qt returned a mismatched viewport comparison.")
+        return report
 
 
 def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None, supports_cook: bool) -> MCPServer:
@@ -525,16 +545,25 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             """Render the saved scene or a catalog asset in a hidden Qt viewport and return a PNG."""
             if asset_id is not None and camera is not None:
                 raise ToolError("A Scene camera cannot be used in Asset Preview.")
-            return scene.capture(qt_editor, renderer, asset_id, camera=camera)
+            return capture_response(*scene.capture(qt_editor, renderer, asset_id, camera=camera))
 
         @server.tool(annotations=read_only, structured_output=False)
         def preview_transforms(plan: TransformPlan, renderer: Renderer = "auto",
-                               camera: CameraPose | None = None) -> list[ImageContent | TextContent]:
+                               camera: CameraPose | None = None,
+                               compare_saved: bool = False) -> list[ImageContent | TextContent]:
             """Render a guarded transform plan in a hidden Qt Scene and return its PNG and preview poses.
 
-            This leaves the project and scene history untouched. Multiple objects require project batch-preview support.
+            Set compare_saved to measure changed pixels against a second capture using the same camera and renderer.
+            Multiple objects require project batch-preview support.
             """
-            return scene.capture(qt_editor, renderer, plan=plan, camera=camera)
+            report, draft = scene.capture(qt_editor, renderer, plan=plan, camera=camera)
+            if compare_saved:
+                pose = CameraPose.model_validate(report["camera"])
+                baseline, saved = scene.capture(qt_editor, report["renderer"], camera=pose)
+                if baseline["camera"] != report["camera"]:
+                    raise ToolError("The saved viewport did not use the draft's camera.")
+                report["saved_comparison"] = scene.compare_captures(qt_editor, saved, draft)
+            return capture_response(report, draft)
 
         @server.tool(annotations=read_only, structured_output=False)
         def capture_game_preview(preview_id: ObjectId, renderer: Renderer = "auto", render_frame: GameRenderFrame = 8,
@@ -547,14 +576,14 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             event_frames = [event.frame for event in key_events or []]
             if event_frames and (event_frames != sorted(event_frames) or event_frames[-1] > render_frame + 1):
                 raise ToolError("Game key events must be in frame order and fit inside the capture.")
-            return scene.capture(qt_editor, renderer, game_preview=preview_id, render_frame=render_frame,
-                                 key_events=key_events)
+            return capture_response(*scene.capture(qt_editor, renderer, game_preview=preview_id, render_frame=render_frame,
+                                                   key_events=key_events))
 
         if supports_cook:
             @server.tool(annotations=read_only, structured_output=False)
             def capture_cooked_scene(renderer: Renderer = "auto") -> list[ImageContent | TextContent]:
                 """Cook the saved scene and return its standalone PNG, runtime report, and cooked file inventory."""
-                return scene.capture(qt_editor, renderer, cooked=True)
+                return capture_response(*scene.capture(qt_editor, renderer, cooked=True))
 
     if allow_write:
         @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False, open_world_hint=False))
