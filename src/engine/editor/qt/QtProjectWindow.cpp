@@ -486,12 +486,13 @@ void ProjectWindow::launchProject(const QString& path) {
     }
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths) {
     const QFileInfo project(descriptor);
     if (!project.isFile() || project.fileName().compare(QStringLiteral("phlosion.project.json"), Qt::CaseInsensitive) != 0) {
         return ProjectSetupResult::Unavailable;
     }
+#ifdef _WIN32
     auto setup = project.dir().filePath(QStringLiteral("tools/Launch-QtEditor.ps1"));
     const bool usesQtSetup = QFileInfo(setup).isFile();
     if (!usesQtSetup) {
@@ -503,6 +504,12 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
             }
         }
     }
+#else
+    const auto setup = project.dir().filePath(QStringLiteral("tools/Launch-QtEditor.sh"));
+    if (!QFileInfo(setup).isFile()) {
+        return ProjectSetupResult::Unavailable;
+    }
+#endif
 
     QProgressDialog progress(QStringLiteral("Preparing %1…").arg(project.dir().dirName()), {}, 0, 0, parent);
     progress.setWindowTitle(QStringLiteral("Open Phlosion Project"));
@@ -513,6 +520,7 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
 
     QProcess process;
     process.setWorkingDirectory(project.absolutePath());
+#ifdef _WIN32
     process.setProgram(QStringLiteral("powershell.exe"));
     QStringList arguments{QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive")};
     if (usesQtSetup) {
@@ -539,11 +547,22 @@ ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor
             "if (!$?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
         )});
     }
-    process.setArguments(arguments);
-    process.setProcessChannelMode(QProcess::MergedChannels);
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
         args->flags |= CREATE_NO_WINDOW;
     });
+#else
+    process.setProgram(setup);
+    QStringList arguments{
+        QStringLiteral("--editor-executable"), QCoreApplication::applicationFilePath(),
+        QStringLiteral("--configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION),
+        QStringLiteral("--state-directory"), paths.stateDirectory
+    };
+    if (!paths.projectsDirectory.isEmpty()) {
+        arguments.append({QStringLiteral("--projects-directory"), paths.projectsDirectory});
+    }
+#endif
+    process.setArguments(arguments);
+    process.setProcessChannelMode(QProcess::MergedChannels);
 
     QByteArray output;
     QEventLoop wait;

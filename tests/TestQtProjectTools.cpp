@@ -535,7 +535,50 @@ bool projectSetup() {
         return script.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
             script.write(parameters) == parameters.size() && script.write(body) == body.size();
     };
-#ifndef _WIN32
+#if defined(__linux__)
+    if (!writeLauncher("exit 7\n") ||
+        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Unavailable) {
+        return false;
+    }
+    const auto shellPath = project.filePath(QStringLiteral("tools/Launch-QtEditor.sh"));
+    const auto writeShell = [&](const QByteArray& body) {
+        QFile script(shellPath);
+        const QByteArray shebang = "#!/bin/sh\n";
+        return script.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+            script.write(shebang) == shebang.size() && script.write(body) == body.size() &&
+            script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    };
+    const auto alternate = project.filePath(QStringLiteral("review.phlosion.project.json"));
+    if (!writeShell("printf '%s\\n' \"$PWD\" \"$@\" > setup-result.txt\n") ||
+        !QFile::copy(descriptor, alternate) ||
+        qt::launchProjectSetup(&parent, alternate, paths) != qt::ProjectSetupResult::Unavailable ||
+        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+        return false;
+    }
+    QFile report(project.filePath(QStringLiteral("setup-result.txt")));
+    const QStringList expected{
+        QFileInfo(project.path()).canonicalFilePath(),
+        QStringLiteral("--editor-executable"), QCoreApplication::applicationFilePath(),
+        QStringLiteral("--configuration"), QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION),
+        QStringLiteral("--state-directory"), paths.stateDirectory,
+        QStringLiteral("--projects-directory"), paths.projectsDirectory, {}
+    };
+    if (!report.open(QIODevice::ReadOnly) || QString::fromUtf8(report.readAll()).split(u'\n') != expected ||
+        !writeShell("printf 'Fixture setup failed\\n' >&2\nexit 7\n")) {
+        return false;
+    }
+    bool explained = false;
+    QTimer inspect;
+    QObject::connect(&inspect, &QTimer::timeout, &parent, [&] {
+        if (auto* error = parent.findChild<QMessageBox*>()) {
+            explained = error->informativeText().contains(QStringLiteral("code 7")) &&
+                error->detailedText().contains(QStringLiteral("Fixture setup failed"));
+            error->accept();
+        }
+    });
+    inspect.start(10);
+    return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
+#elif !defined(_WIN32)
     return writeLauncher("exit 7\n") &&
         qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Unavailable;
 #else

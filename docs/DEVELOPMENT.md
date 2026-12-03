@@ -114,9 +114,16 @@ cmake --build build-linux-qt --target PhlosionQtEditor
 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux-qt/qt-editor/PhlosionQtEditor
 ```
 
-The Linux editor uses Vulkan on X11. Open prepared project descriptors with
-their Linux editor modules already staged. The PowerShell project setup
-handoff is available on Windows.
+The Linux editor uses Vulkan on X11. When you open `phlosion.project.json`
+from the project picker, Qt runs the project's executable
+`tools/Launch-QtEditor.sh` if it is present. The script runs from the project
+directory and receives `--editor-executable <path>`, `--configuration <name>`,
+`--state-directory <path>`, and `--projects-directory <path>` when configured.
+The script prepares the project, starts the supplied editor with the descriptor
+and the supplied directories, and returns. A failed script can print its
+diagnostic for Qt to display. Projects without a script open directly with
+their Linux editor modules already staged. Windows uses its PowerShell setup
+script.
 
 On a native Linux build, install the editor and its public sample together.
 The editor component deploys the kit's non-system Qt libraries and platform
