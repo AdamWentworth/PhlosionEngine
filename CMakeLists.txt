@@ -2146,8 +2146,9 @@ if (PHLOSION_BUILD_TESTS)
 
         add_executable(PhlosionQtGameInputTests
             tests/TestQtSdlGameInput.cpp
+            src/engine/editor/qt/QtGamePreview.cpp
             src/engine/editor/qt/QtSdlGameInput.cpp)
-        target_link_libraries(PhlosionQtGameInputTests PRIVATE Qt6::Gui engine_sdl_replay)
+        target_link_libraries(PhlosionQtGameInputTests PRIVATE Qt6::Gui engine_sdl_replay engine_render)
         if (NOT WIN32)
             target_include_directories(PhlosionQtGameInputTests PRIVATE "${X11_INCLUDE_DIR}")
         endif()

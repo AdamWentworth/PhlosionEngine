@@ -1048,7 +1048,8 @@ public:
         connect(gameToggle_, &QPushButton::clicked, this, &SceneViewport::startOrPauseGame);
         connect(gameStep_, &QPushButton::clicked, this, [this] {
             if (game_.step()) {
-                showMessage(QStringLiteral("Advanced one 60 Hz tick."), 4000);
+                showMessage(game_.replayReviewFrames() ? QStringLiteral("Advancing one replay frame.")
+                    : QStringLiteral("Advanced one 60 Hz tick."), 4000);
             }
         });
         connect(gameStop_, &QPushButton::clicked, this, &SceneViewport::showScene);
@@ -1066,6 +1067,15 @@ public:
         }
     }
 
+    void addReplayReviewAction(QMenu& view) {
+        if (!game_.supportsReplayReview()) {
+            return;
+        }
+        gameReviewAction_ = view.addAction(QStringLiteral("Review Game &Input Replay…"));
+        gameReviewAction_->setEnabled(false);
+        connect(gameReviewAction_, &QAction::triggered, this, &SceneViewport::openReplayReview);
+    }
+
     bool switchScene(const ProjectScene& scene) {
         const auto requestedAt = EditorClock::now();
         const bool reopen = scene.sceneId == sceneId_;
@@ -1079,6 +1089,10 @@ public:
             showMessage(QStringLiteral("Could not open %1. %2")
                 .arg(QString::fromStdString(scene.displayName), QString::fromStdString(error)), 10000);
             return false;
+        }
+        if (pendingReplayReview_) {
+            pendingReplayReview_.reset();
+            startOnFirstFrame_ = false;
         }
         pendingSceneOpen_ = PendingSceneOpen{requestedAt, {
             .scene = scene.sceneId, .title = QString::fromStdString(scene.displayName),
@@ -1317,11 +1331,11 @@ private:
         }
     }
 
-    bool startGame(const QSize& size, std::string& error) {
+    bool startGame(const QSize& size, std::string& error, std::optional<qt::GameReplayReview> review = std::nullopt) {
         cancelDrag();
         releasePointer();
         const auto id = scenario_->currentData().toString().toUtf8();
-        if (!game_.start(id.constData(), *renderer_, size.width(), size.height(), error)) {
+        if (!game_.start(id.constData(), *renderer_, size.width(), size.height(), error, std::move(review))) {
             if (error.empty()) {
                 error = "The game preview could not be opened.";
             }
@@ -1341,11 +1355,42 @@ private:
         return true;
     }
 
+    void openReplayReview() {
+        if (!gameReviewAction_ || !gameReviewAction_->isEnabled() || !openScene_) {
+            return;
+        }
+        const auto path = QFileDialog::getOpenFileName(workspace_, QStringLiteral("Open Game Input Replay"),
+            QString::fromStdString(project_.path.parent_path().string()), QStringLiteral("Input replay (*.json)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        bool accepted = false;
+        const auto frames = QInputDialog::getInt(workspace_, QStringLiteral("Replay Length"),
+            QStringLiteral("Last replay frame to show"), 600, 1, 10000, 1, &accepted);
+        if (!accepted) {
+            return;
+        }
+        try {
+            auto review = qt::GameReplayReview::load(QFileInfo(path).filesystemFilePath(), frames);
+            if (openScene_(std::nullopt)) {
+                pendingReplayReview_ = std::move(review);
+                startOnFirstFrame_ = true;
+                updateGameControls();
+                requestActivate();
+            }
+        } catch (const std::exception& error) {
+            showMessage(QStringLiteral("Could not open the replay. %1").arg(QString::fromUtf8(error.what())), 10000);
+        }
+    }
+
     void startOrPauseGame() {
         if (game_.active()) {
             game_.togglePause();
         } else {
             if (!renderer_) {
+                return;
+            }
+            if (game_.needsSceneReloadBeforeLivePlay() && (!openScene_ || !openScene_(std::nullopt))) {
                 return;
             }
             std::string error;
@@ -1367,15 +1412,20 @@ private:
         const bool active = game_.active();
         viewportFrame_->setAspect(active || startOnFirstFrame_ ? gameAspect_ : QSize());
         const bool hasScenario = scenario_->count() > 0;
+        const bool canStart = hasScenario && renderer_ && !startOnFirstFrame_;
         scenario_->setVisible(scenario_->count() > 1);
-        scenario_->setEnabled(!active);
+        scenario_->setEnabled(!active && !startOnFirstFrame_);
         gameToggle_->setVisible(hasScenario);
-        gameToggle_->setEnabled(hasScenario && renderer_ != nullptr);
-        gameToggle_->setText(active ? (game_.playing() ? QStringLiteral("Pause") : QStringLiteral("Resume"))
-                                    : QStringLiteral("Play Game"));
+        gameToggle_->setEnabled(canStart && !game_.replayReviewComplete());
+        gameToggle_->setText(game_.replayReviewComplete() ? QStringLiteral("Replay Finished")
+            : active ? (game_.playing() ? QStringLiteral("Pause") : QStringLiteral("Resume")) : QStringLiteral("Play Game"));
         gameStep_->setVisible(active);
+        gameStep_->setText(game_.replayReviewFrames() ? QStringLiteral("Step Frame") : QStringLiteral("Step"));
         gameStep_->setEnabled(game_.canStep());
         gameStop_->setVisible(active);
+        if (gameReviewAction_) {
+            gameReviewAction_->setEnabled(canStart && !active);
+        }
         refreshPlacementControls();
     }
 
@@ -2486,7 +2536,9 @@ private:
         if (!status_) {
             return;
         }
-        const auto input = game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
+        const auto input = game_.replayReviewFrames()
+            ? QStringLiteral("Replay frame %1 of %2").arg(game_.replayReviewFrame()).arg(game_.replayReviewFrames())
+            : game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
             : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning") : QStringLiteral("Orbiting"))
             : previewRuntime_ ? QStringLiteral("Asset preview")
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
@@ -2744,7 +2796,14 @@ private:
                 startOnFirstFrame_ = false;
                 std::string error;
                 const auto gameStarted = EditorClock::now();
-                if (!startGame(size, error)) {
+                auto review = std::exchange(pendingReplayReview_, std::nullopt);
+                const bool interactiveReview = review.has_value();
+                if (!startGame(size, error, std::move(review))) {
+                    if (interactiveReview) {
+                        showMessage(QString::fromStdString(error), 10000);
+                        updateGameControls();
+                        return;
+                    }
                     throw std::runtime_error(error);
                 }
                 if (!presented_) {
@@ -2754,6 +2813,9 @@ private:
                 updateStatus();
                 std::cout << "[Qt Game] preview=" << scenario_->currentData().toString().toStdString()
                           << " scene=" << project_.descriptor.startupSceneId << '\n' << std::flush;
+                if (interactiveReview) {
+                    std::cout << "[Qt Replay] started frames=" << game_.replayReviewFrames() << '\n' << std::flush;
+                }
                 return;
             }
             if (sceneTransformScript_) {
@@ -2778,10 +2840,19 @@ private:
                     .viewport = {0, 0, size.width(), size.height()}
                 };
                 const auto simulationStart = timestamp();
+                const bool reviewWasComplete = game_.replayReviewComplete();
                 game_.update(inputContext);
                 simulationMs = milliseconds(simulationStart, timestamp());
                 activeCamera = game_.camera();
                 gameStep_->setEnabled(game_.canStep());
+                if (game_.replayReviewFrames()) {
+                    if (game_.replayReviewComplete() && !reviewWasComplete) {
+                        updateGameControls();
+                        std::cout << "[Qt Replay] finished frame=" << game_.replayReviewFrame()
+                                  << " ticks=" << game_.fixedTicks() << '\n' << std::flush;
+                    }
+                    updateStatus();
+                }
             } else if (previewRuntime_) {
                 const auto elapsed = static_cast<float>(previewClock_.restart()) * 0.001f;
                 previewRuntime_->updateAssetPreview(fixedDelta_.value_or(std::min(elapsed, 0.1f)));
@@ -2997,6 +3068,8 @@ private:
     QPointer<QComboBox> scenario_;
     QPointer<QPushButton> gameToggle_;
     QPointer<QPushButton> gameStep_;
+    QPointer<QAction> gameReviewAction_;
+    std::optional<qt::GameReplayReview> pendingReplayReview_;
     QPointer<QPushButton> gameStop_;
     QPointer<ViewportFrame> viewportFrame_;
     const int frameLimit_;
@@ -3214,6 +3287,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     window.addFocusAction(*focus, QStringLiteral("&Asset Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
         *assets->widget(), assets);
     window.addCommandPaletteAction(*view);
+    sceneWindow->addReplayReviewAction(*view);
     auto* capture = view->addAction(QStringLiteral("Save &Viewport Image…"));
     QObject::connect(capture, &QAction::triggered, sceneWindow, &SceneViewport::saveViewportImage);
     auto* commands = qt::addProjectCommands(window, runtime,

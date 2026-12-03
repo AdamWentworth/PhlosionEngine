@@ -4,6 +4,7 @@
 #include "engine/input/SdlInputReplay.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <vector>
@@ -28,16 +29,17 @@ public:
     void wheel(const QWheelEvent& event, double scale);
     EditorSdlGameInputContext frame(EditorSdlGameInputContext context);
     void suspend() noexcept;
-    bool replaying() const { return replay_.has_value(); }
+    void setReplay(std::unique_ptr<input::SdlInputReplay> replay);
+    bool replaying() const { return replay_ != nullptr; }
+    int replayFrame() const { return replay_ ? replay_->frameNumber() : 0; }
 
 private:
     void beginControllers();
     void dispatchSdlEvents(const EditorSdlGameInputContext& context);
 
-    static constexpr Uint32 windowId = 1;
     IEditorProjectRuntime& runtime_;
     const EditorSdlGameInputExtension& extension_;
-    std::optional<input::SdlInputReplay> replay_;
+    std::unique_ptr<input::SdlInputReplay> replay_;
     std::optional<EditorSdlGameInputContext> previousContext_;
     std::vector<SDL_Event> events_;
     std::map<Uint64, SDL_Keysym> heldKeys_;

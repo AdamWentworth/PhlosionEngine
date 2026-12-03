@@ -1,7 +1,10 @@
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/qt/QtGamePreview.h"
 #include "engine/editor/qt/QtSdlGameInput.h"
 #include "engine/input/SdlGameInput.h"
+#include "engine/render/IRenderBackend.h"
 
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -38,6 +41,11 @@ public:
     void render(const EditorProjectRenderContext&) override {}
     EditorProjectStats stats() const override { return {}; }
     const char* status() const noexcept override { return ""; }
+    bool initializeGamePreview(const EditorProjectGamePreviewContext&, std::string*) override { return true; }
+    bool selectGamePreview(const char*, std::string*) override { return true; }
+    bool gamePreviewReady() const noexcept override { return true; }
+    void resetGamePreview() override { movingTicks = 0; }
+    void fixedUpdateGamePreview(float) override { movingTicks += tick("move").down; }
 
     ActionState tick(std::string_view name) {
         actions.advanceFrame();
@@ -52,6 +60,18 @@ public:
     std::vector<SDL_Event> events;
     bool dispatching = false;
     int frames = 0;
+    int movingTicks = 0;
+};
+
+class ReplayBackend final : public IRenderBackend {
+public:
+    const char* backendId() const override { return "replay-test"; }
+    void beginFrame(float, float, float, float) override {}
+    void endFrame() override {}
+    void onResize(int, int) override {}
+    bool requiresOpenGLContext() const override { return false; }
+    bool handlesPresentation() const override { return true; }
+    void shutdown() override {}
 };
 
 const EditorSdlGameInputExtension extension{
@@ -249,6 +269,59 @@ void scriptedInput() {
         SDL_WasInit(SDL_INIT_VIDEO) == 0, "Replay consumed a foreign user event or initialized SDL video");
 }
 
+void reviewReplay() {
+    QTemporaryFile script;
+    require(script.open(), "Could not create a review replay");
+    const QByteArray json = R"({"schema":"phlosion-sdl-replay-v1","events":[
+        {"frame":1,"type":"key","key":"W","down":true},
+        {"frame":2,"type":"state","playing":false,"paused":true},
+        {"frame":2,"type":"key","key":"W","down":false},
+        {"frame":3,"type":"state","playing":true,"paused":false}
+    ]})";
+    require(script.write(json) == json.size(), "Could not write the review replay");
+    script.close();
+    const EditorSdlGameInputContext context{
+        .windowFocused = true, .activeGameViewport = true, .playing = true,
+        .viewportFocused = true, .viewportHovered = true, .viewport = {0, 0, 960, 540}
+    };
+    Runtime runtime;
+    ReplayBackend renderer;
+    qt::GamePreview game(runtime, &extension, std::nullopt, {});
+    std::string error;
+    require(game.start("fixture", renderer, 960, 540, error), "Could not start live Game");
+    game.update(context);
+    const auto window = runtime.current.windowId;
+    game.stop();
+    require(game.start("fixture", renderer, 960, 540, error,
+        qt::GameReplayReview::load(QFileInfo(script.fileName()).filesystemFilePath(), 3)), "Could not review replay");
+    game.togglePause();
+    game.update(context);
+    require(game.replayReviewFrame() == 0 && game.fixedTicks() == 0 && game.step() && !game.step(),
+        "Paused Game review consumed input or queued two frames");
+    game.update(context);
+    game.update(context);
+    require(game.replayReviewFrame() == 1 && game.fixedTicks() == 1 && runtime.movingTicks == 1 &&
+        runtime.current.synthetic && runtime.current.windowId == window, "A reviewed replay frame did not deliver its fixed tick");
+    game.togglePause();
+    game.update(context);
+    require(game.replayReviewFrame() == 2 && game.fixedTicks() == 1, "The recorded pause advanced simulation");
+    game.update(context);
+    game.togglePause();
+    game.update(context);
+    require(game.replayReviewComplete() && !game.playing() && !game.step() &&
+        game.replayReviewFrame() == 3 && game.fixedTicks() == 2, "The replay advanced past its final frame");
+    game.stop();
+    require(!game.replayReviewFrames() && game.needsSceneReloadBeforeLivePlay() &&
+        !game.start("fixture", renderer, 960, 540, error), "Live Game reused the replay's input session");
+    game.sceneChanged();
+    require(game.start("fixture", renderer, 960, 540, error), "Could not resume live Game");
+    const QKeyEvent liveKey(QEvent::KeyPress, Qt::Key_W, Qt::NoModifier, QStringLiteral("w"));
+    require(game.key(liveKey, true), "Live Game did not accept input after reviewing");
+    game.update(context);
+    require(!runtime.current.synthetic && runtime.current.windowId == window && runtime.tick("move").pressed,
+        "Review left scripted input active in the next Game preview");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -265,6 +338,7 @@ int main(int argc, char** argv) {
             controllerInput(runtime, input, context);
         }
         scriptedInput();
+        reviewReplay();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -526,6 +526,14 @@ while scripted focus and pointer state drive the Game input gate.
 Use `--real-time-replay` with `--input-replay` to exercise the live Game
 clock, including cold startup, while replay events remain frame-indexed.
 
+In Qt, stop Game, choose the scenario, and open **View > Review Game Input
+Replay…**. Choose a replay JSON file and the last frame to show. The editor
+reloads the saved scene and uses the same fixed cadence as the terminal
+replay. Pause and **Step Frame** advance through the script. When the replay
+reaches the chosen frame, the Game viewport holds that image for inspection
+or **Save Viewport Image**. **Stop Game** returns to Scene. The next live
+preview reopens the saved scene with a fresh input session.
+
 Add `--metrics-output=<file.json>` to a bounded Qt run to record render
 callback, viewport, Game update, present wait, and available GPU timings.
 The report includes the native backend and the final drawable dimensions.

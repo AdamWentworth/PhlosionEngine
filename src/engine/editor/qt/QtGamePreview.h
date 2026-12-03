@@ -21,12 +21,20 @@ class IEditorProjectRuntime;
 
 namespace qt {
 
+struct GameReplayReview {
+    static GameReplayReview load(const std::filesystem::path& script, int frames);
+
+    std::unique_ptr<input::SdlInputReplay> input;
+    int frames = 0;
+};
+
 class GamePreview {
 public:
     GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
                 std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript);
 
-    bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error);
+    bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error,
+               std::optional<GameReplayReview> review = std::nullopt);
     void stop();
     void togglePause();
     bool step();
@@ -44,6 +52,11 @@ public:
     bool active() const { return state_ != State::Stopped; }
     bool playing() const { return state_ == State::Playing; }
     bool usesSdlInput() const { return sdlInput_.has_value(); }
+    bool supportsReplayReview() const { return sdlInput_ && (!sdlInput_->replaying() || reviewFrames_ > 0); }
+    bool needsSceneReloadBeforeLivePlay() const { return needsSceneReloadBeforeLivePlay_; }
+    int replayReviewFrames() const { return reviewFrames_; }
+    int replayReviewFrame() const { return reviewFrames_ ? sdlInput_->replayFrame() : 0; }
+    bool replayReviewComplete() const { return reviewFrames_ && replayReviewFrame() >= reviewFrames_; }
     bool canStep() const;
     double remainder() const;
     std::uint64_t fixedTicks() const { return fixedTicks_; }
@@ -52,12 +65,17 @@ public:
 private:
     enum class State { Stopped, Playing, Paused };
 
+    void clearReplayReview();
+
     IEditorProjectRuntime& runtime_;
     const std::optional<float> fixedFrameSeconds_;
     std::optional<SdlGamePreviewInput> sdlInput_;
     EditorGamePreviewClock clock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     State state_ = State::Stopped;
+    int reviewFrames_ = 0;
+    bool stepReplayFrame_ = false;
+    bool needsSceneReloadBeforeLivePlay_ = false;
     bool initialized_ = false;
     float simulationSeconds_ = 0.0f;
     double accumulator_ = 0.0;

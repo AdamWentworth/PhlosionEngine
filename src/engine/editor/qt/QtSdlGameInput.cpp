@@ -18,6 +18,10 @@
 namespace engine::editor::qt {
 namespace {
 
+// Keep the plugin's logical input window stable when switching between live
+// input and replay. This ID is also outside the SDL-owned window range in Qt.
+constexpr auto logicalWindowId = (std::numeric_limits<Uint32>::max)();
+
 #ifdef _WIN32
 constexpr auto kRightShift = VK_RSHIFT;
 constexpr auto kRightControl = VK_RCONTROL;
@@ -120,8 +124,13 @@ SdlGamePreviewInput::SdlGamePreviewInput(IEditorProjectRuntime& runtime,
     : runtime_(runtime), extension_(extension) {
     if (!replayScript.empty()) {
         SDL_SetMainReady();
-        replay_.emplace(replayScript);
+        replay_ = std::make_unique<input::SdlInputReplay>(replayScript);
     }
+}
+
+void SdlGamePreviewInput::setReplay(std::unique_ptr<input::SdlInputReplay> replay) {
+    previousContext_.reset();
+    replay_ = std::move(replay);
 }
 
 SdlGamePreviewInput::~SdlGamePreviewInput() {
@@ -149,7 +158,7 @@ bool SdlGamePreviewInput::key(const QKeyEvent& event, bool pressed) {
     }
     SDL_Event mapped{};
     mapped.key.type = pressed ? SDL_KEYDOWN : SDL_KEYUP;
-    mapped.key.windowID = windowId;
+    mapped.key.windowID = logicalWindowId;
     mapped.key.state = pressed ? SDL_PRESSED : SDL_RELEASED;
     mapped.key.keysym = held != heldKeys_.end() ? held->second : SDL_Keysym{scancode(code), code, 0, 0};
     mapped.key.keysym.mod = keyModifiers(event.modifiers());
@@ -173,7 +182,7 @@ void SdlGamePreviewInput::pointer(const QMouseEvent& event, double scale) {
     SDL_Event mapped{};
     if (event.type() == QEvent::MouseMove) {
         mapped.motion.type = SDL_MOUSEMOTION;
-        mapped.motion.windowID = windowId;
+        mapped.motion.windowID = logicalWindowId;
         for (const auto button : heldButtons_) {
             mapped.motion.state |= SDL_BUTTON(button);
         }
@@ -193,7 +202,7 @@ void SdlGamePreviewInput::pointer(const QMouseEvent& event, double scale) {
             return;
         }
         mapped.button.type = pressed ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-        mapped.button.windowID = windowId;
+        mapped.button.windowID = logicalWindowId;
         mapped.button.state = pressed ? SDL_PRESSED : SDL_RELEASED;
         mapped.button.button = button;
         mapped.button.clicks = event.type() == QEvent::MouseButtonDblClick ? 2 : 1;
@@ -216,7 +225,7 @@ void SdlGamePreviewInput::wheel(const QWheelEvent& event, double scale) {
     }
     SDL_Event mapped{};
     mapped.wheel.type = SDL_MOUSEWHEEL;
-    mapped.wheel.windowID = windowId;
+    mapped.wheel.windowID = logicalWindowId;
     wheelX_ += delta.x();
     wheelY_ += delta.y();
     mapped.wheel.x = wheelX_ / 120;
@@ -265,12 +274,11 @@ void SdlGamePreviewInput::dispatchSdlEvents(const EditorSdlGameInputContext& con
 }
 
 EditorSdlGameInputContext SdlGamePreviewInput::frame(EditorSdlGameInputContext context) {
+    context.windowId = logicalWindowId;
     if (replay_) {
-        context.windowId = (std::numeric_limits<Uint32>::max)();
         replay_->frame(context);
     } else {
         beginControllers();
-        context.windowId = windowId;
     }
     extension_.beginFrame(&runtime_, &context);
     SDL_GameControllerUpdate();
@@ -296,14 +304,14 @@ void SdlGamePreviewInput::suspend() noexcept {
             for (const auto& entry : heldKeys_) {
                 SDL_Event release{};
                 release.key.type = SDL_KEYUP;
-                release.key.windowID = windowId;
+                release.key.windowID = logicalWindowId;
                 release.key.keysym = entry.second;
                 extension_.event(&runtime_, &context, &release);
             }
             for (const auto button : heldButtons_) {
                 SDL_Event release{};
                 release.button.type = SDL_MOUSEBUTTONUP;
-                release.button.windowID = windowId;
+                release.button.windowID = logicalWindowId;
                 release.button.button = button;
                 release.button.x = pointerX_;
                 release.button.y = pointerY_;

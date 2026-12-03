@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace engine::editor::qt {
 namespace {
@@ -64,7 +65,24 @@ GamePreview::GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInpu
     }
 }
 
-bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error) {
+GameReplayReview GameReplayReview::load(const std::filesystem::path& script, int frames) {
+    if (frames < 1 || frames > 10000) {
+        throw std::invalid_argument("Choose a replay length from 1 to 10000 frames.");
+    }
+    SDL_SetMainReady();
+    return {std::make_unique<input::SdlInputReplay>(script), frames};
+}
+
+bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error,
+                        std::optional<GameReplayReview> review) {
+    if (review && (active() || !supportsReplayReview() || !review->input)) {
+        error = "Review needs an SDL Game scenario that has stopped.";
+        return false;
+    }
+    if (!review && needsSceneReloadBeforeLivePlay_) {
+        error = "Reload the scene before returning to live Game input.";
+        return false;
+    }
     if (!initialized_) {
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
@@ -78,6 +96,11 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
     if (!runtime_.selectGamePreview(id, &error)) {
         return false;
     }
+    if (review) {
+        sdlInput_->setReplay(std::move(review->input));
+        reviewFrames_ = review->frames;
+        needsSceneReloadBeforeLivePlay_ = true;
+    }
     simulationSeconds_ = 0.0f;
     accumulator_ = 0.0;
     fixedTicks_ = 0;
@@ -89,6 +112,7 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
 void GamePreview::stop() {
     if (active()) {
         suspend();
+        clearReplayReview();
         runtime_.resetGamePreview();
         runtime_.update(0.0f);
         state_ = State::Stopped;
@@ -96,19 +120,26 @@ void GamePreview::stop() {
 }
 
 void GamePreview::togglePause() {
-    if (active()) {
-        suspend();
+    if (active() && !replayReviewComplete()) {
+        if (!reviewFrames_) {
+            suspend();
+        }
         state_ = playing() ? State::Paused : State::Playing;
     }
 }
 
 bool GamePreview::canStep() const {
-    return state_ == State::Paused && runtime_.gamePreviewReady();
+    return state_ == State::Paused && runtime_.gamePreviewReady() &&
+        !replayReviewComplete() && !stepReplayFrame_;
 }
 
 bool GamePreview::step() {
     if (!canStep()) {
         return false;
+    }
+    if (reviewFrames_) {
+        stepReplayFrame_ = true;
+        return true;
     }
     runtime_.fixedUpdateGamePreview(static_cast<float>(fixedDelta));
     ++fixedTicks_;
@@ -117,6 +148,11 @@ bool GamePreview::step() {
 }
 
 void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
+    const bool steppingReplay = std::exchange(stepReplayFrame_, false);
+    if (reviewFrames_ && !playing() && !steppingReplay) {
+        runtime_.update(simulationSeconds_);
+        return;
+    }
     bool playRequested = playing();
     if (sdlInput_ && runtime_.gamePreviewReady()) {
         const auto context = sdlInput_->frame(inputContext);
@@ -129,7 +165,8 @@ void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
         accumulator_ = 0.0;
     }
     const bool running = playRequested && runtime_.gamePreviewReady();
-    const auto delta = clock_.beginFrame(EditorGamePreviewClock::Clock::now(), running, fixedFrameSeconds_, reset);
+    const auto cadence = reviewFrames_ ? std::optional{static_cast<float>(fixedDelta)} : fixedFrameSeconds_;
+    const auto delta = clock_.beginFrame(EditorGamePreviewClock::Clock::now(), running, cadence, reset);
     accumulator_ += delta;
     simulationSeconds_ += static_cast<float>(delta);
     for (int ticks = 0; running && accumulator_ + 1.0e-12 >= fixedDelta && ticks < 120; ++ticks) {
@@ -143,6 +180,9 @@ void GamePreview::update(const EditorSdlGameInputContext& inputContext) {
         }
     }
     runtime_.update(simulationSeconds_);
+    if (replayReviewComplete()) {
+        state_ = State::Paused;
+    }
 }
 
 void GamePreview::presented() {
@@ -166,11 +206,20 @@ void GamePreview::sceneChanged() {
     }
     suspend();
     state_ = State::Stopped;
+    clearReplayReview();
+    needsSceneReloadBeforeLivePlay_ = false;
     initialized_ = runtime_.gamePreviewReady();
 }
 
+void GamePreview::clearReplayReview() {
+    if (std::exchange(reviewFrames_, 0)) {
+        stepReplayFrame_ = false;
+        sdlInput_->setReplay({});
+    }
+}
+
 double GamePreview::remainder() const {
-    if (fixedFrameSeconds_ && std::abs(static_cast<double>(*fixedFrameSeconds_) - fixedDelta) < 1.0e-9) {
+    if (reviewFrames_ || (fixedFrameSeconds_ && std::abs(static_cast<double>(*fixedFrameSeconds_) - fixedDelta) < 1.0e-9)) {
         return 0.0;
     }
     return std::clamp(accumulator_, 0.0, fixedDelta);
