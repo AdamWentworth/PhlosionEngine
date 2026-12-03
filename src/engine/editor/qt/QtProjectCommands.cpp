@@ -1,67 +1,35 @@
 #include "QtProjectCommands.h"
 
-#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorProjectCommands.h"
 
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPointer>
 #include <QScrollArea>
-#include <QSet>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 #include <vector>
 
 namespace engine::editor::qt {
 namespace {
 
-struct CommandField {
-    QByteArray id;
-    QString name;
-    QString description;
-    EditorProjectCommandFieldKind kind;
-    bool defaultBoolean;
-    float defaultFloat;
-    float minimum;
-    float maximum;
-    float step;
-};
-
-struct Command {
-    QByteArray id;
-    QString name;
-    QString category;
-    QString description;
-    QString button;
-    QString confirmation;
-    bool confirmationRequired;
-    std::vector<CommandField> fields;
-};
-
-bool validField(const EditorProjectCommandField& field) {
-    if (!field.id || !*field.id || !field.displayName || !*field.displayName) {
-        return false;
-    }
-    return field.kind == EditorProjectCommandFieldKind::Boolean
-        || (field.kind == EditorProjectCommandFieldKind::Float && std::isfinite(field.defaultFloat)
-            && std::isfinite(field.minimumFloat) && std::isfinite(field.maximumFloat)
-            && field.minimumFloat <= field.maximumFloat && std::isfinite(field.stepFloat) && field.stepFloat > 0);
-}
-
 class ProjectCommands final : public QWidget {
 public:
-    ProjectCommands(const IEditorProjectRuntime& runtime, ExecuteProjectCommand execute, QWidget* parent)
-        : QWidget(parent), runtime_(runtime), execute_(std::move(execute)) {
+    ProjectCommands(const IEditorProjectRuntime& runtime, ExecuteProjectCommand execute, QDockWidget& dock, QMenu* menu)
+        : QWidget(&dock), runtime_(runtime), execute_(std::move(execute)), dock_(dock), menu_(menu) {
         auto* layout = new QVBoxLayout(this);
         picker_ = new QComboBox(this);
         picker_->setAccessibleName(QStringLiteral("Project command"));
@@ -92,41 +60,53 @@ public:
         const auto previous = picker_->currentData().toByteArray();
         const QSignalBlocker block(picker_);
         picker_->clear();
-        commands_.clear();
-        for (std::size_t index = 0; index < runtime_.projectCommandCount(); ++index) {
-            const auto input = runtime_.projectCommand(index);
-            if (!input.id || !*input.id || !input.displayName || !*input.displayName
-                || (input.fieldCount > 0 && !input.fields) || picker_->findData(QByteArray(input.id)) != -1) {
-                continue;
+        commands_ = projectCommandCatalog(runtime_);
+        if (menu_) {
+            menu_->clear();
+            menu_->setEnabled(isEnabled() && !commands_.empty());
+        }
+        for (const auto& command : commands_) {
+            const auto name = QString::fromStdString(command.name);
+            const auto label = command.category.empty() ? name
+                : QStringLiteral("%1 / %2").arg(QString::fromStdString(command.category), name);
+            const auto id = QByteArray::fromStdString(command.id);
+            picker_->addItem(label, id);
+            if (menu_) {
+                auto escaped = label;
+                escaped.replace(QStringLiteral("&"), QStringLiteral("&&"));
+                auto* action = menu_->addAction(escaped);
+                connect(action, &QAction::triggered, this, [this, id] { selectCommand(id); });
             }
-            Command command{
-                input.id, QString::fromUtf8(input.displayName), QString::fromUtf8(input.category),
-                QString::fromUtf8(input.description), QString::fromUtf8(input.buttonLabel),
-                QString::fromUtf8(input.confirmationText), input.confirmationRequired, {}
-            };
-            QSet<QByteArray> ids;
-            for (std::size_t fieldIndex = 0; fieldIndex < input.fieldCount; ++fieldIndex) {
-                const auto& field = input.fields[fieldIndex];
-                if (!validField(field) || ids.contains(QByteArray(field.id))) {
-                    break;
-                }
-                ids.insert(QByteArray(field.id));
-                command.fields.push_back({field.id, QString::fromUtf8(field.displayName), QString::fromUtf8(field.description),
-                    field.kind, field.defaultBoolean, field.defaultFloat, field.minimumFloat, field.maximumFloat, field.stepFloat});
-            }
-            if (command.fields.size() != input.fieldCount) {
-                continue;
-            }
-            picker_->addItem(command.category.isEmpty() ? command.name
-                : QStringLiteral("%1 / %2").arg(command.category, command.name), command.id);
-            commands_.push_back(std::move(command));
         }
         picker_->setCurrentIndex(commands_.empty() ? -1 : std::max(0, picker_->findData(previous)));
         showCommand();
         return !commands_.empty();
     }
 
+protected:
+    void changeEvent(QEvent* event) override {
+        if (menu_ && event->type() == QEvent::EnabledChange) {
+            menu_->setEnabled(isEnabled() && !commands_.empty());
+        }
+        QWidget::changeEvent(event);
+    }
+
 private:
+    void selectCommand(const QByteArray& id) {
+        const auto index = picker_->findData(id);
+        if (index < 0 || !isEnabled()) {
+            return;
+        }
+        picker_->setCurrentIndex(index);
+        if (commands_[static_cast<std::size_t>(index)].fields.empty()) {
+            run();
+        } else {
+            dock_.show();
+            dock_.raise();
+            inputs_.front()->setFocus();
+        }
+    }
+
     void showCommand() {
         while (form_->rowCount() > 0) {
             form_->removeRow(0);
@@ -140,9 +120,9 @@ private:
             return;
         }
         const auto& command = commands_[static_cast<std::size_t>(index)];
-        description_->setText(command.description);
-        description_->setVisible(!command.description.isEmpty());
-        run_->setText(command.button.isEmpty() ? command.name : command.button);
+        description_->setText(QString::fromStdString(command.description));
+        description_->setVisible(!command.description.empty());
+        run_->setText(QString::fromStdString(command.button.empty() ? command.name : command.button));
         for (const auto& field : command.fields) {
             QWidget* input = nullptr;
             if (field.kind == EditorProjectCommandFieldKind::Boolean) {
@@ -158,9 +138,10 @@ private:
                 number->setKeyboardTracking(false);
                 input = number;
             }
-            input->setAccessibleName(field.name);
-            input->setToolTip(field.description);
-            form_->addRow(field.name, input);
+            const auto label = QString::fromStdString(field.name);
+            input->setAccessibleName(label);
+            input->setToolTip(QString::fromStdString(field.description));
+            form_->addRow(label, input);
             inputs_.push_back(input);
         }
     }
@@ -175,7 +156,7 @@ private:
         values.reserve(command.fields.size());
         for (std::size_t fieldIndex = 0; fieldIndex < command.fields.size(); ++fieldIndex) {
             const auto& field = command.fields[fieldIndex];
-            EditorProjectCommandValue value{.id = field.id.constData()};
+            EditorProjectCommandValue value{.id = field.id.c_str()};
             if (field.kind == EditorProjectCommandFieldKind::Boolean) {
                 value.booleanValue = static_cast<QCheckBox*>(inputs_[fieldIndex])->isChecked();
             } else {
@@ -184,20 +165,24 @@ private:
             values.push_back(value);
         }
         if (command.confirmationRequired) {
-            QMessageBox confirm(QMessageBox::Question, command.name, {}, QMessageBox::Yes | QMessageBox::Cancel, this);
+            const auto name = QString::fromStdString(command.name);
+            QMessageBox confirm(QMessageBox::Question, name, {}, QMessageBox::Yes | QMessageBox::Cancel, this);
             confirm.setTextFormat(Qt::PlainText);
-            confirm.setText(command.confirmation.isEmpty() ? QStringLiteral("Run %1?").arg(command.name) : command.confirmation);
+            confirm.setText(command.confirmation.empty() ? QStringLiteral("Run %1?").arg(name)
+                                                         : QString::fromStdString(command.confirmation));
             confirm.setDefaultButton(QMessageBox::Cancel);
             if (confirm.exec() != QMessageBox::Yes) {
                 return;
             }
         }
-        execute_(command.id, values);
+        execute_(QByteArray::fromStdString(command.id), values);
     }
 
     const IEditorProjectRuntime& runtime_;
     ExecuteProjectCommand execute_;
-    std::vector<Command> commands_;
+    QDockWidget& dock_;
+    QPointer<QMenu> menu_;
+    std::vector<ProjectCommandDefinition> commands_;
     std::vector<QWidget*> inputs_;
     QComboBox* picker_ = nullptr;
     QLabel* description_ = nullptr;
@@ -207,10 +192,10 @@ private:
 
 } // namespace
 
-QDockWidget* addProjectCommands(QMainWindow& window, const IEditorProjectRuntime& runtime, ExecuteProjectCommand execute) {
+QDockWidget* addProjectCommands(QMainWindow& window, const IEditorProjectRuntime& runtime, ExecuteProjectCommand execute, QMenu* menu) {
     auto* dock = new QDockWidget(QStringLiteral("Project Tools"), &window);
     dock->setObjectName(QStringLiteral("ProjectToolsDock"));
-    auto* commands = new ProjectCommands(runtime, std::move(execute), dock);
+    auto* commands = new ProjectCommands(runtime, std::move(execute), *dock, menu);
     dock->setWidget(commands);
     window.addDockWidget(Qt::RightDockWidgetArea, dock);
     const bool available = commands->reload();

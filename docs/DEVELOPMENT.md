@@ -327,10 +327,11 @@ Preview. The editor saves and selects a new enabled instance using the asset's
 default transform and an open placement position. **Undo Scene Edit** removes
 the new instance and **Redo Scene Edit** restores it.
 
-Open **View > Project Tools** for commands published by the active project.
-Each command supplies its options and any required confirmation. Results appear
-in the status bar. Commands can refresh the scene or asset catalog after they
-run.
+Find commands published by the active project under **View > Project Commands**
+or in **Find Command**. A command with options opens the **Project Tools** dock.
+Each command supplies any required confirmation. Results appear in the status
+bar. Commands can refresh the scene or asset catalog after they run.
+The terminal scene editor also lists command options with `--project-commands`.
 
 **Play Game** starts a project-provided scenario in the native viewport. The
 fixture starts from the authored marker placement and advances at 60 Hz. Click

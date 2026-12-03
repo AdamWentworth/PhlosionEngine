@@ -56,6 +56,9 @@ directory. Use a project and plugin you trust to run locally.
   records the scene's existing object IDs and the asset reference.
 - `list_game_previews` returns the Game scenarios available in the selected
   scene, including their IDs and descriptions.
+- `list_project_commands` reads the active project's command IDs, options,
+  defaults, and confirmation requirements. Use **View > Project Commands**
+  in Qt to open a command form or run a command without options.
 
 Save the structured result from `prepare_transforms` or `prepare_arrangement`
 as a JSON file and open it from **Edit > Review Transform Plan…** in Qt. The

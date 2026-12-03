@@ -68,7 +68,7 @@ public:
             : EditorProjectAsset{};
     }
 
-    std::size_t projectCommandCount() const noexcept override { return enabled ? 2 : 0; }
+    std::size_t projectCommandCount() const noexcept override { return enabled ? 3 : 0; }
     EditorProjectCommand projectCommand(std::size_t index) const noexcept override {
         static constexpr std::array fields{
             EditorProjectCommandField{.id = "include", .displayName = "Include marker", .defaultBoolean = true},
@@ -79,6 +79,9 @@ public:
             return {.id = "apply", .displayName = "Apply placement", .category = "Placement", .buttonLabel = "Apply",
                 .confirmationText = "Apply this placement?", .fields = fields.data(), .fieldCount = fields.size(),
                 .confirmationRequired = true};
+        }
+        if (index == 1) {
+            return {.id = "describe", .displayName = "Show marker status"};
         }
         return {.id = "invalid", .displayName = "Invalid", .fields = nullptr, .fieldCount = 1};
     }
@@ -421,20 +424,31 @@ bool assetBrowser() {
 bool commands() {
     Runtime runtime;
     QMainWindow window;
+    auto* menu = window.menuBar()->addMenu(QStringLiteral("Project Commands"));
     int calls = 0;
     bool valuesMatch = false;
+    bool described = false;
     auto* dock = qt::addProjectCommands(window, runtime,
         [&](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             ++calls;
             valuesMatch = id == "apply" && values.size() == 2 && QByteArray(values[0].id) == "include"
                 && !values[0].booleanValue && QByteArray(values[1].id) == "amount" && values[1].floatValue == 1.125f;
-        });
+            described = id == "describe" && values.empty();
+        }, menu);
     auto* picker = dock->findChild<QComboBox*>();
     auto* include = dock->findChild<QCheckBox*>();
     auto* amount = dock->findChild<QDoubleSpinBox*>();
     auto* apply = dock->findChild<QPushButton*>();
-    if (!picker || picker->count() != 1 || !include || !include->isChecked() || !amount || amount->value() != 0.5
+    if (!picker || picker->count() != 2 || !include || !include->isChecked() || !amount || amount->value() != 0.5
         || amount->minimum() != -1 || amount->maximum() != 2 || amount->singleStep() != 0.125 || !apply) {
+        return false;
+    }
+    if (!menu->isEnabled() || menu->actions().size() != 2) {
+        return false;
+    }
+    dock->hide();
+    menu->actions().front()->trigger();
+    if (dock->isHidden() || calls != 0) {
         return false;
     }
     include->setChecked(false);
@@ -455,9 +469,19 @@ bool commands() {
     if (calls != 1 || !valuesMatch) {
         return false;
     }
+    menu->actions().back()->trigger();
+    if (calls != 2 || !described) {
+        return false;
+    }
+    dock->widget()->setEnabled(false);
+    qt::reloadProjectCommands(*dock);
+    if (menu->isEnabled()) {
+        return false;
+    }
+    dock->widget()->setEnabled(true);
     runtime.enabled = false;
     qt::reloadProjectCommands(*dock);
-    return dock->isHidden() && !dock->toggleViewAction()->isEnabled();
+    return dock->isHidden() && !dock->toggleViewAction()->isEnabled() && !menu->isEnabled() && menu->actions().empty();
 }
 
 bool assetPreview() {

@@ -682,6 +682,7 @@ add_library(engine_editor_core STATIC
     src/engine/editor/EditorDynamicLibrary.cpp
     src/engine/editor/EditorGameplayReload.cpp
     src/engine/editor/EditorGamePreviewRouting.cpp
+    src/engine/editor/EditorProjectCommands.cpp
     src/engine/editor/EditorRendererPreference.cpp
     src/engine/editor/EditorProjectPluginContract.cpp
     src/engine/editor/EditorSceneTransformScript.cpp

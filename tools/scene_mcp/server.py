@@ -439,6 +439,11 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return {"scene_id": scene.scene_id, "scenarios": scene.run("--game-previews")["game_previews"]}
 
     @server.tool(annotations=read_only)
+    def list_project_commands() -> dict[str, Any]:
+        """Read the project's commands and their option fields in the selected scene."""
+        return {"scene_id": scene.scene_id, "commands": scene.run("--project-commands")["project_commands"]}
+
+    @server.tool(annotations=read_only)
     def prepare_transforms(edits: Edits) -> EditPlan:
         """Capture current transforms and prepare a guarded plan for the requested changes."""
         if len({edit.object_id for edit in edits}) != len(edits):

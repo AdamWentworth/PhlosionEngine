@@ -577,6 +577,23 @@ public:
     bool undoSceneEdit(std::string* error) override { return placement_.undo(error); }
     bool redoSceneEdit(std::string* error) override { return placement_.redo(error); }
 
+    std::size_t projectCommandCount() const noexcept override { return 1; }
+
+    EditorProjectCommand projectCommand(std::size_t index) const noexcept override {
+        return index == 0 ? EditorProjectCommand{.id = "fixture-status", .displayName = "Show fixture status",
+            .category = "Fixture", .description = "Show the status of the public asset fixture."} : EditorProjectCommand{};
+    }
+
+    bool executeProjectCommand(const char* commandId, const EditorProjectCommandValue*, std::size_t valueCount,
+                               EditorProjectCommandResult& result, std::string* error) override {
+        if (!commandId || std::string_view(commandId) != "fixture-status" || valueCount != 0) {
+            if (error) *error = "Expected the fixture status command without options.";
+            return false;
+        }
+        result = {.status = status()};
+        return true;
+    }
+
     const char* status() const noexcept override {
         return status_.c_str();
     }

@@ -3209,7 +3209,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* commands = qt::addProjectCommands(window, runtime,
         [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             sceneWindow->runProjectCommand(id, values);
-        });
+        }, view->addMenu(QStringLiteral("Project &Commands")));
     sceneWindow->bindProjectCommands(*commands);
     view->addAction(commands->toggleViewAction());
     auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, descriptor.playConfigurations,

@@ -98,7 +98,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     tool = binary / f"PhlosionSceneEdit{executable_suffix}"
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene"]
-    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews",
+    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews", "list_project_commands",
                   "prepare_transforms", "prepare_arrangement", "prepare_asset_placement"}
     environment = None
     if qt_editor is not None:
@@ -131,6 +131,10 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert games["scene_id"] == "fixture/scene"
         scenario, = games["scenarios"]
         assert scenario["id"] == "fixture/marker-playback" and scenario["scene_id"] == "fixture/scene"
+        commands = await call(client, "list_project_commands")
+        assert commands["scene_id"] == "fixture/scene"
+        command, = commands["commands"]
+        assert command["id"] == "fixture-status" and command["fields"] == [] and not command["confirmation_required"]
         report = await call(client, "inspect_scene", {"object_ids": ids})
         assert [item["id"] for item in report["layout_objects"]] == ids
         assert all(item["coordinate_system"] and item["editable"]["translation"] for item in report["layout_objects"])

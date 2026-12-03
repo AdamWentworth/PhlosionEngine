@@ -1,6 +1,7 @@
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorDynamicLibrary.h"
+#include "engine/editor/EditorProjectCommands.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/ProjectDescriptor.h"
@@ -26,7 +27,7 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--game-previews] "
+                        "[--asset=<id-or-path>] [--game-previews] [--project-commands] "
                         "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]";
 
 struct Options {
@@ -42,6 +43,7 @@ struct Options {
     bool write = false;
     bool assets = false;
     bool gamePreviews = false;
+    bool projectCommands = false;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -59,6 +61,10 @@ Options parseOptions(int argc, char** argv) {
         }
         if (arg == "--game-previews" && !options.gamePreviews) {
             options.gamePreviews = true;
+            continue;
+        }
+        if (arg == "--project-commands" && !options.projectCommands) {
+            options.projectCommands = true;
             continue;
         }
         if (separator == std::string_view::npos || separator + 1 == arg.size()) {
@@ -155,6 +161,32 @@ json gamePreviews(const IEditorProjectRuntime& runtime, std::string_view sceneId
             {"scene_id", preview.sceneId ? preview.sceneId : ""}});
     }
     return scenarios;
+}
+
+json describeProjectCommands(const IEditorProjectRuntime& runtime) {
+    auto result = json::array();
+    for (const auto& command : projectCommandCatalog(runtime)) {
+        auto fields = json::array();
+        for (const auto& field : command.fields) {
+            json value{{"id", field.id}, {"display_name", field.name}, {"description", field.description}};
+            if (field.kind == EditorProjectCommandFieldKind::Boolean) {
+                value["type"] = "boolean";
+                value["default"] = field.defaultBoolean;
+            } else {
+                value["type"] = "number";
+                value["default"] = field.defaultFloat;
+                value["minimum"] = field.minimum;
+                value["maximum"] = field.maximum;
+                value["step"] = field.step;
+            }
+            fields.push_back(std::move(value));
+        }
+        result.push_back({{"id", command.id}, {"display_name", command.name}, {"category", command.category},
+            {"description", command.description}, {"button_label", command.button},
+            {"confirmation_required", command.confirmationRequired}, {"confirmation_text", command.confirmation},
+            {"fields", std::move(fields)}});
+    }
+    return result;
 }
 
 void editScene(const Options& options) {
@@ -263,6 +295,9 @@ void editScene(const Options& options) {
     }
     if (options.gamePreviews) {
         report["game_previews"] = gamePreviews(*runtime, descriptor.startupSceneId);
+    }
+    if (options.projectCommands) {
+        report["project_commands"] = describeProjectCommands(*runtime);
     }
     if (placement) {
         report["scene_asset_placement"] = std::move(placementReport);
