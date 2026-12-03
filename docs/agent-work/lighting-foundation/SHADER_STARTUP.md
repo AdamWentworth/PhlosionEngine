@@ -4,6 +4,23 @@ Scope: supported Windows D3D12/Vulkan runtime and editor, ordinary Low/Medium/Hi
 This is a subcategory of loading/resource management; asset streaming/residency and
 steady-frame performance retain their own gates.
 
+## Texture quality and Vulkan startup
+
+Changing only mip drop or anisotropy between frames now keeps the Vulkan
+graphics pipelines live. Uploads and samplers already key on both settings, so
+new texture requests use the selected quality. Profile changes that affect
+pipeline state still use the existing replacement path.
+
+The authored Outskirt Qt Game preview at Medium on Windows linked 137 Vulkan
+pipelines after the change, down from 270. Links after scene opening fell from
+137 to 4. One warm capture per build measured 24.99 and 22.70 seconds to first
+present. On Ubuntu 24.04 under WSL with llvmpipe, scene prewarm fell from 319.45
+to 9.52 seconds in the Low preset probe. The optimized build also reached the
+authored field on frame 5 and wrote both a 384 × 216 capture and live game state.
+These startup samples were taken during development. Fifty-four Windows Vulkan
+layered-material cases passed across mip drop 0, 1 and 2 with anisotropy 16, 4
+and 1 respectively.
+
 ## Shared Vulkan pipeline preparation, 2026-11-02
 
 Ordinary supported Vulkan devices now use graphics pipeline libraries for the

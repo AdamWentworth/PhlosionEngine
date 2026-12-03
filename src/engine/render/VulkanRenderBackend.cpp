@@ -56,6 +56,18 @@ void VulkanRenderBackend::setWorldMaterialProfile(const engine::render::WorldMat
     if (!impl_ || impl_->frameActive) {
         throw std::runtime_error("Material profiles must be selected between Vulkan frames.");
     }
+    auto pipelineProfile = worldMaterialProfile_;
+    pipelineProfile.textureMipDrop = profile.textureMipDrop;
+    pipelineProfile.maxAnisotropy = profile.maxAnisotropy;
+    if (profile == pipelineProfile) {
+        // Texture creation owns both settings. New uploads and samplers use
+        // distinct cache keys, so existing Vulkan pipelines can stay live.
+        worldMaterialProfile_.textureMipDrop = profile.textureMipDrop;
+        worldMaterialProfile_.maxAnisotropy = profile.maxAnisotropy;
+        impl_->worldMaterialProfile.textureMipDrop = profile.textureMipDrop;
+        impl_->worldMaterialProfile.maxAnisotropy = profile.maxAnisotropy;
+        return;
+    }
     if (vkDeviceWaitIdle(impl_->device) != VK_SUCCESS) {
         throw std::runtime_error("Unable to wait for Vulkan material pipeline replacement.");
     }
