@@ -222,6 +222,12 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                         assert perf["starting_setup"]["camera_target"] == camera["target"]
                     frame = perf["frame"]
                     assert frame["samples"] > 0 and 0 < frame["p50_ms"] <= frame["p95_ms"] <= frame["p99_ms"] <= frame["max_ms"]
+                    slowest = perf["slowest_frames"]
+                    assert len(slowest) == min(5, frame["samples"]) and slowest[0]["frame_ms"] == frame["max_ms"]
+                    assert all(0 <= item["sample_index"] < frame["samples"] and item["recording_elapsed_ms"] >= 0
+                               for item in slowest)
+                    assert [(-item["frame_ms"], item["sample_index"]) for item in slowest] == sorted(
+                        (-item["frame_ms"], item["sample_index"]) for item in slowest)
                 baseline[renderer] = await viewport(client, renderer)
                 alternate, seen = await capture(client, "capture_viewport", {"renderer": renderer, "camera": camera})
                 assert seen["camera"] == camera and alternate != baseline[renderer]

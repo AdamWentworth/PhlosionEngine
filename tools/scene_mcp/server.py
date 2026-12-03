@@ -2,6 +2,8 @@
 
 import argparse
 import base64
+from heapq import nlargest
+from itertools import accumulate
 import json
 import os
 import struct
@@ -301,7 +303,12 @@ class SceneCommand:
                 report.get("recorded_seconds", 0) < seconds - 1e-6 or
                 report.get("frame", {}).get("samples") != len(report.get("frames", []))):
             raise ToolError("Qt returned an incomplete or mismatched performance recording.")
-        del report["frames"]
+        frames = report.pop("frames")
+        elapsed = list(accumulate((frame["frame_ms"] for frame in frames), initial=0))
+        slowest = nlargest(5, enumerate(frames), key=lambda entry: (entry[1]["frame_ms"], -entry[0]))
+        report["slowest_frames"] = [
+            {**frame, "sample_index": index, "recording_elapsed_ms": elapsed[index]} for index, frame in slowest
+        ]
         report["starting_setup"].pop("layout_objects", None)
         report["schema"] = "phlosion-performance-summary-v1"
         return report
