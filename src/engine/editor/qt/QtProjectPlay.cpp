@@ -43,6 +43,8 @@ namespace {
 
 class ProjectPlay final : public QObject {
 public:
+    QMenu* profilesMenu() const { return profilesMenu_; }
+
     ProjectPlay(QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
                 std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
                 const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted)
@@ -253,6 +255,7 @@ private:
     void addProfiles(QMainWindow& window, std::span<const PlayConfiguration> configurations,
                      const std::filesystem::path& descriptor) {
         auto* menu = window.menuBar()->addMenu(QStringLiteral("&Play"));
+        profilesMenu_ = menu;
         std::map<std::string, QMenu*> groups;
         for (const auto& config : configurations) {
             std::filesystem::path executable;
@@ -718,6 +721,7 @@ private:
     QStatusBar* status_;
     std::function<void()> standaloneStarted_;
     std::vector<ResolvedProfile> profiles_;
+    QMenu* profilesMenu_ = nullptr;
     QAction* play_ = nullptr;
     QAction* exportCook_ = nullptr;
     QAction* verifyCook_ = nullptr;
@@ -785,7 +789,8 @@ ProjectPlayControls addProjectPlayControls(
         [controls](const QString& id, PlayLaunchResult result) { controls->launch(id, std::move(result)); },
         [controls](CookedPlayCapture capture, PlayLaunchResult result) { controls->captureCooked(std::move(capture), std::move(result)); },
         [controls](const QString& output, PlayLaunchResult result) { controls->exportCooked(output, std::move(result)); },
-        [controls](const QString& directory, PlayLaunchResult result) { controls->verifyCooked(directory, std::move(result)); }
+        [controls](const QString& directory, PlayLaunchResult result) { controls->verifyCooked(directory, std::move(result)); },
+        controls->profilesMenu()
     };
 }
 

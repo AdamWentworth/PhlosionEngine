@@ -53,6 +53,7 @@ struct ProjectPlayControls {
     std::function<void(CookedPlayCapture, PlayLaunchResult)> captureCooked;
     std::function<void(const QString&, PlayLaunchResult)> exportCooked;
     std::function<void(const QString&, PlayLaunchResult)> verifyCooked;
+    QMenu* profilesMenu = nullptr;
 };
 
 ProjectPlayControls addProjectPlayControls(

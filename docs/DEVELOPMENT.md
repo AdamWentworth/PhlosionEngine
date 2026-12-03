@@ -340,11 +340,12 @@ Each command supplies any required confirmation. Results appear in the status
 bar. Commands can refresh the scene or asset catalog after they run.
 The terminal scene editor also lists command options with `--project-commands`.
 
-**Play Game** starts a project-provided scenario in the native viewport. The
+**Play Game** or F8 starts a project-provided scenario in the native viewport. The
 fixture starts from the authored marker placement and advances at 60 Hz. Click
 the Game viewport and use Left/Right or A/D to move the marker during playback.
 **Pause** freezes the scenario, **Step** advances one tick, and **Resume**
-continues from that tick. **Stop Game** or Escape with the viewport focused
+continues from that tick. F8 also pauses and resumes play. **Stop Game**,
+Shift+F8, or Escape with the viewport focused
 returns to Scene and discards preview movement.
 
 **File > Open Project** or **Ctrl+O** opens a project descriptor in its own

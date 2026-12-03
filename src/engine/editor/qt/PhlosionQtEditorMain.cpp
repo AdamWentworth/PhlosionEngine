@@ -1067,8 +1067,10 @@ public:
         scenario_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         scenario_->setMinimumContentsLength(14);
         gameToggle_ = new QPushButton(QStringLiteral("Play Game"), &parent);
+        gameToggle_->setToolTip(QStringLiteral("Play or pause Game (F8)"));
         gameStep_ = new QPushButton(QStringLiteral("Step"), &parent);
         gameStop_ = new QPushButton(QStringLiteral("Stop Game"), &parent);
+        gameStop_->setToolTip(QStringLiteral("Return to Scene (Shift+F8)"));
         row.addWidget(scenario_);
         row.addWidget(gameToggle_);
         row.addWidget(gameStep_);
@@ -1093,6 +1095,29 @@ public:
         if (startOnFirstFrame_ && scenario_->count() == 0) {
             throw std::runtime_error("No game preview is available in scene " + sceneId);
         }
+    }
+
+    void addGameActions(QMenu* profilesMenu) {
+        auto* menu = profilesMenu ? profilesMenu : workspace_->menuBar()->addMenu(QStringLiteral("&Play"));
+        if (!profilesMenu) {
+            gameOnlyMenuAction_ = menu->menuAction();
+        }
+        const auto actions = menu->actions();
+        auto* before = actions.isEmpty() ? nullptr : actions.front();
+        gamePlayAction_ = new QAction(menu);
+        gameStopAction_ = new QAction(QStringLiteral("Stop Game"), menu);
+        gamePlayAction_->setShortcut(QKeySequence(Qt::Key_F8));
+        gameStopAction_->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8));
+        gamePlayAction_->setAutoRepeat(false);
+        gameStopAction_->setAutoRepeat(false);
+        menu->insertAction(before, gamePlayAction_);
+        menu->insertAction(before, gameStopAction_);
+        if (before) {
+            menu->insertSeparator(before);
+        }
+        connect(gamePlayAction_, &QAction::triggered, this, &SceneViewport::startOrPauseGame);
+        connect(gameStopAction_, &QAction::triggered, this, &SceneViewport::showScene);
+        updateGameControls();
     }
 
     void addReplayReviewAction(QMenu& view) {
@@ -1466,6 +1491,18 @@ private:
         gameStep_->setText(game_.replayReviewFrames() ? QStringLiteral("Step Frame") : QStringLiteral("Step"));
         gameStep_->setEnabled(game_.canStep());
         gameStop_->setVisible(active);
+        if (gamePlayAction_) {
+            if (gameOnlyMenuAction_) {
+                gameOnlyMenuAction_->setVisible(hasScenario);
+            }
+            gamePlayAction_->setVisible(hasScenario);
+            gamePlayAction_->setEnabled(gameToggle_->isEnabled());
+            gamePlayAction_->setText(game_.replayReviewComplete() ? QStringLiteral("Replay Finished")
+                : active ? (game_.playing() ? QStringLiteral("Pause Game") : QStringLiteral("Resume Game"))
+                         : QStringLiteral("Play Game"));
+            gameStopAction_->setVisible(hasScenario);
+            gameStopAction_->setEnabled(active);
+        }
         if (gameReviewAction_) {
             gameReviewAction_->setEnabled(canStart && !active);
         }
@@ -3153,6 +3190,9 @@ private:
     QPointer<QAction> gameReviewAction_;
     std::optional<qt::GameReplayReview> pendingReplayReview_;
     QPointer<QPushButton> gameStop_;
+    QPointer<QAction> gamePlayAction_;
+    QPointer<QAction> gameStopAction_;
+    QPointer<QAction> gameOnlyMenuAction_;
     QPointer<ViewportFrame> viewportFrame_;
     const int frameLimit_;
     const QSize hiddenViewport_;
@@ -3395,6 +3435,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, descriptor.playConfigurations,
         project.path, QString::fromStdString(project.renderer), project.defaultSceneId,
         [sceneWindow] { sceneWindow->pauseForStandalone(); });
+    sceneWindow->addGameActions(play.profilesMenu);
     if (play.selectScene) {
         play.selectScene(descriptor.startupSceneId);
     }

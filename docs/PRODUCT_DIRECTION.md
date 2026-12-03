@@ -157,6 +157,13 @@ draft and the reversed viewport matched the original.
 [Editor architecture](EDITOR_ARCHITECTURE.md#first-vertical-slice)
 [Scene MCP bridge](../tools/scene_mcp/README.md)
 
+The Outskirt Stand workflow now places a station marker from the Qt Asset
+Browser, saves its position, and shows the result in Game. The author can
+stop, make another marker edit, and play with the same prepared encounter.
+The project supplies the placement rules and an independent Windows review
+export. Its relocated runtime loaded the saved station and entered battle on
+both D3D12 and Vulkan on the development workstation.
+
 The terminal `PhlosionSceneEdit` tool uses the same transform and asset
 catalog contracts as Qt. It can list scene objects, prepare guarded edits, and
 inspect a cooked model's geometry, clips, and declared dependencies. Texture
