@@ -40,6 +40,7 @@ public:
     bool focusFromViewport(const QKeyEvent& event);
     void restoreWorkspace();
     void recordProjectOpened();
+    void recordScenePresented(const QString& scene);
     std::optional<EditorSceneCameraPose> sceneCamera(const QString& scene) const;
     void saveSceneCamera(const QString& scene, const EditorSceneCameraPose& pose);
     std::vector<SceneCameraBookmark> sceneCameraBookmarks(const QString& scene) const;
@@ -74,6 +75,7 @@ private:
 
 void showProjectOpenError(QWidget* parent, const QString& path, const QString& error, const QString& details = {});
 QString savedRendererPreference(const QString& descriptor, const QString& stateDirectory);
+QString savedStartupScene(const QString& descriptor, const QString& stateDirectory);
 QString chooseProject(QWidget* parent, const ProjectBrowserPaths& paths, const QString& currentDescriptor = {});
 ProjectSetupResult launchProjectSetup(QWidget* parent, const QString& descriptor, const ProjectBrowserPaths& paths);
 

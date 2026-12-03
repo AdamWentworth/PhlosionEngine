@@ -314,6 +314,16 @@ void ProjectWindow::recordProjectOpened() {
     settings.sync();
 }
 
+void ProjectWindow::recordScenePresented(const QString& scene) {
+    if (!projectOpened_ || scene.isEmpty()) {
+        return;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_);
+    settings.setValue(QStringLiteral("activeScene"), scene);
+    settings.sync();
+}
+
 std::optional<EditorSceneCameraPose> ProjectWindow::sceneCamera(const QString& scene) const {
     if (!rememberWorkspace_ || scene.isEmpty()) {
         return std::nullopt;
@@ -422,6 +432,12 @@ QString savedRendererPreference(const QString& descriptor, const QString& stateD
     QSettings settings(workspaceSettingsPath(stateDirectory), QSettings::IniFormat);
     settings.beginGroup(projectKey(canonicalProjectPath(descriptor)));
     return settings.value(QStringLiteral("renderer"), QStringLiteral("auto")).toString();
+}
+
+QString savedStartupScene(const QString& descriptor, const QString& stateDirectory) {
+    QSettings settings(workspaceSettingsPath(stateDirectory), QSettings::IniFormat);
+    settings.beginGroup(projectKey(canonicalProjectPath(descriptor)));
+    return settings.value(QStringLiteral("activeScene")).toString();
 }
 
 void ProjectWindow::openProjectDialog() {

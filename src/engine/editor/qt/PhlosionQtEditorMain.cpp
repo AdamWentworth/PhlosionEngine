@@ -198,7 +198,7 @@ class Project {
 public:
     Project(const std::filesystem::path& descriptorPath, std::string_view requestedRenderer,
             std::string_view startupScene, bool copyModules, ProjectModuleCopies copies = {},
-            bool savedRenderer = false)
+            bool savedRenderer = false, std::string_view rememberedScene = {})
         : path(descriptorPath), moduleCopies_(std::move(copies)) {
         std::string error;
         std::filesystem::path scenePath;
@@ -222,10 +222,18 @@ public:
                                      packages.str());
         }
         defaultSceneId = descriptor.startupSceneId;
+        const bool restoreScene = startupScene.empty() && !rememberedScene.empty();
         if (!startupScene.empty()) {
             descriptor.startupSceneId = startupScene;
+        } else if (restoreScene) {
+            descriptor.startupSceneId = rememberedScene;
         }
-        if (!resolveStartupScenePath(path, descriptor, scenePath, &error) ||
+        bool sceneResolved = resolveStartupScenePath(path, descriptor, scenePath, &error);
+        if (!sceneResolved && restoreScene) {
+            descriptor.startupSceneId = defaultSceneId;
+            sceneResolved = resolveStartupScenePath(path, descriptor, scenePath, &error);
+        }
+        if (!sceneResolved ||
             (!moduleCopies_.gameplay &&
              !resolveEditorPluginPath(path, descriptor, PHLOSION_EDITOR_BUILD_CONFIGURATION, pluginPath, &error))) {
             throw std::runtime_error(error);
@@ -1020,6 +1028,7 @@ public:
         sceneTransforms_.sceneOpened();
         game_.sceneChanged();
         sceneId_ = scene.sceneId;
+        scenePreferenceDirty_ = scenePreferenceDirty_ || !reopen;
         beginSceneView();
         closeAssetPreview();
         hoveredHandle_.reset();
@@ -2688,6 +2697,9 @@ private:
                     firstPresent_();
                 }
             }
+            if (std::exchange(scenePreferenceDirty_, false) && workspace_) {
+                workspace_->recordScenePresented(QString::fromStdString(sceneId_));
+            }
             if (frameLimit_ > 0 || nextSceneOpen_ < sceneOpens_.size() || !recordingComplete()) {
                 ++framesRendered_;
             }
@@ -2823,6 +2835,7 @@ private:
     IEditorProjectRuntime* previewRuntime_ = nullptr;
     std::optional<WorkspaceAsset> previewAsset_;
     bool presented_ = false;
+    bool scenePreferenceDirty_ = true;
     bool rendererInitialized_ = false;
     bool sceneNeedsPrewarm_ = true;
     bool holdFrameLimit_ = false;
@@ -3113,8 +3126,11 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     if (readPreference) {
         requestedRenderer = qt::savedRendererPreference(descriptorPath, paths.stateDirectory).toStdString();
     }
+    const auto rememberedScene = interactive && startupScene.empty() && launch.gamePreview.isEmpty()
+        ? qt::savedStartupScene(descriptorPath, paths.stateDirectory).toStdString()
+        : std::string{};
     auto project = std::make_unique<Project>(path, requestedRenderer, startupScene, reload.available(),
-                                             ProjectModuleCopies{}, readPreference);
+                                             ProjectModuleCopies{}, readPreference, rememberedScene);
     if (launch.sceneTransformScript) {
         launch.sceneTransformScript->checkContext(project->descriptor.projectId, project->descriptor.startupSceneId);
     }

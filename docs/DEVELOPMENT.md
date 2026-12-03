@@ -330,8 +330,12 @@ returns to Scene and discards preview movement.
 editor window. Each new window uses the project's first supported renderer
 unless launched with an explicit `--renderer`. **File > Open Recent** lists
 projects that successfully opened. Closing a project window saves its dock
-layout and window placement for the next time that project opens. This state
-lives in the Qt editor's local application-data directory. Use
+layout and window placement for the next time that project opens. Interactive
+launches reopen the scene that most recently finished drawing. An explicit
+`--scene` selects a location for the launch. The editor uses the authored startup
+scene if the saved location or its cooked environment entry was removed from the
+project descriptor. This state lives in the Qt editor's local application-data
+directory. Use
 `--state-directory=<path>` for an isolated profile. Bounded `--frames` runs
 use the default layout and leave the profile untouched.
 

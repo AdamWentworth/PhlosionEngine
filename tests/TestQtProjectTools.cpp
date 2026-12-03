@@ -816,7 +816,12 @@ bool workspaceNavigation(const QString& fixture) {
     auto* view = first.menuBar()->addMenu(QStringLiteral("View"));
     auto& resetLayout = first.addResetDockLayoutAction(*view);
     first.show();
+    first.recordScenePresented(QStringLiteral("fixture/dead"));
+    if (!qt::savedStartupScene(fixture, paths.stateDirectory).isEmpty()) {
+        return false;
+    }
     first.recordProjectOpened();
+    first.recordScenePresented(QStringLiteral("fixture/alternate"));
     const engine::editor::EditorSceneCameraPose camera{.position = {2.0f, 4.0f, 6.0f}, .target = {1.0f, -2.0f, 3.0f}};
     first.saveSceneCamera(QStringLiteral("fixture/scene"), camera);
     first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
@@ -849,9 +854,14 @@ bool workspaceNavigation(const QString& fixture) {
     reopenedReset.trigger();
     const auto restored = reopened.sceneCamera(QStringLiteral("fixture/scene"));
     qt::ProjectWindow bounded(fixture, QStringLiteral("Fixture"), paths, false);
+    bounded.recordProjectOpened();
+    bounded.recordScenePresented(QStringLiteral("fixture/scene"));
     return reopened.dockWidgetArea(reopenedHierarchy) == Qt::LeftDockWidgetArea &&
         !reopened.returnsToProjectBrowser() && restored && restored->position == camera.position &&
         restored->target == camera.target && !reopened.sceneCamera(QStringLiteral("fixture/Scene")) &&
+        qt::savedStartupScene(fixture, paths.stateDirectory) == QStringLiteral("fixture/alternate") &&
+        qt::savedStartupScene(QDir(state.path()).filePath(QStringLiteral("unrelated.project.json")),
+            paths.stateDirectory).isEmpty() &&
         !bounded.sceneCamera(QStringLiteral("fixture/scene"));
 }
 
