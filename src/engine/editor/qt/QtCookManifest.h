@@ -8,7 +8,7 @@
 
 namespace engine::editor::qt {
 
-// Write an inventory of a completed cook without following links in the staging directory.
+// Inventory a completed cook and check that links can move with the package.
 // An empty result indicates success.
 QString writeCookManifest(const QString& cookedRoot, std::string_view sceneId, const QString& output,
                           std::optional<std::chrono::steady_clock::time_point> deadline);

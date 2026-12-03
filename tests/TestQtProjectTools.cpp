@@ -4,6 +4,7 @@
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
+#include "engine/editor/qt/QtCookManifest.h"
 #include "engine/editor/qt/QtGroupTranslation.h"
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
@@ -43,6 +44,7 @@
 
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -818,6 +820,60 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
         output->toPlainText().contains(QStringLiteral("Missing files (1)\n  scene.txt")) && standaloneStarts == 1;
 }
 
+#ifdef __linux__
+bool cookedLinks() {
+    QTemporaryDir sandbox;
+    const QDir package(sandbox.filePath(QStringLiteral("cooked scene")));
+    QDir parent(sandbox.path());
+    if (!sandbox.isValid() || !package.mkpath(QStringLiteral("models"))) {
+        return false;
+    }
+    QFile model(package.filePath(QStringLiteral("models/prop.phlo")));
+    if (!model.open(QIODevice::WriteOnly) || model.write("prop") != 4) {
+        return false;
+    }
+    model.close();
+    const auto link = package.filePath(QStringLiteral("current.phlo"));
+    const auto receipt = QStringLiteral("phlosion-cook.json");
+    const auto makeLink = [&](const std::filesystem::path& target, const QString& location) {
+        std::error_code error;
+        std::filesystem::create_symlink(target, QFileInfo(location).filesystemFilePath(), error);
+        return !error;
+    };
+    if (!makeLink("models/prop.phlo", link) ||
+        !qt::writeCookManifest(package.path(), "fixture/scene", package.filePath(receipt), {}).isEmpty()) {
+        return false;
+    }
+    const auto moved = QStringLiteral("relocated scene");
+    if (!parent.rename(QStringLiteral("cooked scene"), moved)) {
+        return false;
+    }
+    const QDir relocated(parent.filePath(moved));
+    const auto movedLink = relocated.filePath(QStringLiteral("current.phlo"));
+    const auto output = parent.filePath(QStringLiteral("failed-receipt.json"));
+    if (!qt::verifyCookManifest(relocated.path()).matches || !QFile::remove(movedLink)) {
+        return false;
+    }
+    QFile outside(parent.filePath(QStringLiteral("outside.phlo")));
+    if (!outside.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    outside.close();
+    const auto rejects = [&](const std::filesystem::path& target, const QString& problem) {
+        if (!makeLink(target, movedLink)) {
+            return false;
+        }
+        const auto written = qt::writeCookManifest(relocated.path(), "fixture/scene", output, {});
+        const auto verification = qt::verifyCookManifest(relocated.path());
+        return written.contains(problem) && !verification.matches && verification.report.contains(problem) &&
+            !QFileInfo::exists(output) && QFile::remove(movedLink);
+    };
+    return rejects(QFileInfo(outside.fileName()).filesystemFilePath(), QStringLiteral("relative target")) &&
+        rejects("../outside.phlo", QStringLiteral("outside the package")) &&
+        rejects("models/absent.phlo", QStringLiteral("Could not resolve cooked link"));
+}
+#endif
+
 bool rendererPreferences(const QString& fixture) {
     QTemporaryDir sandbox;
     if (!sandbox.isValid()) {
@@ -1022,6 +1078,12 @@ int main(int argc, char** argv) {
         std::cerr << "Qt Cook & Play did not cook and play the selected scene.\n";
         return 1;
     }
+#ifdef __linux__
+    if (!cookedLinks()) {
+        std::cerr << "Qt cook verification did not distinguish relocatable and external links.\n";
+        return 1;
+    }
+#endif
     if (!rendererPreferences(app.arguments().value(1))) {
         std::cerr << "Qt renderer preferences did not stay scoped to the interactive project's workspace.\n";
         return 1;

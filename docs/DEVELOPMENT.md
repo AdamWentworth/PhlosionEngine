@@ -529,6 +529,8 @@ the cook and runtime logs.
 folder. Choose a name inside an existing directory. The export includes
 `phlosion-cook.json`, which records the cooked paths, sizes, and hashes for
 verifying the package or launching it with the project's standalone runtime.
+The manifest also records relative links whose targets are inside the package.
+A broken or external link fails the export and verification.
 Use `--cook-scene-to=<directory>` with `--hidden --frames=<count>` for the same
 workflow in an automated run.
 Use **Verify Cooked Folder…** in the Play toolbar to check a folder against

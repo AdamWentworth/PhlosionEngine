@@ -22,6 +22,11 @@ using nlohmann::json;
 using CookEntries = std::map<std::string, json>;
 constexpr auto manifestSchema = "phlosion-cook-manifest-v1";
 
+bool withinPackage(const std::filesystem::path& root, const std::filesystem::path& path) {
+    const auto relative = path.lexically_relative(root);
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+}
+
 QString collectCookEntries(const QString& cookedRoot, CookEntries& records, bool skipManifest,
                            std::optional<std::chrono::steady_clock::time_point> deadline) {
     const auto interrupted = [&]() -> QString {
@@ -32,8 +37,13 @@ QString collectCookEntries(const QString& cookedRoot, CookEntries& records, bool
             ? QStringLiteral("Cooked scene capture exceeded its deadline.") : QString{};
     };
     const QDir root(cookedRoot);
+    const auto rootPath = root.filesystemAbsolutePath();
     std::error_code error;
-    std::filesystem::recursive_directory_iterator file(root.filesystemPath(), error);
+    const auto resolvedRoot = std::filesystem::canonical(rootPath, error);
+    if (error) {
+        return QStringLiteral("Could not resolve the cooked directory. %1").arg(QString::fromStdString(error.message()));
+    }
+    std::filesystem::recursive_directory_iterator file(rootPath, error);
     const std::filesystem::recursive_directory_iterator end;
     QByteArray buffer(256 * 1024, Qt::Uninitialized);
     for (; !error && file != end; file.increment(error)) {
@@ -44,11 +54,17 @@ QString collectCookEntries(const QString& cookedRoot, CookEntries& records, bool
         if (error) {
             break;
         }
+        const QFileInfo info(file->path());
+        const auto path = info.filePath();
+        const auto relative = root.relativeFilePath(path);
+#ifdef _WIN32
+        if (info.isJunction()) {
+            return QStringLiteral("Cooked directory junction %1 cannot be relocated.").arg(relative);
+        }
+#endif
         if (std::filesystem::is_directory(status)) {
             continue;
         }
-        const auto path = QFileInfo(file->path()).filePath();
-        const auto relative = root.relativeFilePath(path);
         if (skipManifest && relative == QStringLiteral("phlosion-cook.json")) {
             continue;
         }
@@ -57,6 +73,20 @@ QString collectCookEntries(const QString& cookedRoot, CookEntries& records, bool
             const auto target = std::filesystem::read_symlink(file->path(), error);
             if (error) {
                 break;
+            }
+            if (target.has_root_path()) {
+                return QStringLiteral("Cooked link %1 needs a relative target inside the package.").arg(relative);
+            }
+            if (!withinPackage(rootPath, (file->path().parent_path() / target).lexically_normal())) {
+                return QStringLiteral("Cooked link %1 points outside the package.").arg(relative);
+            }
+            const auto resolved = std::filesystem::canonical(file->path(), error);
+            if (error) {
+                return QStringLiteral("Could not resolve cooked link %1. %2")
+                    .arg(relative, QString::fromStdString(error.message()));
+            }
+            if (!withinPackage(resolvedRoot, resolved)) {
+                return QStringLiteral("Cooked link %1 points outside the package.").arg(relative);
             }
             record["kind"] = "symlink";
             record["target"] = QFileInfo(target).filePath().toStdString();
@@ -82,7 +112,7 @@ QString collectCookEntries(const QString& cookedRoot, CookEntries& records, bool
             record["bytes"] = bytes;
             record["sha256"] = sha256.result().toHex().toStdString();
         } else {
-            record["kind"] = "other";
+            return QStringLiteral("Cooked path %1 is not a regular file or directory.").arg(relative);
         }
         if (!records.emplace(relative.toStdString(), std::move(record)).second) {
             return QStringLiteral("Two cooked files have the same manifest path %1.").arg(relative);
