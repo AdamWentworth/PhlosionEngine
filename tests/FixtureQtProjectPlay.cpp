@@ -31,6 +31,26 @@ int main(int argc, char** argv) {
     constexpr std::string_view cookedRoot = "--cooked-root=";
     constexpr std::string_view handshake = "--handshake=";
     const auto blocked = engine::env::get("PHLOSION_PLAY_TEST_BLOCK");
+    if (argc == 4 && std::string_view(argv[1]) == "--review-fixture" && std::string_view(argv[2]) == "--output") {
+        const std::filesystem::path stage(argv[3]);
+        if (!std::filesystem::create_directory(stage)) {
+            return 1;
+        }
+        const auto behavior = engine::env::get("PHLOSION_PLAY_TEST_REVIEW");
+        if (behavior != "missing" && !(std::ofstream(stage / "Launch review.cmd") << "review fixture\n")) {
+            return 1;
+        }
+        if (behavior == "block") {
+            return waitForCaptureDeadline(stage);
+        }
+        if (const auto destination = engine::env::get("PHLOSION_PLAY_TEST_EXPORT_COLLISION")) {
+            if (!std::filesystem::create_directory(*destination) ||
+                !(std::ofstream(std::filesystem::path(*destination) / "sentinel.txt") << "existing\n")) {
+                return 1;
+            }
+        }
+        return behavior == "fail" ? 1 : 0;
+    }
     if ((argc == 7 || argc == 8) && std::string_view(argv[1]).starts_with(cookedRoot) &&
         std::string_view(argv[3]).starts_with(handshake)) {
         const auto stage = std::filesystem::path(std::string_view(argv[1]).substr(cookedRoot.size()));

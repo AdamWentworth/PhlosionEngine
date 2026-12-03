@@ -271,6 +271,7 @@ public:
         retainQtRenderers(rendererCandidates);
         renderer = rendererCandidates.front();
         cookAndPlay = qt::readCookAndPlayPrograms(projectJson, path);
+        reviewExport = qt::readReviewExportProgram(projectJson);
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
@@ -408,6 +409,7 @@ public:
     std::string renderer;
     engine::render::WorldMaterialProfile worldMaterialProfile;
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
+    std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
@@ -3432,7 +3434,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         }, view->addMenu(QStringLiteral("Project &Commands")));
     sceneWindow->bindProjectCommands(*commands);
     view->addAction(commands->toggleViewAction());
-    auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, descriptor.playConfigurations,
+    auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, project.reviewExport,
+        descriptor.playConfigurations,
         project.path, QString::fromStdString(project.renderer), project.defaultSceneId,
         [sceneWindow] { sceneWindow->pauseForStandalone(); });
     sceneWindow->addGameActions(play.profilesMenu);

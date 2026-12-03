@@ -2,6 +2,7 @@
 
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <chrono>
 #include <filesystem>
@@ -34,6 +35,15 @@ struct CookAndPlayPrograms {
 std::optional<CookAndPlayPrograms> readCookAndPlayPrograms(
     const std::string& projectJson, const std::filesystem::path& descriptor);
 
+struct ReviewExportProgram {
+    QString executable;
+    QStringList arguments;
+    QString folderName;
+    QString entrypoint;
+};
+
+std::optional<ReviewExportProgram> readReviewExportProgram(const std::string& projectJson);
+
 using PlayLaunchResult = std::function<void(bool)>;
 
 struct CookedPlayCapture {
@@ -58,6 +68,7 @@ struct ProjectPlayControls {
 
 ProjectPlayControls addProjectPlayControls(
     QMainWindow& window, QMenu& view, const std::optional<CookAndPlayPrograms>& cook,
+    const std::optional<ReviewExportProgram>& review,
     std::span<const PlayConfiguration> configurations, const std::filesystem::path& descriptor,
     const QString& renderer, std::string_view startupScene, std::function<void()> standaloneStarted);
 

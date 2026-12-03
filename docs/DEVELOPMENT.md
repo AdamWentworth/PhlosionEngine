@@ -581,6 +581,19 @@ Use `--launch-play=<id> --exit-after-play-launch` to build and start a
 standalone profile from a script. The editor exits with an error if the build
 or launch fails.
 
+Projects can register a separate `review_export` for playable builds that use
+their own content pipeline. The descriptor names the `program_environment`
+variable, a list of initial `arguments`, a suggested `folder_name`, and the
+root `entrypoint` a player opens. The project setup supplies the absolute
+program path in that environment variable. Qt runs the program from the project
+directory and appends `--output` with a new staging path.
+
+**Play > Export Review Build…** exports the saved startup scene to a new
+folder. The editor publishes it when the program succeeds and supplies the
+entrypoint. **Play Output** shows export progress. **Cancel Review Export**
+stops the current export, and **Open Review Folder** opens the latest published
+folder from this editor session.
+
 ### Cook and run the fixture
 
 In Qt, **Cook & Play** cooks the saved scene into a fresh temporary directory

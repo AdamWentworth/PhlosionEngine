@@ -24,6 +24,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -40,6 +41,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSlider>
 #include <QTemporaryDir>
@@ -860,7 +862,7 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
     const qt::CookAndPlayPrograms programs{fixture, fixture, true, true};
     int standaloneStarts = 0;
-    const auto play = qt::addProjectPlayControls(window, *view, programs, {},
+    const auto play = qt::addProjectPlayControls(window, *view, programs, {}, {},
         QFileInfo(descriptor).filesystemFilePath(), QStringLiteral("vulkan"), "fixture/scene",
         [&] { ++standaloneStarts; });
     play.selectScene("fixture/alternate");
@@ -1016,6 +1018,91 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
     }
     return sceneData.remove() && extra.remove() && verifyPackage() == false &&
         output->toPlainText().contains(QStringLiteral("Missing files (1)\n  scene.txt")) && standaloneStarts == 1;
+}
+
+bool reviewExport(const QString& descriptor, const QString& fixture) {
+    constexpr auto config = R"({"review_export":{"program_environment":"PHLOSION_TEST_REVIEW_PROGRAM",
+        "arguments":["--review-fixture"],"folder_name":"Review Build","entrypoint":"Launch review.cmd"}})";
+    if (qt::readReviewExportProgram(config)) {
+        return false;
+    }
+    qputenv("PHLOSION_TEST_REVIEW_PROGRAM", QFile::encodeName(fixture));
+    const auto program = qt::readReviewExportProgram(config);
+    qunsetenv("PHLOSION_TEST_REVIEW_PROGRAM");
+
+    QTemporaryDir root;
+    if (!root.isValid() || !program) {
+        return false;
+    }
+    const bool skipNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreDialogs = qScopeGuard([&] { QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, skipNative); });
+    QMainWindow window;
+    auto* view = window.menuBar()->addMenu(QStringLiteral("View"));
+    int standaloneStarts = 0;
+    const auto controls = qt::addProjectPlayControls(window, *view, {}, program, {},
+        QFileInfo(descriptor).filesystemFilePath(), QStringLiteral("vulkan"), "fixture/scene",
+        [&] { ++standaloneStarts; });
+    const auto actions = controls.profilesMenu->actions();
+    if (actions.size() != 3 || actions[0]->text() != QStringLiteral("Export Review Build…")) {
+        return false;
+    }
+    controls.selectScene("fixture/alternate");
+    if (actions[0]->isEnabled() || actions[1]->isEnabled() || actions[2]->isEnabled()) {
+        return false;
+    }
+    controls.selectScene("fixture/scene");
+    const auto package = root.filePath(QStringLiteral("review with spaces"));
+    const auto launch = QDir(package).filePath(QStringLiteral("Launch review.cmd"));
+    const auto record = root.filePath(QStringLiteral("staging.txt"));
+    const auto pollExport = [&](const QByteArray& behavior, bool collide = false) {
+        bool folderSelected = false;
+        qputenv("PHLOSION_PLAY_TEST_REVIEW", behavior);
+        if (collide) {
+            qputenv("PHLOSION_PLAY_TEST_EXPORT_COLLISION", QFile::encodeName(package));
+        }
+        qputenv("PHLOSION_PLAY_TEST_STAGE_RECORD", QFile::encodeName(record));
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* picker = window.findChild<QFileDialog*>()) {
+                picker->selectFile(package);
+                folderSelected = QMetaObject::invokeMethod(picker, "accept");
+            }
+        });
+        actions[0]->trigger();
+        QEventLoop wait;
+        QTimer poll;
+        bool canceled = false;
+        QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+            if (behavior == "block" && QFile::exists(record) && actions[1]->isEnabled()) {
+                actions[1]->trigger();
+                canceled = true;
+            }
+            if (!controls.busy()) {
+                wait.quit();
+            }
+        });
+        if (controls.busy()) {
+            poll.start(20);
+            QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+            wait.exec();
+        }
+        qunsetenv("PHLOSION_PLAY_TEST_REVIEW");
+        qunsetenv("PHLOSION_PLAY_TEST_EXPORT_COLLISION");
+        qunsetenv("PHLOSION_PLAY_TEST_STAGE_RECORD");
+        return folderSelected && (behavior != "block" || canceled) && !controls.busy() &&
+            QDir(root.path()).entryList({QStringLiteral(".phlosion-review-*")}, QDir::Dirs | QDir::Hidden).isEmpty();
+    };
+    for (const auto& behavior : {QByteArray("fail"), QByteArray("missing"), QByteArray("block")}) {
+        if (!pollExport(behavior) || QFileInfo::exists(package) || actions[2]->isEnabled()) {
+            return false;
+        }
+    }
+    const auto sentinel = QDir(package).filePath(QStringLiteral("sentinel.txt"));
+    if (!pollExport({}, true) || !QFile::exists(sentinel) || QFile::exists(launch) ||
+        !QFile::remove(sentinel) || !QDir().rmdir(package)) {
+        return false;
+    }
+    return pollExport({}) && QFile::exists(launch) && actions[2]->isEnabled() && standaloneStarts == 0;
 }
 
 #ifdef __linux__
@@ -1434,6 +1521,10 @@ int main(int argc, char** argv) {
     }
     if (!cookAndPlay(app.arguments().value(1), app.arguments().value(2))) {
         std::cerr << "Qt Cook & Play did not cook and play the selected scene.\n";
+        return 1;
+    }
+    if (!reviewExport(app.arguments().value(1), app.arguments().value(2))) {
+        std::cerr << "Qt review export did not validate, cancel, or publish the project package.\n";
         return 1;
     }
 #ifdef __linux__
