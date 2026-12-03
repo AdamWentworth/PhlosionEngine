@@ -2,6 +2,8 @@
 
 #include "engine/editor/EditorSceneView.h"
 
+#include <QByteArray>
+#include <QList>
 #include <QMainWindow>
 
 #include <functional>
@@ -29,6 +31,11 @@ struct SceneCameraBookmark {
     EditorSceneCameraPose pose;
 };
 
+struct SceneSelectionSet {
+    QString name;
+    QList<QByteArray> objectIds;
+};
+
 class ProjectWindow final : public QMainWindow {
 public:
     ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace);
@@ -47,6 +54,9 @@ public:
     std::vector<SceneCameraBookmark> sceneCameraBookmarks(const QString& scene) const;
     bool saveSceneCameraBookmark(const QString& scene, const QString& name, const EditorSceneCameraPose& pose);
     bool removeSceneCameraBookmark(const QString& scene, const QString& name);
+    std::vector<SceneSelectionSet> sceneSelectionSets(const QString& scene) const;
+    bool saveSceneSelectionSet(const QString& scene, const QString& name, QList<QByteArray> objectIds);
+    bool removeSceneSelectionSet(const QString& scene, const QString& name);
     void openProjectDialog();
     void reportOpenError(const QString& error);
     void setBeforeClose(std::function<void()> callback);

@@ -1133,6 +1133,47 @@ bool sceneCameraBookmarks(const QString& fixture) {
         !reader.removeSceneCameraBookmark(scene, north);
 }
 
+bool sceneSelectionSets(const QString& fixture) {
+    QTemporaryDir state;
+    if (!state.isValid()) {
+        return false;
+    }
+    const qt::ProjectBrowserPaths paths{state.path(), {}, {}};
+    const auto scene = QStringLiteral("fixture/scene");
+    const auto alternate = QStringLiteral("fixture/alternate");
+    const auto label = QStringLiteral("Props / A&B");
+    const QByteArray accent = QByteArray::fromHex("636166c3a9");
+    qt::ProjectWindow writer(fixture, QStringLiteral("Fixture"), paths, true);
+    if (writer.saveSceneSelectionSet(scene, label, {"first"})) {
+        return false;
+    }
+    writer.recordProjectOpened();
+    if (writer.saveSceneSelectionSet(scene, QStringLiteral("   "), {"first"}) ||
+        writer.saveSceneSelectionSet(scene, label, {{}}) ||
+        !writer.saveSceneSelectionSet(scene, label, {"first"}) ||
+        !writer.saveSceneSelectionSet(scene, QStringLiteral(" props / a&b "), {"second", accent, "second", {}}) ||
+        !writer.saveSceneSelectionSet(alternate, label, {"third"})) {
+        return false;
+    }
+    qt::ProjectWindow reader(fixture, QStringLiteral("Fixture"), paths, true);
+    reader.recordProjectOpened();
+    qt::ProjectWindow otherProject(QDir(state.path()).filePath(QStringLiteral("other.project.json")),
+        QStringLiteral("Other project"), paths, true);
+    qt::ProjectWindow bounded(fixture, QStringLiteral("Fixture"), paths, false);
+    bounded.recordProjectOpened();
+    const auto sets = reader.sceneSelectionSets(scene);
+    const auto other = reader.sceneSelectionSets(alternate);
+    if (sets.size() != 1 || sets.front().name != label.toLower() ||
+        sets.front().objectIds != QList<QByteArray>{accent, "second"} ||
+        other.size() != 1 || other.front().objectIds != QList<QByteArray>{"third"} ||
+        !otherProject.sceneSelectionSets(scene).empty() || !bounded.sceneSelectionSets(scene).empty() ||
+        bounded.removeSceneSelectionSet(scene, label) || !reader.removeSceneSelectionSet(scene, label)) {
+        return false;
+    }
+    return writer.sceneSelectionSets(scene).empty() && writer.sceneSelectionSets(alternate).size() == 1 &&
+        !reader.removeSceneSelectionSet(scene, label);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1198,6 +1239,10 @@ int main(int argc, char** argv) {
     }
     if (!sceneCameraBookmarks(app.arguments().value(1))) {
         std::cerr << "Qt scene camera bookmarks failed to persist or stay in their project and scene.\n";
+        return 1;
+    }
+    if (!sceneSelectionSets(app.arguments().value(1))) {
+        std::cerr << "Qt workspace selection sets did not stay scoped to the project, scene and interactive profile.\n";
         return 1;
     }
     return 0;

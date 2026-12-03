@@ -367,6 +367,11 @@ When every selected object supports visibility edits, the Inspector's
 checkbox enables the group on the first click. Undo restores each object's
 previous state.
 
+Use **Edit > Selection Sets** to save a named object selection and recall it
+later, including after reopening the project. Sets are stored locally for each
+project and scene. Recalling a set selects the objects that are still available
+and reports how many it found. Removing a set leaves the scene objects in place.
+
 Use **Edit > Review Transform Plan…** to open a JSON plan from the scene MCP
 bridge. Qt checks the project, active scene, and every expected transform. The
 review shows saved and proposed values. Projects with the matching preview

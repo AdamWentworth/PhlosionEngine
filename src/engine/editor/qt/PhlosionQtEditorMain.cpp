@@ -898,6 +898,17 @@ public:
         refreshPlacementControls();
     }
 
+    void addSelectionSetActions(QMenu& menu) {
+        selectionSetsMenu_ = &menu;
+        saveSelectionSet_ = menu.addAction(QStringLiteral("&Save Selection Set…"));
+        auto* select = menu.addAction(QStringLiteral("&Select Saved Set…"));
+        auto* remove = menu.addAction(QStringLiteral("&Remove Selection Set…"));
+        connect(saveSelectionSet_, &QAction::triggered, this, &SceneViewport::saveSelectionSet);
+        connect(select, &QAction::triggered, this, [this] { chooseSelectionSet(false); });
+        connect(remove, &QAction::triggered, this, [this] { chooseSelectionSet(true); });
+        refreshPlacementControls();
+    }
+
     void bindAssetBrowser(QDockWidget& browser) {
         assets_ = &browser;
         qt::setAssetPlacementEnabled(browser, !game_.active());
@@ -1991,6 +2002,79 @@ private:
         return sceneTransforms_.inspectBatch(ids);
     }
 
+    void saveSelectionSet() {
+        if (!editingScene() || selectedIds_.isEmpty()) {
+            return;
+        }
+        cancelDrag();
+        bool accepted = false;
+        const auto name = QInputDialog::getText(workspace_, QStringLiteral("Save Selection Set"),
+            QStringLiteral("Name"), QLineEdit::Normal, {}, &accepted).trimmed();
+        if (!accepted) {
+            return;
+        }
+        if (name.isEmpty()) {
+            showMessage(QStringLiteral("Enter a name to save a selection set."), 5000);
+        } else if (workspace_->saveSceneSelectionSet(QString::fromStdString(sceneId_), name, selectedIds_)) {
+            showMessage(QStringLiteral("Saved %1 with %2 selected objects.").arg(name).arg(selectedIds_.size()), 5000);
+        } else {
+            showMessage(QStringLiteral("The selection set could not be saved."), 5000);
+        }
+    }
+
+    void chooseSelectionSet(bool remove) {
+        if (!editingScene() || !hierarchy_) {
+            return;
+        }
+        cancelDrag();
+        const auto scene = QString::fromStdString(sceneId_);
+        const auto sets = workspace_->sceneSelectionSets(scene);
+        if (sets.empty()) {
+            showMessage(QStringLiteral("No saved selection sets in this scene."), 5000);
+            return;
+        }
+        QStringList names;
+        for (const auto& set : sets) {
+            names.push_back(set.name);
+        }
+        bool accepted = false;
+        const auto name = QInputDialog::getItem(workspace_, remove ? QStringLiteral("Remove Selection Set")
+            : QStringLiteral("Select Saved Set"), QStringLiteral("Selection set"), names, 0, false, &accepted);
+        if (!accepted) {
+            return;
+        }
+        if (remove) {
+            showMessage(workspace_->removeSceneSelectionSet(scene, name)
+                ? QStringLiteral("Removed selection set %1.").arg(name)
+                : QStringLiteral("The selection set could not be removed."), 5000);
+            return;
+        }
+
+        const auto set = std::ranges::find(sets, name, &qt::SceneSelectionSet::name);
+        if (set == sets.end()) {
+            return;
+        }
+        std::vector<std::string_view> ids;
+        ids.reserve(static_cast<std::size_t>(set->objectIds.size()));
+        for (const auto& id : set->objectIds) {
+            ids.emplace_back(id.constData(), static_cast<std::size_t>(id.size()));
+        }
+        const auto live = sceneTransforms_.inspectBatch(ids);
+        QList<QByteArray> selection;
+        for (std::size_t index = 0; index < live.size(); ++index) {
+            if (live[index]) {
+                selection.push_back(set->objectIds[static_cast<qsizetype>(index)]);
+            }
+        }
+        if (selection.isEmpty()) {
+            showMessage(QStringLiteral("The objects in %1 are unavailable in this scene.").arg(name), 5000);
+            return;
+        }
+        refreshHierarchy(selection, true);
+        showMessage(QStringLiteral("Selected %1 of %2 objects from %3.")
+            .arg(selectedIds_.size()).arg(set->objectIds.size()).arg(name), 5000);
+    }
+
     void reparentSelectedObject() {
         cancelDrag();
         const auto object = selectedObject();
@@ -2269,6 +2353,10 @@ private:
         }
         if (sceneCameraMenu_) {
             sceneCameraMenu_->menuAction()->setEnabled(editing);
+        }
+        if (selectionSetsMenu_ && saveSelectionSet_) {
+            selectionSetsMenu_->menuAction()->setEnabled(editing);
+            saveSelectionSet_->setEnabled(editing && !selectedIds_.isEmpty());
         }
         if (inspector_) {
             inspector_->setEnabled(editing);
@@ -2803,6 +2891,8 @@ private:
     QPointer<QAction> reviewPlan_;
     QPointer<QAction> reviewPlacement_;
     QPointer<QMenu> sceneCameraMenu_;
+    QPointer<QMenu> selectionSetsMenu_;
+    QPointer<QAction> saveSelectionSet_;
     QPointer<QDockWidget> assets_;
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
@@ -2998,6 +3088,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
     sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement);
+    sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
     sceneWindow->addTransformControls(*headingRow, *central);

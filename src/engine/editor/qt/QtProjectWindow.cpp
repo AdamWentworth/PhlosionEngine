@@ -88,6 +88,17 @@ QString sceneBookmarksGroup(const QString& project, const QString& scene) {
     return project + QStringLiteral("/sceneBookmarks/") + settingsDigest(scene);
 }
 
+QString sceneSelectionSetsGroup(const QString& project, const QString& scene) {
+    return project + QStringLiteral("/sceneSelectionSets/") + settingsDigest(scene);
+}
+
+void canonicalizeObjectIds(QList<QByteArray>& ids) {
+    ids.removeAll(QByteArray{});
+    std::ranges::sort(ids);
+    const auto duplicates = std::ranges::unique(ids);
+    ids.erase(duplicates.begin(), duplicates.end());
+}
+
 QVariantList cameraCoordinates(const EditorSceneCameraPose& pose) {
     return {pose.position[0], pose.position[1], pose.position[2], pose.target[0], pose.target[1], pose.target[2]};
 }
@@ -520,6 +531,70 @@ bool ProjectWindow::removeSceneCameraBookmark(const QString& scene, const QStrin
     }
     QSettings settings(settingsPath_, QSettings::IniFormat);
     settings.beginGroup(sceneBookmarksGroup(projectKey_, scene));
+    const auto key = settingsDigest(label.toCaseFolded());
+    if (!settings.contains(key + QStringLiteral("/name"))) {
+        return false;
+    }
+    settings.remove(key);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+std::vector<SceneSelectionSet> ProjectWindow::sceneSelectionSets(const QString& scene) const {
+    if (!rememberWorkspace_ || scene.isEmpty()) {
+        return {};
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneSelectionSetsGroup(projectKey_, scene));
+    std::vector<SceneSelectionSet> sets;
+    for (const auto& key : settings.childGroups()) {
+        settings.beginGroup(key);
+        auto name = settings.value(QStringLiteral("name")).toString().trimmed();
+        const auto values = settings.value(QStringLiteral("objectIds")).toList();
+        settings.endGroup();
+        QList<QByteArray> ids;
+        ids.reserve(values.size());
+        for (const auto& value : values) {
+            ids.push_back(value.toByteArray());
+        }
+        canonicalizeObjectIds(ids);
+        if (!name.isEmpty() && !ids.isEmpty()) {
+            sets.push_back({std::move(name), std::move(ids)});
+        }
+    }
+    std::ranges::sort(sets, [](const auto& left, const auto& right) {
+        return QString::localeAwareCompare(left.name, right.name) < 0;
+    });
+    return sets;
+}
+
+bool ProjectWindow::saveSceneSelectionSet(const QString& scene, const QString& name, QList<QByteArray> objectIds) {
+    const auto label = name.trimmed();
+    canonicalizeObjectIds(objectIds);
+    if (!projectOpened_ || scene.isEmpty() || label.isEmpty() || objectIds.isEmpty()) {
+        return false;
+    }
+    QVariantList ids;
+    ids.reserve(objectIds.size());
+    for (const auto& id : objectIds) {
+        ids.emplace_back(id);
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneSelectionSetsGroup(projectKey_, scene));
+    settings.beginGroup(settingsDigest(label.toCaseFolded()));
+    settings.setValue(QStringLiteral("name"), label);
+    settings.setValue(QStringLiteral("objectIds"), ids);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+bool ProjectWindow::removeSceneSelectionSet(const QString& scene, const QString& name) {
+    const auto label = name.trimmed();
+    if (!projectOpened_ || scene.isEmpty() || label.isEmpty()) {
+        return false;
+    }
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(sceneSelectionSetsGroup(projectKey_, scene));
     const auto key = settingsDigest(label.toCaseFolded());
     if (!settings.contains(key + QStringLiteral("/name"))) {
         return false;
