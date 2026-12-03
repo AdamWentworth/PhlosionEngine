@@ -9,11 +9,13 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDockWidget>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QListWidget>
@@ -248,6 +250,39 @@ QAction& ProjectWindow::addResetDockLayoutAction(QMenu& view) {
         restoreState(initialLayout, 1);
     });
     return *reset;
+}
+
+QAction& ProjectWindow::addFocusAction(QMenu& menu, const QString& label, const QKeySequence& shortcut,
+                                       QWidget& target, QDockWidget* dock) {
+    auto* action = menu.addAction(label);
+    action->setShortcut(shortcut);
+    action->setAutoRepeat(false);
+    connect(action, &QAction::triggered, &target, [&target, dock] {
+        if (dock) {
+            dock->show();
+            dock->raise();
+            if (dock->isFloating()) {
+                dock->activateWindow();
+            }
+        }
+        target.setFocus(Qt::ShortcutFocusReason);
+    });
+    focusActions_.push_back(action);
+    return *action;
+}
+
+bool ProjectWindow::focusFromViewport(const QKeyEvent& event) {
+    const QKeySequence key(event.keyCombination());
+    const auto match = std::ranges::find_if(focusActions_, [&](const auto* action) {
+        return action->isEnabled() && action->shortcut() == key;
+    });
+    if (match == focusActions_.end()) {
+        return false;
+    }
+    if (!event.isAutoRepeat()) {
+        (*match)->trigger();
+    }
+    return true;
 }
 
 void ProjectWindow::restoreWorkspace() {

@@ -613,6 +613,7 @@ public:
         } else {
             container_ = QWidget::createWindowContainer(viewport.release(), this);
             container_->setFocusPolicy(Qt::StrongFocus);
+            container_->setAccessibleName(QStringLiteral("Scene and Game viewport"));
             setFocusProxy(container_);
         }
         setMinimumSize(240, 160);
@@ -1449,7 +1450,9 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (workspace_ && event->matches(QKeySequence::Open)) {
+        if (workspace_ && workspace_->focusFromViewport(*event)) {
+            event->accept();
+        } else if (workspace_ && event->matches(QKeySequence::Open)) {
             workspace_->openProjectDialog();
         } else if (event->key() == Qt::Key_Escape &&
                    (previewRuntime_ || (game_.active() &&
@@ -2876,6 +2879,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* inspectorScroll = new QScrollArea(inspectorDock);
     inspectorScroll->setWidgetResizable(true);
     inspectorScroll->setFrameShape(QFrame::NoFrame);
+    inspectorScroll->setFocusPolicy(Qt::StrongFocus);
+    inspectorScroll->setAccessibleName(QStringLiteral("Inspector"));
     auto* inspectorStack = new QStackedWidget(inspectorScroll);
     auto* inspector = new SceneObjectInspector(inspectorStack);
     auto* assetPreview = new qt::AssetPreview(inspectorStack);
@@ -2968,6 +2973,15 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     }
     view->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {235}, Qt::Vertical);
+    auto* focus = view->addMenu(QStringLiteral("&Focus"));
+    window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),
+        *viewport);
+    window.addFocusAction(*focus, QStringLiteral("&Hierarchy"), QKeySequence(QStringLiteral("Ctrl+Shift+F7")),
+        sceneHierarchy->tree(), hierarchy);
+    window.addFocusAction(*focus, QStringLiteral("&Inspector"), QKeySequence(QStringLiteral("Ctrl+Shift+F8")),
+        *inspectorScroll, inspectorDock);
+    window.addFocusAction(*focus, QStringLiteral("&Asset Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
+        *assets->widget(), assets);
     auto* commands = qt::addProjectCommands(window, runtime,
         [sceneWindow](const QByteArray& id, std::span<const EditorProjectCommandValue> values) {
             sceneWindow->runProjectCommand(id, values);

@@ -855,6 +855,38 @@ bool workspaceNavigation(const QString& fixture) {
         !bounded.sceneCamera(QStringLiteral("fixture/scene"));
 }
 
+bool workspaceFocusShortcuts(const QString& fixture) {
+    qt::ProjectWindow window(fixture, QStringLiteral("Fixture"), {}, false);
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    auto* viewport = new QLineEdit(&window);
+    window.setCentralWidget(viewport);
+    auto* panel = new QDockWidget(QStringLiteral("Assets"), &window);
+    auto* search = new QLineEdit(panel);
+    panel->setWidget(search);
+    window.addDockWidget(Qt::BottomDockWidgetArea, panel);
+    auto* focus = window.menuBar()->addMenu(QStringLiteral("Focus"));
+    auto& returnToViewport = window.addFocusAction(*focus, QStringLiteral("Viewport"),
+        QKeySequence(QStringLiteral("Ctrl+Shift+F6")), *viewport);
+    window.addFocusAction(*focus, QStringLiteral("Assets"),
+        QKeySequence(QStringLiteral("Ctrl+Shift+F9")), *search, panel);
+
+    window.show();
+    window.activateWindow();
+    panel->hide();
+    viewport->setFocus();
+    QApplication::processEvents();
+    const Qt::KeyboardModifiers modifiers = Qt::ControlModifier | Qt::ShiftModifier;
+    const QKeyEvent gameKey(QEvent::KeyPress, Qt::Key_F9, Qt::NoModifier);
+    const QKeyEvent focusKey(QEvent::KeyPress, Qt::Key_F9, modifiers);
+    const QKeyEvent repeatedKey(QEvent::KeyPress, Qt::Key_F9, modifiers, {}, true);
+    if (window.focusFromViewport(gameKey) || !window.focusFromViewport(repeatedKey) || !panel->isHidden()
+        || !window.focusFromViewport(focusKey) || panel->isHidden() || window.focusWidget() != search) {
+        return false;
+    }
+    returnToViewport.trigger();
+    return window.focusWidget() == viewport;
+}
+
 bool sceneCameraBookmarks(const QString& fixture) {
     QTemporaryDir state;
     if (!state.isValid()) {
@@ -943,6 +975,10 @@ int main(int argc, char** argv) {
     }
     if (!workspaceNavigation(app.arguments().value(1))) {
         std::cerr << "Qt failed to save a closed project or restore the default dock layout.\n";
+        return 1;
+    }
+    if (!workspaceFocusShortcuts(app.arguments().value(1))) {
+        std::cerr << "Qt workspace focus did not reveal the dock or return focus to the viewport.\n";
         return 1;
     }
     if (!sceneCameraBookmarks(app.arguments().value(1))) {

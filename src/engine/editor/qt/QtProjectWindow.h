@@ -9,6 +9,9 @@
 #include <vector>
 
 class QAction;
+class QDockWidget;
+class QKeyEvent;
+class QKeySequence;
 class QMenu;
 
 namespace engine::editor::qt {
@@ -32,6 +35,9 @@ public:
 
     QAction& reloadSceneAction() const { return *reloadScene_; }
     QAction& addResetDockLayoutAction(QMenu& view);
+    QAction& addFocusAction(QMenu& menu, const QString& label, const QKeySequence& shortcut,
+                            QWidget& target, QDockWidget* dock = nullptr);
+    bool focusFromViewport(const QKeyEvent& event);
     void restoreWorkspace();
     void recordProjectOpened();
     std::optional<EditorSceneCameraPose> sceneCamera(const QString& scene) const;
@@ -59,6 +65,7 @@ private:
     QString projectKey_;
     QMenu* recentProjects_ = nullptr;
     QAction* reloadScene_ = nullptr;
+    std::vector<QAction*> focusActions_;
     std::function<void()> beforeClose_;
     bool rememberWorkspace_;
     bool projectOpened_ = false;

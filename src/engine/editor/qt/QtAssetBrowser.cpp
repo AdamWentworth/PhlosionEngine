@@ -34,6 +34,7 @@ public:
         auto* layout = new QVBoxLayout(this);
         auto* filters = new QHBoxLayout;
         search_ = new QLineEdit(this);
+        setFocusProxy(search_);
         search_->setPlaceholderText(QStringLiteral("Search assets"));
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
