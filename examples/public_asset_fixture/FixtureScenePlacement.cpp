@@ -282,14 +282,19 @@ bool FixtureScenePlacement::reparent(std::string_view id, std::string_view folde
     return apply(std::move(next), error);
 }
 
-bool FixtureScenePlacement::addMarker(std::string* createdId, std::string* error) {
+bool FixtureScenePlacement::addMarker(std::string* createdId, std::string* error,
+                                      std::optional<std::array<float, 3>> offset) {
     if (!editable()) {
         return fail(error, "Adding a marker requires an editable fixture scene.");
     }
-    constexpr float spacing = 0.5f;
     FixtureMarkerPlacement placement;
     placement.displayName += " Instance";
     auto& translation = placement.transform.translation;
+    if (offset) {
+        translation = *offset;
+        return addCopy(std::move(placement), createdId, error);
+    }
+    constexpr float spacing = 0.5f;
     translation[0] = spacing;
     const auto& current = history_[current_];
     while (translation == current.marker.transform.translation

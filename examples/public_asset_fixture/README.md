@@ -17,6 +17,10 @@ The cook embeds the saved Marker placement in the fixture's PHSC scene while
 retaining its motion track. See [cook and run the fixture](../../docs/DEVELOPMENT.md#cook-and-run-the-fixture)
 for commands.
 
+Drag **Marker** from the Qt Asset Browser into Scene to place a copy on the same
+horizontal plane as the original. The copy is saved with the scene and works
+with Undo and Redo. Cook & Play includes the saved copy and its motion track.
+
 Verification support lives outside this directory and is deliberately not a
 dependency of the sample:
 

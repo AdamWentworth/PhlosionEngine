@@ -6,10 +6,12 @@
 #include "FixtureScenePlacement.h"
 
 #include "engine/core/Environment.h"
+#include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorSceneView.h"
 #include "engine/input/InputEvent.h"
 
+#include <glm/ext/matrix_projection.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -406,6 +408,46 @@ public:
         return placement_.addMarker(createdId, error);
     }
 
+    bool dropAsset(const char* assetId, const EditorSceneAssetDrop& drop,
+                   std::string* createdId, std::string* error) {
+        const auto* marker = session_ ? session_->activeContent().findRole(kFixtureMarkerId) : nullptr;
+        if (!marker || !assetId || marker->meshAssetId != assetId || !placement_.editable()) {
+            return IEditorProjectRuntime::instantiateAsset(assetId, createdId, error);
+        }
+        if (createdId) {
+            createdId->clear();
+        }
+        constexpr auto message = "Drop the marker where its placement plane is visible.";
+        const auto width = static_cast<float>(drop.width);
+        const auto height = static_cast<float>(drop.height);
+        if (drop.width != surfaceWidth_ || drop.height != surfaceHeight_ ||
+            !(drop.x >= 0.0f && drop.x < width && drop.y >= 0.0f && drop.y < height)) {
+            if (error) *error = message;
+            return false;
+        }
+        const glm::vec4 viewport(0.0f, 0.0f, width, height);
+        const glm::mat4 projection = glm::make_mat4(sceneProjection_.data());
+        const glm::vec2 pixel(drop.x, height - drop.y);
+        const glm::vec3 nearPoint = glm::unProjectNO(glm::vec3(pixel, 0.0f), glm::mat4(1.0f), projection, viewport);
+        const glm::vec3 ray = glm::unProjectNO(glm::vec3(pixel, 1.0f), glm::mat4(1.0f), projection, viewport) - nearPoint;
+        const glm::vec3 localCenter = (glm::make_vec3(marker->mesh.bounds.min.data()) +
+                                       glm::make_vec3(marker->mesh.bounds.max.data())) * 0.5f;
+        constexpr AuthoredSceneTransform placement{};
+        const auto model = glm::make_mat4(engine::fixture::fixtureModelMatrix(*marker, logicalFrame_, &placement).data());
+        const glm::vec3 center(model * glm::vec4(localCenter, 1.0f));
+        const float distance = (center.y - nearPoint.y) / ray.y;
+        if (!(distance >= 0.0f && distance <= 1.0f)) {
+            if (error) *error = message;
+            return false;
+        }
+        const glm::vec3 offset = nearPoint + distance * ray - center;
+        if (!std::isfinite(offset.x) || !std::isfinite(offset.z)) {
+            if (error) *error = message;
+            return false;
+        }
+        return placement_.addMarker(createdId, error, std::array{offset.x, 0.0f, offset.z});
+    }
+
     bool selectAssetPreview(const char* assetId, const char*, std::string* error) override {
         previewMeshId_ = assetId ? assetId : "";
         if (previewMesh()) {
@@ -726,6 +768,12 @@ phlosionEditorProjectPluginContract() {
 PHLOSION_EDITOR_PROJECT_EXPORT const engine::editor::EditorSceneViewExtension*
 phlosionEditorSceneView() {
     return &kSceneView;
+}
+
+PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionDropEditorSceneAssetV1(
+    engine::editor::IEditorProjectRuntime* runtime, const char* assetId,
+    const engine::editor::EditorSceneAssetDrop* drop, std::string* createdId, std::string* error) {
+    return drop && static_cast<FixtureEditorRuntime*>(runtime)->dropAsset(assetId, *drop, createdId, error);
 }
 
 PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionApplyEditorSceneTransformsV1(

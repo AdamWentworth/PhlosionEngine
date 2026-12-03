@@ -44,7 +44,8 @@ public:
     bool rename(std::string_view name, std::string* error) { return rename(kFixtureMarkerId, name, error); }
     bool rename(std::string_view id, std::string_view name, std::string* error);
     bool reparent(std::string_view id, std::string_view folder, std::string* error);
-    bool addMarker(std::string* createdId, std::string* error);
+    bool addMarker(std::string* createdId, std::string* error,
+                   std::optional<std::array<float, 3>> offset = std::nullopt);
     bool duplicate(std::string_view id, std::string* createdId, std::string* error);
     bool remove(std::string_view id, std::string* error) { return remove({&id, 1}, error); }
     bool remove(std::span<const std::string_view> ids, std::string* error);
