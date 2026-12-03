@@ -103,6 +103,19 @@ if (NOT archive_kind STREQUAL "scene" OR NOT archive_id STREQUAL "fixture/scene"
     file_count LESS 1 OR dependency_count LESS 1 OR NOT first_file_hash MATCHES "^[0-9a-f]+$")
     message(FATAL_ERROR "The scene archive report omitted validated contents. See ${root}/cooked_scene.log")
 endif()
+get_filename_component(module_name "${MODULE}" NAME)
+file(RENAME "${root}/${module_name}" "${root}/unused-${module_name}")
+run_tool(cooked_batch "" --cooked-asset=content/fixture/scene-a.phscene --cooked-asset=content/fixture/scene-a.phscene)
+string(JSON batch_schema GET "${report}" schema)
+string(JSON batch_count LENGTH "${report}" assets)
+string(JSON batch_archive GET "${report}" assets 1 cooked_archive id)
+if (NOT batch_schema STREQUAL "phlosion-cooked-asset-report-v1" OR NOT batch_count EQUAL 2 OR
+    NOT batch_archive STREQUAL archive_id OR EXISTS "${scene}")
+    message(FATAL_ERROR "Cooked inspection should resolve mounted files without loading the editor module.")
+endif()
+run_tool(cooked_unmounted "No asset with ID or path" "--cooked-asset=${root}/other.phlo")
+run_tool(cooked_combined "cannot be combined" --cooked-asset=content/fixture/scene-a.phscene --scene=fixture/scene)
+file(RENAME "${root}/unused-${module_name}" "${root}/${module_name}")
 
 file(WRITE "${root}/preview.json" [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[

@@ -18,6 +18,7 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -28,7 +29,8 @@ constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scen
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--game-previews] [--project-commands] "
-                        "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]";
+                        "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]\n"
+                        "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]";
 
 struct Options {
     std::filesystem::path project;
@@ -39,6 +41,7 @@ struct Options {
     std::string asset;
     std::string assetQuery;
     std::string assetCategory;
+    std::vector<std::string> cookedAssets;
     AssetBrowserFilters assetFilters;
     bool write = false;
     bool assets = false;
@@ -84,6 +87,8 @@ Options parseOptions(int argc, char** argv) {
             options.scene = value;
         } else if (name == "--asset" && options.asset.empty()) {
             options.asset = value;
+        } else if (name == "--cooked-asset") {
+            options.cookedAssets.emplace_back(value);
         } else if (name == "--asset-query" && options.assetQuery.empty()) {
             options.assetQuery = value;
         } else if (name == "--asset-category" && options.assetCategory.empty()) {
@@ -110,6 +115,11 @@ Options parseOptions(int argc, char** argv) {
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
         options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
         throw std::runtime_error("Asset catalog filters require --assets.");
+    }
+    if (!options.cookedAssets.empty() && (!options.scene.empty() || options.write || options.assets ||
+        !options.asset.empty() || !options.script.empty() || !options.plan.empty() ||
+        !options.placementPlan.empty() || options.gamePreviews || options.projectCommands)) {
+        throw std::runtime_error("Cooked asset inspection cannot be combined with scene operations.");
     }
     return options;
 }
@@ -189,12 +199,34 @@ json describeProjectCommands(const IEditorProjectRuntime& runtime) {
     return result;
 }
 
+const WorkspaceAsset& findAsset(std::span<const WorkspaceAsset> assets, const std::string& id) {
+    auto match = std::ranges::find(assets, id, &WorkspaceAsset::id);
+    if (match == assets.end()) {
+        match = std::ranges::find(assets, id, &WorkspaceAsset::path);
+    }
+    if (match == assets.end()) {
+        throw std::runtime_error("No asset with ID or path " + id + ".");
+    }
+    return *match;
+}
+
 void editScene(const Options& options) {
     const auto path = std::filesystem::absolute(options.project);
     ProjectDescriptor descriptor;
     std::string error;
     if (!loadProjectDescriptor(path, descriptor, &error)) {
         throw std::runtime_error(error);
+    }
+    if (!options.cookedAssets.empty()) {
+        const auto assets = discoverCookedAssets(path.parent_path(), descriptor);
+        auto inspected = json::array();
+        for (const auto& id : options.cookedAssets) {
+            inspected.push_back(inspectWorkspaceAsset(path.parent_path(), findAsset(assets, id)));
+        }
+        const json report{{"schema", "phlosion-cooked-asset-report-v1"}, {"project_id", descriptor.projectId},
+                          {"assets", std::move(inspected)}};
+        std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
+        return;
     }
     if (!options.scene.empty()) {
         descriptor.startupSceneId = options.scene;
@@ -243,14 +275,7 @@ void editScene(const Options& options) {
             placementReport = describeWorkspaceAsset(placement->resolve(descriptor.projectId, descriptor.startupSceneId, assets, *runtime));
         }
         if (!options.asset.empty()) {
-            auto match = std::ranges::find(assets, options.asset, &WorkspaceAsset::id);
-            if (match == assets.end()) {
-                match = std::ranges::find(assets, options.asset, &WorkspaceAsset::path);
-            }
-            if (match == assets.end()) {
-                throw std::runtime_error("No asset with ID or path " + options.asset + ".");
-            }
-            assetReport = inspectWorkspaceAsset(path.parent_path(), *match);
+            assetReport = inspectWorkspaceAsset(path.parent_path(), findAsset(assets, options.asset));
         }
         if (options.assets) {
             catalog = json::array();

@@ -512,6 +512,9 @@ size when its content hash matches, or the diagnostic when the check fails.
 For a PHSC scene or a PHLO prefab archive, the tool verifies the embedded file
 table and reports each file's path, size, and hash. It also reports the hashes
 declared for external dependencies.
+Repeat `--cooked-asset=<id-or-path>` with `--project` to inspect several mounted
+files in one report. This mode reads the descriptor and the cooked files
+without loading a project plugin or opening a scene.
 In Qt, select a mounted asset and choose **Inspect Cooked File**. **Package
 Contents** lists packed files and declared dependencies, with hash check
 results for model textures. Select a row to see its path or diagnostic when
@@ -591,8 +594,9 @@ directory and appends `--output` with a new staging path.
 **Play > Export Review Build…** exports the saved startup scene to a new
 folder. The editor publishes it when the program succeeds and supplies the
 entrypoint. **Play Output** shows export progress. **Cancel Review Export**
-stops the current export, and **Open Review Folder** opens the latest published
-folder from this editor session.
+stops the current export. **Open Review Folder** opens the project's latest
+published folder across editor sessions. The next export starts in the same
+parent directory and suggests a fresh folder name.
 
 ### Cook and run the fixture
 
