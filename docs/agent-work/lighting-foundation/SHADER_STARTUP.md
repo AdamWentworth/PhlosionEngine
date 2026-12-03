@@ -21,6 +21,19 @@ These startup samples were taken during development. Fifty-four Windows Vulkan
 layered-material cases passed across mip drop 0, 1 and 2 with anisotropy 16, 4
 and 1 respectively.
 
+## Vulkan viewport resize
+
+When the swapchain image format stays the same, a resize or present-mode change
+keeps the render passes and graphics pipelines. The backend recreates the
+swapchain images and framebuffers at the new extent. It rebuilds the pipelines
+when the attachment format changes. [Vulkan render pass compatibility](https://docs.vulkan.org/spec/latest/chapters/renderpass.html#renderpass-compatibility)
+
+Two alternate-to-default Qt fixture runs on Ubuntu 24.04 with llvmpipe changed
+the drawable from 557 × 239 to 747 × 240. The reload's first present fell from
+23.39–32.67 seconds to 18.55–21.91 milliseconds. Both resized paths drew the
+same Scene pixels in the reversed-order run. Shader traces reported 77 graphics
+pipeline links on each baseline resize and zero on both optimized resizes.
+
 ## Shared Vulkan pipeline preparation, 2026-11-02
 
 Ordinary supported Vulkan devices now use graphics pipeline libraries for the

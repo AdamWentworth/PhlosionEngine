@@ -1158,7 +1158,13 @@ bool VulkanRenderBackendImpl::recreateSwapchain() {
     requireVk(presentPendingFrame(), "vkQueuePresentKHR(recreateSwapchain)");
     requireVk(vkDeviceWaitIdle(device), "vkDeviceWaitIdle(recreateSwapchain)");
     destroySwapchainResources();
-    createSwapchainResources();
+    try {
+        createSwapchainResources();
+    } catch (...) {
+        destroySwapchainResources();
+        destroyRenderPassesAndPipelines();
+        throw;
+    }
     swapchainDirty = false;
     return true;
 }
@@ -1188,6 +1194,12 @@ void VulkanRenderBackendImpl::createSwapchainResources() {
               "vkGetPhysicalDeviceSurfacePresentModesKHR(modes)");
 
     const VkSurfaceFormatKHR surfaceFormat = chooseSurfaceFormat(formats);
+    // Graphics pipelines use dynamic viewports and scissors. The same render
+    // passes serve the new framebuffers when their attachment formats agree.
+    const bool rebuildPasses = renderPass == VK_NULL_HANDLE || swapchainFormat != surfaceFormat.format;
+    if (rebuildPasses) {
+        destroyRenderPassesAndPipelines();
+    }
     swapchainFormat = surfaceFormat.format;
     swapchainColorSpace = surfaceFormat.colorSpace;
     if (capabilities.currentExtent.width != UINT32_MAX) {
@@ -1265,12 +1277,20 @@ void VulkanRenderBackendImpl::createSwapchainResources() {
     }
     imagesInFlight.assign(imageCount, VK_NULL_HANDLE);
 
-    createRenderPass();
+    if (rebuildPasses) {
+        createRenderPass();
+    }
     createDepthResources();
     createWorldSceneColorResources();
     createFramebuffers();
-    createPipelines();
+    if (rebuildPasses) {
+        createPipelines();
+    }
     recreateEditorSurfaceResources();
+    if (engine::env::flagEnabled("PHLOSION_SHADER_PREPARATION_TRACE")) {
+        std::cout << "[Vulkan][Swapchain] size=" << swapchainExtent.width << 'x' << swapchainExtent.height
+                  << " pipelines=" << (rebuildPasses ? "built" : "reused") << '\n';
+    }
 }
 
 void VulkanRenderBackendImpl::createRenderPass() {
@@ -2025,7 +2045,6 @@ void VulkanRenderBackendImpl::destroySwapchainResources() {
     editorSurfacePassActive = false;
     activeEditorSurface = 0u;
     destroyAllEditorSurfaceResources();
-    destroyPipelines();
     destroyWorldSceneColorResources();
     for (VkFramebuffer framebuffer : framebuffers) {
         if (framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device, framebuffer, nullptr);
@@ -2043,24 +2062,6 @@ void VulkanRenderBackendImpl::destroySwapchainResources() {
     depthViews.clear();
     depthImages.clear();
     depthMemories.clear();
-    if (renderPass != VK_NULL_HANDLE) vkDestroyRenderPass(device, renderPass, nullptr);
-    if (editorDisplayRenderPass != VK_NULL_HANDLE) vkDestroyRenderPass(device, editorDisplayRenderPass, nullptr);
-    editorDisplayRenderPass = VK_NULL_HANDLE;
-    if (loadRenderPass != VK_NULL_HANDLE) {
-        vkDestroyRenderPass(device, loadRenderPass, nullptr);
-    }
-    if(worldSurfaceRenderPass)vkDestroyRenderPass(device,worldSurfaceRenderPass,nullptr);
-    worldSurfaceRenderPass=VK_NULL_HANDLE;
-    if (worldSceneColorRenderPass != VK_NULL_HANDLE) {
-        vkDestroyRenderPass(device, worldSceneColorRenderPass, nullptr);
-    }
-    renderPass = VK_NULL_HANDLE;
-    loadRenderPass = VK_NULL_HANDLE;
-    if (worldSceneColorLoadRenderPass != VK_NULL_HANDLE) vkDestroyRenderPass(device, worldSceneColorLoadRenderPass, nullptr);
-    worldSceneColorLoadRenderPass = VK_NULL_HANDLE;
-    if(worldHazeStencilRenderPass)vkDestroyRenderPass(device,worldHazeStencilRenderPass,nullptr);
-    worldHazeStencilRenderPass=VK_NULL_HANDLE;worldHazeStencilFormat=VK_FORMAT_UNDEFINED;
-    worldSceneColorRenderPass = VK_NULL_HANDLE;
     for (VkImageView view : swapchainImageViews) {
         if (view != VK_NULL_HANDLE) vkDestroyImageView(device, view, nullptr);
     }
@@ -2073,6 +2074,18 @@ void VulkanRenderBackendImpl::destroySwapchainResources() {
     imagesInFlight.clear();
     if (swapchain != VK_NULL_HANDLE) vkDestroySwapchainKHR(device, swapchain, nullptr);
     swapchain = VK_NULL_HANDLE;
+}
+
+void VulkanRenderBackendImpl::destroyRenderPassesAndPipelines() {
+    destroyPipelines();
+    for (auto* pass : {&renderPass, &editorDisplayRenderPass, &loadRenderPass, &worldSurfaceRenderPass,
+                       &worldSceneColorRenderPass, &worldSceneColorLoadRenderPass, &worldHazeStencilRenderPass}) {
+        if (*pass != VK_NULL_HANDLE) {
+            vkDestroyRenderPass(device, *pass, nullptr);
+            *pass = VK_NULL_HANDLE;
+        }
+    }
+    worldHazeStencilFormat = VK_FORMAT_UNDEFINED;
 }
 
 void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
@@ -2478,6 +2491,7 @@ void VulkanRenderBackendImpl::shutdown() {
         fallbackWorldMaterial = {};
         destroyWorldDirectionalShadow();
         destroySwapchainResources();
+        destroyRenderPassesAndPipelines();
         editorSurfaces.clear();
         if (editorSurfaceSampler != VK_NULL_HANDLE) {
             vkDestroySampler(

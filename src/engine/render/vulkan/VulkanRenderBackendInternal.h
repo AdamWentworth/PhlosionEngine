@@ -712,6 +712,7 @@ struct VulkanRenderBackendImpl {
     void destroyEnvironmentResources();
     void createSwapchainResources();
     void destroySwapchainResources();
+    void destroyRenderPassesAndPipelines();
     bool recreateSwapchain();
     void createRenderPass();
     void createDepthResources();
