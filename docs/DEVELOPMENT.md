@@ -286,9 +286,10 @@ It also indexes cooked scenes and prefabs from the project's content mounts
 and applies the descriptor's asset-browser exclusions.
 Filter by category or search by name, ID, type, or path. Select a row to read and
 copy its metadata. **Preview** or double-click opens a supported asset in the same
-native viewport. Use **Back to Scene** to resume editing and **Refresh** to reload
-the catalog. The public fixture publishes its active scene archive and the typed
-meshes used by that archive.
+native viewport. Use **Back to Scene** to resume editing. **Refresh** scans the
+content mounts in the background while you browse the current catalog. The
+public fixture publishes its active scene archive and the typed meshes used by
+that archive.
 
 When a descriptor names an `asset_preview_plugin`, it provides previews for
 mounted prefabs. The main project plugin provides previews for its own catalog.

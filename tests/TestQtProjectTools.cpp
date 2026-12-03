@@ -336,6 +336,7 @@ bool assetBrowser() {
     auto* search = dock->findChild<QLineEdit*>();
     auto* details = dock->findChild<QPlainTextEdit*>();
     auto* inspect = dock->findChild<QPushButton*>(QStringLiteral("InspectCookedAsset"));
+    auto* refresh = dock->findChild<QPushButton*>(QStringLiteral("RefreshAssetCatalog"));
     auto* favorite = dock->findChild<QPushButton*>(QStringLiteral("FavoriteAsset"));
     auto* favoritesOnly = dock->findChild<QCheckBox*>(QStringLiteral("FavoriteAssetsOnly"));
     QComboBox* source = nullptr;
@@ -344,7 +345,7 @@ bool assetBrowser() {
         if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
         if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
     }
-    if (!results || !search || !details || !inspect || !favorite || !favoritesOnly || !source || !use ||
+    if (!results || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly || !source || !use ||
         results->topLevelItemCount() != 3 || favorite->isEnabled()) {
         return false;
     }
@@ -391,10 +392,39 @@ bool assetBrowser() {
         return false;
     }
     results->setCurrentItem(results->topLevelItem(0));
-    qt::reloadAssetBrowser(*dock, true);
-    if (!inspect->isEnabled() || !results->currentItem()) {
+    const auto addedPath = folder.filePath(QStringLiteral("new_prop.phlo"));
+    if (!QFile::copy(prefab.fileName(), addedPath)) {
         return false;
     }
+    const auto awaitRefresh = [&] {
+        QEventLoop wait;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+            if (refresh->isEnabled()) wait.quit();
+        });
+        QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+        poll.start(10);
+        wait.exec();
+        return refresh->isEnabled();
+    };
+    qt::reloadAssetBrowser(*dock, true);
+    if (refresh->isEnabled() || !inspect->isEnabled() || !results->currentItem() || !awaitRefresh() ||
+        !inspect->isEnabled() || !results->currentItem()) {
+        return false;
+    }
+    search->setText(QStringLiteral("NEW_PROP.PHLO"));
+    if (results->topLevelItemCount() != 1 || !QFile::remove(addedPath)) {
+        return false;
+    }
+    refresh->click();
+    if (results->topLevelItemCount() != 1 || !awaitRefresh() || results->topLevelItemCount() != 0) {
+        return false;
+    }
+    search->setText(QStringLiteral("MARKER_PROP.PHLO"));
+    if (results->topLevelItemCount() != 1) {
+        return false;
+    }
+    results->setCurrentItem(results->topLevelItem(0));
     const auto inspectFile = [&] {
         QEventLoop wait;
         QTimer poll;

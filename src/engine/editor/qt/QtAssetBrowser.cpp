@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace engine::editor::qt {
@@ -59,8 +60,9 @@ public:
         use_->addItem(QStringLiteral("3D preview"), static_cast<int>(AssetBrowserUse::Previewable));
         use_->addItem(QStringLiteral("Placeable"), static_cast<int>(AssetBrowserUse::Placeable));
         filters->addWidget(use_);
-        auto* refresh = new QPushButton(QStringLiteral("Refresh"), this);
-        filters->addWidget(refresh);
+        refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
+        refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
+        filters->addWidget(refresh_);
         layout->addLayout(filters);
 
         auto* body = new QHBoxLayout;
@@ -105,7 +107,7 @@ public:
         footer->addWidget(favoritesOnly_);
         layout->addLayout(footer);
 
-        connect(refresh, &QPushButton::clicked, this, [this] { reload(true); });
+        connect(refresh_, &QPushButton::clicked, this, &AssetBrowser::rescan);
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
         connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(source_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
@@ -131,10 +133,10 @@ public:
                 place_(*asset);
             }
         });
-        reload(true);
+        reload(discoverCookedAssets(projectRoot_, descriptor_));
     }
 
-    void reload(bool rescanMounted) {
+    void reload(std::optional<std::vector<WorkspaceAsset>> cookedAssets = std::nullopt) {
         const auto currentCategory = category_->currentData();
         const auto selectedId = currentAssetId();
         ++catalogRevision_;
@@ -145,8 +147,8 @@ public:
             const QSignalBlocker blockResults(results_);
             results_->clear();
         }
-        if (rescanMounted) {
-            assets_ = discoverCookedAssets(projectRoot_, descriptor_);
+        if (cookedAssets) {
+            assets_ = std::move(*cookedAssets);
         } else {
             std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
         }
@@ -163,6 +165,43 @@ public:
         }
         category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
         showFilteredAssets(selectedId);
+    }
+
+    void rescan() {
+        if (scanning_) {
+            rescanRequested_ = true;
+            return;
+        }
+        scanning_ = true;
+        refresh_->setEnabled(false);
+        refresh_->setText(QStringLiteral("Refreshing…"));
+        struct ScanResult {
+            std::vector<WorkspaceAsset> assets;
+            QString error;
+        };
+        auto result = std::make_shared<ScanResult>();
+        auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, result] {
+            try {
+                result->assets = discoverCookedAssets(root, descriptor);
+            } catch (const std::exception& error) {
+                result->error = QString::fromUtf8(error.what());
+            }
+        });
+        connect(worker, &QThread::finished, this, [this, result] {
+            scanning_ = false;
+            refresh_->setText(QStringLiteral("Refresh"));
+            refresh_->setEnabled(true);
+            if (result->error.isEmpty()) {
+                reload(std::move(result->assets));
+            } else {
+                window_.statusBar()->showMessage(QStringLiteral("Could not refresh cooked assets. %1").arg(result->error), 8000);
+            }
+            if (std::exchange(rescanRequested_, false)) {
+                rescan();
+            }
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
     }
 
     void setPlacementEnabled(bool enabled) {
@@ -297,6 +336,7 @@ private:
     QComboBox* category_ = nullptr;
     QComboBox* source_ = nullptr;
     QComboBox* use_ = nullptr;
+    QPushButton* refresh_ = nullptr;
     QTreeWidget* results_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
     QPushButton* inspectButton_ = nullptr;
@@ -310,6 +350,8 @@ private:
     std::string inspectedId_;
     QString inspection_;
     bool inspectionBusy_ = false;
+    bool scanning_ = false;
+    bool rescanRequested_ = false;
     bool placementEnabled_ = true;
 };
 
@@ -327,7 +369,12 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
 }
 
 void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted) {
-    static_cast<AssetBrowser*>(dock.widget())->reload(rescanMounted);
+    auto& browser = *static_cast<AssetBrowser*>(dock.widget());
+    if (rescanMounted) {
+        browser.rescan();
+    } else {
+        browser.reload();
+    }
 }
 
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {
