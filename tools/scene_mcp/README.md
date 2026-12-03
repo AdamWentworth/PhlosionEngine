@@ -117,6 +117,11 @@ CPU and GPU timings, zero-based sample indices, and elapsed recording time in
 milliseconds. It uses the same recorder as the Performance dock.
 Use the same scene, camera, renderer, and hardware when comparing runs.
 
+With `--allow-write`, use `save_viewport_performance` to keep the complete
+recording in the project's `.phlosion/performance` folder. The summary includes
+its `recording_path`. Open that file through **Compare Performance Recordings**
+in Qt to inspect the individual frame samples and stalls.
+
 `preview_transforms` accepts a prepared plan and uses the same hidden Scene
 viewport to render it before saving. It checks the full expected transforms,
 returns the observed transforms with the PNG, and discards the preview.

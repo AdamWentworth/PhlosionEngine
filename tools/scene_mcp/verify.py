@@ -275,7 +275,24 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     async with Client(writer, read_timeout_seconds=125, mode="legacy") as client:
         assert client.protocol_version.startswith("2025-")
         tools = (await client.list_tools()).tools
-        assert {tool.name for tool in tools} == read_tools | {"apply_transforms"}
+        writer_tools = {"apply_transforms"}
+        if qt_editor is not None:
+            writer_tools.add("save_viewport_performance")
+        assert {tool.name for tool in tools} == read_tools | writer_tools
+        if qt_editor is not None:
+            folder = root / ".phlosion" / "performance"
+            assert not folder.exists()
+            summary = await call(client, "save_viewport_performance", {"renderer": "vulkan", "seconds": 1, "camera": camera})
+            saved_recording = Path(summary["recording_path"])
+            assert saved_recording.parent == folder and saved_recording.suffix == ".json"
+            assert list(folder.iterdir()) == [saved_recording]
+            assert summary["schema"] == "phlosion-performance-summary-v1" and "frames" not in summary
+            report = json.loads(saved_recording.read_bytes())
+            assert report["schema"] == "phlosion-performance-recording-v1" and report["context"] == summary["context"]
+            assert len(report["frames"]) == summary["frame"]["samples"] > 0
+            assert report["frames"][summary["slowest_frames"][0]["sample_index"]]["frame_ms"] == summary["frame"]["max_ms"]
+            assert report["starting_setup"]["camera_position"] == camera["position"]
+            assert authored.read_bytes() == original
         wrong_scene = copy.deepcopy(plan)
         wrong_scene["scene_id"] = "fixture/alternate"
         await rejects(client, "apply_transforms", {"plan": wrong_scene}, "different project or scene")
@@ -355,7 +372,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
         print("Verified bounded Game scenario captures and fixed tick counts through the save and reverse workflow.")
-        print("Verified Scene and Game performance summaries and repeatable Scene camera poses.")
+        print("Verified Scene and Game performance summaries, saved recordings, and repeatable Scene camera poses.")
         print("Verified cooked standalone images, object poses and file inventories before save, after save and after reversing it.")
 
 

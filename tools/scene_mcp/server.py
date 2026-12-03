@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import suppress
 from heapq import nlargest
 from itertools import accumulate
 import json
@@ -10,8 +11,9 @@ import struct
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Annotated, Any, Literal, Self
 
 from mcp.server import MCPServer
@@ -276,7 +278,8 @@ class SceneCommand:
         return command
 
     def record_performance(self, editor: Path, renderer: Renderer, seconds: float,
-                           game_preview: str | None, camera: CameraPose | None) -> dict[str, Any]:
+                           game_preview: str | None, camera: CameraPose | None,
+                           save_recording: bool = False) -> dict[str, Any]:
         width, height = 1280, 720
         with TemporaryDirectory(prefix="phlosion-performance-") as directory:
             temp = Path(directory)
@@ -292,7 +295,8 @@ class SceneCommand:
             run_native(command, self.working_directory, self.timeout, (QT_REPORT_PREFIX, QT_SCENE_REPORT_PREFIX),
                        "Qt performance recording", environment)
             try:
-                report = json.loads(output.read_text(encoding="utf-8"))
+                recording = output.read_bytes()
+                report = json.loads(recording)
             except (OSError, ValueError) as error:
                 raise ToolError("Qt did not produce a valid performance recording.") from error
 
@@ -308,6 +312,8 @@ class SceneCommand:
                 report.get("recorded_seconds", 0) < seconds - 1e-6 or
                 report.get("frame", {}).get("samples") != len(report.get("frames", []))):
             raise ToolError("Qt returned an incomplete or mismatched performance recording.")
+        if save_recording:
+            report["recording_path"] = str(self.save_performance_recording(recording))
         frames = report.pop("frames")
         elapsed = list(accumulate((frame["frame_ms"] for frame in frames), initial=0))
         slowest = nlargest(5, enumerate(frames), key=lambda entry: (entry[1]["frame_ms"], -entry[0]))
@@ -317,6 +323,25 @@ class SceneCommand:
         report["starting_setup"].pop("layout_objects", None)
         report["schema"] = "phlosion-performance-summary-v1"
         return report
+
+    def save_performance_recording(self, recording: bytes) -> Path:
+        directory = self.project.parent / ".phlosion" / "performance"
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        source = None
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=directory, prefix=f"recording-{stamp}-mcp-", suffix=".part", delete=False) as stream:
+                source = Path(stream.name)
+                stream.write(recording)
+            destination = source.with_suffix(".json")
+            source.replace(destination)
+            return destination
+        except OSError as error:
+            if source is not None:
+                with suppress(OSError):
+                    source.unlink(missing_ok=True)
+            raise ToolError(f"Could not save the project performance recording. {error}") from error
+
     def capture(self, editor: Path, renderer: Renderer, asset_id: str | None = None,
                 *, cooked: bool = False, plan: TransformPlan | None = None, game_preview: str | None = None,
                 render_frame: int = 8, key_events: list[GameKey] | None = None,
@@ -527,16 +552,29 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             if sum(preview["id"] == preview_id for preview in previews) != 1:
                 raise ToolError(f"No unique Game scenario {preview_id!r} is available in this scene.")
 
+        def record_viewport(renderer: Renderer, seconds: float, preview_id: str | None,
+                            camera: CameraPose | None, save_recording: bool = False) -> dict[str, Any]:
+            if preview_id is not None:
+                if camera is not None:
+                    raise ToolError("A Scene camera cannot be used with a Game scenario.")
+                require_game_preview(preview_id)
+            return scene.record_performance(qt_editor, renderer, seconds, preview_id, camera, save_recording)
+
         @server.tool(annotations=read_only)
         def record_viewport_performance(renderer: Renderer = "auto", seconds: RecordingSeconds = 5,
                                         preview_id: ObjectId | None = None,
                                         camera: CameraPose | None = None) -> dict[str, Any]:
             """Measure 1280x720 Qt viewport timings. Supply a Game scenario ID to measure it instead of Scene."""
-            if preview_id is not None:
-                if camera is not None:
-                    raise ToolError("A Scene camera cannot be used with a Game scenario.")
-                require_game_preview(preview_id)
-            return scene.record_performance(qt_editor, renderer, seconds, preview_id, camera)
+            return record_viewport(renderer, seconds, preview_id, camera)
+
+        if allow_write:
+            @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                                     idempotent_hint=False, open_world_hint=False))
+            def save_viewport_performance(renderer: Renderer = "auto", seconds: RecordingSeconds = 5,
+                                          preview_id: ObjectId | None = None,
+                                          camera: CameraPose | None = None) -> dict[str, Any]:
+                """Record a hidden Qt viewport and save the full report in the project's performance folder."""
+                return record_viewport(renderer, seconds, preview_id, camera, save_recording=True)
 
         @server.tool(annotations=read_only, structured_output=False)
         def capture_viewport(renderer: Renderer = "auto",
