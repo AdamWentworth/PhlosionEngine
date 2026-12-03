@@ -3238,6 +3238,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     window.addDockWidget(Qt::RightDockWidgetArea, performanceDock);
     performanceDock->setVisible(launch.showPerformance);
     view->addAction(performanceDock->toggleViewAction());
+    view->addAction(&performancePanel->comparisonAction());
     sceneWindow->bindPerformance(*performancePanel, *performanceDock);
     auto* viewport = new ViewportFrame(std::move(surface), !launch.hiddenViewport.isEmpty(), *central);
     window.setBeforeClose([viewport = QPointer<SceneViewport>(sceneWindow)] {

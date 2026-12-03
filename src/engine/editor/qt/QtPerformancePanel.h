@@ -9,6 +9,7 @@
 #include <optional>
 
 class Camera3D;
+class QAction;
 class QLabel;
 class QPushButton;
 
@@ -58,6 +59,7 @@ public:
                  const Camera3D& camera, const IEditorProjectRuntime& runtime);
     void cancelRecording(QString reason);
     void resetLive();
+    QAction& comparisonAction() const { return *compare_; }
     const QString& automationError() const { return automationError_; }
     bool automationComplete() const { return !request_ || saved_; }
     bool shouldExitAfterRecording() const { return request_ && request_->exitAfterSave && saved_; }
@@ -75,11 +77,13 @@ private:
     EditorPerformanceWindow live_;
     EditorPerformanceRecording recording_;
     QString automationError_;
+    QString lastRecording_;
     QLabel* statistics_ = nullptr;
     QLabel* startup_ = nullptr;
     QLabel* sceneOpen_ = nullptr;
     QLabel* recordingStatus_ = nullptr;
     QPushButton* record_ = nullptr;
+    QAction* compare_ = nullptr;
     bool startRequested_ = false;
     bool saved_ = false;
 };

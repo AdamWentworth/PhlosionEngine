@@ -1,10 +1,12 @@
 #include "QtPerformancePanel.h"
 #include "QtAutomationMetrics.h"
+#include "QtPerformanceComparison.h"
 
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/render/Camera3D.h"
 
+#include <QAction>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -14,6 +16,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSizePolicy>
+#include <QToolButton>
 #include <QUuid>
 #include <QVBoxLayout>
 
@@ -72,6 +75,11 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     recordingStatus_->setTextFormat(Qt::PlainText);
     recordingStatus_->setWordWrap(true);
     layout->addWidget(recordingStatus_);
+    compare_ = new QAction(QStringLiteral("Compare Performance Recordings…"), this);
+    auto* compareButton = new QToolButton(this);
+    compareButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    compareButton->setDefaultAction(compare_);
+    layout->addWidget(compareButton, 0, Qt::AlignLeft);
     layout->addStretch();
     resetLive();
     connect(record_, &QPushButton::clicked, this, [this] {
@@ -82,6 +90,11 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
             recordingStatus_->setText(QStringLiteral("Waiting for the next presented frame."));
             refreshRecordingControls();
         }
+    });
+    connect(compare_, &QAction::triggered, this, [this] {
+        const QDir project(projectDirectory_);
+        comparePerformanceRecordings(*this, project.exists(QStringLiteral(".phlosion/performance"))
+            ? project.filePath(QStringLiteral(".phlosion/performance")) : project.absolutePath(), lastRecording_);
     });
 }
 
@@ -250,6 +263,7 @@ void PerformancePanel::finish() {
     saved_ = QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) &&
         file.write(bytes) == bytes.size() && file.commit();
     if (saved_) {
+        lastRecording_ = path;
         recordingStatus_->setText(QStringLiteral("Saved %1 frames\nFrame mean %2 · p95 %3 · worst %4\n%5")
             .arg(frame.samples).arg(milliseconds(frame.meanMs), milliseconds(frame.p95Ms), milliseconds(frame.maxMs),
                                    QDir::toNativeSeparators(path)));
@@ -270,6 +284,7 @@ void PerformancePanel::finish() {
 void PerformancePanel::refreshRecordingControls() {
     record_->setText(recording_.active() || startRequested_ ? QStringLiteral("Cancel Recording")
                                                            : QStringLiteral("Record 30 Seconds"));
+    compare_->setEnabled(!startRequested_ && !recording_.active());
     if (recording_.active()) {
         recordingStatus_->setText((recording_.warmingUp() ? QStringLiteral("Warming up · %1 s remaining")
                                                           : QStringLiteral("Recording · %1 s remaining"))

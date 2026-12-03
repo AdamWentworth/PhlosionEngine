@@ -1,7 +1,10 @@
 #include "engine/editor/EditorPerformance.h"
 #include "engine/editor/EditorPerformanceRecording.h"
+#include "engine/editor/EditorPerformanceReport.h"
 #include "engine/editor/EditorBuildProfile.h"
+#include <chrono>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -54,5 +57,55 @@ bool test_editor_performance_contract(std::string& error) {
         buildProfileName("RelWithDebInfo") != "Development" || buildProfileName("Debug") != "Debug") {
         error="Cancellation must discard partial data; build profiles must identify the optimized development build."; return false;
     }
-    return true;
+
+    const auto path = std::filesystem::temp_directory_path() /
+        ("phlosion-performance-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); }
+    } cleanup{path};
+    nlohmann::json report = {
+        {"schema", "phlosion-performance-recording-v1"},
+        {"context", {{"project", "fixture"}, {"view", "Game"}}},
+        {"frame", {{"p95_ms", 1}}},
+        {"frames", {
+            {{"frame_ms", 10}, {"viewport_cpu_ms", 3}, {"simulation_cpu_ms", 1}, {"present_wait_ms", 2}, {"gpu_ms", nullptr}},
+            {{"frame_ms", 45}, {"viewport_cpu_ms", 5}, {"simulation_cpu_ms", 2}, {"present_wait_ms", 7}, {"gpu_ms", 30}}
+        }}
+    };
+    const auto write = [&] {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << report.dump();
+        return output.good();
+    };
+    try {
+        if (!write()) {
+            error = "Could not write the comparison recording fixture.";
+            return false;
+        }
+        const auto captured = readPerformanceReport(path);
+        if (captured.context.at("project") != "fixture" || captured.frames.size() != 2 ||
+            std::abs(captured.seconds - .055) > 1e-9 ||
+            captured.summaries[static_cast<std::size_t>(PerformanceChannel::Frame)].p95Ms != 45 ||
+            captured.summaries[static_cast<std::size_t>(PerformanceChannel::Gpu)].samples != 1 ||
+            performanceTiming(captured.frames[0], PerformanceChannel::Gpu)) {
+            error = "Recording comparison must derive timings from frame data and preserve unavailable GPU samples.";
+            return false;
+        }
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return false;
+    }
+    report["frames"][0]["frame_ms"] = -5;
+    if (!write()) {
+        error = "Could not write the invalid timing fixture.";
+        return false;
+    }
+    try {
+        (void)readPerformanceReport(path);
+        error = "A performance comparison accepted a negative frame duration.";
+        return false;
+    } catch (const std::exception&) {
+        return true;
+    }
 }

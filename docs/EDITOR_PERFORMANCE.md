@@ -22,6 +22,11 @@ Reports save under `.phlosion/performance` in the project. Changing the viewport
 context, hiding the viewport, or building gameplay cancels an in-progress
 recording.
 
+Use **Compare Performance Recordings** in the Performance dock or View menu to open a baseline and a
+second recording. Choose p50, p95, p99, or the maximum to see the timing change.
+Select a row to plot that timing on a shared time scale. The comparison calls
+out differences in recorded scene, camera, graphics, or viewport setup.
+
 For a scripted run, use `--record-performance-at=<frame>` to begin after the
 specified zero-based presented frame. Set `--record-performance-seconds`,
 `--record-performance-warmup-seconds`, and `--performance-output` as needed.

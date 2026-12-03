@@ -682,6 +682,7 @@ add_library(engine_editor_core STATIC
     src/engine/editor/EditorDynamicLibrary.cpp
     src/engine/editor/EditorGameplayReload.cpp
     src/engine/editor/EditorGamePreviewRouting.cpp
+    src/engine/editor/EditorPerformanceReport.cpp
     src/engine/editor/EditorProjectCommands.cpp
     src/engine/editor/EditorRendererPreference.cpp
     src/engine/editor/EditorProjectPluginContract.cpp
@@ -795,6 +796,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtAssetPreview.cpp
         src/engine/editor/qt/QtAutomationMetrics.cpp
         src/engine/editor/qt/QtCookManifest.cpp
+        src/engine/editor/qt/QtPerformanceComparison.cpp
         src/engine/editor/qt/QtPerformancePanel.cpp
         src/engine/editor/qt/QtProjectPlay.cpp
         src/engine/editor/qt/QtGamePreview.cpp
