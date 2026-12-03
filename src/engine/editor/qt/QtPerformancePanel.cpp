@@ -56,6 +56,14 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     startup_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     startup_->hide();
     layout->addWidget(startup_);
+    sceneOpen_ = new QLabel(this);
+    sceneOpen_->setAccessibleName(QStringLiteral("Last scene open timings"));
+    sceneOpen_->setTextFormat(Qt::PlainText);
+    sceneOpen_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    sceneOpen_->setWordWrap(true);
+    sceneOpen_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    sceneOpen_->hide();
+    layout->addWidget(sceneOpen_);
     record_ = new QPushButton(QStringLiteral("Record 30 Seconds"), this);
     record_->setMinimumWidth(record_->sizeHint().width());
     record_->setEnabled(!request_);
@@ -87,6 +95,16 @@ void PerformancePanel::setStartupTimings(const StartupTimings& timings) {
     startup_->setToolTip(stages);
     startup_->setAccessibleDescription(stages);
     startup_->show();
+}
+
+void PerformancePanel::setSceneOpenTimings(const SceneOpenTimings& timings) {
+    const auto operation = timings.reload ? QStringLiteral("Reloaded %1 in %2") : QStringLiteral("Opened %1 in %2");
+    sceneOpen_->setText(operation.arg(timings.title, startupDuration(timings.firstPresentMs)));
+    const auto stages = QStringLiteral("Scene load %1\nScene prewarm %2")
+        .arg(startupDuration(timings.openMs), startupDuration(timings.prewarmMs));
+    sceneOpen_->setToolTip(stages);
+    sceneOpen_->setAccessibleDescription(stages);
+    sceneOpen_->show();
 }
 
 bool PerformancePanel::wantsFrame() const {

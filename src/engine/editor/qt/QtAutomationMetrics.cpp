@@ -74,6 +74,10 @@ void AutomationMetrics::add(const EditorPerformanceSample& sample, bool hasTimin
     frames_.push_back({sample, hasTimings});
 }
 
+void AutomationMetrics::addSceneOpen(const SceneOpenTimings& timings) {
+    sceneOpens_.push_back({timings, frames_.size()});
+}
+
 void AutomationMetrics::write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const {
     using nlohmann::json;
     json rendering = {
@@ -143,6 +147,11 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
     auto& selection = document["capture"]["selection"] = json::array();
+    auto& sceneOpens = document["capture"]["scene_opens"] = json::array();
+    for (const auto& [timings, frame] : sceneOpens_) {
+        sceneOpens.push_back({{"scene", timings.scene}, {"reload", timings.reload}, {"presented_frame", frame},
+            {"open_ms", timings.openMs}, {"prewarm_ms", timings.prewarmMs}, {"first_present_ms", timings.firstPresentMs}});
+    }
     if (context.gameTicks) {
         document["capture"]["game_ticks"] = *context.gameTicks;
     }

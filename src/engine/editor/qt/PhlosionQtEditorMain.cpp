@@ -1013,17 +1013,23 @@ public:
     }
 
     bool switchScene(const ProjectScene& scene) {
+        const auto requestedAt = EditorClock::now();
         const bool reopen = scene.sceneId == sceneId_;
         const auto previousCamera = camera_.viewPose();
         cancelDrag();
         releasePointer();
         game_.suspend();
         std::string error;
+        const auto openStarted = EditorClock::now();
         if (!project_.openScene(scene, error)) {
             showMessage(QStringLiteral("Could not open %1. %2")
                 .arg(QString::fromStdString(scene.displayName), QString::fromStdString(error)), 10000);
             return false;
         }
+        pendingSceneOpen_ = PendingSceneOpen{requestedAt, {
+            .scene = scene.sceneId, .title = QString::fromStdString(scene.displayName),
+            .reload = reopen, .openMs = elapsedMilliseconds(openStarted)
+        }};
         saveSceneCamera();
         sceneTransforms_.sceneOpened();
         game_.sceneChanged();
@@ -2560,8 +2566,12 @@ private:
                 const auto target = camera_.view().getTarget();
                 const auto prewarmStarted = EditorClock::now();
                 runtime_.prewarm(*renderer_, {glm::value_ptr(position), glm::value_ptr(direction), glm::value_ptr(target)});
+                const auto prewarmMs = elapsedMilliseconds(prewarmStarted);
                 if (!presented_) {
-                    project_.startup.scenePrewarmMs += elapsedMilliseconds(prewarmStarted);
+                    project_.startup.scenePrewarmMs += prewarmMs;
+                }
+                if (pendingSceneOpen_) {
+                    pendingSceneOpen_->timings.prewarmMs += prewarmMs;
                 }
                 sceneNeedsPrewarm_ = false;
             }
@@ -2664,6 +2674,9 @@ private:
             }
             const auto viewportEnd = timestamp();
             renderer_->endFrame();
+            if (pendingSceneOpen_) {
+                pendingSceneOpen_->timings.firstPresentMs = elapsedMilliseconds(pendingSceneOpen_->requestedAt);
+            }
             if (!presented_) {
                 auto& startup = project_.startup;
                 startup.firstPresentMs = elapsedMilliseconds(project_.startupBegan);
@@ -2678,6 +2691,16 @@ private:
                                     .simulationMs = simulationMs}, presentedAt, trackPerformance, activeCamera);
             } else {
                 previousPerformancePresent_.reset();
+            }
+            if (pendingSceneOpen_) {
+                const auto& timings = pendingSceneOpen_->timings;
+                if (metrics_) {
+                    metrics_->addSceneOpen(timings);
+                }
+                if (performance_) {
+                    performance_->setSceneOpenTimings(timings);
+                }
+                pendingSceneOpen_.reset();
             }
             if (performance_ && !performance_->automationError().isEmpty()) {
                 throw std::runtime_error(performance_->automationError().toStdString());
@@ -2834,6 +2857,11 @@ private:
     bool closed_ = false;
     IEditorProjectRuntime* previewRuntime_ = nullptr;
     std::optional<WorkspaceAsset> previewAsset_;
+    struct PendingSceneOpen {
+        EditorClock::time_point requestedAt;
+        qt::SceneOpenTimings timings;
+    };
+    std::optional<PendingSceneOpen> pendingSceneOpen_;
     bool presented_ = false;
     bool scenePreferenceDirty_ = true;
     bool rendererInitialized_ = false;

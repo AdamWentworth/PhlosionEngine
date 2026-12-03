@@ -33,7 +33,7 @@ execute_process(
     COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}"
         --scene=fixture/alternate --game-preview=fixture/marker-playback --play-game-preview
         "--game-aspect=${aspect_width}:9" --fixed-delta=0.016666667 --frames=8
-        --open-scene-at=4:fixture/alternate --open-scene-at=6:fixture/scene
+        --reload-scene-at=4 --open-scene-at=6:fixture/scene
         "--state-directory=${profile}" "--metrics-output=${metrics}" --metrics-warmup-samples=3
     TIMEOUT 90
     RESULT_VARIABLE result
@@ -48,7 +48,7 @@ if (EXISTS "${profile}")
     message(FATAL_ERROR "The bounded launch wrote to its workspace profile")
 endif()
 if (NOT output MATCHES "preview=fixture/marker-playback scene=fixture/alternate" OR
-    NOT output MATCHES "opened=fixture/alternate after-frame=4" OR
+    NOT output MATCHES "reloaded=fixture/alternate after-frame=4" OR
     NOT output MATCHES "opened=fixture/scene after-frame=6")
     message(FATAL_ERROR "Qt did not play and switch scenes as requested. See ${TEST_ROOT}/stdout.log")
 endif()
@@ -90,6 +90,30 @@ if (NOT schema STREQUAL "phlosion-editor-baseline-metrics-v1" OR NOT host STREQU
     NOT measured_width EQUAL initial_width OR NOT measured_height EQUAL initial_height)
     message(FATAL_ERROR "Qt reported incorrect metrics. See ${metrics}")
 endif()
+
+string(JSON scene_open_count LENGTH "${timings}" capture scene_opens)
+if (NOT scene_open_count EQUAL 2)
+    message(FATAL_ERROR "Expected both presented scene opens. See ${metrics}")
+endif()
+string(JSON reload_scene GET "${timings}" capture scene_opens 0 scene)
+string(JSON reloaded GET "${timings}" capture scene_opens 0 reload)
+string(JSON switched_scene GET "${timings}" capture scene_opens 1 scene)
+string(JSON switched_reload GET "${timings}" capture scene_opens 1 reload)
+if (NOT reload_scene STREQUAL "fixture/alternate" OR NOT reloaded OR
+    NOT switched_scene STREQUAL "fixture/scene" OR switched_reload)
+    message(FATAL_ERROR "Incorrect scene open and reload identities. See ${metrics}")
+endif()
+foreach(index RANGE 0 1)
+    math(EXPR expected_present "5 + 2 * ${index}")
+    string(JSON presented GET "${timings}" capture scene_opens ${index} presented_frame)
+    string(JSON load_ms GET "${timings}" capture scene_opens ${index} open_ms)
+    string(JSON prewarm_ms GET "${timings}" capture scene_opens ${index} prewarm_ms)
+    string(JSON total_ms GET "${timings}" capture scene_opens ${index} first_present_ms)
+    if (NOT presented EQUAL expected_present OR load_ms LESS_EQUAL 0 OR prewarm_ms LESS 0 OR
+        total_ms LESS load_ms OR total_ms LESS prewarm_ms)
+        message(FATAL_ERROR "Incorrect presented scene open timings. See ${metrics}")
+    endif()
+endforeach()
 
 string(JSON asset_count LENGTH "${timings}" project editor_contents assets)
 set(marker_id "")

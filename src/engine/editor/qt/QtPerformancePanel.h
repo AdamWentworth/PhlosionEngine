@@ -18,6 +18,7 @@ class IEditorProjectRuntime;
 namespace qt {
 
 struct StartupTimings;
+struct SceneOpenTimings;
 
 struct PerformanceRequest {
     int startFrame = 0;
@@ -52,6 +53,7 @@ public:
     bool wantsFrame() const;
     bool wantsRecordingContext(int frame) const;
     void setStartupTimings(const StartupTimings& timings);
+    void setSceneOpenTimings(const SceneOpenTimings& timings);
     void observe(const EditorPerformanceSample& sample, const PerformanceContext* context,
                  const Camera3D& camera, const IEditorProjectRuntime& runtime);
     void cancelRecording(QString reason);
@@ -75,6 +77,7 @@ private:
     QString automationError_;
     QLabel* statistics_ = nullptr;
     QLabel* startup_ = nullptr;
+    QLabel* sceneOpen_ = nullptr;
     QLabel* recordingStatus_ = nullptr;
     QPushButton* record_ = nullptr;
     bool startRequested_ = false;

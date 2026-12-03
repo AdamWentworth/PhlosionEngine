@@ -39,6 +39,15 @@ struct StartupTimings {
     std::string_view firstView;
 };
 
+struct SceneOpenTimings {
+    std::string scene;
+    QString title;
+    bool reload = false;
+    double openMs = 0.0;
+    double prewarmMs = 0.0;
+    double firstPresentMs = 0.0;
+};
+
 struct AutomationMetricsContext {
     QSize viewport;
     bool hidden = false;
@@ -64,6 +73,7 @@ class AutomationMetrics {
 public:
     AutomationMetrics(QString output, std::size_t warmupSamples);
     void add(const EditorPerformanceSample& sample, bool hasTimings);
+    void addSceneOpen(const SceneOpenTimings& timings);
     void write(const IRenderBackendFrame& renderer, const AutomationMetricsContext& context) const;
 
 private:
@@ -71,10 +81,15 @@ private:
         EditorPerformanceSample sample;
         bool hasTimings;
     };
+    struct SceneOpen {
+        SceneOpenTimings timings;
+        std::size_t presentedFrame;
+    };
 
     QString output_;
     std::size_t warmupSamples_;
     std::vector<Frame> frames_;
+    std::vector<SceneOpen> sceneOpens_;
 };
 
 } // namespace engine::editor::qt

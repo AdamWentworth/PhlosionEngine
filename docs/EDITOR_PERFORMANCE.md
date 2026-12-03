@@ -10,6 +10,10 @@ the renderer returns a valid sample.
 The Performance dock also shows the time to the first submitted frame after
 opening the project. Hover over the summary for project open, workspace setup,
 renderer initialization, and Scene prewarm timings.
+After a scene switch or reload, the dock shows how long the new scene took to
+reach its first viewport present. Hover over that result to see scene load and
+prewarm times. Bounded runs with `--metrics-output` include each presented scene
+change in `capture.scene_opens`, with its one-based frame number.
 
 **Record 30 Seconds** skips two seconds of warmup, then records presented
 frames. Reports contain the project, scene, view, renderer, drawable size,
