@@ -228,8 +228,10 @@ bool parseAuthoredSceneDocument(
     AuthoredSceneDocument& out,
     std::string* outError) {
     try {
-        const nlohmann::json root =
-            nlohmann::json::parse(jsonText);
+        const auto root = nlohmann::json::parse(jsonText, nullptr, false);
+        if (root.is_discarded()) {
+            return fail(outError, "Invalid JSON in the Phlosion authored-scene document.");
+        }
         const std::uint32_t schemaVersion =
             root.at("schema_version").get<std::uint32_t>();
         if (schemaVersion < kMinimumAuthoredSceneSchemaVersion ||
