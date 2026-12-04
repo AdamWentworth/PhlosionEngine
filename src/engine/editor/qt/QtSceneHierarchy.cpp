@@ -163,6 +163,9 @@ void SceneHierarchy::setScene(const QString& title) {
     root_->setIcon(0, workspaceIcon(WorkspaceIcon::Scene));
     root_->setFlags(root_->flags() & ~Qt::ItemIsSelectable);
     rebuildObjects();
+    for (const auto* actor : objects_) {
+        if (actor->childCount() >= 4) collapsedBranches_.insert(branchKey(*actor));
+    }
     applyFilter();
 }
 

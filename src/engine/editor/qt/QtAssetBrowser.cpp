@@ -249,6 +249,8 @@ public:
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
         filters->addWidget(search_, 1);
+        partsButton_ = new QPushButton(QStringLiteral("Asset Parts"), this);
+        filters->addWidget(partsButton_);
         auto& filterMenu = *filterButton_->menu();
         typeMenu_ = filterMenu.addMenu(QStringLiteral("Asset type"));
         source_ = choices(*filterMenu.addMenu(QStringLiteral("Source")),
@@ -391,7 +393,6 @@ public:
         details->addWidget(detailTabs_, 1);
         inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
-        partsButton_ = new QPushButton(QStringLiteral("Asset Parts"), this);
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
         addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
         favorite_ = new QPushButton(QStringLiteral("Favorite"), this);
@@ -409,7 +410,6 @@ public:
         footer->addWidget(matches_, 1);
         footer->addWidget(previewButton_);
         footer->addWidget(addButton_);
-        footer->addWidget(partsButton_);
         footer->addWidget(inspectButton_);
         footer->addWidget(favorite_);
         favoritesOnly_ = new QCheckBox(QStringLiteral("Favorites only"), this);
@@ -559,6 +559,17 @@ public:
     }
 
     std::span<const WorkspaceAsset> assets() const { return assets_; }
+
+    bool supportsParts(std::string_view id) const {
+        const auto asset = std::ranges::find(assets_, id, &WorkspaceAsset::id);
+        return asset != assets_.end() && hasParts(*asset);
+    }
+
+    bool inspectParts(std::string_view id) {
+        if (inspectionBusy_ || !supportsParts(id) || (currentAssetId() != id && !reveal(id))) return false;
+        inspectAsset(true);
+        return true;
+    }
 
     bool reveal(std::string_view id) {
         const auto asset = std::ranges::find(assets_, id, &WorkspaceAsset::id);
@@ -807,10 +818,13 @@ private:
         auto* instances = selectInstances_ ? actions.addAction(QStringLiteral("Select Scene Instances")) : nullptr;
         if (instances) instances->setEnabled(placementEnabled_);
         auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
+        auto* parts = hasParts(*asset) ? actions.addAction(QStringLiteral("Inspect Asset Parts")) : nullptr;
+        if (parts) parts->setEnabled(!inspectionBusy_);
         auto* picked = actions.exec(global);
         if (picked == copy) QApplication::clipboard()->setText(QString::fromStdString(id));
         if (picked == reveal) this->reveal(id);
         if (instances && picked == instances) selectInstances_(id);
+        if (parts && picked == parts) inspectParts(id);
     }
 
     std::string currentAssetId() const {
@@ -878,7 +892,9 @@ private:
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setVisible(asset && asset->previewable3d);
         inspectButton_->setVisible(asset && isInspectable(*asset));
-        partsButton_->setVisible(asset && hasParts(*asset));
+        partsButton_->setToolTip(asset && hasParts(*asset)
+            ? QStringLiteral("Inspect this asset's meshes, materials, textures and rig.")
+            : QStringLiteral("Select a model with inspectable parts."));
         addButton_->setVisible(asset && asset->sceneInstantiable);
         favorite_->setVisible(asset != nullptr);
         previewButton_->setEnabled(asset && asset->previewable3d);
@@ -1198,6 +1214,18 @@ bool revealAssetInBrowser(QDockWidget& dock, std::string_view id) {
     dock.show();
     dock.raise();
     return static_cast<AssetBrowser*>(dock.widget())->reveal(id);
+}
+
+bool canInspectAssetParts(const QDockWidget& dock, std::string_view id) {
+    return static_cast<const AssetBrowser*>(dock.widget())->supportsParts(id);
+}
+
+bool inspectAssetParts(QDockWidget& dock, std::string_view id) {
+    auto& browser = *static_cast<AssetBrowser*>(dock.widget());
+    if (!browser.supportsParts(id)) return false;
+    dock.show();
+    dock.raise();
+    return browser.inspectParts(id);
 }
 
 } // namespace engine::editor::qt

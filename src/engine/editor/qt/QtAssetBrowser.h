@@ -32,6 +32,8 @@ void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted = false);
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled);
 std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock);
 bool revealAssetInBrowser(QDockWidget& dock, std::string_view id);
+bool canInspectAssetParts(const QDockWidget& dock, std::string_view id);
+bool inspectAssetParts(QDockWidget& dock, std::string_view id);
 
 } // namespace qt
 } // namespace engine::editor

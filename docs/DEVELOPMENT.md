@@ -198,10 +198,16 @@ editor choice. Projects without a setup script open directly in Qt. Use
 
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. **View > Focus** moves the keyboard between the viewport
-(Ctrl+Shift+F6), Hierarchy (Ctrl+Shift+F7), Inspector (Ctrl+Shift+F8), and
+(Ctrl+Shift+F6), Outliner (Ctrl+Shift+F7), Inspector (Ctrl+Shift+F8), and
 Content Browser search (Ctrl+Shift+F9). The dock shortcuts also reveal hidden
 docks. Use **View > Find Command** or Ctrl+Shift+P to search available menu
 commands. Use the arrow keys to move through the matches and Enter to run one.
+The default layout places the Outliner above the Inspector on the right.
+Drag dock titles to move, tab, or float panels, and drag their dividers to
+resize them. **View > Panels** reopens closed panels. **View > Dock Layout**
+moves the Outliner to either side without resetting the other docks.
+**View > Reset Dock Layout** restores the default workspace. The editor
+saves the arrangement with the project workspace.
 Use **Edit > Preferences > Rendering** to change the renderer
 for the current project. **Auto** uses the project's enrollment order and
 tries the remaining enrolled backends if initialization fails. A successful
@@ -309,8 +315,10 @@ Thumbnails load as tiles come into view and persist in the local project
 workspace across launches. Changing a source file or supplied tile image
 invalidates its cached preview.
 Select an asset and open **Asset details** to read and copy its metadata.
-Choose **Asset Parts** on a model to inspect its mesh, rig, material slots,
-texture bindings, and animation entries. Selecting a material or texture shows
+Choose **Asset Parts** beside the Content Browser search box or right-click
+a model and choose **Inspect Asset Parts**. **Inspect Parts** above an open
+asset preview opens the same panel. Use it to inspect meshes, rigs, material
+slots, texture bindings, and animation entries. Selecting a material or texture shows
 its available image and source information. Cooked model parts are read from
 the packaged resources. Projects can supply equivalent inspection for their own
 imported models, including a subset of a larger environment.

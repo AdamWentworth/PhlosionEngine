@@ -1382,17 +1382,17 @@ bool workspaceNavigation(const QString& fixture) {
         return false;
     }
     const qt::ProjectBrowserPaths paths{state.path(), {}, {}};
-    const auto addHierarchy = [](qt::ProjectWindow& workspace) {
+    const auto addOutliner = [](qt::ProjectWindow& workspace) {
         workspace.setAttribute(Qt::WA_DontShowOnScreen);
-        auto* dock = new QDockWidget(QStringLiteral("Hierarchy"), &workspace);
+        auto* dock = new QDockWidget(QStringLiteral("Outliner"), &workspace);
         dock->setObjectName(QStringLiteral("HierarchyDock"));
         dock->setWidget(new QWidget(dock));
-        workspace.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        workspace.addDockWidget(Qt::RightDockWidgetArea, dock);
         dock->show();
         return dock;
     };
     qt::ProjectWindow first(fixture, QStringLiteral("Fixture"), paths, true);
-    auto* hierarchy = addHierarchy(first);
+    auto* hierarchy = addOutliner(first);
     auto* view = first.menuBar()->addMenu(QStringLiteral("View"));
     auto& resetLayout = first.addResetDockLayoutAction(*view);
     first.show();
@@ -1404,14 +1404,14 @@ bool workspaceNavigation(const QString& fixture) {
     first.recordScenePresented(QStringLiteral("fixture/alternate"));
     const engine::editor::EditorSceneCameraPose camera{.position = {2.0f, 4.0f, 6.0f}, .target = {1.0f, -2.0f, 3.0f}};
     first.saveSceneCamera(QStringLiteral("fixture/scene"), camera);
-    first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
+    first.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     hierarchy->hide();
     resetLayout.trigger();
-    if (first.dockWidgetArea(hierarchy) != Qt::LeftDockWidgetArea || hierarchy->isHidden()) {
+    if (first.dockWidgetArea(hierarchy) != Qt::RightDockWidgetArea || hierarchy->isHidden()) {
         return false;
     }
 
-    first.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
+    first.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
     bool closed = false;
     first.setBeforeClose([&] { closed = true; });
     auto* closeProject = first.findChild<QAction*>(QStringLiteral("CloseProjectAction"));
@@ -1424,11 +1424,11 @@ bool workspaceNavigation(const QString& fixture) {
     }
 
     qt::ProjectWindow reopened(fixture, QStringLiteral("Fixture"), paths, true);
-    auto* reopenedHierarchy = addHierarchy(reopened);
+    auto* reopenedHierarchy = addOutliner(reopened);
     auto* reopenedView = reopened.menuBar()->addMenu(QStringLiteral("View"));
     auto& reopenedReset = reopened.addResetDockLayoutAction(*reopenedView);
     reopened.restoreWorkspace();
-    if (reopened.dockWidgetArea(reopenedHierarchy) != Qt::RightDockWidgetArea) {
+    if (reopened.dockWidgetArea(reopenedHierarchy) != Qt::LeftDockWidgetArea) {
         return false;
     }
     reopenedReset.trigger();
@@ -1436,7 +1436,7 @@ bool workspaceNavigation(const QString& fixture) {
     qt::ProjectWindow bounded(fixture, QStringLiteral("Fixture"), paths, false);
     bounded.recordProjectOpened();
     bounded.recordScenePresented(QStringLiteral("fixture/scene"));
-    return reopened.dockWidgetArea(reopenedHierarchy) == Qt::LeftDockWidgetArea &&
+    return reopened.dockWidgetArea(reopenedHierarchy) == Qt::RightDockWidgetArea &&
         !reopened.returnsToProjectBrowser() && restored && restored->position == camera.position &&
         restored->target == camera.target && !reopened.sceneCamera(QStringLiteral("fixture/Scene")) &&
         qt::savedStartupScene(fixture, paths.stateDirectory) == QStringLiteral("fixture/alternate") &&

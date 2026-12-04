@@ -940,6 +940,13 @@ public:
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             if (browseSource_ && browseSource_->isEnabled()) menu.addAction(browseSource_);
+            const auto object = selectedObject();
+            if (editingScene() && assets_ && object.prefabAssetId && qt::canInspectAssetParts(*assets_, object.prefabAssetId)) {
+                const std::string id = object.prefabAssetId;
+                menu.addAction(QStringLiteral("Inspect Source Asset Parts"), this, [this, id] {
+                    if (assets_) qt::inspectAssetParts(*assets_, id);
+                });
+            }
             menu.exec(tree.viewport()->mapToGlobal(at));
         });
     }
@@ -1103,14 +1110,21 @@ public:
         refreshPlacementControls();
     }
 
-    void bindPreviewControls(QLabel& heading, QPushButton& back, QPushButton& resetPreview) {
+    void bindPreviewControls(QLabel& heading, QPushButton& back, QPushButton& resetPreview, QPushButton& previewParts) {
         heading_ = &heading;
         back_ = &back;
         resetPreview_ = &resetPreview;
+        previewParts_ = &previewParts;
         back.hide();
         resetPreview.hide();
+        previewParts.hide();
         connect(&back, &QPushButton::clicked, this, &SceneViewport::showScene);
         connect(&resetPreview, &QPushButton::clicked, this, &SceneViewport::resetAssetView);
+        connect(&previewParts, &QPushButton::clicked, this, [this] {
+            if (assets_ && previewAsset_ && !qt::inspectAssetParts(*assets_, previewAsset_->id)) {
+                showMessage(QStringLiteral("Asset Parts are unavailable while the browser is inspecting another asset."));
+            }
+        });
     }
 
     void bindScenePicker(QComboBox& picker, QAction& reload, std::function<bool(std::optional<int>)> openScene,
@@ -1318,6 +1332,7 @@ public:
         heading_->setText(QStringLiteral("Asset Preview — %1").arg(QString::fromStdString(asset.displayName)));
         back_->show();
         resetPreview_->show();
+        previewParts_->setVisible(assets_ && qt::canInspectAssetParts(*assets_, asset.id));
         const auto info = preview.assetPreviewInfo();
         showMessage(info.ready && info.vertexCount != 0
             ? QStringLiteral("%1 vertices · %2 triangles").arg(info.vertexCount).arg(info.triangleCount)
@@ -1398,7 +1413,7 @@ public:
         } else if (selectedIds_.size() > 1) {
             showMessage(QStringLiteral("%1 objects selected.").arg(selectedIds_.size()));
         } else {
-            showMessage(object.stableId ? QString{} : QStringLiteral("Select an object in Scene or Hierarchy."));
+            showMessage(object.stableId ? QString{} : QStringLiteral("Select an object in Scene or the Outliner."));
         }
     }
 
@@ -1449,6 +1464,7 @@ private:
         if (resetPreview_) {
             resetPreview_->hide();
         }
+        if (previewParts_) previewParts_->hide();
         if (assetPreviewPanel_ && inspectorStack_) {
             assetPreviewPanel_->closePreview();
             inspectorStack_->setCurrentWidget(inspector_);
@@ -3279,6 +3295,7 @@ private:
     QPointer<QLabel> heading_;
     QPointer<QPushButton> back_;
     QPointer<QPushButton> resetPreview_;
+    QPointer<QPushButton> previewParts_;
     QPointer<QWidget> transformControls_;
     std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
     QPointer<QToolButton> snap_;
@@ -3367,10 +3384,12 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     const auto size = QSize(1240, 750).boundedTo(available.size());
     window.resize(size);
     window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
+    window.setDockNestingEnabled(true);
+    window.setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+    window.setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
 
     auto* hierarchy = new QDockWidget(QStringLiteral("Outliner"), &window);
     hierarchy->setObjectName(QStringLiteral("HierarchyDock"));
-    hierarchy->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* hierarchyPanel = new QWidget(hierarchy);
     auto* hierarchyLayout = new QVBoxLayout(hierarchyPanel);
     hierarchyLayout->setContentsMargins(0, 0, 0, 0);
@@ -3396,10 +3415,9 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneHierarchy->setScene(QString::fromStdString(startup->displayName));
     hierarchyLayout->addWidget(sceneHierarchy, 1);
     hierarchy->setWidget(hierarchyPanel);
-    window.addDockWidget(Qt::LeftDockWidgetArea, hierarchy);
+    window.addDockWidget(Qt::RightDockWidgetArea, hierarchy);
     auto* inspectorDock = new QDockWidget(QStringLiteral("Inspector"), &window);
     inspectorDock->setObjectName(QStringLiteral("InspectorDock"));
-    inspectorDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* inspectorScroll = new QScrollArea(inspectorDock);
     inspectorScroll->setWidgetResizable(true);
     inspectorScroll->setFrameShape(QFrame::NoFrame);
@@ -3412,11 +3430,27 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     inspectorStack->addWidget(assetPreview);
     inspectorScroll->setWidget(inspectorStack);
     inspectorDock->setWidget(inspectorScroll);
-    window.addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
-    window.resizeDocks({hierarchy, inspectorDock}, {220, 220}, Qt::Horizontal);
+    window.splitDockWidget(hierarchy, inspectorDock, Qt::Vertical);
 
     auto* edit = window.menuBar()->addMenu(QStringLiteral("&Edit"));
     auto* view = window.menuBar()->addMenu(QStringLiteral("&View"));
+    auto* panels = view->addMenu(QStringLiteral("&Panels"));
+    panels->addAction(hierarchy->toggleViewAction());
+    panels->addAction(inspectorDock->toggleViewAction());
+    auto* dockLayout = view->addMenu(QStringLiteral("&Dock Layout"));
+    const auto moveOutliner = [&](Qt::DockWidgetArea area, const QString& label) {
+        auto* action = dockLayout->addAction(label);
+        QObject::connect(action, &QAction::triggered, hierarchy, [&window, hierarchy, area] {
+            if (hierarchy->isFloating() || window.dockWidgetArea(hierarchy) != area) {
+                hierarchy->setFloating(false);
+                window.addDockWidget(area, hierarchy);
+            }
+            hierarchy->show();
+            hierarchy->raise();
+        });
+    };
+    moveOutliner(Qt::RightDockWidgetArea, QStringLiteral("Outliner on the &Right"));
+    moveOutliner(Qt::LeftDockWidgetArea, QStringLiteral("Outliner on the &Left"));
     auto* cameraMenu = view->addMenu(QStringLiteral("Scene &Camera"));
     auto* undo = edit->addAction(QStringLiteral("&Undo Scene Edit"));
     auto* redo = edit->addAction(QStringLiteral("&Redo Scene Edit"));
@@ -3434,7 +3468,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
-    statusBar->showMessage(QStringLiteral("Select an object in Scene or Hierarchy."));
+    statusBar->showMessage(QStringLiteral("Select an object in Scene or the Outliner."));
     auto* central = new QWidget;
     window.setCentralWidget(central);
     auto* layout = new QVBoxLayout(central);
@@ -3448,8 +3482,11 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     headingRow->addWidget(heading, 1);
     auto* back = new QPushButton(QStringLiteral("Back to Scene"), central);
     auto* resetPreview = new QPushButton(QStringLiteral("Reset View"), central);
+    auto* previewParts = new QPushButton(QStringLiteral("Inspect Parts"), central);
+    previewParts->setToolTip(QStringLiteral("Inspect the previewed asset's parts in the Content Browser."));
     resetPreview->setToolTip(QStringLiteral("Frame the asset again (Home)"));
     headingRow->addWidget(resetPreview);
+    headingRow->addWidget(previewParts);
     headingRow->addWidget(back);
     layout->addLayout(headingRow);
     auto surface = std::make_unique<SceneViewport>(project, *status, window, *undo, *redo, launch, showOpenError);
@@ -3469,7 +3506,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     performanceDock->setWidget(performancePanel);
     window.addDockWidget(Qt::RightDockWidgetArea, performanceDock);
     performanceDock->setVisible(launch.showPerformance);
-    view->addAction(performanceDock->toggleViewAction());
+    panels->addAction(performanceDock->toggleViewAction());
     view->addAction(&performancePanel->comparisonAction());
     sceneWindow->bindPerformance(*performancePanel, *performanceDock);
     const bool viewportPlacement = project.dropSceneAsset != nullptr;
@@ -3487,7 +3524,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
-    sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
+    sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
     if (!launch.sceneSelection.isEmpty()) {
@@ -3515,7 +3552,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         }
         sceneWindow->previewAsset(*match, &*request);
     }
-    view->addAction(assets->toggleViewAction());
+    panels->addAction(assets->toggleViewAction());
     window.resizeDocks({assets}, {265}, Qt::Vertical);
     auto* focus = view->addMenu(QStringLiteral("&Focus"));
     window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),
@@ -3539,7 +3576,11 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
             sceneWindow->runProjectCommand(id, values);
         }, view->addMenu(QStringLiteral("Project &Commands")));
     sceneWindow->bindProjectCommands(*commands);
-    view->addAction(commands->toggleViewAction());
+    panels->addAction(commands->toggleViewAction());
+    window.tabifyDockWidget(inspectorDock, commands);
+    inspectorDock->raise();
+    window.resizeDocks({hierarchy}, {306}, Qt::Horizontal);
+    window.resizeDocks({hierarchy, inspectorDock}, {330, 200}, Qt::Vertical);
     auto play = qt::addProjectPlayControls(window, *view, project.cookAndPlay, project.reviewExport,
         descriptor.playConfigurations,
         project.path, QString::fromStdString(project.renderer), project.defaultSceneId,
