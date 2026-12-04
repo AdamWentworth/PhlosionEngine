@@ -151,6 +151,7 @@ struct LaunchOptions {
     std::optional<float> fixedDelta;
     std::filesystem::path inputReplay;
     std::optional<EditorSceneTransformScript> sceneTransformScript;
+    std::optional<GuardedAssetPlacementPlan> placementPlan;
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     QString viewportCapture;
@@ -1442,8 +1443,16 @@ public:
         updateStatus();
     }
 
-    bool placeAsset(const WorkspaceAsset& asset, const EditorSceneAssetDrop* position = nullptr) {
+    void applyStartupPlacement(const GuardedAssetPlacementPlan& plan) {
+        const auto& asset = plan.resolve(project_.descriptor.projectId, sceneId_, qt::assetBrowserAssets(*assets_), runtime_);
+        std::string error;
+        if (!placeAsset(asset, nullptr, &error)) throw std::runtime_error(error);
+    }
+
+    bool placeAsset(const WorkspaceAsset& asset, const EditorSceneAssetDrop* position = nullptr,
+                    std::string* diagnostic = nullptr) {
         if (game_.active() || !asset.sceneInstantiable) {
+            if (diagnostic) *diagnostic = "The active scene cannot place this asset.";
             return false;
         }
         cancelDrag();
@@ -1454,8 +1463,9 @@ public:
             ? project_.dropSceneAsset(&runtime_, asset.id.c_str(), position, &createdId, &error)
             : runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error);
         if (!sceneSaved(saved)) {
-            showMessage(error.empty() ? QStringLiteral("Could not add the asset to the scene.")
-                                      : QString::fromStdString(error), 8000);
+            if (error.empty()) error = "Could not add the asset to the scene.";
+            if (diagnostic) *diagnostic = error;
+            showMessage(QString::fromStdString(error), 8000);
             return false;
         }
         showScene();
@@ -3780,6 +3790,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
             }
             return true;
         }, launch.sceneOpens);
+    if (launch.placementPlan) sceneWindow->applyStartupPlacement(*launch.placementPlan);
     return {*sceneWindow, *edit, *view, std::move(play)};
 }
 
@@ -4236,6 +4247,8 @@ int main(int argc, char** argv) {
     const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
     const QCommandLineOption sceneTransformScriptOption(QStringLiteral("scene-transform-script"),
         QStringLiteral("Run scene transform commands during a hidden launch"), QStringLiteral("path"));
+    const QCommandLineOption placementPlanOption(QStringLiteral("apply-asset-placement"),
+        QStringLiteral("Apply a guarded asset placement plan before rendering a hidden Scene"), QStringLiteral("path"));
     const QCommandLineOption previewOption(QStringLiteral("game-preview"), QStringLiteral("Select this Game preview at startup"), QStringLiteral("id"));
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
@@ -4293,7 +4306,7 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
-                       selectObjectOption, frameSelectionOption, sceneTransformScriptOption, previewOption, playOption,
+                       selectObjectOption, frameSelectionOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        viewportCaptureOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
@@ -4568,6 +4581,17 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--scene-transform-script runs one Scene for the entire launch.");
             }
             launch.sceneTransformScript = EditorSceneTransformScript::read(script, launch.frameLimit);
+        }
+        if (parser.isSet(placementPlanOption)) {
+            const auto plan = QFileInfo(parser.value(placementPlanOption)).filesystemFilePath();
+            if (plan.empty() || launch.hiddenViewport.isEmpty() || launch.frameLimit < 1) {
+                throw std::runtime_error("--apply-asset-placement requires a plan path and a hidden launch with --frames.");
+            }
+            if (launch.playGamePreview || parser.isSet(assetOption) || !launch.sceneOpens.empty() || launch.rebuildGameplay ||
+                !launch.standalonePlayId.isEmpty() || !launch.cookedCaptureOutput.isEmpty() || !launch.cookedExportDirectory.isEmpty()) {
+                throw std::runtime_error("--apply-asset-placement runs one Scene for the entire launch.");
+            }
+            launch.placementPlan = GuardedAssetPlacementPlan::read(plan);
         }
         if (parser.isSet(assetOption)) {
             auto& asset = launch.assetPreview.emplace();

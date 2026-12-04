@@ -166,3 +166,61 @@ reject_editor(stale "The scene transform changed for marker" [=[
     {"frame":1,"op":"apply","object":"marker","suppressed":false}
 ]}
 ]=])
+
+
+function(placement_inventory)
+    execute_process(COMMAND "${TOOL}" "--project=${project}" --assets --asset-use=placeable "--asset-query=marker mesh"
+        TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "0" OR NOT output MATCHES "\\[PhlosionSceneEdit\\] ([^\r\n]+)")
+        message(FATAL_ERROR "Could not inspect assets for placement (${result}).\n${output}\n${errors}")
+    endif()
+    set(report "${CMAKE_MATCH_1}" PARENT_SCOPE)
+endfunction()
+
+placement_inventory()
+string(JSON asset_count LENGTH "${report}" assets)
+string(JSON object_count LENGTH "${report}" layout_objects)
+if (NOT asset_count EQUAL 1 OR object_count LESS 1)
+    message(FATAL_ERROR "Expected the fixture's placeable marker and original objects. See ${root}")
+endif()
+string(JSON asset_id GET "${report}" assets 0 id)
+string(JSON asset_path GET "${report}" assets 0 path)
+string(JSON asset_type GET "${report}" assets 0 type)
+set(expected_ids "[]")
+math(EXPR last_object "${object_count} - 1")
+foreach(index RANGE ${last_object})
+    string(JSON object_id GET "${report}" layout_objects ${index} id)
+    string(JSON expected_ids SET "${expected_ids}" ${index} "\"${object_id}\"")
+endforeach()
+set(plan "${root}/placement.json")
+file(WRITE "${plan}" "{\"schema\":\"phlosion-asset-placement-plan-v1\",\"project_id\":\"phlosion-public-asset-fixture\","
+    "\"scene_id\":\"fixture/scene\",\"asset_id\":\"${asset_id}\",\"asset_path\":\"${asset_path}\","
+    "\"asset_type\":\"${asset_type}\",\"expected_object_ids\":${expected_ids}}")
+set(history "${root}/placement-history.json")
+file(WRITE "${history}" [=[
+{"schema":"phlosion-scene-transform-script-v1","steps":[
+    {"frame":0,"op":"undo"},{"frame":1,"op":"redo"}
+]}
+]=])
+execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --hidden --frames=3
+    "--apply-asset-placement=${plan}" "--scene-transform-script=${history}"
+    TIMEOUT ${editor_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${root}/placement.log" "${output}\n${errors}")
+if (NOT result STREQUAL "0")
+    message(FATAL_ERROR "The placement could not be saved, undone, or redone (${result}). See ${root}/placement.log")
+endif()
+placement_inventory()
+string(JSON saved_count LENGTH "${report}" layout_objects)
+math(EXPR expected_count "${object_count} + 1")
+if (NOT saved_count EQUAL expected_count)
+    message(FATAL_ERROR "The saved fixture did not reopen with one new object. See ${root}")
+endif()
+file(SHA256 "${scene}" placed)
+execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --hidden --frames=3
+    "--apply-asset-placement=${plan}" TIMEOUT ${editor_timeout}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${root}/stale-placement.log" "${output}\n${errors}")
+file(SHA256 "${scene}" after)
+if (NOT result STREQUAL "1" OR NOT errors MATCHES "object list changed" OR NOT after STREQUAL placed)
+    message(FATAL_ERROR "The stale placement was accepted or changed the scene (${result}). See ${root}/stale-placement.log")
+endif()

@@ -441,7 +441,11 @@ Use **Edit > Review Asset Placement…** to open a plan from
 and asset reference. It shows the asset preview when available. **Add to
 Scene** uses the project's usual placement and undo commands.
 `PhlosionSceneEdit --placement-plan=<file>` checks the same plan from the
-command line and reports the resolved asset.
+command line and reports the resolved asset. To save a reviewed placement
+in an isolated verification scene, use
+`PhlosionQtEditor --project=<descriptor> --hidden --frames=4 --apply-asset-placement=<file>`.
+The editor applies the plan before rendering or running a transform script.
+A stale plan exits with an error before modifying the scene.
 
 Pass `--scene=<id>` to open a scene directly and `--game-preview=<id>` to
 preselect a scenario offered by that scene. Add `--play-game-preview` to start

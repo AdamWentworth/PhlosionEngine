@@ -2033,6 +2033,7 @@ if (PHLOSION_BUILD_TESTS)
                     LABELS "gpu;${api}" RUN_SERIAL TRUE TIMEOUT 60)
                 add_test(NAME PhlosionQtSceneTransformScript-${api} COMMAND "${CMAKE_COMMAND}"
                     "-DEDITOR=$<TARGET_FILE:PhlosionQtEditor>"
+                    "-DTOOL=$<TARGET_FILE:PhlosionSceneEdit>"
                     "-DPROJECT=$<TARGET_FILE_DIR:PublicAssetFixtureEditorPlugin>/PublicAssetFixture.phlosion.project.json"
                     "-DMODULE=$<TARGET_FILE:PublicAssetFixtureEditorPlugin>"
                     "-DCOOKER=$<TARGET_FILE:PublicAssetFixtureCook>"
