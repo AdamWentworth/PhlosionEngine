@@ -1,6 +1,7 @@
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/ProjectDescriptor.h"
+#include "engine/models/PhlosionModelObject.h"
 
 #include <nlohmann/json.hpp>
 
@@ -115,6 +116,57 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         archive.at("declared_dependencies").size() != 2u ||
         archive.at("declared_dependencies")[0].at("expected_content_hash") != "86") {
         return fail("Inspection must distinguish a dependency-backed prefab archive from a cooked model.");
+    }
+    engine::models::MeshData model;
+    model.vertices.resize(3);
+    model.vertices[1].position.x = 1;
+    model.vertices[2].position.y = 1;
+    model.indices = {0, 1, 2};
+    model.boundsMax = {1, 1, 0};
+    model.submeshIndexOffset = {0};
+    model.submeshIndexCount = {3};
+    model.submeshBaseColors = {{1, 1, 1, 1}};
+    model.submeshMeshIndex = {0};
+    model.triangleSubmesh = {0};
+    model.nodesDefault.resize(1);
+    model.nodeNames = {"Root"};
+    model.nodeChildren.resize(1);
+    model.nodeParent = {-1};
+    model.nodeMesh = {0};
+    model.nodeSkin = {-1};
+    model.sceneRoots = {0};
+    model.meshIndexToNode = {0};
+    engine::models::CachedTextureRgba pixel;
+    pixel.width = pixel.height = 1;
+    pixel.rgba = {140, 90, 60, 255};
+    model.submeshBaseTextures = {pixel};
+    engine::models::ModelCookStats stats;
+    const auto modelsRoot = (temp / "cooked").string();
+    using engine::models::cookModelObject;
+    if (!cookModelObject("models/lamppost", model, modelsRoot, "Object", stats, &outFail) ||
+        !cookModelObject("models/torch", model, modelsRoot, "Object", stats, &outFail) ||
+        !cookModelObject("models/hidden", model, modelsRoot, "Object", stats, &outFail)) return false;
+    const auto hidden = std::filesystem::path(engine::models::objectPathForModel("models/hidden", modelsRoot))
+        .lexically_relative(temp);
+    descriptor.contentMounts[0].assetBrowserExcludePatterns.push_back(hidden.lexically_relative("cooked").generic_string());
+    descriptor.contentMounts[1].assetBrowserExcludePatterns.push_back(hidden.generic_string());
+    const auto resources = discoverCookedAssets(temp, descriptor);
+    const auto materials = filterAssetBrowser(resources, "Materials", "");
+    const auto lamppostMaps = filterAssetBrowser(resources, "Textures", "lamppost");
+    const auto torchMaps = filterAssetBrowser(resources, "Textures", "torch");
+    if (materials.size() != 2 || lamppostMaps.size() != 1 || lamppostMaps != torchMaps ||
+        !filterAssetBrowser(resources, "Textures", "hidden").empty()) {
+        return fail("Visible models must publish material slots and share searchable texture entries.");
+    }
+    const auto prefab = std::ranges::find(resources, "lamppost", &WorkspaceAsset::displayName);
+    if (prefab == resources.end()) return fail("The test model was not catalogued.");
+    const auto parts = inspectWorkspaceAsset(temp, *prefab).at("asset_parts");
+    for (const auto& part : parts) {
+        if (part.at("type") != "Material" && part.at("type") != "Texture") continue;
+        const auto id = part.value("asset_id", std::string{});
+        if (id.empty() || std::ranges::find(resources, id, &WorkspaceAsset::id) == resources.end()) {
+            return fail("Model parts must link to their published browser entries.");
+        }
     }
     return true;
 }

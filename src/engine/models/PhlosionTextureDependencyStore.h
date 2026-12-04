@@ -32,6 +32,11 @@ bool publishShared(
     std::uint64_t semanticHash,
     std::string* outError = nullptr);
 
+// Resolves the same shared and legacy layouts used by the loader without
+// opening the image. Catalogs can inspect bindings independently of the payload.
+bool resolveDependencyPath(const std::filesystem::path& materialDirectory, std::string_view assetId,
+    std::filesystem::path& outPhysicalPath, std::string* outError = nullptr);
+
 // Reads both the shared layout and the schema-1 private texture layout so old
 // cooked objects remain loadable while runtime GLB compatibility is retired.
 bool readDependency(

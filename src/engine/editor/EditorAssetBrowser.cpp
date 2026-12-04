@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <fstream>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -137,7 +138,12 @@ struct PrefabMetadata {
     std::string kind;
     std::uint64_t contentHash;
     std::uint32_t dependencyCount;
+    std::filesystem::path materialPath;
 };
+
+std::string materialSlotId(std::string_view path, std::size_t index) {
+    return std::string(path) + "#slot/" + std::to_string(index + 1);
+}
 
 std::string cookedHashText(std::uint64_t contentHash) {
     std::ostringstream output;
@@ -185,7 +191,7 @@ nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phl
     auto parts = json::array();
     const auto directory = std::filesystem::path(asset.path).parent_path();
     const auto resourcePath = [&](const char* resource) {
-        return (directory / resources.at(resource).get<std::string>()).generic_string();
+        return (directory / resources.at(resource).get<std::string>()).lexically_normal().generic_string();
     };
     parts.push_back({{"name", asset.displayName}, {"type", package.skinCount ? "Skeletal Mesh" : "Static Mesh"},
         {"path", resourcePath("mesh")}, {"preview_path", asset.path},
@@ -215,7 +221,9 @@ nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phl
     }
     for (std::size_t index = 0; index < slots.size(); ++index) {
         const auto label = "Material " + std::to_string(index + 1);
-        auto part = json{{"name", label}, {"type", "Material"}, {"path", resourcePath("materials")}};
+        const auto materialPath = resourcePath("materials");
+        auto part = json{{"name", label}, {"type", "Material"}, {"path", materialPath},
+            {"asset_id", materialSlotId(materialPath, index)}};
         std::string detail;
         for (const auto& binding : slots[index].textures) {
             uses[binding.assetId].push_back(label + " · " + binding.channel);
@@ -238,7 +246,7 @@ nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phl
         }
         if (path.empty()) detail += "\n" + reference.value("diagnostic", std::string("Texture unavailable"));
         parts.push_back({{"name", std::move(name)}, {"type", "Texture"}, {"path", path.empty() ? id : path},
-            {"preview_path", path}, {"detail", std::move(detail)}});
+            {"preview_path", path}, {"asset_id", path}, {"detail", std::move(detail)}});
     }
     for (const auto& clip : package.clips) {
         parts.push_back({{"name", clip.name}, {"type", "Animation"}, {"path", resourcePath("animations")},
@@ -291,8 +299,16 @@ std::optional<PrefabMetadata> inspectCookedPrefab(
             "Prefab") {
             return std::nullopt;
         }
+        std::filesystem::path materials;
+        if (const auto resources = manifest.find("resources"); resources != manifest.end() && resources->is_object()) {
+            const std::filesystem::path candidate(resources->value("materials", std::string{}));
+            if (!candidate.has_root_path() && candidate.extension() == ".phmat" &&
+                std::ranges::none_of(candidate, [](const auto& component) { return component == ".."; })) {
+                materials = (path.parent_path() / candidate).lexically_normal();
+            }
+        }
         return PrefabMetadata{manifest.value("prefab_kind", std::string{}),
-                              inspection.contentHash, inspection.dependencyCount};
+                              inspection.contentHash, inspection.dependencyCount, std::move(materials)};
     } catch (...) {
         return std::nullopt;
     }
@@ -392,6 +408,68 @@ bool hiddenFromAssetBrowser(
         });
 }
 
+// Read the small material tables during discovery. Image payloads are opened only when previewed.
+void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::filesystem::path& path,
+                          const WorkspaceAsset& owner, std::map<std::string, WorkspaceAsset>& surfaces) {
+    constexpr std::uintmax_t maxTableBytes = 4 * 1024 * 1024;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > maxTableBytes) return;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::ifstream stream(path, std::ios::binary);
+    assets::phrc::Document doc;
+    if (!stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+        !assets::phrc::decode(bytes, doc) || doc.magic != assets::phrc::magic("PHMT")) return;
+    const auto* data = assets::phrc::findChunk(doc, "DATA");
+    std::vector<models::CookedMaterialSlot> slots;
+    if (!data || !models::inspectCookedMaterialSlots(data->bytes, slots)) return;
+
+    const auto projectPath = path.lexically_relative(projectRoot).generic_string();
+    const auto collection = owner.category + "/" + owner.displayName;
+    std::map<std::string, std::string> texturePaths;
+    for (const auto& dependency : doc.dependencies) {
+        std::filesystem::path texture;
+        if (!models::texture_dependency_store::resolveDependencyPath(path.parent_path(), dependency.assetId, texture)) continue;
+        const auto relative = texture.lexically_relative(projectRoot);
+        if (relative.empty() || relative.has_root_path() || *relative.begin() == ".." ||
+            !std::filesystem::is_regular_file(texture, ec)) continue;
+        texturePaths.emplace(dependency.assetId, relative.generic_string());
+    }
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        const auto materialName = owner.displayName + " · Material " + std::to_string(index + 1);
+        WorkspaceAsset material;
+        material.id = materialSlotId(projectPath, index);
+        material.displayName = materialName;
+        material.typeName = "Material";
+        material.category = "Materials/" + collection;
+        material.path = projectPath;
+        material.properties = {{"Model", owner.displayName}, {"Project path", projectPath}};
+        for (const auto& binding : slots[index].textures) {
+            const auto dimensions = std::to_string(binding.width) + " × " + std::to_string(binding.height);
+            const auto found = texturePaths.find(binding.assetId);
+            if (found == texturePaths.end()) {
+                material.properties.push_back({binding.channel, dimensions + " · unavailable"});
+                continue;
+            }
+            const auto& texturePath = found->second;
+            const auto use = materialName + " · " + binding.channel;
+            material.properties.push_back({binding.channel, dimensions + "\n" + texturePath});
+            if (binding.channel == "Base color") material.thumbnailPath = texturePath;
+            auto [entry, inserted] = surfaces.try_emplace(texturePath);
+            auto& texture = entry->second;
+            if (inserted) {
+                texture.id = texture.path = texturePath;
+                texture.displayName = use;
+                texture.typeName = "Texture";
+                texture.category = "Textures/" + collection;
+                texture.properties = {{"Dimensions", dimensions}, {"Project path", texturePath}};
+            }
+            texture.searchTerms += "\n" + use;
+        }
+        surfaces.emplace(material.id, std::move(material));
+    }
+}
+
 } // namespace
 
 std::vector<WorkspaceAsset> discoverCookedAssets(
@@ -402,6 +480,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
         int sortOrder = 0;
     };
     std::vector<PendingAsset> pending;
+    std::map<std::filesystem::path, std::size_t> materialOwners;
     std::set<std::string> listedPaths;
     for (const auto& mount : descriptor.contentMounts) {
         const std::filesystem::path mountRoot =
@@ -496,15 +575,32 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
+                if (!metadata->materialPath.empty()) {
+                    materialOwners.try_emplace(metadata->materialPath, pending.size() - 1);
+                }
                 properties.push_back({"Prefab kind", metadata->kind.empty() ? "Unspecified" : metadata->kind});
                 properties.push_back({"Declared dependencies", std::to_string(metadata->dependencyCount)});
                 properties.push_back({"Declared content hash", cookedHashText(metadata->contentHash)});
             } else if (prefab) {
                 properties.push_back({"Prefab metadata", "Unavailable"});
-            } else {
+            } else if (typeName == "World Scene") {
                 properties.push_back({"Contains", "Cooked world hierarchy"});
             }
         }
+    }
+    std::map<std::string, WorkspaceAsset> surfaces;
+    for (const auto& [path, index] : materialOwners) {
+        appendMaterialAssets(projectRoot, path, pending[index].view, surfaces);
+    }
+    for (auto& asset : pending) {
+        if (const auto found = surfaces.find(asset.view.id); found != surfaces.end()) {
+            asset.view = std::move(found->second);
+            surfaces.erase(found);
+        }
+    }
+    for (auto& [id, asset] : surfaces) {
+        const auto order = asset.typeName == "Material" ? 3 : 6;
+        pending.push_back({std::move(asset), order});
     }
     std::sort(
         pending.begin(),
@@ -553,7 +649,8 @@ void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<Works
                 {"Format", "Project runtime"},
                 {"Project path", asset.path}
             },
-            .projectRuntimeAsset = true
+            .projectRuntimeAsset = true,
+            .searchTerms = description
         });
     }
     std::stable_sort(assets.begin(), assets.end(), [](const WorkspaceAsset& left, const WorkspaceAsset& right) {

@@ -11,6 +11,8 @@
 #include <QCache>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDrag>
 #include <QFileInfo>
@@ -189,6 +191,17 @@ private:
 
 bool isInspectable(const WorkspaceAsset& asset) {
     return !asset.projectRuntimeAsset && (asset.path.ends_with(".phlo") || asset.path.ends_with(".phscene"));
+}
+
+bool isSurface(const WorkspaceAsset& asset) {
+    return asset.typeName == "Texture" || asset.typeName == "Material";
+}
+
+QImage assetPartImage(EditorAssetPartImage image, int extent) {
+    if (!image.rgba8 || image.width <= 0 || image.width > 16384 || image.height <= 0 || image.height > 16384) return {};
+    const QImage source(image.rgba8, image.width, image.height, QImage::Format_RGBA8888);
+    if (std::max(image.width, image.height) <= extent) return source.copy();
+    return source.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
 void appendPackageFiles(std::vector<PackageFile>& out, const nlohmann::json& entries, bool packed) {
@@ -386,6 +399,12 @@ public:
         partDetail_->setAccessibleName(QStringLiteral("Asset part details"));
         partDetail_->setReadOnly(true);
         partInfoLayout->addWidget(partDetail_, 1);
+        browsePart_ = new QPushButton(QStringLiteral("Browse Asset"), partInfo);
+        browsePart_->hide();
+        partInfoLayout->addWidget(browsePart_);
+        connect(browsePart_, &QPushButton::clicked, this, [this] {
+            if (const auto* part = parts_->currentItem()) reveal(part->data(0, Qt::UserRole + 3).toString().toStdString());
+        });
         partsLayout->addWidget(partInfo, 2);
         detailTabs_->addTab(partsPanel, QStringLiteral("Asset Parts"));
         detailTabs_->setTabVisible(2, false);
@@ -508,6 +527,10 @@ public:
             thumbnails_.clear();
             ++thumbnailRevision_;
         } else {
+            for (const auto& asset : assets_) {
+                if (asset.projectRuntimeAsset) thumbnails_.remove(QString::fromStdString(asset.id));
+            }
+            ++thumbnailRevision_;
             std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
         }
         appendProjectAssets(runtime_, assets_);
@@ -774,6 +797,12 @@ private:
                 tiles_->viewport()->update();
                 return;
             }
+            if (asset.projectRuntimeAsset && isSurface(asset) && projectPartImage_) {
+                thumbnails_.insert(key, new QImage(assetPartImage(projectPartImage_(asset.id.c_str(), ""), 160)));
+                thumbnailBusy_ = false;
+                tiles_->viewport()->update();
+                return;
+            }
             auto result = std::make_shared<QImage>();
             auto* worker = QThread::create([root = projectRoot_, cache = window_.contentBrowserThumbnailCache(), asset, result] {
                 try {
@@ -815,6 +844,7 @@ private:
         if (!asset) return;
         const auto id = asset->id;
         auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
+        auto* preview = isSurface(*asset) ? actions.addAction(QStringLiteral("Preview")) : nullptr;
         auto* instances = selectInstances_ ? actions.addAction(QStringLiteral("Select Scene Instances")) : nullptr;
         if (instances) instances->setEnabled(placementEnabled_);
         auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
@@ -823,6 +853,10 @@ private:
         auto* picked = actions.exec(global);
         if (picked == copy) QApplication::clipboard()->setText(QString::fromStdString(id));
         if (picked == reveal) this->reveal(id);
+        if (preview && picked == preview) {
+            const auto selected = std::ranges::find(assets_, id, &WorkspaceAsset::id);
+            if (selected != assets_.end()) previewItem(&*selected);
+        }
         if (instances && picked == instances) selectInstances_(id);
         if (parts && picked == parts) inspectParts(id);
     }
@@ -890,14 +924,15 @@ private:
 
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
-        previewButton_->setVisible(asset && asset->previewable3d);
+        previewButton_->setVisible(asset && (asset->previewable3d || isSurface(*asset)));
+        previewButton_->setText(asset && isSurface(*asset)
+            ? QStringLiteral("Inspect %1").arg(QString::fromStdString(asset->typeName)) : QStringLiteral("Preview"));
         inspectButton_->setVisible(asset && isInspectable(*asset));
         partsButton_->setToolTip(asset && hasParts(*asset)
             ? QStringLiteral("Inspect this asset's meshes, materials, textures and rig.")
             : QStringLiteral("Select a model with inspectable parts."));
         addButton_->setVisible(asset && asset->sceneInstantiable);
         favorite_->setVisible(asset != nullptr);
-        previewButton_->setEnabled(asset && asset->previewable3d);
         inspectButton_->setEnabled(!inspectionBusy_ && asset && isInspectable(*asset));
         partsButton_->setEnabled(!inspectionBusy_ && asset && hasParts(*asset));
         favorite_->setEnabled(asset && !asset->id.empty());
@@ -946,7 +981,8 @@ private:
 
     bool hasParts(const WorkspaceAsset& asset) const {
         if (!asset.projectRuntimeAsset) return asset.path.ends_with(".phlo");
-        return projectParts_ && (asset.typeName == "Animated Model" || asset.typeName == "Static Mesh");
+        return projectParts_ && (asset.typeName == "Animated Model" || asset.typeName == "Static Mesh" ||
+            asset.typeName == "Environment");
     }
 
     void populateParts() {
@@ -968,6 +1004,7 @@ private:
             row->setData(0, Qt::UserRole, detail.trimmed());
             row->setData(0, Qt::UserRole + 1, QString::fromStdString(part.value("preview_path", std::string{})));
             row->setData(0, Qt::UserRole + 2, QString::fromStdString(part.value("image_key", std::string{})));
+            row->setData(0, Qt::UserRole + 3, QString::fromStdString(part.value("asset_id", std::string{})));
             row->setIcon(0, workspaceIcon(workspaceIconKind(type)));
         }
         for (auto* group : groups) {
@@ -987,12 +1024,13 @@ private:
         partImage_->hide();
         partImage_->clear();
         partDetail_->setPlainText(row ? row->data(0, Qt::UserRole).toString() : QString{});
+        const auto assetId = row ? row->data(0, Qt::UserRole + 3).toString().toStdString() : std::string{};
+        browsePart_->setVisible(!assetId.empty() && std::ranges::find(assets_, assetId, &WorkspaceAsset::id) != assets_.end());
         const auto key = row ? row->data(0, Qt::UserRole + 2).toByteArray() : QByteArray{};
         if (!key.isEmpty() && projectPartImage_ && currentAssetId() == inspectedId_) {
-            const auto image = projectPartImage_(inspectedId_.c_str(), key.constData());
-            if (image.rgba8 && image.width > 0 && image.width <= 16384 && image.height > 0 && image.height <= 16384) {
-                const QImage source(image.rgba8, image.width, image.height, QImage::Format_RGBA8888);
-                partImage_->setPixmap(QPixmap::fromImage(source.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            const auto image = assetPartImage(projectPartImage_(inspectedId_.c_str(), key.constData()), 112);
+            if (!image.isNull()) {
+                partImage_->setPixmap(QPixmap::fromImage(image));
                 partImage_->show();
             }
             return;
@@ -1041,7 +1079,7 @@ private:
                 if (parsedParts.is_array() && std::ranges::all_of(parsedParts, [](const auto& part) {
                     return part.is_object() && part.contains("type") && part.at("type").is_string()
                         && part.contains("name") && part.at("name").is_string()
-                        && std::ranges::all_of(std::array{"path", "detail", "image_key"}, [&](const char* field) {
+                        && std::ranges::all_of(std::array{"path", "detail", "image_key", "asset_id"}, [&](const char* field) {
                             return !part.contains(field) || part.at(field).is_string();
                         });
                 })) result->parts = std::move(parsedParts);
@@ -1106,9 +1144,61 @@ private:
     }
 
     void previewItem(const WorkspaceAsset* asset) {
-        if (asset && asset->previewable3d) {
+        if (!asset) return;
+        if (isSurface(*asset)) {
+            previewSurface(*asset);
+        } else if (asset->previewable3d) {
             preview_(*asset);
         }
+    }
+
+    void previewSurface(const WorkspaceAsset& asset) {
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(QString::fromStdString(asset.displayName));
+        auto* layout = new QVBoxLayout(dialog);
+        auto* image = new QLabel(QStringLiteral("Loading preview…"), dialog);
+        image->setAccessibleName(QStringLiteral("Surface image"));
+        image->setAlignment(Qt::AlignCenter);
+        layout->addWidget(image, 1);
+        auto* details = new QPlainTextEdit(dialog);
+        details->setReadOnly(true);
+        details->setAccessibleName(QStringLiteral("Surface details"));
+        QString description = QString::fromStdString(asset.typeName);
+        for (const auto& property : asset.properties) {
+            description += QStringLiteral("\n%1  %2").arg(QString::fromStdString(property.name), QString::fromStdString(property.value));
+        }
+        details->setPlainText(description);
+        details->setFixedHeight(130);
+        layout->addWidget(details);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+        layout->addWidget(buttons);
+        const auto showImage = [image, material = asset.typeName == "Material"](const QImage& source) {
+            if (source.isNull()) {
+                image->setText(material ? QStringLiteral("No base color preview available.") : QStringLiteral("Texture preview unavailable."));
+                return;
+            }
+            image->setPixmap(QPixmap::fromImage(source));
+        };
+        constexpr int extent = 480;
+        if (asset.projectRuntimeAsset && projectPartImage_) {
+            showImage(assetPartImage(projectPartImage_(asset.id.c_str(), ""), extent));
+        } else {
+            auto preview = std::make_shared<QImage>();
+            auto* worker = QThread::create([root = projectRoot_, asset, preview] {
+                try {
+                    *preview = loadAssetImage(root, asset, extent);
+                } catch (const std::exception&) {
+                    // Report unreadable images in the preview.
+                }
+            });
+            connect(worker, &QThread::finished, dialog, [preview, showImage] { showImage(*preview); });
+            connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+            worker->start(QThread::LowPriority);
+        }
+        dialog->resize(515, 660);
+        dialog->show();
     }
 
     ProjectWindow& window_;
@@ -1153,6 +1243,7 @@ private:
     QTreeWidget* parts_ = nullptr;
     QLabel* partImage_ = nullptr;
     QPlainTextEdit* partDetail_ = nullptr;
+    QPushButton* browsePart_ = nullptr;
     std::uint64_t partPreviewRevision_ = 0;
     bool partsOpened_ = false;
     QPushButton* previewButton_ = nullptr;

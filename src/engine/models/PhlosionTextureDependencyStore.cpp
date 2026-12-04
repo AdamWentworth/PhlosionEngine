@@ -265,6 +265,11 @@ bool publishShared(
     return publishImmutableFile(cookedRoot / fs::path(assetId), bytes, outError);
 }
 
+bool resolveDependencyPath(const fs::path& materialDirectory, std::string_view assetId,
+    fs::path& outPhysicalPath, std::string* outError) {
+    return resolve(materialDirectory, assetId, outPhysicalPath, outError);
+}
+
 bool readDependency(
     const fs::path& materialDirectory,
     std::string_view assetId,

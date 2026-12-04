@@ -30,7 +30,7 @@ constexpr qint64 kMaxThumbnailSourceBytes = 32 * 1024 * 1024;
 constexpr std::size_t kMaxPreviewIndices = 270'000;
 
 QString suffix(const WorkspaceAsset& asset) {
-    return QFileInfo(QString::fromStdString(asset.path)).suffix().toLower();
+    return QFileInfo(QString::fromStdString(asset.thumbnailPath.empty() ? asset.path : asset.thumbnailPath)).suffix().toLower();
 }
 
 QByteArray readThumbnailFile(const std::filesystem::path& path) {
@@ -39,22 +39,22 @@ QByteArray readThumbnailFile(const std::filesystem::path& path) {
     return file.read(kMaxThumbnailSourceBytes + 1);
 }
 
-QImage loadImage(const std::filesystem::path& path) {
+QImage loadImage(const std::filesystem::path& path, int extent) {
     QImageReader reader(QFileInfo(path).filePath());
     reader.setAutoTransform(true);
     const auto size = reader.size();
     if (!size.isValid() || size.width() > 8192 || size.height() > 8192) return {};
-    reader.setScaledSize(size.scaled(kThumbnailExtent, kThumbnailExtent, Qt::KeepAspectRatio));
+    reader.setScaledSize(size.scaled(extent, extent, Qt::KeepAspectRatio));
     return reader.read();
 }
 
-QImage thumbnailFromRgba(const unsigned char* pixels, int width, int height) {
+QImage scaledImageFromRgba(const unsigned char* pixels, int width, int height, int extent) {
     const QImage image(pixels, width, height, QImage::Format_RGBA8888);
-    const auto scaled = image.size().scaled(kThumbnailExtent, kThumbnailExtent, Qt::KeepAspectRatio);
+    const auto scaled = image.size().scaled(extent, extent, Qt::KeepAspectRatio);
     return scaled == image.size() ? image.copy() : image.scaled(scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
-QImage loadJpeg(const std::filesystem::path& path) {
+QImage loadJpeg(const std::filesystem::path& path, int extent) {
     const auto bytes = readThumbnailFile(path);
     if (bytes.isEmpty() || bytes.size() > kMaxThumbnailSourceBytes) return {};
     const auto* data = reinterpret_cast<const unsigned char*>(bytes.constData());
@@ -65,10 +65,10 @@ QImage loadJpeg(const std::filesystem::path& path) {
     if (!stbi_info_from_memory(data, length, &width, &height, &channels) || width > 8192 || height > 8192) return {};
     const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
         stbi_load_from_memory(data, length, &width, &height, &channels, STBI_rgb_alpha), stbi_image_free);
-    return pixels ? thumbnailFromRgba(pixels.get(), width, height) : QImage{};
+    return pixels ? scaledImageFromRgba(pixels.get(), width, height, extent) : QImage{};
 }
 
-QImage loadKtx(const std::filesystem::path& path) {
+QImage loadKtx(const std::filesystem::path& path, int extent) {
     const auto bytes = readThumbnailFile(path);
     if (bytes.isEmpty() || bytes.size() > kMaxThumbnailSourceBytes) return {};
     ktxTexture2* raw = nullptr;
@@ -84,7 +84,7 @@ QImage loadKtx(const std::filesystem::path& path) {
     std::uint32_t level = 0;
     auto width = raw->baseWidth;
     auto height = raw->baseHeight;
-    while (level < maxLevel && std::max(width, height) > kThumbnailExtent * 2) {
+    while (level < maxLevel && std::max(width, height) > static_cast<unsigned>(extent * 2)) {
         width = std::max(1u, width / 2);
         height = std::max(1u, height / 2);
         ++level;
@@ -96,7 +96,7 @@ QImage loadKtx(const std::filesystem::path& path) {
     const auto size = ktxTexture_GetDataSize(base);
     const auto* pixels = ktxTexture_GetData(base);
     if (!width || !height || !pixels || offset > size || static_cast<ktx_size_t>(width) * height * 4 > size - offset) return {};
-    return thumbnailFromRgba(pixels + offset, static_cast<int>(width), static_cast<int>(height));
+    return scaledImageFromRgba(pixels + offset, static_cast<int>(width), static_cast<int>(height), extent);
 }
 
 std::filesystem::path authoredThumbnail(const std::filesystem::path& root, const WorkspaceAsset& asset) {
@@ -197,16 +197,23 @@ QColor shadedColor(glm::vec3 base, float shade) {
 
 } // namespace
 
+QImage loadAssetImage(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset, int extent) {
+    const auto extension = suffix(asset);
+    const auto& previewPath = asset.thumbnailPath.empty() ? asset.path : asset.thumbnailPath;
+    const auto path = (projectRoot / QFileInfo(QString::fromStdString(previewPath)).filesystemFilePath()).lexically_normal();
+    if (extension == u"ktx2") return loadKtx(path, extent);
+    if (extension == u"jpg" || extension == u"jpeg") return loadJpeg(path, extent);
+    if (extension == u"png") return loadImage(path, extent);
+    return {};
+}
+
 QImage loadAssetThumbnail(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
     if (const auto authored = authoredThumbnail(projectRoot, asset); !authored.empty()) {
-        if (auto image = loadImage(authored); !image.isNull()) return image;
+        if (auto image = loadImage(authored, kThumbnailExtent); !image.isNull()) return image;
     }
     const auto extension = suffix(asset);
-    const auto path = (projectRoot / QFileInfo(QString::fromStdString(asset.path)).filesystemFilePath()).lexically_normal();
-    if (extension == u"ktx2") return loadKtx(path);
-    if (extension == u"jpg" || extension == u"jpeg") return loadJpeg(path);
-    if (extension == u"png") return loadImage(path);
-    if (extension != u"phmesh" && extension != u"phlo") return {};
+    if (extension != u"phmesh" && extension != u"phlo") return loadAssetImage(projectRoot, asset, kThumbnailExtent);
+    const auto path = projectRoot / QFileInfo(QString::fromStdString(asset.path)).filesystemFilePath();
     models::MeshData model;
     if (extension == u"phlo" && models::loadModelPreviewGeometry(path, model)) {
         return drawMesh(model.indices, model.vertices.size(), [&](auto index, auto face) {
@@ -238,11 +245,12 @@ QImage loadCachedAssetThumbnail(const std::filesystem::path& projectRoot, const 
         return file.isFile() ? QStringLiteral("%1:%2").arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
                              : QStringLiteral("missing");
     };
-    const auto source = asset.path.find("://") == std::string::npos
-        ? QFileInfo(projectRoot / QFileInfo(QString::fromStdString(asset.path)).filesystemFilePath()) : QFileInfo{};
+    const auto& previewPath = asset.thumbnailPath.empty() ? asset.path : asset.thumbnailPath;
+    const auto source = previewPath.find("://") == std::string::npos
+        ? QFileInfo(projectRoot / QFileInfo(QString::fromStdString(previewPath)).filesystemFilePath()) : QFileInfo{};
     const QFileInfo authored(authoredThumbnail(projectRoot, asset));
     const auto revision = QStringLiteral("1\n%1\n%2\n%3")
-        .arg(QString::fromStdString(asset.path), stamp(source), stamp(authored));
+        .arg(QString::fromStdString(previewPath), stamp(source), stamp(authored));
     QImageReader reader(path, "png");
     const auto size = reader.size();
     if (size.isValid() && size.width() <= kThumbnailExtent && size.height() <= kThumbnailExtent) {

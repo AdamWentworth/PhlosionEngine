@@ -31,6 +31,8 @@ struct WorkspaceAsset {
     bool sceneInstantiable = false;
     std::vector<WorkspaceProperty> properties;
     bool projectRuntimeAsset = false;
+    std::string thumbnailPath{};
+    std::string searchTerms{};
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
@@ -120,7 +122,7 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
         if (!assetInCategory(asset, category, filters) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
         if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
             assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||
-            assetSearchContains(asset.path, query)) indices.push_back(i);
+            assetSearchContains(asset.path, query) || assetSearchContains(asset.searchTerms, query)) indices.push_back(i);
     }
     return indices;
 }
