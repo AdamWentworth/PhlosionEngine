@@ -694,6 +694,7 @@ target_link_libraries(engine_editor_core
     PUBLIC
         engine_core
         nlohmann_json::nlohmann_json
+    PRIVATE engine_models_core
 )
 if (CMAKE_DL_LIBS)
     target_link_libraries(engine_editor_core PRIVATE ${CMAKE_DL_LIBS})

@@ -1,8 +1,11 @@
 #pragma once
 
+#include "engine/editor/EditorAssetParts.h"
+
 #include <functional>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 
 class QDockWidget;
@@ -22,7 +25,9 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement = false,
-                             std::function<void(std::string_view)> selectInstances = {});
+                             std::function<void(std::string_view)> selectInstances = {},
+                             std::function<std::string(const WorkspaceAsset&)> projectParts = {},
+                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage = {});
 void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted = false);
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled);
 std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock);

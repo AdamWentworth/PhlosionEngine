@@ -5,6 +5,7 @@
 #include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/models/PhlosionTextureDependencyStore.h"
+#include "engine/models/PhlosionModelObject.h"
 #include "EditorProjectPlugin.h"
 
 #include <nlohmann/json.hpp>
@@ -176,6 +177,74 @@ nlohmann::json inspectMaterialReferences(const std::filesystem::path& projectRoo
         record["diagnostic"] = std::move(error);
     }
     return records;
+}
+
+nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phlosion::CookedModelPackage& package,
+                                  const nlohmann::json& resources, const nlohmann::json& references) {
+    using nlohmann::json;
+    auto parts = json::array();
+    const auto directory = std::filesystem::path(asset.path).parent_path();
+    const auto resourcePath = [&](const char* resource) {
+        return (directory / resources.at(resource).get<std::string>()).generic_string();
+    };
+    parts.push_back({{"name", asset.displayName}, {"type", package.skinCount ? "Skeletal Mesh" : "Static Mesh"},
+        {"path", resourcePath("mesh")}, {"preview_path", asset.path},
+        {"detail", std::to_string(package.vertexCount) + " vertices · " + std::to_string(package.submeshCount) + " mesh sections"}});
+    if (package.skinCount) {
+        auto detail = std::to_string(package.nodeCount) + " model nodes · " + std::to_string(package.skinCount) + " skins";
+        std::vector<std::string> joints;
+        const auto* skeleton = assets::phrc::findChunk(package.skeleton, "DATA");
+        if (skeleton && models::inspectCookedJointNames(skeleton->bytes, package.skeleton.schemaVersion, joints)) {
+            detail += "\n" + std::to_string(joints.size()) + " joints";
+            for (const auto& joint : joints) detail += "\n" + joint;
+        }
+        parts.push_back({{"name", asset.displayName + " Skeleton"}, {"type", "Skeleton"},
+            {"path", resourcePath("skeleton")}, {"detail", std::move(detail)}});
+    }
+    std::vector<models::CookedMaterialSlot> slots;
+    const auto* materialData = assets::phrc::findChunk(package.materials, "DATA");
+    std::string error;
+    if (!materialData || !models::inspectCookedMaterialSlots(materialData->bytes, slots, &error)) {
+        parts.push_back({{"name", "Material Set"}, {"type", "Material"}, {"path", resourcePath("materials")},
+            {"detail", error.empty() ? "The material set has no data." : error}});
+    }
+    std::map<std::string, std::string> previewPaths;
+    std::map<std::string, std::vector<std::string>> uses;
+    for (const auto& reference : references) {
+        previewPaths.emplace(reference.at("id").get<std::string>(), reference.value("project_path", std::string{}));
+    }
+    for (std::size_t index = 0; index < slots.size(); ++index) {
+        const auto label = "Material " + std::to_string(index + 1);
+        auto part = json{{"name", label}, {"type", "Material"}, {"path", resourcePath("materials")}};
+        std::string detail;
+        for (const auto& binding : slots[index].textures) {
+            uses[binding.assetId].push_back(label + " · " + binding.channel);
+            if (!detail.empty()) detail += '\n';
+            detail += binding.channel + "  " + std::to_string(binding.width) + " × " + std::to_string(binding.height);
+            if (binding.channel == "Base color") part["preview_path"] = previewPaths[binding.assetId];
+        }
+        part["detail"] = detail.empty() ? "Scalar and color parameters" : std::move(detail);
+        parts.push_back(std::move(part));
+    }
+    for (const auto& reference : references) {
+        const auto id = reference.at("id").get<std::string>();
+        const auto path = reference.value("project_path", std::string{});
+        const auto& bindings = uses[id];
+        auto name = bindings.empty() ? std::filesystem::path(id).stem().string() : bindings.front();
+        std::string detail;
+        for (const auto& binding : bindings) {
+            if (!detail.empty()) detail += '\n';
+            detail += binding;
+        }
+        if (path.empty()) detail += "\n" + reference.value("diagnostic", std::string("Texture unavailable"));
+        parts.push_back({{"name", std::move(name)}, {"type", "Texture"}, {"path", path.empty() ? id : path},
+            {"preview_path", path}, {"detail", std::move(detail)}});
+    }
+    for (const auto& clip : package.clips) {
+        parts.push_back({{"name", clip.name}, {"type", "Animation"}, {"path", resourcePath("animations")},
+            {"detail", std::to_string(clip.durationSeconds) + " seconds"}});
+    }
+    return parts;
 }
 
 nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, std::string_view path,
@@ -561,6 +630,8 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
         {"clips", std::move(clips)}, {"dependencies", describeDependencies(package.root.dependencies)},
         {"material_references", inspectMaterialReferences(projectRoot, path.parent_path(), package.materials.dependencies)}
     };
+    result["asset_parts"] = describeModelParts(asset, package, manifest.at("resources"),
+        result["cooked_model"]["material_references"]);
     return result;
 }
 

@@ -31,6 +31,11 @@ struct EditorSceneViewExtension {
 inline constexpr char kEditorSceneViewSymbol[] = "phlosionEditorSceneView";
 using EditorSceneViewFn = const EditorSceneViewExtension* (*)();
 
+// Returns the stable ID of the object's current scene parent, or null for a
+// root object. The host copies the ID before making another runtime call.
+inline constexpr char kEditorSceneParentSymbol[] = "phlosionEditorSceneParentV1";
+using EditorSceneParentFn = const char* (*)(const IEditorProjectRuntime*, const char*);
+
 inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
     auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
     hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);

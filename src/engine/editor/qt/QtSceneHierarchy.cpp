@@ -5,9 +5,11 @@
 
 #include <QDrag>
 #include <QDropEvent>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPersistentModelIndex>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -20,6 +22,7 @@ namespace {
 constexpr int kFolderPathRole = Qt::UserRole + 1;
 constexpr int kSearchTextRole = Qt::UserRole + 2;
 constexpr int kLayoutIndexRole = Qt::UserRole + 3;
+constexpr int kParentIdRole = Qt::UserRole + 4;
 constexpr auto kHierarchyDrag = "application/x-phlosion-hierarchy-object";
 
 class HierarchyTree final : public QTreeWidget {
@@ -33,6 +36,11 @@ public:
     std::function<bool(const QByteArray&, const QString&)> moveObject;
 
 private:
+    void resizeEvent(QResizeEvent* event) override {
+        QTreeWidget::resizeEvent(event);
+        setColumnHidden(1, event->size().width() < 300);
+    }
+
     void startDrag(Qt::DropActions) override {
         auto* item = currentItem();
         if (!moveObject || !item || selectedItems().size() != 1 || !item->flags().testFlag(Qt::ItemIsDragEnabled)) return;
@@ -96,9 +104,16 @@ QString categoryPath(const EditorProjectLayoutObject& object) {
         : QString{};
 }
 
+QString branchKey(const QTreeWidgetItem& item) {
+    const auto id = item.data(0, Qt::UserRole).toString();
+    return id.isEmpty() ? QStringLiteral("folder/") + item.data(0, kFolderPathRole).toString()
+                        : QStringLiteral("object/") + id;
+}
+
 void updateObject(QTreeWidgetItem& item, const EditorProjectLayoutObject& object) {
     const auto name = QString::fromUtf8(object.displayName ? object.displayName : object.stableId);
     item.setText(0, object.suppressed ? QStringLiteral("%1 (disabled)").arg(name) : name);
+    item.setText(1, QString::fromUtf8(object.typeName));
     item.setFlags(item.flags().setFlag(Qt::ItemIsDragEnabled, (object.capabilities & EditorProjectLayoutReparent) != 0));
     item.setIcon(0, workspaceIcon(workspaceIconKind(QString::fromUtf8(object.typeName)), object.suppressed));
     item.setToolTip(0, QString::fromUtf8(object.typeName));
@@ -119,7 +134,10 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     layout->addWidget(filter_);
     tree_ = new HierarchyTree(this);
     tree_->setAccessibleName(QStringLiteral("Scene objects"));
-    tree_->setHeaderHidden(true);
+    tree_->setHeaderLabels({QStringLiteral("Actor"), QStringLiteral("Type")});
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree_->header()->resizeSection(1, 84);
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setUniformRowHeights(true);
     tree_->setMinimumWidth(200);
@@ -129,6 +147,10 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     connect(tree_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) { rememberExpansion(*item, false); });
 }
 
+void SceneHierarchy::setParentLookup(std::function<QByteArray(const char*)> lookup) {
+    parentLookup_ = std::move(lookup);
+}
+
 void SceneHierarchy::setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler) {
     static_cast<HierarchyTree*>(tree_)->moveObject = std::move(handler);
 }
@@ -136,7 +158,7 @@ void SceneHierarchy::setFolderMoveHandler(std::function<bool(const QByteArray&, 
 void SceneHierarchy::setScene(const QString& title) {
     const QSignalBlocker block(tree_);
     tree_->clear();
-    collapsedFolders_.clear();
+    collapsedBranches_.clear();
     root_ = new QTreeWidgetItem(tree_, {title});
     root_->setIcon(0, workspaceIcon(WorkspaceIcon::Scene));
     root_->setFlags(root_->flags() & ~Qt::ItemIsSelectable);
@@ -156,8 +178,10 @@ QList<QByteArray> SceneHierarchy::refresh(const QList<QByteArray>& selectedIds, 
     for (std::size_t index = 0; unchanged && index < count; ++index) {
         const auto object = runtime_.layoutObject(index);
         auto* item = object.stableId ? objects_.value(QByteArray(object.stableId)) : nullptr;
+        const auto parentId = item && parentLookup_ ? parentLookup_(object.stableId) : QByteArray{};
         unchanged = item && item->data(0, kLayoutIndexRole).toULongLong() == index
-            && item->data(0, kFolderPathRole).toString() == categoryPath(object);
+            && item->data(0, kFolderPathRole).toString() == categoryPath(object)
+            && item->data(0, kParentIdRole).toByteArray() == parentId;
         if (unchanged) {
             updateObject(*item, object);
         }
@@ -173,7 +197,7 @@ QList<QByteArray> SceneHierarchy::refresh(const QList<QByteArray>& selectedIds, 
     for (const auto& id : selectedIds) {
         if (auto* item = objects_.value(id)) {
             const auto index = tree_->indexFromItem(item);
-            selection.select(index, index);
+            selection.select(index, index.siblingAtColumn(tree_->columnCount() - 1));
             remaining.push_back(id);
             if (!active || id == currentId) {
                 active = item;
@@ -214,7 +238,7 @@ void SceneHierarchy::selectObject(const QByteArray& id, bool toggle) {
     }
     const auto index = tree_->indexFromItem(item);
     auto* model = tree_->selectionModel();
-    QItemSelection selection(index, index);
+    QItemSelection selection(index, index.siblingAtColumn(tree_->columnCount() - 1));
     if (toggle) {
         auto updated = model->selection();
         updated.merge(selection, QItemSelectionModel::Toggle);
@@ -231,18 +255,36 @@ void SceneHierarchy::rebuildObjects() {
     folders_.clear();
     folders_.insert(QString{}, root_);
     const auto count = runtime_.layoutObjectCount();
+    QList<QTreeWidgetItem*> ordered;
     for (std::size_t index = 0; index < count; ++index) {
         const auto object = runtime_.layoutObject(index);
         if (!object.stableId || !*object.stableId || objects_.contains(QByteArray(object.stableId))) {
             continue;
         }
-        const auto path = categoryPath(object);
-        auto* item = new QTreeWidgetItem(folder(path));
+        auto* item = new QTreeWidgetItem;
         item->setData(0, Qt::UserRole, QString::fromUtf8(object.stableId));
-        item->setData(0, kFolderPathRole, path);
+        item->setData(0, kFolderPathRole, categoryPath(object));
         item->setData(0, kLayoutIndexRole, static_cast<qulonglong>(index));
         updateObject(*item, object);
+        ordered.push_back(item);
         objects_.insert(QByteArray(object.stableId), item);
+        if (parentLookup_) item->setData(0, kParentIdRole, parentLookup_(object.stableId));
+    }
+    const auto declaredParent = [this](const QTreeWidgetItem& item) {
+        return objects_.value(item.data(0, kParentIdRole).toByteArray());
+    };
+    for (auto* item : ordered) {
+        auto* parent = declaredParent(*item);
+        QSet<const QTreeWidgetItem*> visited{item};
+        for (auto* ancestor = parent; ancestor; ancestor = declaredParent(*ancestor)) {
+            if (visited.contains(ancestor)) {
+                parent = nullptr;
+                break;
+            }
+            visited.insert(ancestor);
+        }
+        if (!parent) parent = folder(item->data(0, kFolderPathRole).toString());
+        parent->addChild(item);
     }
 }
 
@@ -283,7 +325,7 @@ bool SceneHierarchy::filterBranch(QTreeWidgetItem& item, const QString& query, b
     const bool visible = matches || childMatches || &item == root_;
     item.setHidden(!visible);
     if (item.childCount() > 0) {
-        item.setExpanded(!query.isEmpty() || !collapsedFolders_.contains(item.data(0, kFolderPathRole).toString()));
+        item.setExpanded(!query.isEmpty() || !collapsedBranches_.contains(branchKey(item)));
     }
     return visible;
 }
@@ -293,20 +335,20 @@ void SceneHierarchy::revealItem(QTreeWidgetItem& item) {
         filter_->clear();
     }
     for (auto* parent = item.parent(); parent; parent = parent->parent()) {
-        collapsedFolders_.remove(parent->data(0, kFolderPathRole).toString());
+        collapsedBranches_.remove(branchKey(*parent));
         parent->setExpanded(true);
     }
 }
 
 void SceneHierarchy::rememberExpansion(QTreeWidgetItem& item, bool expanded) {
-    if (!filter_->text().trimmed().isEmpty() || item.data(0, Qt::UserRole).isValid()) {
+    if (!filter_->text().trimmed().isEmpty()) {
         return;
     }
-    const auto path = item.data(0, kFolderPathRole).toString();
+    const auto path = branchKey(item);
     if (expanded) {
-        collapsedFolders_.remove(path);
+        collapsedBranches_.remove(path);
     } else {
-        collapsedFolders_.insert(path);
+        collapsedBranches_.insert(path);
     }
 }
 

@@ -38,6 +38,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -93,6 +94,7 @@ struct PackageFile {
 struct CookedInspection {
     QString text;
     std::vector<PackageFile> files;
+    nlohmann::json parts = nlohmann::json::array();
 };
 
 template<typename View>
@@ -211,9 +213,13 @@ public:
     AssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
                  std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
                  std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
-                 std::function<void(std::string_view)> selectInstances, QWidget* parent)
+                 std::function<void(std::string_view)> selectInstances,
+                 std::function<std::string(const WorkspaceAsset&)> projectParts,
+                 std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
           preview_(std::move(preview)), place_(std::move(place)), selectInstances_(std::move(selectInstances)),
+          projectParts_(std::move(projectParts)),
+          projectPartImage_(std::move(projectPartImage)),
           viewportPlacement_(viewportPlacement),
           presentation_(window.contentBrowserLayout()) {
         auto* layout = new QVBoxLayout(this);
@@ -271,16 +277,16 @@ public:
             presentation_.folderTree);
         detailsAction_ = toggleAction(viewMenu, QStringLiteral("Asset details"), QStringLiteral("AssetDetailsPane"),
             presentation_.details);
-        auto* body = new QSplitter(Qt::Horizontal, this);
-        body->setChildrenCollapsible(false);
-        folders_ = new QTreeWidget(body);
+        body_ = new QSplitter(Qt::Horizontal, this);
+        body_->setChildrenCollapsible(false);
+        folders_ = new QTreeWidget(body_);
         folders_->setObjectName(QStringLiteral("AssetCatalogFolders"));
         folders_->setAccessibleName(QStringLiteral("Asset folders"));
         folders_->setHeaderHidden(true);
         folders_->setUniformRowHeights(true);
         folders_->setMinimumWidth(116);
-        body->addWidget(folders_);
-        views_ = new QStackedWidget(body);
+        body_->addWidget(folders_);
+        views_ = new QStackedWidget(body_);
         views_->setMinimumWidth(112);
         const auto placeableId = [this] {
             const auto* asset = assetFor(results_->currentItem());
@@ -313,12 +319,12 @@ public:
         tiles_->setItemDelegate(new AssetTileDelegate(*tiles_, [this](const QModelIndex& index) { return thumbnail(index); }));
         views_->addWidget(tiles_);
         views_->addWidget(results_);
-        body->addWidget(views_);
+        body_->addWidget(views_);
         resizeTiles();
         views_->setCurrentIndex(presentation_.listView ? 1 : 0);
         sizeMenu->setEnabled(!presentation_.listView);
 
-        auto* detailPanel = new QWidget(body);
+        auto* detailPanel = new QWidget(body_);
         auto* details = new QVBoxLayout(detailPanel);
         details->setContentsMargins(4, 0, 0, 0);
         detailTabs_ = new QTabWidget(detailPanel);
@@ -357,27 +363,53 @@ public:
         packageLayout->addWidget(packageNote_);
         detailTabs_->addTab(package, QStringLiteral("Package Contents"));
         detailTabs_->setTabVisible(1, false);
+        auto* partsPanel = new QWidget(detailTabs_);
+        auto* partsLayout = new QHBoxLayout(partsPanel);
+        partsLayout->setContentsMargins(0, 0, 0, 0);
+        parts_ = new QTreeWidget(partsPanel);
+        parts_->setAccessibleName(QStringLiteral("Model asset parts"));
+        parts_->setObjectName(QStringLiteral("ModelAssetParts"));
+        parts_->setHeaderHidden(true);
+        parts_->setUniformRowHeights(true);
+        partsLayout->addWidget(parts_, 3);
+        auto* partInfo = new QWidget(partsPanel);
+        auto* partInfoLayout = new QVBoxLayout(partInfo);
+        partInfoLayout->setContentsMargins(0, 0, 0, 0);
+        partImage_ = new QLabel(partInfo);
+        partImage_->setAccessibleName(QStringLiteral("Asset part image"));
+        partImage_->setAlignment(Qt::AlignCenter);
+        partImage_->hide();
+        partInfoLayout->addWidget(partImage_);
+        partDetail_ = new QPlainTextEdit(partInfo);
+        partDetail_->setAccessibleName(QStringLiteral("Asset part details"));
+        partDetail_->setReadOnly(true);
+        partInfoLayout->addWidget(partDetail_, 1);
+        partsLayout->addWidget(partInfo, 2);
+        detailTabs_->addTab(partsPanel, QStringLiteral("Asset Parts"));
+        detailTabs_->setTabVisible(2, false);
         detailTabs_->tabBar()->hide();
         details->addWidget(detailTabs_, 1);
         inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
+        partsButton_ = new QPushButton(QStringLiteral("Asset Parts"), this);
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
         addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
         favorite_ = new QPushButton(QStringLiteral("Favorite"), this);
         favorite_->setObjectName(QStringLiteral("FavoriteAsset"));
         favorite_->setCheckable(true);
-        body->addWidget(detailPanel);
-        body->setStretchFactor(1, 1);
-        body->setSizes({182, 650, 280});
+        body_->addWidget(detailPanel);
+        body_->setStretchFactor(1, 1);
+        body_->setSizes({182, 650, 280});
         folders_->setVisible(presentation_.folderTree);
         detailPanel->setVisible(presentation_.details);
-        layout->addWidget(body, 1);
+        layout->addWidget(body_, 1);
 
         matches_ = new QLabel(this);
         auto* footer = new QHBoxLayout;
         footer->addWidget(matches_, 1);
         footer->addWidget(previewButton_);
         footer->addWidget(addButton_);
+        footer->addWidget(partsButton_);
         footer->addWidget(inspectButton_);
         footer->addWidget(favorite_);
         favoritesOnly_ = new QCheckBox(QStringLiteral("Favorites only"), this);
@@ -451,7 +483,9 @@ public:
             });
         }
         connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(assetFor(results_->currentItem())); });
-        connect(inspectButton_, &QPushButton::clicked, this, &AssetBrowser::inspectCookedFile);
+        connect(inspectButton_, &QPushButton::clicked, this, [this] { inspectAsset(false); });
+        connect(partsButton_, &QPushButton::clicked, this, [this] { inspectAsset(true); });
+        connect(parts_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showPart);
         connect(addButton_, &QPushButton::clicked, this, [this] {
             if (const auto* asset = assetFor(results_->currentItem()); placementEnabled_ && asset && asset->sceneInstantiable) {
                 place_(*asset);
@@ -844,17 +878,22 @@ private:
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setVisible(asset && asset->previewable3d);
         inspectButton_->setVisible(asset && isInspectable(*asset));
+        partsButton_->setVisible(asset && hasParts(*asset));
         addButton_->setVisible(asset && asset->sceneInstantiable);
         favorite_->setVisible(asset != nullptr);
         previewButton_->setEnabled(asset && asset->previewable3d);
         inspectButton_->setEnabled(!inspectionBusy_ && asset && isInspectable(*asset));
+        partsButton_->setEnabled(!inspectionBusy_ && asset && hasParts(*asset));
         favorite_->setEnabled(asset && !asset->id.empty());
         favorite_->setChecked(asset && favorites_.contains(QString::fromStdString(asset->id)));
         updatePlacementButton(asset);
         const bool inspected = asset && asset->id == inspectedId_;
         const bool hasPackageFiles = inspected && !inspection_.files.empty();
+        const bool hasModelParts = inspected && !inspection_.parts.empty();
         detailTabs_->setTabVisible(1, hasPackageFiles);
-        detailTabs_->tabBar()->setVisible(hasPackageFiles);
+        detailTabs_->setTabVisible(2, hasModelParts);
+        detailTabs_->tabBar()->setVisible(hasPackageFiles || hasModelParts);
+        if (hasModelParts && parts_->topLevelItemCount() == 0) populateParts();
         if (hasPackageFiles && packageFiles_->topLevelItemCount() == 0) {
             for (const auto& file : inspection_.files) {
                 const auto fileName = QFileInfo(file.name).fileName();
@@ -889,22 +928,118 @@ private:
         }
     }
 
-    void inspectCookedFile() {
-        const auto* selected = assetFor(results_->currentItem());
-        if (inspectionBusy_ || !selected || !isInspectable(*selected)) {
+    bool hasParts(const WorkspaceAsset& asset) const {
+        if (!asset.projectRuntimeAsset) return asset.path.ends_with(".phlo");
+        return projectParts_ && (asset.typeName == "Animated Model" || asset.typeName == "Static Mesh");
+    }
+
+    void populateParts() {
+        QHash<QString, QTreeWidgetItem*> groups;
+        for (const auto& part : inspection_.parts) {
+            const auto type = QString::fromStdString(part.at("type").get<std::string>());
+            auto* group = groups.value(type);
+            if (!group) {
+                group = new QTreeWidgetItem(parts_, {type});
+                group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
+                group->setIcon(0, workspaceIcon(workspaceIconKind(type)));
+                groups.insert(type, group);
+            }
+            auto* row = new QTreeWidgetItem(group, {QString::fromStdString(part.at("name").get<std::string>())});
+            const auto path = QString::fromStdString(part.value("path", std::string{}));
+            auto detail = QString::fromStdString(part.value("detail", std::string{}));
+            if (!path.isEmpty()) detail += QStringLiteral("\n%1").arg(path);
+            row->setToolTip(0, detail.trimmed());
+            row->setData(0, Qt::UserRole, detail.trimmed());
+            row->setData(0, Qt::UserRole + 1, QString::fromStdString(part.value("preview_path", std::string{})));
+            row->setData(0, Qt::UserRole + 2, QString::fromStdString(part.value("image_key", std::string{})));
+            row->setIcon(0, workspaceIcon(workspaceIconKind(type)));
+        }
+        for (auto* group : groups) {
+            group->setText(0, QStringLiteral("%1 (%2)").arg(group->text(0)).arg(group->childCount()));
+        }
+        auto* first = parts_->topLevelItem(0);
+        if (first->childCount() == 1) {
+            first->setExpanded(true);
+            parts_->setCurrentItem(first->child(0));
+        } else {
+            partDetail_->setPlainText(QStringLiteral("Select a part to see its details."));
+        }
+    }
+
+    void showPart(const QTreeWidgetItem* row) {
+        ++partPreviewRevision_;
+        partImage_->hide();
+        partImage_->clear();
+        partDetail_->setPlainText(row ? row->data(0, Qt::UserRole).toString() : QString{});
+        const auto key = row ? row->data(0, Qt::UserRole + 2).toByteArray() : QByteArray{};
+        if (!key.isEmpty() && projectPartImage_ && currentAssetId() == inspectedId_) {
+            const auto image = projectPartImage_(inspectedId_.c_str(), key.constData());
+            if (image.rgba8 && image.width > 0 && image.width <= 16384 && image.height > 0 && image.height <= 16384) {
+                const QImage source(image.rgba8, image.width, image.height, QImage::Format_RGBA8888);
+                partImage_->setPixmap(QPixmap::fromImage(source.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+                partImage_->show();
+            }
             return;
         }
+        const auto path = row ? row->data(0, Qt::UserRole + 1).toString() : QString{};
+        if (path.isEmpty()) return;
+        auto image = std::make_shared<QImage>();
+        auto* worker = QThread::create([root = projectRoot_, path = path.toStdString(), image] {
+            WorkspaceAsset source;
+            source.id = source.path = path;
+            *image = loadAssetThumbnail(root, source);
+        });
+        connect(worker, &QThread::finished, this, [this, image, revision = partPreviewRevision_] {
+            if (revision != partPreviewRevision_ || image->isNull()) return;
+            partImage_->setPixmap(QPixmap::fromImage(image->scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            partImage_->show();
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
+    }
+
+    void inspectAsset(bool showParts) {
+        const auto* selected = assetFor(results_->currentItem());
+        if (inspectionBusy_ || !selected || !(showParts ? hasParts(*selected) : isInspectable(*selected))) {
+            return;
+        }
+        const auto asset = *selected;
         detailsAction_->setChecked(true);
         inspectionBusy_ = true;
-        inspectedId_ = selected->id;
-        inspection_ = {QStringLiteral("Inspecting cooked file…"), {}};
+        inspectedId_ = asset.id;
+        inspection_ = {QStringLiteral("Inspecting asset…"), {}};
         packageFiles_->clear();
+        parts_->clear();
+        showPart(nullptr);
         showDetails();
 
         auto result = std::make_shared<CookedInspection>();
-        auto* worker = QThread::create([root = projectRoot_, asset = *selected, result] {
+        if (asset.projectRuntimeAsset) {
+            try {
+                auto records = projectParts_(asset);
+                if (records.empty() && asset.previewable3d) {
+                    preview_(asset);
+                    records = projectParts_(asset);
+                }
+                auto parsedParts = nlohmann::json::parse(records, nullptr, false);
+                if (parsedParts.is_array() && std::ranges::all_of(parsedParts, [](const auto& part) {
+                    return part.is_object() && part.contains("type") && part.at("type").is_string()
+                        && part.contains("name") && part.at("name").is_string()
+                        && std::ranges::all_of(std::array{"path", "detail", "image_key"}, [&](const char* field) {
+                            return !part.contains(field) || part.at(field).is_string();
+                        });
+                })) result->parts = std::move(parsedParts);
+                if (result->parts.empty()) result->text = QStringLiteral("This asset has no inspectable parts.");
+            } catch (const std::exception& error) {
+                result->text = QStringLiteral("Asset inspection failed. %1").arg(QString::fromUtf8(error.what()));
+            }
+            finishInspection(std::move(*result), showParts);
+            return;
+        }
+        auto* worker = QThread::create([root = projectRoot_, asset, result] {
             try {
                 const auto report = inspectWorkspaceAsset(root, asset);
+                result->parts = report.value("asset_parts", nlohmann::json::array());
                 const bool archive = report.contains("cooked_archive");
                 const auto& details = report.at(archive ? "cooked_archive" : "cooked_model");
                 result->text = (archive ? QStringLiteral("Cooked archive\n") : QStringLiteral("Cooked model\n")) +
@@ -921,18 +1056,33 @@ private:
                 result->files.clear();
             }
         });
-        connect(worker, &QThread::finished, this, [this, result, revision = catalogRevision_] {
-            inspectionBusy_ = false;
+        connect(worker, &QThread::finished, this, [this, result, showParts, revision = catalogRevision_] {
             if (catalogRevision_ == revision) {
-                inspection_ = std::move(*result);
-            }
-            showDetails();
-            if (currentAssetId() == inspectedId_ && !inspection_.files.empty()) {
-                detailTabs_->setCurrentIndex(1);
+                finishInspection(std::move(*result), showParts);
+            } else {
+                inspectionBusy_ = false;
+                showDetails();
             }
         });
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
         worker->start();
+    }
+
+    void finishInspection(CookedInspection result, bool showParts) {
+        inspectionBusy_ = false;
+        inspection_ = std::move(result);
+        showDetails();
+        if (currentAssetId() != inspectedId_) return;
+        const auto index = showParts && !inspection_.parts.empty() ? 2 : !inspection_.files.empty() ? 1 : 0;
+        detailTabs_->setCurrentIndex(index);
+        if (index == 2 && !partsOpened_) {
+            auto sizes = body_->sizes();
+            const int width = std::max(0, std::min(420 - sizes[2], sizes[1] - 240));
+            sizes[1] -= width;
+            sizes[2] += width;
+            body_->setSizes(sizes);
+            partsOpened_ = true;
+        }
     }
 
     void updatePlacementButton(const WorkspaceAsset* asset) {
@@ -952,6 +1102,8 @@ private:
     std::function<void(const WorkspaceAsset&)> preview_;
     std::function<void(const WorkspaceAsset&)> place_;
     std::function<void(std::string_view)> selectInstances_;
+    std::function<std::string(const WorkspaceAsset&)> projectParts_;
+    std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage_;
     bool viewportPlacement_;
     ContentBrowserLayout presentation_;
     std::vector<WorkspaceAsset> assets_;
@@ -973,6 +1125,7 @@ private:
     QSet<QString> selectedTypes_;
     QPushButton* refresh_ = nullptr;
     QStackedWidget* views_ = nullptr;
+    QSplitter* body_ = nullptr;
     QTreeWidget* results_ = nullptr;
     QListView* tiles_ = nullptr;
     QTabWidget* detailTabs_ = nullptr;
@@ -980,6 +1133,12 @@ private:
     QTreeWidget* packageFiles_ = nullptr;
     QLabel* packageNote_ = nullptr;
     QPushButton* inspectButton_ = nullptr;
+    QPushButton* partsButton_ = nullptr;
+    QTreeWidget* parts_ = nullptr;
+    QLabel* partImage_ = nullptr;
+    QPlainTextEdit* partDetail_ = nullptr;
+    std::uint64_t partPreviewRevision_ = 0;
+    bool partsOpened_ = false;
     QPushButton* previewButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
@@ -1004,11 +1163,14 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
-                             std::function<void(std::string_view)> selectInstances) {
+                             std::function<void(std::string_view)> selectInstances,
+                             std::function<std::string(const WorkspaceAsset&)> projectParts,
+                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage) {
     auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
-                                     viewportPlacement, std::move(selectInstances), dock));
+                                     viewportPlacement, std::move(selectInstances), std::move(projectParts),
+                                     std::move(projectPartImage), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }

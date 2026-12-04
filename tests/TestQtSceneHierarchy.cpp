@@ -186,6 +186,42 @@ bool multiSelection() {
     return true;
 }
 
+bool actorAttachments() {
+    SceneRuntime runtime;
+    std::swap(runtime.objects.front(), runtime.objects.back());
+    qt::SceneHierarchy hierarchy(runtime);
+    QHash<QByteArray, QByteArray> parents{{"prop-torch", "prop-lamp"}, {"prop-lamp", "yard"}};
+    hierarchy.setParentLookup([&parents](const char* id) { return parents.value(id); });
+    hierarchy.setScene(QStringLiteral("Attached actors"));
+    auto& tree = hierarchy.tree();
+    auto* filter = hierarchy.findChild<QLineEdit*>();
+    auto* lamp = objectRow(tree, QStringLiteral("prop-lamp"));
+    auto* torch = objectRow(tree, QStringLiteral("prop-torch"));
+    auto* yard = objectRow(tree, QStringLiteral("yard"));
+    if (!torch || !lamp || !yard || !filter || torch->parent() != lamp || lamp->parent() != yard
+        || lamp->text(1) != QStringLiteral("Mesh")) return false;
+    yard->setExpanded(false);
+    filter->setText(QStringLiteral("torch"));
+    if (yard->isHidden() || lamp->isHidden() || !yard->isExpanded()) return false;
+    filter->clear();
+    if (yard->isExpanded()) return false;
+    hierarchy.selectObject("prop-torch");
+    if (!yard->isExpanded() || hierarchy.selectedObjectIds() != QList<QByteArray>{"prop-torch"}) return false;
+    parents["yard"] = "prop-torch";
+    hierarchy.refresh({"prop-torch"}, true);
+    torch = objectRow(tree, QStringLiteral("prop-torch"));
+    lamp = objectRow(tree, QStringLiteral("prop-lamp"));
+    if (!torch || !lamp || torch->parent() != lamp->parent() || torch->parent()->text(0) != QStringLiteral("Lights")) {
+        return false;
+    }
+    parents["yard"] = "missing";
+    hierarchy.refresh({"prop-torch"});
+    torch = objectRow(tree, QStringLiteral("prop-torch"));
+    lamp = objectRow(tree, QStringLiteral("prop-lamp"));
+    return torch && lamp && torch->parent() == lamp && lamp->parent() == objectRow(tree, QStringLiteral("yard"))
+        && hierarchy.selectedObjectIds() == QList<QByteArray>{"prop-torch"};
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -196,6 +232,10 @@ int main(int argc, char** argv) {
     }
     if (!multiSelection()) {
         std::cerr << "Qt scene hierarchy lost a multi-selection across filtering or refresh.\n";
+        return 1;
+    }
+    if (!actorAttachments()) {
+        std::cerr << "Qt Outliner actor attachments lost a parent, expansion state or selection.\n";
         return 1;
     }
     return 0;

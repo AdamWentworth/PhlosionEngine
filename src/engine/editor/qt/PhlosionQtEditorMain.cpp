@@ -278,6 +278,9 @@ public:
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
+        sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
+        describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
+        partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -336,6 +339,9 @@ public:
     }
 
     void releaseRuntimes() {
+        describeParts_ = nullptr;
+        partImage_ = nullptr;
+        sceneParent_ = nullptr;
         sceneView_ = nullptr;
         sdlGameInput_ = nullptr;
         assetRuntime_.reset();
@@ -343,6 +349,18 @@ public:
     }
 
     IEditorProjectRuntime& runtime() { return *runtime_; }
+    QByteArray sceneParent(const char* id) const {
+        return sceneParent_ ? QByteArray(sceneParent_(runtime_.get(), id)) : QByteArray{};
+    }
+    bool supportsAssetParts() const { return describeParts_ != nullptr; }
+    std::string describeAssetParts(const WorkspaceAsset& asset) const {
+        std::string records;
+        if (describeParts_) describeParts_(runtime_.get(), asset.id.c_str(), &records);
+        return records;
+    }
+    EditorAssetPartImage assetPartImage(const char* id, const char* key) const {
+        return partImage_ ? partImage_(runtime_.get(), id, key) : EditorAssetPartImage{};
+    }
     const EditorSdlGameInputExtension* sdlGameInput() const { return sdlGameInput_; }
     const ProjectModuleCopies& moduleCopies() const { return moduleCopies_; }
     IEditorProjectRuntime& assetPreviewProvider(const WorkspaceAsset& asset) {
@@ -432,6 +450,9 @@ private:
     DynamicLibrary library_;
     DynamicLibrary assetLibrary_;
     const EditorSceneViewExtension* sceneView_ = nullptr;
+    EditorSceneParentFn sceneParent_ = nullptr;
+    DescribeEditorAssetPartsFn describeParts_ = nullptr;
+    EditorAssetPartImageFn partImage_ = nullptr;
     const EditorSdlGameInputExtension* sdlGameInput_ = nullptr;
     std::string descriptorPath_;
     std::string projectRoot_;
@@ -1024,9 +1045,12 @@ public:
         }
         showScene();
         refreshHierarchy(ids, true);
-        if (auto* dock = qobject_cast<QDockWidget*>(hierarchy_->parentWidget())) {
-            dock->show();
-            dock->raise();
+        for (auto* parent = hierarchy_->parentWidget(); parent; parent = parent->parentWidget()) {
+            if (auto* dock = qobject_cast<QDockWidget*>(parent)) {
+                dock->show();
+                dock->raise();
+                break;
+            }
         }
         hierarchy_->tree().setFocus();
     }
@@ -3344,7 +3368,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     window.resize(size);
     window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
 
-    auto* hierarchy = new QDockWidget(QStringLiteral("Hierarchy"), &window);
+    auto* hierarchy = new QDockWidget(QStringLiteral("Outliner"), &window);
     hierarchy->setObjectName(QStringLiteral("HierarchyDock"));
     hierarchy->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* hierarchyPanel = new QWidget(hierarchy);
@@ -3368,6 +3392,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     hierarchyLayout->addWidget(scenePicker);
     auto& runtime = project.runtime();
     auto* sceneHierarchy = new qt::SceneHierarchy(runtime, hierarchyPanel);
+    sceneHierarchy->setParentLookup([&project](const char* id) { return project.sceneParent(id); });
     sceneHierarchy->setScene(QString::fromStdString(startup->displayName));
     hierarchyLayout->addWidget(sceneHierarchy, 1);
     hierarchy->setWidget(hierarchyPanel);
@@ -3469,10 +3494,15 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         sceneWindow->selectStartupObjects(launch.sceneSelection);
     }
     layout->addWidget(viewport, 1);
+    std::function<std::string(const WorkspaceAsset&)> describeParts;
+    if (project.supportsAssetParts()) {
+        describeParts = [&project](const WorkspaceAsset& asset) { return project.describeAssetParts(asset); };
+    }
     auto* assets = qt::addAssetBrowser(window, runtime, descriptor, project.path.parent_path(),
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement,
-        [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); });
+        [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); }, std::move(describeParts),
+        [&project](const char* id, const char* key) { return project.assetPartImage(id, key); });
     sceneWindow->bindAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);
@@ -3490,7 +3520,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* focus = view->addMenu(QStringLiteral("&Focus"));
     window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),
         *viewport);
-    window.addFocusAction(*focus, QStringLiteral("&Hierarchy"), QKeySequence(QStringLiteral("Ctrl+Shift+F7")),
+    window.addFocusAction(*focus, QStringLiteral("&Outliner"), QKeySequence(QStringLiteral("Ctrl+Shift+F7")),
         sceneHierarchy->tree(), hierarchy);
     window.addFocusAction(*focus, QStringLiteral("&Inspector"), QKeySequence(QStringLiteral("Ctrl+Shift+F8")),
         *inspectorScroll, inspectorDock);

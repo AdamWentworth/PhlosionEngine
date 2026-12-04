@@ -44,4 +44,22 @@ bool listModelObjectTextureDependencies(
     std::vector<ModelTextureDependency>& out,
     std::string* outError = nullptr);
 
+struct CookedMaterialTextureBinding {
+    std::string channel;
+    std::string assetId;
+    int width;
+    int height;
+};
+
+struct CookedMaterialSlot {
+    std::vector<CookedMaterialTextureBinding> textures;
+};
+
+// Inspects bindings in the same PHMAT payload used by the runtime, without
+// decoding the images or opening the texture dependencies.
+bool inspectCookedMaterialSlots(const std::vector<std::uint8_t>& bytes,
+    std::vector<CookedMaterialSlot>& slots, std::string* error = nullptr);
+bool inspectCookedJointNames(const std::vector<std::uint8_t>& bytes, std::uint32_t schemaVersion,
+    std::vector<std::string>& joints, std::string* error = nullptr);
+
 } // namespace engine::models

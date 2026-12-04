@@ -241,8 +241,10 @@ Delete Object** to remove it. The imported marker stays available as the
 source for copies. Duplication and deletion use the same scene undo history,
 and saved copies appear in Game Preview and Cook & Play.
 
-The Hierarchy groups objects by the folder paths supplied by the project and
-uses distinct icons for folders, meshes, lights, cameras and other object types.
+The Outliner shows placed actors with distinct icons for meshes, lights,
+cameras, and other object types. Projects can supply both organizational
+folders and actor attachments. Expanding an actor reveals its attached children.
+Widen the Outliner to show the **Type** column.
 Use **Filter scene objects** to find an object by name, stable ID, type, or
 folder. Drag an editable marker or instance onto an existing folder or the
 scene root to move it there. To create a folder, enter a path such as
@@ -250,13 +252,13 @@ scene root to move it there. To create a folder, enter a path such as
 Clear the field and press Enter to move the object to the scene root.
 Folder moves use scene undo and redo and preserve the object's transform.
 
-Ctrl-click objects in Scene or Hierarchy to toggle selection. Shift-click
-in Hierarchy selects a range. Filtering keeps the selection, and the
+Ctrl-click objects in Scene or the Outliner to toggle selection. Shift-click
+in the Outliner selects a range. Filtering keeps the selection, and the
 Inspector shows how many objects are selected. Use **Frame** or **F** in
-Scene or Hierarchy to frame the group. For an object with a source asset, use
-**Browse Source Asset** in the Inspector or Hierarchy context menu, or press
+Scene or the Outliner to frame the group. For an object with a source asset, use
+**Browse Source Asset** in the Inspector or Outliner context menu, or press
 Ctrl+B, to find its catalog entry. With fixture marker copies selected, choose
-**Delete Selected Objects** or press **Delete** in Scene or Hierarchy.
+**Delete Selected Objects** or press **Delete** in Scene or the Outliner.
 One undo restores the whole group.
 
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
@@ -307,6 +309,11 @@ Thumbnails load as tiles come into view and persist in the local project
 workspace across launches. Changing a source file or supplied tile image
 invalidates its cached preview.
 Select an asset and open **Asset details** to read and copy its metadata.
+Choose **Asset Parts** on a model to inspect its mesh, rig, material slots,
+texture bindings, and animation entries. Selecting a material or texture shows
+its available image and source information. Cooked model parts are read from
+the packaged resources. Projects can supply equivalent inspection for their own
+imported models, including a subset of a larger environment.
 **Preview** or double-click opens a supported asset in the same
 native viewport. Use **Back to Scene** to resume editing. **Refresh** scans the
 content mounts in the background while you browse the current catalog. The

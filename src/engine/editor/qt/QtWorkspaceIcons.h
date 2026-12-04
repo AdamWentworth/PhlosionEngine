@@ -7,7 +7,7 @@
 
 namespace engine::editor::qt {
 
-enum class WorkspaceIcon { Folder, Scene, Model, Texture, Material, Light, Camera, Effect, Audio, Animation, Marker, Data };
+enum class WorkspaceIcon { Folder, Scene, Model, Texture, Material, Light, Camera, Effect, Audio, Animation, Skeleton, Marker, Data };
 
 inline WorkspaceIcon workspaceIconKind(const QString& type) {
     const auto name = type.toLower();
@@ -17,7 +17,8 @@ inline WorkspaceIcon workspaceIconKind(const QString& type) {
     if (name.contains(u"material")) return WorkspaceIcon::Material;
     if (name.contains(u"effect") || name.contains(u"vfx")) return WorkspaceIcon::Effect;
     if (name.contains(u"audio") || name.contains(u"sound")) return WorkspaceIcon::Audio;
-    if (name.contains(u"animation") || name.contains(u"skeleton")) return WorkspaceIcon::Animation;
+    if (name.contains(u"skeleton")) return WorkspaceIcon::Skeleton;
+    if (name.contains(u"animation")) return WorkspaceIcon::Animation;
     if (name.contains(u"scene") || name.contains(u"world") || name.contains(u"terrain")) return WorkspaceIcon::Scene;
     if (name.contains(u"marker") || name.contains(u"spawn") || name.contains(u"point")) return WorkspaceIcon::Marker;
     if (name.contains(u"prefab") || name.contains(u"mesh") || name.contains(u"model") || name.contains(u"prop")) {
@@ -90,6 +91,14 @@ inline QIcon workspaceIcon(WorkspaceIcon kind, bool muted = false) {
         pen(QColor(198, 166, 244));
         painter.drawRoundedRect(QRectF(1.5, 3, 13, 10), 1, 1);
         painter.drawPolygon(QPolygonF{{6.5, 5.5}, {10.5, 8}, {6.5, 10.5}});
+        break;
+    case WorkspaceIcon::Skeleton:
+        pen(QColor(198, 166, 244));
+        painter.drawLine(QPointF(8, 4), QPointF(8, 10));
+        painter.drawPolyline(QPolygonF{{3, 13}, {8, 10}, {13, 13}});
+        painter.drawEllipse(QPointF(8, 2.7), 1.3, 1.3);
+        painter.drawEllipse(QPointF(3, 13), 1.1, 1.1);
+        painter.drawEllipse(QPointF(13, 13), 1.1, 1.1);
         break;
     case WorkspaceIcon::Marker:
         pen(QColor(233, 183, 100));

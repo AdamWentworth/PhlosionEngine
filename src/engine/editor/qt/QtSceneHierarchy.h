@@ -26,6 +26,7 @@ public:
     QList<QByteArray> refresh(const QList<QByteArray>& selectedIds, bool reveal = false);
     QList<QByteArray> selectedObjectIds() const;
     void selectObject(const QByteArray& id, bool toggle = false);
+    void setParentLookup(std::function<QByteArray(const char*)> lookup);
     void setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler);
 
 private:
@@ -42,7 +43,8 @@ private:
     QTreeWidgetItem* root_ = nullptr;
     QHash<QByteArray, QTreeWidgetItem*> objects_;
     QHash<QString, QTreeWidgetItem*> folders_;
-    QSet<QString> collapsedFolders_;
+    QSet<QString> collapsedBranches_;
+    std::function<QByteArray(const char*)> parentLookup_;
 };
 
 } // namespace qt

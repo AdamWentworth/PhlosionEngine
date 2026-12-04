@@ -1278,14 +1278,12 @@ bool decodeTextureSet(
     return true;
 }
 
-bool readMaterialBytes(
+bool readMaterialMetadata(
     const std::vector<std::uint8_t>& bytes,
-    const fs::path& materialDirectory,
-    const std::map<std::string, std::uint64_t>& expectedHashes,
     MeshData& out,
+    MaterialTextureReferences& textures,
     std::string* outError) {
     BinaryReader reader(bytes);
-    MaterialTextureReferences textures;
     if (!readVector(
             reader,
             out.submeshBaseColors,
@@ -1406,6 +1404,17 @@ bool readMaterialBytes(
             outError,
             "PHMAT payload has trailing data.");
     }
+    return true;
+}
+
+bool readMaterialBytes(
+    const std::vector<std::uint8_t>& bytes,
+    const fs::path& materialDirectory,
+    const std::map<std::string, std::uint64_t>& expectedHashes,
+    MeshData& out,
+    std::string* outError) {
+    MaterialTextureReferences textures;
+    if (!readMaterialMetadata(bytes, out, textures, outError)) return false;
     return
         decodeTextureSet(
             materialDirectory,
@@ -1504,6 +1513,51 @@ const std::vector<std::uint8_t>* dataChunk(
 }
 
 } // namespace
+
+bool inspectCookedMaterialSlots(const std::vector<std::uint8_t>& bytes,
+    std::vector<CookedMaterialSlot>& slots, std::string* error) {
+    MeshData parameters;
+    MaterialTextureReferences references;
+    if (!readMaterialMetadata(bytes, parameters, references, error)) return false;
+    std::vector<CookedMaterialSlot> result(parameters.submeshBaseColors.size());
+    const std::pair<const char*, const TextureReferenceSet*> channels[]{
+        {"Base color", &references.base}, {"Normal", &references.normal},
+        {"Metallic / roughness", &references.metallicRoughness}, {"Occlusion", &references.occlusion},
+        {"Emissive", &references.emissive}, {"Environment", &references.environment},
+        {"Emission base", &references.emissionBase}
+    };
+    for (const auto& [channel, textures] : channels) {
+        for (std::size_t index = 0; index < std::min(textures->size(), result.size()); ++index) {
+            const auto& texture = (*textures)[index];
+            if (!texture.path.empty()) {
+                result[index].textures.push_back({channel, texture.path, texture.width, texture.height});
+            }
+        }
+    }
+    slots = std::move(result);
+    return true;
+}
+
+bool inspectCookedJointNames(const std::vector<std::uint8_t>& bytes, std::uint32_t schemaVersion,
+    std::vector<std::string>& joints, std::string* error) {
+    MeshData skeleton;
+    if (!readSkeletonBytes(bytes, schemaVersion, skeleton, error)) return false;
+    std::vector<std::string> names;
+    std::set<int> seen;
+    for (const auto& skin : skeleton.skins) {
+        for (const int joint : skin.joints) {
+            if (joint < 0 || static_cast<std::size_t>(joint) >= skeleton.nodesDefault.size()) {
+                return fail(error, "PHSK references an invalid joint node.");
+            }
+            if (!seen.insert(joint).second) continue;
+            const auto index = static_cast<std::size_t>(joint);
+            names.push_back(index < skeleton.nodeNames.size() && !skeleton.nodeNames[index].empty()
+                ? skeleton.nodeNames[index] : "Joint " + std::to_string(index));
+        }
+    }
+    joints = std::move(names);
+    return true;
+}
 
 std::string objectPathForModel(
     const std::string& sourceModelPath,

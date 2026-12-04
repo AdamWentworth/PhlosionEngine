@@ -101,6 +101,13 @@ int main() {
         engine::assets::phlosion::CookedModelPackage package;
         require(engine::assets::phlosion::loadCookedModelPackage(object, package, &error), error);
         require(package.vertexCount == 3 && package.animationCount == 1, "Graph validation disagrees");
+        const auto* materials = engine::assets::phrc::findChunk(package.materials, "DATA");
+        std::vector<CookedMaterialSlot> slots;
+        require(materials && inspectCookedMaterialSlots(materials->bytes, slots, &error) && slots.size() == 1
+            && slots.front().textures.size() == 2 && slots.front().textures[0].channel == "Base color"
+            && slots.front().textures[1].channel == "Emission base"
+            && slots.front().textures[0].assetId != slots.front().textures[1].assetId,
+            "Model inspection lost a texture binding or its distinct semantic identity");
         std::vector<ModelTextureDependency> dependencies;
         require(listModelObjectTextureDependencies(object, dependencies, &error) &&
             dependencies.size() == 2, "Texture dependencies were lost");
