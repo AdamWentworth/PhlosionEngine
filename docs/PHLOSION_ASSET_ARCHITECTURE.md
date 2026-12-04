@@ -28,6 +28,12 @@ runtime and editor on all three native graphics APIs. Static v1 has one geometry
 level and no skinning, LODs, compression, material payloads or dependencies.
 Slots are labels that consumers bind. Importers, a cook CLI, production
 Model/cache migration and the remaining typed formats are still separate work.
+Forge imports static glTF scenes into the existing cooked Model format. The
+root prefab records relative source files, their byte counts, and hashes.
+Project mounts hold the cooked output under **Imported**. Read-only libraries
+and workspace drafts use their existing boundaries.
+[Static model import](DEVELOPMENT.md#import-a-static-model)
+
 See [verification](VERIFICATION.md) for evidence and coverage limits.
 
 ## Decision

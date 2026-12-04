@@ -766,6 +766,13 @@ if (PHLOSION_BUILD_EDITOR)
 endif()
 
 if (PHLOSION_BUILD_EDITOR OR PHLOSION_BUILD_QT_EDITOR_PROTOTYPE OR PHLOSION_BUILD_EDITOR_TOOLS)
+    add_library(engine_static_model_import STATIC src/engine/editor/StaticModelImport.cpp)
+    target_link_libraries(engine_static_model_import PUBLIC engine_editor_core PRIVATE engine_render)
+    phlosion_apply_settings(engine_static_model_import)
+    add_executable(PhlosionForge src/engine/editor/PhlosionForgeMain.cpp)
+    target_link_libraries(PhlosionForge PRIVATE engine_static_model_import)
+    phlosion_apply_settings(PhlosionForge)
+
     add_executable(PhlosionSceneEdit src/engine/editor/PhlosionSceneEditMain.cpp)
     target_link_libraries(PhlosionSceneEdit PRIVATE engine_editor_core)
     target_compile_definitions(PhlosionSceneEdit PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
@@ -813,7 +820,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtSceneSourceMonitor.cpp
         src/engine/editor/qt/QtSdlGameInput.cpp
     )
-    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_models_core engine_sdl_replay Qt6::Widgets SDL2::SDL2 KTX::ktx)
+    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_models_core engine_models_editor engine_static_model_import engine_sdl_replay Qt6::Widgets SDL2::SDL2 KTX::ktx)
     qt6_add_resources(PhlosionQtEditor project_picker_branding
         PREFIX "/phlosion/branding"
         BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/editor/branding"
@@ -840,7 +847,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
                 "$<TARGET_FILE_DIR:PhlosionQtEditor>/platforms"
             VERBATIM
         )
-        install(TARGETS PhlosionQtEditor PhlosionSceneEdit RUNTIME DESTINATION "." COMPONENT QtEditor)
+        install(TARGETS PhlosionQtEditor PhlosionSceneEdit PhlosionForge RUNTIME DESTINATION "." COMPONENT QtEditor)
         install(DIRECTORY "$<TARGET_FILE_DIR:PhlosionQtEditor>/" DESTINATION "." COMPONENT QtEditor
             FILES_MATCHING PATTERN "*.dll")
     else()
@@ -849,8 +856,8 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         if (NOT CMAKE_CROSSCOMPILING)
             set(_phlosion_qt_install_bin "${CMAKE_INSTALL_BINDIR}")
             file(RELATIVE_PATH _phlosion_qt_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
-            set_property(TARGET PhlosionQtEditor PROPERTY INSTALL_RPATH "$ORIGIN/${_phlosion_qt_library_path}")
-            install(TARGETS PhlosionQtEditor PhlosionSceneEdit
+            set_property(TARGET PhlosionQtEditor PhlosionForge PROPERTY INSTALL_RPATH "$ORIGIN/${_phlosion_qt_library_path}")
+            install(TARGETS PhlosionQtEditor PhlosionSceneEdit PhlosionForge
                 RUNTIME DESTINATION "${_phlosion_qt_install_bin}" COMPONENT QtEditor)
             qt6_import_plugins(PhlosionQtEditor NO_DEFAULT INCLUDE Qt6::QXcbIntegrationPlugin Qt6::QOffscreenIntegrationPlugin)
             qt6_generate_deploy_script(TARGET PhlosionQtEditor OUTPUT_SCRIPT _phlosion_qt_deploy CONTENT [=[
@@ -916,7 +923,7 @@ if(TARGET PhlosionEditor)
     add_dependencies(PhlosionEditor PhlosionModelRuntime PhlosionModelPreviewPlugin)
 endif()
 if(TARGET PhlosionQtEditor)
-    add_dependencies(PhlosionQtEditor PhlosionModelRuntime PhlosionModelPreviewPlugin)
+    add_dependencies(PhlosionQtEditor PhlosionModelRuntime PhlosionModelPreviewPlugin PhlosionForge)
 endif()
 
 if (PHLOSION_BUILD_TESTS)
@@ -1885,6 +1892,13 @@ endif()
 
 if (PHLOSION_BUILD_TESTS)
     include(CTest)
+    if (TARGET engine_static_model_import)
+        add_executable(PhlosionStaticModelImportTests tests/TestStaticModelImport.cpp)
+        target_link_libraries(PhlosionStaticModelImportTests PRIVATE engine_static_model_import)
+        phlosion_apply_settings(PhlosionStaticModelImportTests)
+        add_test(NAME PhlosionStaticModelImportContracts COMMAND PhlosionStaticModelImportTests)
+        set_tests_properties(PhlosionStaticModelImportContracts PROPERTIES TIMEOUT 45)
+    endif()
     add_executable(PhlosionConditionalFileWriteTests tests/TestConditionalFileWrite.cpp)
     target_link_libraries(PhlosionConditionalFileWriteTests PRIVATE Phlosion::Core)
     phlosion_apply_settings(PhlosionConditionalFileWriteTests)
@@ -2139,17 +2153,18 @@ if (PHLOSION_BUILD_TESTS)
             add_dependencies(PhlosionQtProjectToolsTests PhlosionQtRejectedGameplayFixture)
         endif()
         target_link_libraries(PhlosionQtProjectToolsTests PRIVATE
-            Qt6::Widgets engine_editor_core engine_models_core Phlosion::ImageCodecs KTX::ktx)
+            Qt6::Widgets engine_editor_core engine_models_core engine_static_model_import Phlosion::ImageCodecs KTX::ktx)
         target_compile_definitions(PhlosionQtProjectToolsTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
         add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/public_asset_fixture/phlosion.project.json"
             "$<TARGET_FILE:PhlosionQtPlayFixture>" "$<TARGET_FILE:PhlosionQtEditor>")
+        add_test(NAME PhlosionQtStaticModelImport COMMAND PhlosionQtProjectToolsTests --check-static-model-import)
         set(_phlosion_qt_test_platform windows)
         if (TARGET Qt6::QOffscreenIntegrationPlugin)
             set(_phlosion_qt_test_platform offscreen)
         endif()
-        set_tests_properties(PhlosionQtProjectToolsContracts PROPERTIES
+        set_tests_properties(PhlosionQtProjectToolsContracts PhlosionQtStaticModelImport PROPERTIES
             TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_test_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")

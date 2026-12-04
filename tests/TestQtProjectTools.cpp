@@ -766,6 +766,83 @@ bool assetBrowser() {
         !report->findChild<QTreeWidget*>(QStringLiteral("CookedAssetValidationIssues"));
 }
 
+bool importModel() {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) return false;
+    const QDir root(sandbox.path());
+    const auto source = root.filePath(QStringLiteral("preview-prop.gltf"));
+    QFile model(source);
+    if (!model.open(QIODevice::WriteOnly)) return false;
+    const QByteArray positions = QByteArray::fromHex(
+        "0000000000000000000000000000803f0000000000000000000000000000803f00000000");
+    const auto document = QByteArray(R"({
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"scene":0,"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],
+        "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,)")
+        + positions.toBase64() + "\"}]}";
+    if (model.write(document) != document.size()) return false;
+    model.close();
+    const bool nativeDialogs = !QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreDialogPreference = qScopeGuard([nativeDialogs] {
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, !nativeDialogs);
+    });
+    Runtime runtime;
+    ProjectDescriptor descriptor;
+    descriptor.contentMounts.push_back({.id = "project", .root = "content", .assetBrowserExcludePatterns = {}});
+    qt::ProjectWindow window(root.filePath(QStringLiteral("phlosion.project.json")), QStringLiteral("Import Fixture"),
+        {root.filePath(QStringLiteral("state")), {}, {}}, false);
+    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {});
+    auto* import = dock->findChild<QPushButton*>(QStringLiteral("ImportStaticModel"));
+    auto* catalog = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
+    if (!import || !catalog || !import->isEnabled()) return false;
+
+    bool choseSource = false;
+    bool choseTarget = false;
+    QTimer driveDialogs;
+    QObject::connect(&driveDialogs, &QTimer::timeout, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (auto* sourceDialog = qobject_cast<QFileDialog*>(dialog)) {
+            if (choseSource) return;
+            sourceDialog->setDirectory(root);
+            sourceDialog->selectFile(source);
+            choseSource = QMetaObject::invokeMethod(sourceDialog, "accept");
+        } else if (dialog && !choseTarget) {
+            const auto* id = dialog->findChild<QLineEdit*>(QStringLiteral("StaticModelImportId"));
+            if (!id || id->text() != QStringLiteral("preview-prop")) return;
+            choseTarget = true;
+            dialog->accept();
+        }
+    });
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &window, [] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    driveDialogs.start(10);
+    timeout.start(5000);
+    import->click();
+    driveDialogs.stop();
+    timeout.stop();
+    if (!choseSource || !choseTarget) return false;
+
+    QEventLoop wait;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+        if (catalog->currentItem()) wait.quit();
+    });
+    QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+    poll.start(10);
+    wait.exec();
+    return import->isEnabled() && catalog->currentItem() &&
+        catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive) &&
+        std::ranges::any_of(qt::assetBrowserAssets(*dock), [](const WorkspaceAsset& asset) {
+            return asset.typeName == "Static Mesh" && asset.path.starts_with("content/Imported/objects/");
+        });
+}
+
 bool commands() {
     Runtime runtime;
     QMainWindow window;
@@ -1789,6 +1866,11 @@ bool sceneSelectionSets(const QString& fixture) {
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    if (app.arguments().size() == 2 && app.arguments().at(1) == QStringLiteral("--check-static-model-import")) {
+        if (importModel()) return 0;
+        std::cerr << "Qt static model import did not select the published asset.\n";
+        return 1;
+    }
     if (!commands()) {
         std::cerr << "Qt project command fields, confirmation, or catalog refresh failed.\n";
         return 1;

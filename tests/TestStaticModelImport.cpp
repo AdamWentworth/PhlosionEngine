@@ -1,0 +1,144 @@
+#include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/StaticModelImport.h"
+
+#include "gltf_import/GltfImportTestSupport.h"
+#include "gltf_import/GltfTextureFixtures.h"
+
+#include <nlohmann/json.hpp>
+
+#include <bit>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+
+namespace {
+using namespace engine::editor;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+void require(bool condition, const std::string& message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string read(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    require(in.good(), "Could not read " + file.string());
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+json sceneDocument() {
+    return json::parse(R"({
+        "asset":{"version":"2.0"},
+        "scene":0,
+        "scenes":[{"nodes":[0,1]}],
+        "nodes":[{"mesh":0,"translation":[3,2,1],"scale":[-2,1,1]},
+                 {"mesh":0,"translation":[5,2,1]}],
+        "meshes":[{"primitives":[{"material":0,"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}}]}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[0.5,0.75,1,1],
+                       "metallicFactor":0,"roughnessFactor":0.8}}],
+        "images":[{"uri":"base.png"}],
+        "textures":[{"source":0}],
+        "buffers":[{"uri":"triangle.bin","byteLength":96}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},
+                       {"buffer":0,"byteOffset":36,"byteLength":36},
+                       {"buffer":0,"byteOffset":72,"byteLength":24}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+                     {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}]
+    })");
+}
+
+void createInputs(const gltf_import_contract::FixtureDirectory& fixture) {
+    const std::array floats{
+        0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f,
+        0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+        0.f, 0.f, 1.f, 0.f, 0.f, 1.f
+    };
+    std::vector<std::uint8_t> bytes;
+    for (const float value : floats) {
+        const auto bits = std::bit_cast<std::uint32_t>(value);
+        for (unsigned shift = 0; shift < 32; shift += 8) {
+            bytes.push_back(static_cast<std::uint8_t>(bits >> shift));
+        }
+    }
+    require(fixture.writeBytes("triangle.bin", bytes) &&
+            fixture.writeBytes("base.png", gltf_texture_contract::kPngCBytes) &&
+            fixture.writeText("triangle.gltf", sceneDocument().dump()), "Could not prepare the test model.");
+    auto blend = sceneDocument();
+    blend["materials"][0]["alphaMode"] = "BLEND";
+    require(fixture.writeText("blend.gltf", blend.dump()), "Could not prepare the unsupported test model.");
+}
+
+void verify() {
+    gltf_import_contract::FixtureDirectory fixture("static-model-import");
+    require(fixture.ready(), fixture.error());
+    createInputs(fixture);
+    const auto project = fixture.path() / "first-project";
+    const auto repeat = fixture.path() / "relocated-project";
+    fs::create_directories(project);
+    fs::create_directories(repeat);
+    ProjectDescriptor descriptor;
+    descriptor.contentMounts = {{.id = "project", .root = "content", .assetBrowserExcludePatterns = {}},
+        {.id = "library", .root = "library", .assetBrowserExcludePatterns = {}, .required = false}};
+    const AssetBrowserSources sources{.workspace = "Drafts", .libraryMounts = {"library"}};
+    require(staticModelImportMounts(descriptor, sources) == std::vector<std::string>{"project"} &&
+            suggestStaticModelImportId("  Sluice Gate_002  ") == "sluice-gate-002", "Incorrect import choices.");
+
+    StaticModelImportResult result;
+    std::string error;
+    const auto inputs = fixture.file("triangle.gltf");
+    require(importStaticModel(project, descriptor, sources, "project", "inspection-prop", inputs, result, &error), error);
+    require(result.assetPath.starts_with("content/Imported/objects/") && result.vertices == 6 &&
+            result.triangles == 2 && result.bytes.textureCount == 1, "Incorrect static import report.");
+    const auto path = project / result.assetPath;
+    const auto accepted = read(path);
+    engine::models::MeshData mesh;
+    require(engine::models::loadModelObject(path.string(), mesh, &error), error);
+    require(mesh.boundsMin == glm::vec3(1, 2, 1) && mesh.boundsMax == glm::vec3(6, 3, 1) &&
+            mesh.indices == std::vector<std::uint32_t>{0, 1, 2, 3, 5, 4},
+            "Baked transforms or mirrored winding changed. Min " + gltf_import_contract::vecText(mesh.boundsMin) +
+            ", max " + gltf_import_contract::vecText(mesh.boundsMax) + ", indices " + json(mesh.indices).dump());
+    require(mesh.hasVertexColor && mesh.vertices.front().color == glm::vec4(0.5f, 0.75f, 1.f, 1.f) &&
+            mesh.vertices.front().normal == glm::vec3(0, 0, 1) && mesh.vertices.front().tangent.w == -1,
+            "Vertex color or transformed normal basis changed.");
+    require(mesh.submeshBaseTextures.size() == 2 &&
+            mesh.submeshBaseTextures.front().rgba == gltf_texture_contract::kPngCFixture.rgba &&
+            mesh.submeshRoughnessFactor.front() == 0.8f, "Cooked PBR inputs changed.");
+
+    auto catalog = discoverCookedAssets(project, descriptor, sources);
+    const auto imported = std::ranges::find(catalog, result.assetPath, &WorkspaceAsset::id);
+    require(imported != catalog.end() && imported->typeName == "Static Mesh", "Imported model missing from the catalog.");
+    const auto model = inspectWorkspaceAsset(project, *imported).at("cooked_model");
+    const auto& provenance = model.at("import_sources");
+    require(provenance.size() == 3 && provenance[0].at("path") == "base.png" &&
+            provenance[1].at("path") == "triangle.bin" && provenance[2].at("path") == "triangle.gltf",
+            "Source provenance includes missing or host-specific paths.");
+    require(model.at("material_references").at(0).at("status") == "verified", "Cooked texture failed inspection.");
+
+    StaticModelImportResult second;
+    require(importStaticModel(repeat, descriptor, sources, "project", "inspection-prop", inputs, second, &error), error);
+    require(second.assetPath == result.assetPath && read(repeat / second.assetPath) == accepted,
+        "A second project path changed the cook bytes.");
+    second.assetPath = "unchanged";
+    require(!importStaticModel(project, descriptor, sources, "project", "inspection-prop", inputs, second, &error) &&
+            second.assetPath == "unchanged" && error.find("already exists") != std::string::npos &&
+            read(path) == accepted, "A duplicate import replaced the accepted model.");
+    require(!importStaticModel(project, descriptor, sources, "library", "candidate", inputs, second, &error) &&
+            !fs::exists(project / "library"), "The importer wrote into a shared library.");
+    require(!importStaticModel(project, descriptor, sources, "project", "../candidate", inputs, second, &error),
+            "The importer accepted a nonportable asset ID.");
+    require(!importStaticModel(project, descriptor, sources, "project", "blend", fixture.file("blend.gltf"), second, &error) &&
+            error.find("alpha-cutout") != std::string::npos, "Unsupported blend material was accepted.");
+}
+
+} // namespace
+
+int main() {
+    try {
+        verify();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

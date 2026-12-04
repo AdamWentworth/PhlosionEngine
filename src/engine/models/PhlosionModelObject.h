@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,17 @@ struct ModelCookStats {
     std::uint32_t textureCount = 0u;
 };
 
+struct ModelCookSource {
+    std::string path;
+    std::uint64_t bytes = 0;
+    std::uint64_t contentHash = 0;
+};
+
+struct ModelCookOptions {
+    std::span<const ModelCookSource> sources{};
+    bool replaceExisting = true;
+};
+
 std::string objectPathForModel(
     const std::string& sourceModelPath,
     const std::string& cookedRoot = kCookedRoot);
@@ -28,6 +40,15 @@ bool cookModelObject(
     const engine::models::MeshData& source,
     const std::string& cookedRoot,
     std::string_view prefabKind,
+    ModelCookStats& outStats,
+    std::string* outError = nullptr);
+
+bool cookModelObject(
+    const std::string& sourceModelPath,
+    const MeshData& source,
+    const std::string& cookedRoot,
+    std::string_view prefabKind,
+    const ModelCookOptions& options,
     ModelCookStats& outStats,
     std::string* outError = nullptr);
 

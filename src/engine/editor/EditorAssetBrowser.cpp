@@ -344,6 +344,9 @@ std::optional<PrefabMetadata> inspectCookedPrefab(
 
 CookedAssetType cookedPrefabAssetType(
     std::string_view kind) {
+    if (kind == "Static Mesh") {
+        return CookedAssetType{"Static Mesh", "Meshes", 2};
+    }
     if (kind == "Character" ||
         kind == "CharacterPrefab") {
         return CookedAssetType{
@@ -810,6 +813,9 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
         {"clips", std::move(clips)}, {"dependencies", describeDependencies(package.root.dependencies)},
         {"material_references", inspectMaterialReferences(projectRoot, path.parent_path(), package.materials.dependencies)}
     };
+    if (const auto imported = manifest.find("import_sources"); imported != manifest.end() && imported->is_array()) {
+        result["cooked_model"]["import_sources"] = *imported;
+    }
     result["asset_parts"] = describeModelParts(asset, package, manifest.at("resources"),
         result["cooked_model"]["material_references"]);
     return result;

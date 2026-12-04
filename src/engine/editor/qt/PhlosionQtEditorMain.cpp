@@ -16,6 +16,7 @@
 #include "engine/render/VulkanRenderBackend.h"
 #include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
+#include "engine/editor/ModelPreviewRuntime.h"
 #include "QtAssetPreview.h"
 #include "QtViewportImageComparison.h"
 #include "QtAutomationMetrics.h"
@@ -348,6 +349,7 @@ public:
         sceneParent_ = nullptr;
         sceneView_ = nullptr;
         sdlGameInput_ = nullptr;
+        importedModelPreview_.reset();
         assetRuntime_.reset();
         runtime_.reset();
     }
@@ -368,9 +370,19 @@ public:
     const EditorSdlGameInputExtension* sdlGameInput() const { return sdlGameInput_; }
     const ProjectModuleCopies& moduleCopies() const { return moduleCopies_; }
     IEditorProjectRuntime& assetPreviewProvider(const WorkspaceAsset& asset) {
+        if (!asset.projectRuntimeAsset && asset.typeName == "Static Mesh") {
+            if (!importedModelPreview_) {
+                auto preview = std::make_unique<ModelPreviewRuntime>();
+                std::string error;
+                if (!preview->open({}, &error)) throw std::runtime_error(error);
+                importedModelPreview_ = std::move(preview);
+            }
+            return *importedModelPreview_;
+        }
         return asset.projectRuntimeAsset || !assetRuntime_ ? *runtime_ : *assetRuntime_;
     }
     EditorAssetPreviewSoundFn assetPreviewSoundProvider(const IEditorProjectRuntime& preview) const {
+        if (&preview == importedModelPreview_.get()) return nullptr;
         const auto& library = &preview == runtime_.get() ? library_ : assetLibrary_;
         return library.function<EditorAssetPreviewSoundFn>(kEditorAssetPreviewSoundSymbol);
     }
@@ -470,6 +482,7 @@ private:
     std::string scenePath_;
     EditorProjectRuntimePtr runtime_{nullptr, nullptr};
     EditorProjectRuntimePtr assetRuntime_{nullptr, nullptr};
+    std::unique_ptr<ModelPreviewRuntime> importedModelPreview_;
 };
 
 struct TransformChannel {

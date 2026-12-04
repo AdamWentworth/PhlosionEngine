@@ -4,18 +4,22 @@
 #include "QtWorkspaceIcons.h"
 
 #include "engine/editor/EditorAssetBrowser.h"
+#include "engine/editor/StaticModelImport.h"
 
 #include <nlohmann/json.hpp>
 #include <QActionGroup>
 #include <QtAlgorithms>
 #include <QApplication>
 #include <QCache>
+#include <QComboBox>
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDrag>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -275,6 +279,16 @@ public:
             QKeySequence(Qt::ALT | Qt::Key_Up), [this] { openFolder(parentFolder(category_)); });
         breadcrumbs_ = new QHBoxLayout;
         navigation->addLayout(breadcrumbs_, 1);
+        auto* import = new QPushButton(QStringLiteral("Import…"), this);
+        import->setObjectName(QStringLiteral("ImportStaticModel"));
+        import->setAccessibleName(QStringLiteral("Import Static Model"));
+        const auto importMounts = staticModelImportMounts(descriptor_, sourceConfig_);
+        import->setEnabled(!importMounts.empty());
+        if (importMounts.empty()) import->setToolTip(QStringLiteral("This project has no project content mount."));
+        connect(import, &QPushButton::clicked, this, [this, import, importMounts] {
+            importStaticModelDialog(*import, importMounts);
+        });
+        navigation->addWidget(import);
         refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
         refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
         navigation->addWidget(refresh_);
@@ -615,6 +629,9 @@ public:
             refresh_->setEnabled(true);
             if (result->error.isEmpty()) {
                 reload(std::move(result->assets));
+                if (!importedAssetToReveal_.empty() && reveal(importedAssetToReveal_)) {
+                    importedAssetToReveal_.clear();
+                }
             } else {
                 window_.statusBar()->showMessage(QStringLiteral("Could not refresh cooked assets. %1").arg(result->error), 8000);
             }
@@ -672,6 +689,68 @@ public:
     }
 
 private:
+    void importStaticModelDialog(QPushButton& button, const std::vector<std::string>& mounts) {
+        const auto source = QFileDialog::getOpenFileName(this, QStringLiteral("Import Static Model"), {},
+            QStringLiteral("glTF models (*.gltf *.glb)"));
+        if (source.isEmpty()) return;
+
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Import Static Model"));
+        auto* form = new QFormLayout(&dialog);
+        auto* assetId = new QLineEdit(QString::fromStdString(
+            suggestStaticModelImportId(QFileInfo(source).completeBaseName().toStdString())), &dialog);
+        assetId->setObjectName(QStringLiteral("StaticModelImportId"));
+        auto* destination = new QComboBox(&dialog);
+        destination->setObjectName(QStringLiteral("StaticModelImportMount"));
+        for (const auto& mount : mounts) destination->addItem(QString::fromStdString(mount));
+        const auto selected = assetFor(results_->currentItem());
+        if (selected && selected->origin == AssetOrigin::Project) {
+            const auto contentMount = std::ranges::find(selected->properties, "Content mount", &WorkspaceProperty::name);
+            if (contentMount != selected->properties.end()) destination->setCurrentText(QString::fromStdString(contentMount->value));
+        }
+        form->addRow(QStringLiteral("Asset ID"), assetId);
+        form->addRow(QStringLiteral("Project content mount"), destination);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        auto* confirm = buttons->button(QDialogButtonBox::Ok);
+        confirm->setText(QStringLiteral("Import"));
+        confirm->setEnabled(!assetId->text().trimmed().isEmpty());
+        connect(assetId, &QLineEdit::textChanged, confirm, [confirm](const QString& value) {
+            confirm->setEnabled(!value.trimmed().isEmpty());
+        });
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        assetId->selectAll();
+        assetId->setFocus();
+        if (dialog.exec() != QDialog::Accepted) return;
+        startModelImport(button, QFileInfo(source).filesystemFilePath(), destination->currentText().toStdString(),
+                         assetId->text().trimmed().toStdString());
+    }
+
+    void startModelImport(QPushButton& button, std::filesystem::path source, std::string mount, std::string id) {
+        button.setEnabled(false);
+        button.setText(QStringLiteral("Importing…"));
+        auto result = std::make_shared<StaticModelImportResult>();
+        auto error = std::make_shared<std::string>();
+        auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, sources = sourceConfig_,
+                source = std::move(source), mount = std::move(mount), id = std::move(id), result, error] {
+            importStaticModel(root, descriptor, sources, mount, id, source, *result, error.get());
+        });
+        connect(worker, &QThread::finished, this, [this, &button, result, error] {
+            button.setEnabled(true);
+            button.setText(QStringLiteral("Import…"));
+            if (!error->empty()) {
+                window_.statusBar()->showMessage(QStringLiteral("Model import failed. %1").arg(QString::fromStdString(*error)), 15000);
+                return;
+            }
+            importedAssetToReveal_ = result->assetPath;
+            window_.statusBar()->showMessage(QStringLiteral("Imported %1.").arg(QString::fromStdString(result->assetPath)), 8000);
+            rescan();
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
+    }
+
     void startCookedAssetValidation(QAction& action) {
         action.setEnabled(false);
         window_.statusBar()->showMessage(QStringLiteral("Validating cooked assets…"));
@@ -1509,6 +1588,7 @@ private:
     bool inspectionBusy_ = false;
     bool scanning_ = false;
     bool rescanRequested_ = false;
+    std::string importedAssetToReveal_;
     bool placementEnabled_ = true;
     bool usageRefreshPending_ = false;
 };

@@ -559,6 +559,27 @@ available. **Details** includes the complete archive or model report.
 Inspection runs in the background. **Refresh** rescans mounted assets and
 retains the selected asset when it is still listed.
 
+### Import a static model
+
+Use **Import** in the Content Browser to choose a glTF or GLB file, an asset ID,
+and a project content mount. Forge cooks the model into that mount's
+**Imported** folder and selects the asset when the catalog refreshes. Use
+**Preview** to view it in the native viewport and **Inspect Cooked File** to
+check its resource and source hashes. The import copies no source documents
+into the cooked mount. Existing asset IDs require a different name.
+
+The static importer bakes scene node transforms, preserves vertex colors and
+ordinary opaque or alpha-cutout PBR materials, and cooks their texture maps
+to KTX2. Use the project's authoring rules to place the imported asset in a
+published scene. Skinning, animation, blend materials and extensions outside
+the documented glTF subset need a source-specific import path.
+
+The same import is available in the terminal.
+
+    PhlosionForge import-static --project=<descriptor> --mount=<mount-id> --source=<prop.gltf> --asset-id=<id>
+
+### Validate cooked assets
+
 Choose **Content Browser > Settings > Validate Cooked Assets** before sharing
 a build. Validation checks required content mounts and cataloged project and
 library archives and models. It

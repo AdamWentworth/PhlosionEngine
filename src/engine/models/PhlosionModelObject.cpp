@@ -204,6 +204,7 @@ struct StagingDirectoryCleanup {
 bool publishDirectoryAtomically(
     const fs::path& staging,
     const fs::path& destination,
+    bool replaceExisting,
     std::string* outError) {
     const auto nonce = std::chrono::high_resolution_clock::now()
         .time_since_epoch().count();
@@ -218,6 +219,9 @@ bool publishDirectoryAtomically(
                 errorCode.message());
     }
     if (hadExisting) {
+        if (!replaceExisting) {
+            return fail(outError, "A cooked asset already exists at " + destination.generic_string() + ".");
+        }
         if (!fs::is_directory(destination, errorCode) || errorCode) {
             return fail(
                 outError,
@@ -1585,6 +1589,17 @@ bool cookModelObject(
     std::string_view prefabKind,
     ModelCookStats& outStats,
     std::string* outError) {
+    return cookModelObject(sourceModelPath, source, cookedRoot, prefabKind, {}, outStats, outError);
+}
+
+bool cookModelObject(
+    const std::string& sourceModelPath,
+    const MeshData& source,
+    const std::string& cookedRoot,
+    std::string_view prefabKind,
+    const ModelCookOptions& options,
+    ModelCookStats& outStats,
+    std::string* outError) {
     outStats = ModelCookStats{};
     if (prefabKind.empty()) {
         return fail(outError, "PHLO prefab kind must not be empty.");
@@ -1609,7 +1624,7 @@ bool cookModelObject(
             "Could not create Phlosion object staging directory: " +
                 errorCode.message());
     }
-    if (fs::exists(sourceModelPath, errorCode) && !errorCode) {
+    if (options.sources.empty() && fs::exists(sourceModelPath, errorCode) && !errorCode) {
         outStats.sourceBytes =
             static_cast<std::uint64_t>(
                 fs::file_size(sourceModelPath, errorCode));
@@ -1944,6 +1959,15 @@ bool cookModelObject(
         {"animations", resources[2].path},
         {"materials", resources[3].path}};
     phloManifest["counts"] = counts;
+    if (!options.sources.empty()) {
+        auto inputs = nlohmann::json::array();
+        for (const auto& entry : options.sources) {
+            inputs.push_back({{"path", entry.path}, {"bytes", entry.bytes},
+                              {"content_hash", lowerHex64(entry.contentHash)}});
+            outStats.sourceBytes += entry.bytes;
+        }
+        phloManifest["import_sources"] = std::move(inputs);
+    }
 
     Document phlo;
     phlo.magic = engine::assets::phrc::magic("PHLO");
@@ -1981,6 +2005,7 @@ bool cookModelObject(
     if (!publishDirectoryAtomically(
             directory,
             targetDirectory,
+            options.replaceExisting,
             outError)) {
         return false;
     }
