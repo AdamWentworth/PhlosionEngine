@@ -452,6 +452,33 @@ installation, standalone runtime packaging, audio, input, and the engine and
 asset loading contracts. An invalid authored scene now returns a load
 diagnostic and the workspace can recover to its startup scene.
 
+### Outskirt Stand on ADAM-GPU
+
+The December 4 authoring check used an isolated copy of PokémonCyberpunk's
+Outskirt Stand on Windows with an RTX 2060 SUPER. It used the existing staged
+game modules, prepared scene, and two models from the shared cooked library.
+The engine and Qt tools were rebuilt on the worker.
+
+The Content Browser flags unavailable required content folders and lists raw
+glTF and GLB candidates in the Asset Workspace for direct review. The station
+opened with 49 layout objects. Forge reviewed a fuel-pump model
+from the station's prepared GLB, imported it, and reimported it with the same
+asset and material IDs. The prior version's guard rejected a repeated save.
+The original and revised models rendered on both Windows backends. A separate
+Forge check preserved Unicode source and sidecar names in its report.
+
+The Qt editor applied a guarded station marker placement, rejected its stale
+plan, and saved a move through undo, redo, and reopening. A relocated copy of
+the existing 1,779-file review build passed inventory verification with the
+saved layout and entered the trainer battle on both backends. The regular and
+shiny library model previews rendered distinctly in Qt. The isolated layout
+and imported model were kept outside the game checkout.
+
+The local MCP bridge prepared a placement for the authored station. Qt rejected
+it after an existing object moved and accepted a refreshed plan. The guard
+compares the saved transforms and visibility as well as the existing IDs.
+[Outskirt Stand on ADAM-GPU](EDITOR_PERFORMANCE.md#outskirt-stand-on-adam-gpu)
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.

@@ -15,6 +15,10 @@ reach its first viewport present. Hover over that result to see scene load and
 prewarm times. Bounded runs with `--metrics-output` include each presented scene
 change in `capture.scene_opens`, with its one-based frame number.
 
+After Play starts the Game preview, the Performance dock shows its latest
+preparation time. Hover for initialization and scenario selection. Exports
+include the scene, scenario, and both timings under `last_game_preparation`.
+
 **Record 30 Seconds** skips two seconds of warmup, then records presented
 frames. Reports contain the project, scene, view, renderer, drawable size,
 starting camera and layout, plus timing summaries and individual frames.
@@ -71,6 +75,33 @@ preparation, and end at the first submitted Game frame.
 
 The main project plugin's open call accounted for most of project opening.
 Game preview setup itself took 0.10–0.14 ms in these runs.
+
+### Outskirt Stand on ADAM-GPU
+
+The December 4 Windows runs used an RTX 2060 SUPER, a warm shader cache, and
+a hidden 1280 × 720 viewport on the isolated station project. The Game preview
+used the exploration scenario at spawn with fixed 60 Hz simulation and audio
+output disabled. Each case ran twice, with two seconds of warmup and eight
+seconds of recorded presents. The Scene view and Game used the same project
+layout and renderer settings.
+
+| Renderer | View | Median first present (s) | Frame p95 range (ms) |
+| --- | --- | ---: | ---: |
+| Direct3D 12 | Scene | 7.44 | 10.96–11.11 |
+| Direct3D 12 | Game | 17.69 | 13.66–14.66 |
+| Vulkan | Scene | 6.82 | 12.41–12.58 |
+| Vulkan | Game | 15.14 | 9.63–9.67 |
+
+A same-scene reload reached its first present in 5.46 seconds on D3D12 and
+4.96 seconds on Vulkan in one run each. The project plugin spent about four
+seconds opening the scene. Its first-Play traces reported 4.72–4.87 seconds
+constructing the encounter. Prewarm took 4.68–7.40 seconds on D3D12 and
+4.38–4.49 seconds on Vulkan. Frame timings above cover the stationary starting
+area.
+
+A separate recording with the new timing field measured Game initialization
+at 9.46 seconds on D3D12 and 9.11 seconds on Vulkan. Scenario selection
+took under 0.01 ms in both runs.
 
 ## Legacy live viewport statistics
 
