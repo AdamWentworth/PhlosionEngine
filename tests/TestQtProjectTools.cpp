@@ -1022,15 +1022,13 @@ bool cookAndPlay(const QString& descriptor, const QString& fixture) {
 
 bool reviewExport(const QString& descriptor, const QString& fixture) {
     constexpr auto config = R"({"review_export":{"program_environment":"PHLOSION_TEST_REVIEW_PROGRAM",
-        "arguments":["--review-fixture"],"folder_name":"review with spaces","entrypoint":"Launch review.cmd"}})";
+        "arguments":["--review-fixture"],"folder_name":"review with spaces","entrypoint":"Launch review.cmd",
+        "linux_entrypoint":"Launch review.sh"}})";
     if (qt::readReviewExportProgram(config)) {
         return false;
     }
     qputenv("PHLOSION_TEST_REVIEW_PROGRAM", QFile::encodeName(fixture));
     const auto program = qt::readReviewExportProgram(config);
-    const auto platformProgram = qt::readReviewExportProgram(R"({"review_export":{
-        "program_environment":"PHLOSION_TEST_REVIEW_PROGRAM","arguments":[],"folder_name":"review",
-        "entrypoint":"Launch review.cmd","linux_entrypoint":"Launch review.sh"}})");
     qunsetenv("PHLOSION_TEST_REVIEW_PROGRAM");
 
 #ifdef __linux__
@@ -1039,7 +1037,7 @@ bool reviewExport(const QString& descriptor, const QString& fixture) {
     const auto platformEntrypoint = QStringLiteral("Launch review.cmd");
 #endif
     QTemporaryDir root;
-    if (!root.isValid() || !program || !platformProgram || platformProgram->entrypoint != platformEntrypoint) {
+    if (!root.isValid() || !program || program->entrypoint != platformEntrypoint) {
         return false;
     }
     const bool skipNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
@@ -1063,7 +1061,7 @@ bool reviewExport(const QString& descriptor, const QString& fixture) {
     }
     controls.selectScene("fixture/scene");
     const auto package = root.filePath(QStringLiteral("review with spaces"));
-    const auto launch = QDir(package).filePath(QStringLiteral("Launch review.cmd"));
+    const auto launch = QDir(package).filePath(platformEntrypoint);
     const auto record = root.filePath(QStringLiteral("staging.txt"));
     const auto pollExport = [&](const QByteArray& behavior, bool collide = false) {
         bool folderSelected = false;

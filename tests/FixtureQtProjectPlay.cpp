@@ -37,7 +37,12 @@ int main(int argc, char** argv) {
             return 1;
         }
         const auto behavior = engine::env::get("PHLOSION_PLAY_TEST_REVIEW");
-        if (behavior != "missing" && !(std::ofstream(stage / "Launch review.cmd") << "review fixture\n")) {
+#ifdef __linux__
+        constexpr auto entrypoint = "Launch review.sh";
+#else
+        constexpr auto entrypoint = "Launch review.cmd";
+#endif
+        if (behavior != "missing" && !(std::ofstream(stage / entrypoint) << "review fixture\n")) {
             return 1;
         }
         if (behavior == "block") {
