@@ -83,14 +83,8 @@ std::filesystem::path pipelineCachePath(const VkPhysicalDeviceProperties& device
 std::vector<std::uint8_t> readPipelineCache(const VkPhysicalDeviceProperties& device) {
     using namespace engine::render::vulkan_backend;
     if(engine::env::flagEnabled("PHLOSION_DISABLE_VULKAN_PIPELINE_CACHE")) return {};
-    std::ifstream input(pipelineCachePath(device),std::ios::binary|std::ios::ate);
-    if(!input) return {};
-    const auto size=input.tellg();
-    if(size<=0||size>static_cast<std::streamoff>(kMaxPipelineCacheBytes+sizeof(PipelineCacheFileHeader))) return {};
-    std::vector<std::uint8_t> file(static_cast<std::size_t>(size));input.seekg(0);
-    if(!input.read(reinterpret_cast<char*>(file.data()),size)) return {};
-    const auto data=decodePipelineCache(file,device);
-    return {data.begin(),data.end()};
+    std::ifstream input(pipelineCachePath(device), std::ios::binary);
+    return input ? readPipelineCacheFile(input, device) : std::vector<std::uint8_t>{};
 }
 void storePipelineCache(VkDevice device,VkPipelineCache cache,const VkPhysicalDeviceProperties& properties) noexcept {
     using namespace engine::render::vulkan_backend;
@@ -105,12 +99,21 @@ void storePipelineCache(VkDevice device,VkPipelineCache cache,const VkPhysicalDe
         }
         std::vector<std::uint8_t> data(size);
         if(vkGetPipelineCacheData(device,cache,&size,data.data())!=VK_SUCCESS) return;
-        data.resize(size);const auto file=encodePipelineCache(data,properties);if(file.empty()) return;
-        const auto path=pipelineCachePath(properties);std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(),ec);if(ec) return;
-        const auto temporary=path.string()+"."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".tmp";
-        {std::ofstream output(temporary,std::ios::binary);output.write(reinterpret_cast<const char*>(file.data()),static_cast<std::streamsize>(file.size()));
-            output.close();if(!output){std::filesystem::remove(temporary,ec);return;}}
+        data.resize(size);
+        const auto path = pipelineCachePath(properties);
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) return;
+        const auto temporary = path.string() + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+        {
+            std::ofstream output(temporary, std::ios::binary);
+            const bool written = output && writePipelineCacheFile(output, data, properties);
+            output.close();
+            if (!written || !output) {
+                std::filesystem::remove(temporary, ec);
+                return;
+            }
+        }
 #ifdef _WIN32
         const bool replaced=MoveFileExW(std::filesystem::path(temporary).c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
 #else

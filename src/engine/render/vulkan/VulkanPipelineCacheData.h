@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <istream>
+#include <ostream>
 #include <span>
 #include <vector>
 
@@ -24,19 +26,30 @@ inline bool compatiblePipelineCache(std::span<const std::uint8_t> data,const VkP
         header.vendorID==device.vendorID&&header.deviceID==device.deviceID&&
         std::memcmp(header.pipelineCacheUUID,device.pipelineCacheUUID,VK_UUID_SIZE)==0;
 }
-inline std::span<const std::uint8_t> decodePipelineCache(std::span<const std::uint8_t> file,const VkPhysicalDeviceProperties& device) {
-    if(file.size()<sizeof(PipelineCacheFileHeader)||file.size()>kMaxPipelineCacheBytes+sizeof(PipelineCacheFileHeader)) return {};
-    PipelineCacheFileHeader header{};std::memcpy(header.data(),file.data(),sizeof(header));
-    const auto data=file.subspan(sizeof(header));
-    if(header[0]!=kPipelineCacheFileVersion||header[1]!=device.driverVersion||header[2]!=data.size()||
-        header[3]!=pipelineCacheChecksum(data)||!compatiblePipelineCache(data,device)) return {};
+inline std::vector<std::uint8_t> readPipelineCacheFile(std::istream& input,
+    const VkPhysicalDeviceProperties& device) {
+    PipelineCacheFileHeader header{};
+    input.seekg(0, std::ios::end);
+    const auto size = input.tellg();
+    if (size < static_cast<std::streamoff>(sizeof(header) + sizeof(VkPipelineCacheHeaderVersionOne)) ||
+        size > static_cast<std::streamoff>(sizeof(header) + kMaxPipelineCacheBytes)) return {};
+    const auto payloadBytes = static_cast<std::size_t>(size) - sizeof(header);
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(header.data()), sizeof(header)) ||
+        header[0] != kPipelineCacheFileVersion || header[1] != device.driverVersion || header[2] != payloadBytes) return {};
+
+    std::vector<std::uint8_t> data(payloadBytes);
+    if (!input.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size())) ||
+        !compatiblePipelineCache(data, device) || header[3] != pipelineCacheChecksum(data)) return {};
     return data;
 }
-inline std::vector<std::uint8_t> encodePipelineCache(std::span<const std::uint8_t> data,const VkPhysicalDeviceProperties& device) {
-    if(!compatiblePipelineCache(data,device)) return {};
-    const PipelineCacheFileHeader header{kPipelineCacheFileVersion,device.driverVersion,data.size(),pipelineCacheChecksum(data)};
-    std::vector<std::uint8_t> file(sizeof(header)+data.size());
-    std::memcpy(file.data(),header.data(),sizeof(header));std::memcpy(file.data()+sizeof(header),data.data(),data.size());
-    return file;
+
+inline bool writePipelineCacheFile(std::ostream& output, std::span<const std::uint8_t> data,
+    const VkPhysicalDeviceProperties& device) {
+    if (!compatiblePipelineCache(data, device)) return false;
+    const PipelineCacheFileHeader header{kPipelineCacheFileVersion, device.driverVersion, data.size(), pipelineCacheChecksum(data)};
+    output.write(reinterpret_cast<const char*>(header.data()), sizeof(header));
+    return static_cast<bool>(output.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size())));
 }
-}
+
+} // namespace engine::render::vulkan_backend
