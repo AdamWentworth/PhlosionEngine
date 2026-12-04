@@ -133,6 +133,7 @@ struct AssetPreviewLaunch {
     std::optional<int> lighting;
     std::optional<float> time;
     qt::AssetPreviewFraming framing;
+    bool sound = false;
 };
 
 struct LaunchOptions {
@@ -366,6 +367,10 @@ public:
     const ProjectModuleCopies& moduleCopies() const { return moduleCopies_; }
     IEditorProjectRuntime& assetPreviewProvider(const WorkspaceAsset& asset) {
         return asset.projectRuntimeAsset || !assetRuntime_ ? *runtime_ : *assetRuntime_;
+    }
+    EditorAssetPreviewSoundFn assetPreviewSoundProvider(const IEditorProjectRuntime& preview) const {
+        const auto& library = &preview == runtime_.get() ? library_ : assetLibrary_;
+        return library.function<EditorAssetPreviewSoundFn>(kEditorAssetPreviewSoundSymbol);
     }
 
     EditorSceneCameraPose beginSceneView() {
@@ -1287,6 +1292,7 @@ public:
         }
         cancelDrag();
         releasePointer();
+        if (previewRuntime_) closeAssetPreview();
         std::string error;
         const auto path = resolveAssetPreviewPath(project_.path.parent_path(), asset);
         auto& preview = project_.assetPreviewProvider(asset);
@@ -1327,7 +1333,8 @@ public:
         }
         if (assetPreviewPanel_ && inspectorStack_) {
             assetPreviewPanel_->open(preview, QString::fromStdString(asset.displayName),
-                                     startup ? &*startup : nullptr);
+                                     startup ? &*startup : nullptr, project_.assetPreviewSoundProvider(preview),
+                                     launch && launch->sound);
             inspectorStack_->setCurrentWidget(assetPreviewPanel_);
         }
         refreshPlacementControls();
@@ -3246,6 +3253,7 @@ private:
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
                         .previewInfo = previewInfo,
+                        .previewSound = assetPreviewPanel_ ? assetPreviewPanel_->soundInfo() : EditorAssetPreviewSoundInfo{},
                         .sceneTransformScript = sceneTransformScript_ ? &*sceneTransformScript_ : nullptr
                     });
                     metricsWritten_ = true;
@@ -4087,6 +4095,7 @@ int main(int argc, char** argv) {
     const QCommandLineOption assetOption(QStringLiteral("asset-preview"), QStringLiteral("Open an asset preview by exact catalog ID or path"), QStringLiteral("asset"));
     const QCommandLineOption animationOption(QStringLiteral("asset-preview-animation"), QStringLiteral("Select a zero-based animation clip or bind pose"), QStringLiteral("clip"));
     const QCommandLineOption timeOption(QStringLiteral("asset-preview-time"), QStringLiteral("Seek to a time and pause the asset preview"), QStringLiteral("seconds"));
+    const QCommandLineOption soundOption(QStringLiteral("asset-preview-sound"), QStringLiteral("Enable sound in the requested asset preview"));
     const QCommandLineOption qualityOption(QStringLiteral("asset-preview-quality"), QStringLiteral("Set model preview quality (low, medium, high, ultra)"), QStringLiteral("quality"));
     const QCommandLineOption materialOption(QStringLiteral("asset-preview-material-view"), QStringLiteral("Choose a model preview material view"), QStringLiteral("view"));
     const QCommandLineOption lightingOption(QStringLiteral("asset-preview-lighting"), QStringLiteral("Set model preview lighting (source, studio, albedo, grazing, za)"), QStringLiteral("lighting"));
@@ -4138,7 +4147,7 @@ int main(int argc, char** argv) {
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        viewportCaptureOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
-                       assetOption, animationOption, timeOption, qualityOption, materialOption, lightingOption,
+                       assetOption, animationOption, timeOption, soundOption, qualityOption, materialOption, lightingOption,
                        frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
@@ -4436,6 +4445,7 @@ int main(int argc, char** argv) {
                 }
                 asset.time = seconds;
             }
+            asset.sound = parser.isSet(soundOption);
             const auto choice = [&](const QCommandLineOption& option, const QStringList& values) -> std::optional<int> {
                 if (!parser.isSet(option)) {
                     return std::nullopt;
@@ -4486,7 +4496,7 @@ int main(int argc, char** argv) {
                 }
                 asset.framing.verticalFovDegrees = degrees;
             }
-        } else if (parser.isSet(animationOption) || parser.isSet(timeOption) || parser.isSet(qualityOption) ||
+        } else if (parser.isSet(animationOption) || parser.isSet(timeOption) || parser.isSet(soundOption) || parser.isSet(qualityOption) ||
                    parser.isSet(materialOption) || parser.isSet(lightingOption) ||
                    parser.isSet(frontOption) || parser.isSet(backOption) || parser.isSet(yawOption) ||
                    parser.isSet(elevationOption) || parser.isSet(zoomOption) || parser.isSet(offsetOption) ||

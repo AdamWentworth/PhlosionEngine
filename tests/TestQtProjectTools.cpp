@@ -110,6 +110,8 @@ public:
     void setAssetPreviewOptions(const EditorProjectAssetPreviewOptions& request) override { options = request; }
 
     bool enabled = true;
+    bool previewSoundEnabled = false;
+    bool previewHasSound = true;
     EditorProjectAssetPreviewOptions options{.animationIndex = 0};
 };
 
@@ -827,7 +829,32 @@ bool assetPreview() {
     }
     panel.closePreview();
     speed->setValue(2.0);
-    return runtime.options.playbackSpeed == 1.5f;
+    if (runtime.options.playbackSpeed != 1.5f) return false;
+    const auto soundProvider = [](IEditorProjectRuntime* provider, EditorAssetPreviewSoundAction action) {
+        auto& fixture = *static_cast<Runtime*>(provider);
+        if (action != EditorAssetPreviewSoundAction::Query)
+            fixture.previewSoundEnabled = action == EditorAssetPreviewSoundAction::Enable;
+        return EditorAssetPreviewSoundInfo{.cueCount = fixture.previewHasSound ? 1u : 0u,
+            .enabled = fixture.previewSoundEnabled};
+    };
+    panel.open(runtime, QStringLiteral("With cues"), nullptr, soundProvider);
+    QCheckBox* sound = nullptr;
+    for (auto* check : panel.findChildren<QCheckBox*>()) {
+        if (check->text() == QStringLiteral("Preview sound")) sound = check;
+    }
+    if (!sound || sound->isHidden() || sound->isChecked() || runtime.previewSoundEnabled) return false;
+    sound->click();
+    if (!runtime.previewSoundEnabled) return false;
+    panel.closePreview();
+    if (runtime.previewSoundEnabled) return false;
+    runtime.previewHasSound = false;
+    panel.open(runtime, QStringLiteral("Silent asset"), nullptr, soundProvider);
+    if (!sound->isHidden() || runtime.previewSoundEnabled) return false;
+    runtime.previewHasSound = true;
+    panel.open(runtime, QStringLiteral("Another effect"), nullptr, soundProvider);
+    if (sound->isHidden() || !sound->isChecked() || !runtime.previewSoundEnabled) return false;
+    panel.closePreview();
+    return !runtime.previewSoundEnabled;
 }
 
 bool projectBrowser(const QString& fixture) {

@@ -93,7 +93,23 @@ enum class EditorProjectAssetPreviewKind : std::uint8_t {
     VisualEffect = 1u,
     // Animation/framing controls without the cooked-material debug controls.
     AnimatedScene = 2u,
+    Sound = 3u,
 };
+
+class IEditorProjectRuntime;
+enum class EditorAssetPreviewSoundAction : std::uint8_t { Query, Enable, Disable };
+
+struct EditorAssetPreviewSoundInfo {
+    std::uint32_t cueCount = 0;
+    bool enabled = false;
+    bool deviceReady = false;
+    float peak = 0.0f;
+    const char* status = nullptr;
+};
+
+// Optional capability for the current preview, supplied by that preview's runtime module.
+using EditorAssetPreviewSoundFn = EditorAssetPreviewSoundInfo (*)(IEditorProjectRuntime*, EditorAssetPreviewSoundAction);
+inline constexpr char kEditorAssetPreviewSoundSymbol[] = "phlosionEditorAssetPreviewSoundV1";
 
 struct EditorProjectGamePreviewContext {
     IRenderBackend* renderer = nullptr;

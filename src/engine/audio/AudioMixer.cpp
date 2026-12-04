@@ -99,6 +99,9 @@ bool AudioMixer::play(std::shared_ptr<const AudioClip> clip,
     if (!clip || !busValid(options.bus) || !gainValid(options.gain) ||
         !positionValid(options.emitterPosition) ||
         !distanceValid(options.maxDistance) || !fadeFramesValid(options.spatialFadeFrames) ||
+        !std::isfinite(options.startFrame) || options.startFrame < 0.0 ||
+        options.startFrame >= static_cast<double>(clip->frameCount()) ||
+        !std::isfinite(options.playbackRate) || options.playbackRate < .1f || options.playbackRate > 3.0f ||
         (options.spatial && clip->channels() != 1u))
         return fail(error, "invalid audio play request");
     if (voices_.size() >= 64u ||
@@ -108,6 +111,7 @@ bool AudioMixer::play(std::shared_ptr<const AudioClip> clip,
     voice.id = nextVoiceId_;
     voice.clip = std::move(clip);
     voice.options = options;
+    voice.frame = options.startFrame;
     voice.gain = options.gain;
     updateSpatial(voice,true);
     voices_.push_back(std::move(voice));
@@ -270,9 +274,19 @@ bool AudioMixer::render(std::size_t frames,
                 continue;
             }
             const auto samples = voice.clip->samples();
-            const std::size_t source = voice.frame * voice.clip->channels();
+            const auto sampleFrame = static_cast<std::size_t>(voice.frame);
+            const auto channels = voice.clip->channels();
+            const std::size_t source = sampleFrame * channels;
             float left = samples[source];
-            float right = voice.clip->channels() == 2u ? samples[source + 1u] : left;
+            float right = channels == 2u ? samples[source + 1u] : left;
+            const auto fraction = static_cast<float>(voice.frame - sampleFrame);
+            const auto frameCount = voice.clip->frameCount();
+            if (fraction > 0.0f) {
+                const auto next = sampleFrame + 1u < frameCount ? sampleFrame + 1u
+                    : voice.options.loop ? 0u : sampleFrame;
+                left = std::lerp(left, samples[next * channels], fraction);
+                right = std::lerp(right, samples[next * channels + channels - 1u], fraction);
+            }
             if (voice.options.spatial) {
                 advanceFade(voice.spatialGains[0],voice.spatialFades[0]);
                 advanceFade(voice.spatialGains[1],voice.spatialFades[1]);
@@ -284,9 +298,9 @@ bool AudioMixer::render(std::size_t frames,
                 voice.gain;
             mixed[frame * 2u] += left * gain;
             mixed[frame * 2u + 1u] += right * gain;
-            ++voice.frame;
-            if (voice.frame == voice.clip->frameCount()) {
-                if (voice.options.loop) voice.frame = 0u;
+            voice.frame += voice.options.playbackRate;
+            if (voice.frame >= static_cast<double>(frameCount)) {
+                if (voice.options.loop) voice.frame = std::fmod(voice.frame, static_cast<double>(frameCount));
                 else voice.finished = true;
             }
         }

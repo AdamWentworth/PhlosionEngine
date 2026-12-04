@@ -175,7 +175,8 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         const auto& info = context.previewInfo;
         document["asset_preview"] = {
             {"id", context.previewAsset->id}, {"path", context.previewAsset->path},
-            {"kind", info.kind == EditorProjectAssetPreviewKind::VisualEffect ? "visual-effect" : "model"},
+            {"kind", info.kind == EditorProjectAssetPreviewKind::Sound ? "sound"
+                : info.kind == EditorProjectAssetPreviewKind::VisualEffect ? "visual-effect" : "model"},
             {"ready", info.ready}, {"animation_index", info.animationIndex}, {"graphics_quality", info.graphicsQuality},
             {"lighting_profile", info.lightingProfile}, {"material_debug_view", info.materialDebugView},
             {"animation_time_seconds", info.animationTimeSeconds}, {"animation_duration_seconds", info.animationDurationSeconds},
@@ -183,6 +184,12 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"material_count", info.materialCount}, {"texture_count", info.textureCount},
             {"bone_count", info.boneCount}, {"active_element_count", info.activeElementCount}
         };
+        if (const auto& sound = context.previewSound; sound.cueCount > 0) {
+            document["asset_preview"]["sound"] = {
+                {"cue_count", sound.cueCount}, {"enabled", sound.enabled}, {"device_ready", sound.deviceReady},
+                {"peak", sound.peak}, {"status", sound.status ? sound.status : ""}
+            };
+        }
         if (context.previewCamera) {
             document["asset_preview"]["camera"] = cameraPose(*context.previewCamera);
         }

@@ -90,6 +90,23 @@ void checkBusesMuteLoopAndReset() {
     CHECK(near(output[0], 1.0f));
 }
 
+void checkPreviewTransport() {
+    const std::array<float, 4> source{0.0f, .25f, .5f, .75f};
+    const auto samples = clip(source);
+    AudioMixer mixer;
+    AudioVoiceId id = 0;
+    CHECK(mixer.play(samples, {.startFrame = .5, .playbackRate = .5f}, id));
+    std::array<float, 6> output{};
+    CHECK(mixer.render(3, output));
+    CHECK(near(output[0], .125f) && near(output[2], .25f) && near(output[4], .375f));
+    mixer.stopAll();
+    CHECK(mixer.play(samples, {.loop = true, .startFrame = 3, .playbackRate = 1.5f}, id));
+    CHECK(mixer.render(3, output));
+    CHECK(near(output[0], .75f) && near(output[2], .125f) && near(output[4], .5f));
+    CHECK(!mixer.play(samples, {.startFrame = 4}, id));
+    CHECK(!mixer.play(samples, {.playbackRate = 0}, id));
+}
+
 void checkFades() {
     const std::array<float, 1> source{1.0f};
     AudioMixer mixer;
@@ -238,6 +255,7 @@ int main() {
     try {
         checkMixAndClipLifetime();
         checkBusesMuteLoopAndReset();
+        checkPreviewTransport();
         checkFades();
         checkSilentAmbientPhase();
         checkSpatialPanAndMotion();

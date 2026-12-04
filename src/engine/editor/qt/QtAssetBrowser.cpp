@@ -300,7 +300,7 @@ public:
             {QStringLiteral("All entries"), QStringLiteral("Cooked files"), QStringLiteral("Game-provided")},
             QStringLiteral("AssetSource"));
         use_ = choices(*filterMenu.addMenu(QStringLiteral("Use")),
-            {QStringLiteral("All uses"), QStringLiteral("3D preview"), QStringLiteral("Placeable")},
+            {QStringLiteral("All uses"), QStringLiteral("Previewable"), QStringLiteral("Placeable")},
             QStringLiteral("AssetUse"));
         filterMenu.addSeparator();
         auto* clearFilters = filterMenu.addAction(QStringLiteral("Clear filters"));

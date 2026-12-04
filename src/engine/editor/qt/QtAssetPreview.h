@@ -19,14 +19,19 @@ public:
     explicit AssetPreview(QWidget* parent = nullptr);
 
     void open(IEditorProjectRuntime& runtime, const QString& name,
-              const EditorProjectAssetPreviewOptions* startup = nullptr);
-    void closePreview() { runtime_ = nullptr; }
+              const EditorProjectAssetPreviewOptions* startup = nullptr,
+              EditorAssetPreviewSoundFn sound = nullptr, bool startWithSound = false);
+    void closePreview();
     void updatePreview(const EditorProjectAssetPreviewInfo& info);
+    EditorAssetPreviewSoundInfo soundInfo() const;
 
 private:
     void submitOptions(bool seek = false);
 
     IEditorProjectRuntime* runtime_ = nullptr;
+    EditorAssetPreviewSoundFn sound_ = nullptr;
+    bool pairedSoundEnabled_ = false;
+    bool soundOnly_ = false;
     QLabel* name_ = nullptr;
     QLabel* stats_ = nullptr;
     QLabel* status_ = nullptr;
@@ -44,6 +49,8 @@ private:
     QCheckBox* textures_ = nullptr;
     QCheckBox* wireframe_ = nullptr;
     QCheckBox* skeleton_ = nullptr;
+    QCheckBox* previewSound_ = nullptr;
+    QLabel* soundStatus_ = nullptr;
     std::size_t clipCount_ = 0;
     float duration_ = 0.0f;
 };

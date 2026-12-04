@@ -15,8 +15,8 @@ inline WorkspaceIcon workspaceIconKind(const QString& type) {
     if (name.contains(u"camera")) return WorkspaceIcon::Camera;
     if (name.contains(u"texture") || name.contains(u"image")) return WorkspaceIcon::Texture;
     if (name.contains(u"material")) return WorkspaceIcon::Material;
-    if (name.contains(u"effect") || name.contains(u"vfx")) return WorkspaceIcon::Effect;
     if (name.contains(u"audio") || name.contains(u"sound")) return WorkspaceIcon::Audio;
+    if (name.contains(u"effect") || name.contains(u"vfx")) return WorkspaceIcon::Effect;
     if (name.contains(u"skeleton")) return WorkspaceIcon::Skeleton;
     if (name.contains(u"animation")) return WorkspaceIcon::Animation;
     if (name.contains(u"scene") || name.contains(u"world") || name.contains(u"terrain")) return WorkspaceIcon::Scene;

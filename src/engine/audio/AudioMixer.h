@@ -47,6 +47,8 @@ struct AudioPlayOptions {
     bool retainWhenSilent = false;
     // Optional channel-gain ramp for moving listeners/emitters; zero is immediate.
     std::uint32_t spatialFadeFrames = 0;
+    double startFrame = 0.0;
+    float playbackRate = 1.0f;
 };
 
 // Main-thread deterministic mixer. Render fills stereo float PCM; a platform
@@ -91,7 +93,7 @@ private:
         AudioVoiceId id = 0;
         std::shared_ptr<const AudioClip> clip;
         AudioPlayOptions options;
-        std::size_t frame = 0;
+        double frame = 0.0;
         float gain = 1.0f;
         Fade fade;
         std::array<float,2> spatialGains{1,1};
