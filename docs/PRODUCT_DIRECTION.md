@@ -160,9 +160,15 @@ draft and the reversed viewport matched the original.
 The Outskirt Stand workflow now places a station marker from the Qt Asset
 Browser, saves its position, and shows the result in Game. The author can
 stop, make another marker edit, and play with the same prepared encounter.
-The project supplies the placement rules and an independent Windows review
-export. Its relocated runtime loaded the saved station and entered battle on
-both D3D12 and Vulkan on the development workstation.
+The project supplies the placement rules and a standalone export under
+**Play > Export Review Build…**. The export includes the saved layout, a
+playable launcher, and a SHA-256 inventory. Qt remembers the last review
+folder for each project. On ADAM-PC, the relocated Windows runtime rendered
+the saved station, the party summary, the trainer battle, and the Bite damage
+effect on D3D12 and Vulkan. Restricting native assets to the encounter's cast
+and its verified textures reduced the package from 1,160 MiB to 923 MiB.
+The Linux review also launched the relocated station with software Vulkan on
+Ubuntu 24.04 WSL. Its runtime loaded with the source and build folders hidden.
 
 The terminal `PhlosionSceneEdit` tool uses the same transform and asset
 catalog contracts as Qt. It can list scene objects, prepare guarded edits, and
