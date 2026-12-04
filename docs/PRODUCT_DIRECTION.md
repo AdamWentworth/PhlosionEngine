@@ -409,6 +409,49 @@ cooks, and playback from a relocated Windows package with bundled runtime
 libraries. The runtime rejected a damaged archive. Commit `4900c98` records
 the tested source. The Windows installation and drivers were already present.
 
+### December 4 engine follow-up
+
+PhlosionForge and the Qt Content Browser now review static glTF and GLB
+sources before publishing opaque and alpha-cutout models. Review reports
+geometry, material slots, texture bindings, and hashes for the source and its
+dependencies. Guarded reimport keeps the prefab and material slot IDs stable
+and checks both the reviewed input and the published revision.
+[Static model authoring](DEVELOPMENT.md#import-a-static-model)
+
+The local MCP bridge can inspect actors, check mounted cooked assets, and
+review model candidates from the project's workspace. Its write opt-in allows
+one Inspector field edit with a checked expected value and a guarded reverse
+plan. Native checks on D3D12 and Vulkan verified visible edits, stale guards,
+reversal, and standalone scene cooking on the public fixture.
+[Scene MCP bridge](../tools/scene_mcp/README.md)
+
+In Qt, the Content Browser search accepts multiple words and quoted phrases.
+Ctrl+F focuses search from within the browser and Down moves into the results
+in either tile or list view.
+
+Interactive Qt startup scans cooked content in the background. In five paired
+runs per renderer on ADAM-GPU's RTX 2060 SUPER, a fixture catalog with 4,807
+entries reached the first viewport capture in a median 0.94 seconds instead
+of 1.59 seconds on D3D12, and 1.48 seconds instead of 2.22 seconds on Vulkan.
+Frame p95 stayed near 17 milliseconds in the same runs. The startup recording
+and comparison include first present, catalog discovery, and catalog publish
+time when those measurements are available.
+
+Vulkan now reads and writes its existing pipeline cache in one payload buffer.
+In five paired launches with the same 219 MiB warm cache, median peak editor
+working set fell from 1,159 MiB to 940 MiB. The baseline and post-change
+reference captures matched pixel for pixel. The editor discarded a damaged
+cache, rebuilt it, and accepted the replacement on the next launch. In three
+concurrent runs, two editors and the packaged fixture runtime shared the cache.
+Each run left a readable cache, and all viewport captures matched their
+respective single-process references.
+
+The final Windows regression suite passed all 48 checks. It covered
+Content Browser keyboard navigation, Qt workspace recovery, gameplay reload, viewport capture,
+installation, standalone runtime packaging, audio, input, and the engine and
+asset loading contracts. An invalid authored scene now returns a load
+diagnostic and the workspace can recover to its startup scene.
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.
