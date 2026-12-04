@@ -36,6 +36,16 @@ using EditorSceneViewFn = const EditorSceneViewExtension* (*)();
 inline constexpr char kEditorSceneParentSymbol[] = "phlosionEditorSceneParentV1";
 using EditorSceneParentFn = const char* (*)(const IEditorProjectRuntime*, const char*);
 
+// Optional actor-specific Inspector fields and camera views.
+struct EditorSceneActorTools {
+    EditorProjectCommand (*details)(const IEditorProjectRuntime*, const char*);
+    bool (*setDetail)(IEditorProjectRuntime*, const char*, const EditorProjectCommandValue&, std::string*);
+    bool (*cameraPose)(const IEditorProjectRuntime*, const char*, EditorSceneCameraPose*);
+    void (*setCameraViewing)(IEditorProjectRuntime*, bool);
+};
+inline constexpr char kEditorSceneActorToolsSymbol[] = "phlosionEditorSceneActorToolsV1";
+using EditorSceneActorToolsFn = const EditorSceneActorTools* (*)();
+
 inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
     auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
     hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);

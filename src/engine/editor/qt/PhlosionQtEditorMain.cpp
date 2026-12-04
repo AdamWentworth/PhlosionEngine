@@ -295,6 +295,8 @@ public:
                 throw std::runtime_error("The editor plugin's optional scene view contract is incompatible.");
             }
         }
+        if (const auto getActorTools = library_.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol))
+            actorTools = getActorTools();
         descriptorPath_ = path.generic_string();
         projectRoot_ = path.parent_path().generic_string();
         scenePath_ = scenePath.generic_string();
@@ -440,6 +442,7 @@ public:
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
+    const EditorSceneActorTools* actorTools = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -520,6 +523,10 @@ public:
         readOnlyReason_->setTextFormat(Qt::PlainText);
         readOnlyReason_->setWordWrap(true);
         form_->addRow(readOnlyReason_);
+        cameraView_ = new QPushButton(this);
+        form_->addRow(cameraView_);
+        actorDetails_ = new QFormLayout;
+        form_->addRow(actorDetails_);
         name_ = new QLineEdit(this);
         name_->setAccessibleName(QStringLiteral("Object name"));
         name_->setToolTip(QStringLiteral("Press Enter to save the object name."));
@@ -563,6 +570,49 @@ public:
     QLineEdit* nameField() const { return name_; }
     QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
+    QPushButton* cameraViewButton() const { return cameraView_; }
+    std::function<void(const QByteArray&, EditorProjectCommandValue)> actorFieldChanged;
+
+    void showActorDetails(const QByteArray& actor, std::span<const EditorProjectCommandField> fields,
+                          bool camera, bool viewing) {
+        cameraView_->setText(viewing ? QStringLiteral("Stop Viewing Camera") : QStringLiteral("View Through Camera"));
+        form_->setRowVisible(cameraView_, camera || viewing);
+        if (actor != detailActor_ || fields.size() != detailWidgets_.size()) {
+            detailActor_ = actor;
+            detailWidgets_.clear();
+            while (actorDetails_->rowCount()) actorDetails_->removeRow(0);
+            for (const auto& field : fields) {
+                const QByteArray id(field.id);
+                QWidget* input = nullptr;
+                if (field.kind == EditorProjectCommandFieldKind::Boolean) {
+                    auto* check = new QCheckBox(this);
+                    connect(check, &QCheckBox::toggled, this, [this, actor, id](bool value) {
+                        if (actorFieldChanged) actorFieldChanged(actor, {.id = id.constData(), .booleanValue = value});
+                    });
+                    input = check;
+                } else {
+                    auto* spin = new QDoubleSpinBox(this);
+                    spin->setRange(field.minimumFloat, field.maximumFloat);
+                    spin->setSingleStep(field.stepFloat);
+                    spin->setKeyboardTracking(false);
+                    connect(spin, &QDoubleSpinBox::valueChanged, this, [this, actor, id](double value) {
+                        if (actorFieldChanged) actorFieldChanged(actor, {.id = id.constData(), .floatValue = static_cast<float>(value)});
+                    });
+                    input = spin;
+                }
+                const auto label = QString::fromUtf8(field.displayName);
+                input->setAccessibleName(label);
+                if (field.description) input->setToolTip(QString::fromUtf8(field.description));
+                actorDetails_->addRow(label, input);
+                detailWidgets_.push_back(input);
+            }
+        }
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            const QSignalBlocker block(detailWidgets_[i]);
+            if (auto* check = qobject_cast<QCheckBox*>(detailWidgets_[i])) check->setChecked(fields[i].defaultBoolean);
+            if (auto* spin = qobject_cast<QDoubleSpinBox*>(detailWidgets_[i])) spin->setValue(fields[i].defaultFloat);
+        }
+    }
 
     void showObject(const EditorProjectLayoutObject& object, qsizetype selectedCount = 0,
                     std::optional<Qt::CheckState> groupEnabled = std::nullopt) {
@@ -614,6 +664,10 @@ private:
     QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
     QPushButton* browseAsset_ = nullptr;
+    QPushButton* cameraView_ = nullptr;
+    QFormLayout* actorDetails_ = nullptr;
+    QByteArray detailActor_;
+    std::vector<QWidget*> detailWidgets_;
     QLabel* readOnlyReason_ = nullptr;
     std::array<QLabel*, kTransformChannels.size()> headings_{};
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
@@ -911,6 +965,7 @@ public:
         releasePointer();
         game_.stop();
         closeAssetPreview();
+        stopViewingCamera();
         // The runtimes release resources through the renderer. Keep their DLLs
         // loaded until pending resource cleanup and renderer teardown finish.
         project_.releaseRuntimes();
@@ -966,6 +1021,16 @@ public:
         connect(inspector.nameField(), &QLineEdit::returnPressed, this, &SceneViewport::renameSelectedObject);
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
+        connect(inspector.cameraViewButton(), &QPushButton::clicked, this, &SceneViewport::toggleActorCamera);
+        inspector.actorFieldChanged = [this](const QByteArray& actor, const EditorProjectCommandValue& value) {
+            if (!editingScene() || !project_.actorTools || !project_.actorTools->setDetail ||
+                selectedIds_.size() != 1 || selectedIds_.front() != actor) return;
+            cancelDrag();
+            std::string error;
+            const bool saved = sceneSaved(project_.actorTools->setDetail(&runtime_, actor.constData(), value, &error));
+            refreshPlacementControls();
+            if (!saved) showMessage(QString::fromStdString(error), 6000);
+        };
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 connect(inspector.field(channel, axis), &QDoubleSpinBox::valueChanged, this,
@@ -1238,6 +1303,7 @@ public:
         const auto previousCamera = camera_.viewPose();
         cancelDrag();
         releasePointer();
+        stopViewingCamera();
         game_.suspend();
         std::string error;
         const auto openStarted = EditorClock::now();
@@ -1292,6 +1358,7 @@ public:
         }
         cancelDrag();
         releasePointer();
+        stopViewingCamera();
         if (previewRuntime_) closeAssetPreview();
         std::string error;
         const auto path = resolveAssetPreviewPath(project_.path.parent_path(), asset);
@@ -1501,6 +1568,7 @@ private:
     bool startGame(const QSize& size, std::string& error, std::optional<qt::GameReplayReview> review = std::nullopt) {
         cancelDrag();
         releasePointer();
+        stopViewingCamera();
         const bool preparing = frameLimit_ == 0 && hiddenViewport_.isEmpty() &&
             statusBar_ && statusBar_->isVisible() && !runtime_.gamePreviewReady();
         if (preparing) {
@@ -2640,7 +2708,50 @@ private:
     void refreshInspector() {
         if (inspector_) {
             inspector_->showObject(selectedObject(), selectedIds_.size(), selectionEnabledState());
+            refreshActorDetails();
         }
+    }
+
+    bool findActorCamera(const QByteArray& id, EditorSceneCameraPose& pose) const {
+        return !id.isEmpty() && project_.actorTools && project_.actorTools->cameraPose &&
+            project_.actorTools->cameraPose(&runtime_, id.constData(), &pose);
+    }
+
+    void refreshActorDetails() {
+        if (!inspector_) return;
+        const auto actor = editingScene() && selectedIds_.size() == 1 ? selectedIds_.front() : QByteArray{};
+        const auto details = !actor.isEmpty() && project_.actorTools && project_.actorTools->details
+            ? project_.actorTools->details(&runtime_, actor.constData()) : EditorProjectCommand{};
+        EditorSceneCameraPose pose;
+        const bool camera = findActorCamera(actor, pose);
+        const auto fields = details.fields && details.fieldCount <= 32
+            ? std::span(details.fields, details.fieldCount) : std::span<const EditorProjectCommandField>{};
+        inspector_->showActorDetails(actor, fields, camera, !viewedCamera_.isEmpty());
+    }
+
+    void stopViewingCamera() {
+        if (viewedCamera_.isEmpty()) return;
+        viewedCamera_.clear();
+        if (project_.actorTools && project_.actorTools->setCameraViewing)
+            project_.actorTools->setCameraViewing(&runtime_, false);
+        if (heading_) heading_->setText(QStringLiteral("Scene"));
+        refreshActorDetails();
+    }
+
+    void toggleActorCamera() {
+        if (!viewedCamera_.isEmpty()) {
+            stopViewingCamera();
+            return;
+        }
+        if (!editingScene() || selectedIds_.size() != 1) return;
+        EditorSceneCameraPose pose;
+        if (!findActorCamera(selectedIds_.front(), pose) || !actorCamera_.restoreView(pose)) return;
+        cancelDrag();
+        releasePointer();
+        viewedCamera_ = selectedIds_.front();
+        if (project_.actorTools->setCameraViewing) project_.actorTools->setCameraViewing(&runtime_, true);
+        heading_->setText(QStringLiteral("Camera View — %1").arg(objectDisplayName(selectedObject())));
+        refreshActorDetails();
     }
 
     void browseSelectedAsset() {
@@ -2695,6 +2806,7 @@ private:
             inspector_->setEnabled(editing);
             inspector_->showObject(object, selectedIds_.size(), selectionEnabledState());
             inspector_->browseAssetButton()->setEnabled(canBrowse);
+            refreshActorDetails();
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
@@ -3065,6 +3177,15 @@ private:
                 sceneTransformScript_->runFrame(framesRendered_, sceneTransforms_);
             }
             Camera3D activeCamera = camera_.view();
+            if (!viewedCamera_.isEmpty()) {
+                EditorSceneCameraPose pose;
+                if (findActorCamera(viewedCamera_, pose) && actorCamera_.restoreView(pose)) {
+                    actorCamera_.setAspectRatio(static_cast<float>(size.width()) / size.height());
+                    activeCamera = actorCamera_.view();
+                } else {
+                    stopViewingCamera();
+                }
+            }
             bool assetReady = false;
             double simulationMs = 0;
             if (game_.active()) {
@@ -3345,6 +3466,8 @@ private:
     QElapsedTimer previewClock_;
     qt::SceneCamera camera_;
     qt::SceneCamera previewCamera_;
+    qt::SceneCamera actorCamera_;
+    QByteArray viewedCamera_;
     qt::AssetPreviewFraming previewFraming_;
     bool previewCameraNeedsReset_ = true;
 #ifdef __linux__
