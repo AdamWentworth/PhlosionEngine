@@ -561,6 +561,10 @@ retains the selected asset when it is still listed.
 
 ### Import a static model
 
+Projects with an Asset Workspace show `.gltf` and `.glb` files under
+**Content Browser > Sources > Workspace**. Open a **Model Source** or choose
+**Review Import** to inspect it and select the destination before publishing.
+
 Use **Import** in the Content Browser to choose a glTF or GLB file, an asset ID,
 and a project content mount. Forge cooks the model into that mount's
 **Imported** folder and selects the asset when the catalog refreshes. Use

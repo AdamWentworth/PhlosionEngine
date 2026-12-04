@@ -490,6 +490,7 @@ public:
         inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
+        previewButton_->setObjectName(QStringLiteral("OpenCatalogAsset"));
         addButton_ = new QPushButton(QStringLiteral("Add to Scene"), this);
         favorite_ = new QPushButton(QStringLiteral("Favorite"), this);
         favorite_->setObjectName(QStringLiteral("FavoriteAsset"));
@@ -1297,7 +1298,9 @@ private:
         if (!asset) return;
         view.setCurrentIndex(index);
         const auto id = asset->id;
-        auto* preview = asset->previewable3d || isSurface(*asset) ? actions.addAction(QStringLiteral("Open")) : nullptr;
+        auto* preview = asset->previewable3d || isSurface(*asset) || asset->modelSource
+            ? actions.addAction(asset->modelSource ? QStringLiteral("Review Import…") : QStringLiteral("Open")) : nullptr;
+        if (preview && asset->modelSource) preview->setEnabled(import_->isEnabled());
         auto* place = asset->sceneInstantiable ? actions.addAction(QStringLiteral("Add to Scene")) : nullptr;
         if (place) place->setEnabled(placementEnabled_);
         auto* instances = selectInstances_ && (asset->sceneInstantiable || asset->previewable3d)
@@ -1418,9 +1421,15 @@ private:
 
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
-        previewButton_->setVisible(asset && (asset->previewable3d || isSurface(*asset)));
-        previewButton_->setText(asset && isSurface(*asset)
-            ? QStringLiteral("Inspect %1").arg(QString::fromStdString(asset->typeName)) : QStringLiteral("Preview"));
+        const bool modelSource = asset && asset->modelSource;
+        previewButton_->setVisible(asset && (modelSource || asset->previewable3d || isSurface(*asset)));
+        previewButton_->setEnabled(!modelSource || import_->isEnabled());
+        if (modelSource) {
+            previewButton_->setText(QStringLiteral("Review Import…"));
+        } else {
+            previewButton_->setText(asset && isSurface(*asset)
+                ? QStringLiteral("Inspect %1").arg(QString::fromStdString(asset->typeName)) : QStringLiteral("Preview"));
+        }
         inspectButton_->setVisible(asset && isInspectable(*asset));
         partsButton_->setToolTip(asset && hasParts(*asset)
             ? QStringLiteral("Inspect this asset's meshes, materials, textures and rig.")
@@ -1638,7 +1647,19 @@ private:
 
     void previewItem(const WorkspaceAsset* asset) {
         if (!asset) return;
-        if (isSurface(*asset)) {
+        if (asset->modelSource) {
+            if (!import_->isEnabled()) return;
+            std::error_code error;
+            const auto workspace = std::filesystem::weakly_canonical(projectRoot_ / sourceConfig_.workspace, error);
+            const auto source = std::filesystem::canonical(projectRoot_ / asset->path, error);
+            const auto relative = source.lexically_relative(workspace);
+            if (error || workspace.empty() || relative.empty() || relative.has_root_path() || *relative.begin() == "..") {
+                window_.statusBar()->showMessage(QStringLiteral("The model source is unavailable in this project's Workspace."), 5000);
+                return;
+            }
+            reviewModelImport(staticModelImportMounts(descriptor_, sourceConfig_),
+                {.mountId = {}, .assetId = {}, .source = source, .expectedCookedHash = {}});
+        } else if (isSurface(*asset)) {
             previewSurface(*asset);
         } else if (asset->previewable3d) {
             preview_(*asset);

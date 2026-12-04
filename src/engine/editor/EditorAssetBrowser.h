@@ -40,6 +40,7 @@ struct WorkspaceAsset {
     AssetOrigin origin = AssetOrigin::Project;
     bool usedInScene = false;
     std::vector<std::string> sourceAssetIds{};
+    bool modelSource = false;
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
@@ -167,7 +168,7 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
     for (std::size_t i = 0; i < assets.size(); ++i) {
         const auto& asset = assets[i];
         if ((filters.origin && asset.origin != *filters.origin) ||
-            (filters.source == AssetBrowserSource::Cooked && asset.projectRuntimeAsset) ||
+            (filters.source == AssetBrowserSource::Cooked && (asset.projectRuntimeAsset || asset.modelSource)) ||
             (filters.source == AssetBrowserSource::Project && !asset.projectRuntimeAsset) ||
             (filters.use == AssetBrowserUse::Previewable && !asset.previewable3d) ||
             (filters.use == AssetBrowserUse::Placeable && !asset.sceneInstantiable)) continue;

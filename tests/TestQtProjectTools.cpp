@@ -855,7 +855,8 @@ bool importModel() {
     QTemporaryDir sandbox;
     if (!sandbox.isValid()) return false;
     const QDir root(sandbox.path());
-    const auto source = root.filePath(QStringLiteral("preview-prop.gltf"));
+    if (!root.mkpath(QStringLiteral("drafts")) || !root.mkpath(QStringLiteral("content"))) return false;
+    const auto source = root.filePath(QStringLiteral("drafts/preview-prop.gltf"));
     QFile model(source);
     if (!model.open(QIODevice::WriteOnly)) return false;
     const QByteArray positions = QByteArray::fromHex(
@@ -869,6 +870,7 @@ bool importModel() {
         + positions.toBase64() + "\"}]}";
     if (model.write(document) != document.size()) return false;
     model.close();
+    if (!QFile::copy(source, root.filePath(QStringLiteral("content/uncooked.glb")))) return false;
     const bool nativeDialogs = !QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     const auto restoreDialogPreference = qScopeGuard([nativeDialogs] {
@@ -879,10 +881,43 @@ bool importModel() {
     descriptor.contentMounts.push_back({.id = "project", .root = "content", .assetBrowserExcludePatterns = {}});
     qt::ProjectWindow window(root.filePath(QStringLiteral("phlosion.project.json")), QStringLiteral("Import Fixture"),
         {root.filePath(QStringLiteral("state")), {}, {}}, false);
-    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {});
+    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {},
+        false, {}, {}, {}, nullptr, {.workspace = "drafts"});
     auto* import = dock->findChild<QPushButton*>(QStringLiteral("ImportStaticModel"));
     auto* catalog = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
     if (!import || !catalog || !import->isEnabled()) return false;
+    const auto draftAssets = qt::assetBrowserAssets(*dock);
+    const auto candidate = std::ranges::find(draftAssets, "drafts/preview-prop.gltf", &WorkspaceAsset::id);
+    if (candidate == draftAssets.end() || !candidate->modelSource || candidate->origin != AssetOrigin::Workspace ||
+        candidate->previewable3d || candidate->sceneInstantiable ||
+        std::ranges::find(draftAssets, "content/uncooked.glb", &WorkspaceAsset::id) != draftAssets.end() ||
+        !filterAssetBrowser(draftAssets, "", "preview-prop", 0, {.source = AssetBrowserSource::Cooked}).empty() ||
+        !qt::revealAssetInBrowser(*dock, candidate->id)) return false;
+    auto* review = dock->findChild<QPushButton*>(QStringLiteral("OpenCatalogAsset"));
+    if (!review || !review->isEnabled() || !review->text().startsWith(QStringLiteral("Review Import"))) return false;
+    bool workspaceReviewed = false;
+    QTimer cancelReview;
+    QObject::connect(&cancelReview, &QTimer::timeout, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto* id = dialog->findChild<QLineEdit*>(QStringLiteral("StaticModelImportId"));
+        const auto* summary = dialog->findChild<QLabel*>(QStringLiteral("StaticModelCandidateSummary"));
+        if (!id || !summary || !summary->text().contains(QStringLiteral("Vertices 3"))) return;
+        workspaceReviewed = id->text() == QStringLiteral("preview-prop");
+        dialog->reject();
+    });
+    QTimer reviewTimeout;
+    reviewTimeout.setSingleShot(true);
+    QObject::connect(&reviewTimeout, &QTimer::timeout, &window, [] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    cancelReview.start(10);
+    reviewTimeout.start(5000);
+    review->click();
+    cancelReview.stop();
+    reviewTimeout.stop();
+    if (!workspaceReviewed || root.exists(QStringLiteral("content/Imported"))) return false;
+    catalog->setCurrentItem(nullptr);
 
     bool choseSource = false;
     bool choseTarget = false;

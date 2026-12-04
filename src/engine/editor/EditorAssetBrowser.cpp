@@ -131,6 +131,9 @@ std::optional<CookedAssetType> cookedAssetType(
         return CookedAssetType{
             "Metadata", "Metadata", 7};
     }
+    if (extension == ".gltf" || extension == ".glb") {
+        return CookedAssetType{"Model Source", "Model Sources", 8};
+    }
     return std::nullopt;
 }
 
@@ -580,7 +583,8 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 continue;
             }
             const std::string_view typeName = discoveredType->typeName;
-            if (typeName != "Prefab" && typeName != "World Scene" && typeName != "Texture") {
+            const bool modelSource = typeName == "Model Source" && origin == AssetOrigin::Workspace;
+            if (typeName != "Prefab" && typeName != "World Scene" && typeName != "Texture" && !modelSource) {
                 continue;
             }
             const auto relativeToMount =
@@ -639,13 +643,14 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                                  .string()},
                             {"Content mount", mount.id},
                             {"Project path", projectPath},
-                            {"Cooked size",
+                            {modelSource ? "Source size" : "Cooked size",
                              sizeError
                                  ? "Unavailable"
                                  : byteCountLabel(bytes)},
                         },
                         .contentFolder = folder.generic_string(),
-                        .origin = origin},
+                        .origin = origin,
+                        .modelSource = modelSource},
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
@@ -751,7 +756,7 @@ nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset) {
             {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d},
             {"scene_instantiable", asset.sceneInstantiable}, {"project_runtime", asset.projectRuntimeAsset},
             {"origin", assetOriginLabel(asset.origin)}, {"used_in_scene", asset.usedInScene},
-            {"properties", std::move(properties)}};
+            {"model_source", asset.modelSource}, {"properties", std::move(properties)}};
 }
 
 std::string_view assetOriginLabel(AssetOrigin origin) {
