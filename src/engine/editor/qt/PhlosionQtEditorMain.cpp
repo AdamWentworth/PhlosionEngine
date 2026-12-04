@@ -3418,7 +3418,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         sceneWindow->previewAsset(*match, &*request);
     }
     view->addAction(assets->toggleViewAction());
-    window.resizeDocks({assets}, {235}, Qt::Vertical);
+    window.resizeDocks({assets}, {265}, Qt::Vertical);
     auto* focus = view->addMenu(QStringLiteral("&Focus"));
     window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),
         *viewport);
@@ -3426,7 +3426,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         sceneHierarchy->tree(), hierarchy);
     window.addFocusAction(*focus, QStringLiteral("&Inspector"), QKeySequence(QStringLiteral("Ctrl+Shift+F8")),
         *inspectorScroll, inspectorDock);
-    window.addFocusAction(*focus, QStringLiteral("&Asset Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
+    window.addFocusAction(*focus, QStringLiteral("&Content Browser"), QKeySequence(QStringLiteral("Ctrl+Shift+F9")),
         *assets->widget(), assets);
     window.addCommandPaletteAction(*view);
     sceneWindow->addReplayReviewAction(*view);

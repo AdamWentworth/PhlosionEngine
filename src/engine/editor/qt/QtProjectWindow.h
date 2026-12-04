@@ -37,6 +37,15 @@ struct SceneSelectionSet {
     QList<QByteArray> objectIds;
 };
 
+struct ContentBrowserLayout {
+    bool listView = false;
+    int tileSize = 136;
+    bool mountedFolders = false;
+    bool folderTree = true;
+    bool details = false;
+    bool includeSubfolders = false;
+};
+
 class ProjectWindow final : public QMainWindow {
 public:
     ProjectWindow(QString descriptor, QString projectName, ProjectBrowserPaths browserPaths, bool rememberWorkspace);
@@ -60,6 +69,8 @@ public:
     bool removeSceneSelectionSet(const QString& scene, const QString& name);
     QStringList favoriteAssets() const;
     bool setAssetFavorite(const QString& id, bool favorite);
+    ContentBrowserLayout contentBrowserLayout() const;
+    void saveContentBrowserLayout(const ContentBrowserLayout& layout);
     QString lastReviewFolder() const;
     void saveReviewFolder(const QString& folder);
     void openProjectDialog();

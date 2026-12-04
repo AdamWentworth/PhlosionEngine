@@ -449,7 +449,8 @@ bool assetBrowser() {
             {}, {{"marker.phmesh", 134u}}, bytes)) {
         return false;
     }
-    QFile prefab(folder.filePath(QStringLiteral("marker_prop.phlo")));
+    if (!QDir(folder.path()).mkpath(QStringLiteral("props/assemblies"))) return false;
+    QFile prefab(folder.filePath(QStringLiteral("props/assemblies/marker_prop.phlo")));
     QFile invalid(folder.filePath(QStringLiteral("broken.phscene")));
     if (!prefab.open(QIODevice::WriteOnly) || !invalid.open(QIODevice::WriteOnly) ||
         prefab.write(reinterpret_cast<const char*>(bytes.data()), static_cast<qint64>(bytes.size())) != static_cast<qint64>(bytes.size()) ||
@@ -470,8 +471,14 @@ bool assetBrowser() {
     auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
     auto* tiles = dock->findChild<QListView*>(QStringLiteral("AssetCatalogTiles"));
     auto* folders = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogFolders"));
-    auto* display = dock->findChild<QComboBox*>(QStringLiteral("AssetCatalogDisplay"));
-    auto* size = dock->findChild<QComboBox*>(QStringLiteral("AssetCatalogTileSize"));
+    const auto action = [dock](const char* name) { return dock->findChild<QAction*>(QString::fromLatin1(name)); };
+    auto* list = action("AssetDisplay1");
+    auto* large = action("AssetTileSize2");
+    auto* paths = action("AssetGrouping1");
+    auto* detailsMenu = action("AssetDetailsPane");
+    auto* back = dock->findChild<QToolButton*>(QStringLiteral("ContentBrowserBack"));
+    auto* forward = dock->findChild<QToolButton*>(QStringLiteral("ContentBrowserForward"));
+    auto* up = dock->findChild<QToolButton*>(QStringLiteral("ContentBrowserUp"));
     auto* package = dock->findChild<QTreeWidget*>(QStringLiteral("CookedPackageFiles"));
     auto* search = dock->findChild<QLineEdit*>();
     auto* details = dock->findChild<QPlainTextEdit*>();
@@ -479,37 +486,68 @@ bool assetBrowser() {
     auto* refresh = dock->findChild<QPushButton*>(QStringLiteral("RefreshAssetCatalog"));
     auto* favorite = dock->findChild<QPushButton*>(QStringLiteral("FavoriteAsset"));
     auto* favoritesOnly = dock->findChild<QCheckBox*>(QStringLiteral("FavoriteAssetsOnly"));
-    QComboBox* source = nullptr;
-    QComboBox* use = nullptr;
-    for (auto* filter : dock->findChildren<QComboBox*>()) {
-        if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
-        if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
-    }
-    if (!results || !tiles || !folders || !display || !size || !package || !search || !details || !inspect || !refresh
-        || !favorite || !favoritesOnly || !source || !use || results->topLevelItemCount() != 3 || favorite->isEnabled()
+    if (!results || !tiles || !folders || !list || !large || !paths || !detailsMenu || !back || !forward || !up
+        || !package || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly
+        || results->topLevelItemCount() != 3 || favorite->isEnabled()
         || tiles->viewMode() != QListView::IconMode || tiles->selectionModel() != results->selectionModel()
-        || display->currentText() != QStringLiteral("Tiles")) {
+        || list->isChecked() || detailsMenu->isChecked() || back->isEnabled() || forward->isEnabled() || up->isEnabled()) {
         return false;
     }
     auto* root = folders->topLevelItem(0);
-    if (!root || !root->child(0)) return false;
-    folders->setCurrentItem(root->child(0));
-    if (results->topLevelItemCount() >= 3) return false;
+    auto* markers = root ? root->child(0) : nullptr;
+    if (!markers || markers->text(0) != QStringLiteral("Markers")
+        || results->topLevelItem(0)->text(1) != QStringLiteral("Folder")) return false;
+    tiles->activated(tiles->model()->index(0, 0));
+    if (folders->currentItem() != markers || results->topLevelItemCount() != 1
+        || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime") || !back->isEnabled()) return false;
+    search->setText(QStringLiteral("Runtime Marker"));
+    if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(1) != QStringLiteral("Mesh")) return false;
+    search->clear();
+    back->click();
+    if (folders->currentItem() != root || !forward->isEnabled()) return false;
+    forward->click();
+    if (folders->currentItem() != markers || !up->isEnabled()) return false;
+    tiles->activated(tiles->model()->index(0, 0));
+    if (folders->currentItem() != markers->child(0)) return false;
+    up->click();
+    if (folders->currentItem() != markers) return false;
     for (auto* crumb : dock->findChildren<QToolButton*>()) {
-        if (!crumb->isHidden() && crumb->text() == QStringLiteral("All Assets")) crumb->click();
+        if (!crumb->isHidden() && crumb->text() == QStringLiteral("Content")) crumb->click();
     }
     const auto oldSize = tiles->gridSize();
-    size->setCurrentIndex(2);
+    large->trigger();
     if (folders->currentItem() != root || results->topLevelItemCount() != 3 || tiles->gridSize().width() <= oldSize.width()) {
         return false;
     }
-    use->setCurrentIndex(2);
+    auto* subfolders = action("AssetSubfolders");
+    if (!subfolders) return false;
+    subfolders->trigger();
+    if (results->topLevelItemCount() != 6) return false;
+    subfolders->trigger();
+    paths->trigger();
+    root = folders->topLevelItem(0);
+    if (root->childCount() != 2 || root->child(1)->text(0) != QStringLiteral("props")
+        || root->child(1)->child(0)->text(0) != QStringLiteral("assemblies") || results->topLevelItemCount() != 3) return false;
+    QAction* mesh = nullptr;
+    QAction* objectPrefab = nullptr;
+    for (auto* type : dock->findChildren<QAction*>(QStringLiteral("AssetTypeFilter"))) {
+        if (type->text() == QStringLiteral("Mesh")) mesh = type;
+        if (type->text() == QStringLiteral("Object Prefab")) objectPrefab = type;
+    }
+    if (!mesh || !objectPrefab) return false;
+    mesh->trigger();
+    if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(1) != QStringLiteral("Mesh")) return false;
+    objectPrefab->trigger();
+    if (results->topLevelItemCount() != 2) return false;
+    objectPrefab->trigger();
+    mesh->trigger();
+    action("AssetUse2")->trigger();
     if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime Marker")) {
         return false;
     }
     tiles->setCurrentIndex(tiles->model()->index(0, 0));
-    display->setCurrentIndex(1);
-    if (results->currentItem() != results->topLevelItem(0) || size->isEnabled()) return false;
+    list->trigger();
+    if (results->currentItem() != results->topLevelItem(0)) return false;
     if (inspect->isEnabled() || !favorite->isEnabled() || favorite->isChecked()) {
         return false;
     }
@@ -518,11 +556,14 @@ bool assetBrowser() {
     const qt::ProjectWindow other(folder.filePath(QStringLiteral("other.project.json")), QStringLiteral("Other"), profile, true);
     const qt::ProjectWindow bounded(descriptorPath, QStringLiteral("Fixture"), profile, false);
     if (!favorite->isChecked() || reopened.favoriteAssets().size() != 1 ||
-        !other.favoriteAssets().isEmpty() || !bounded.favoriteAssets().isEmpty()) {
+        !other.favoriteAssets().isEmpty() || !bounded.favoriteAssets().isEmpty()
+        || !reopened.contentBrowserLayout().mountedFolders || !reopened.contentBrowserLayout().listView
+        || reopened.contentBrowserLayout().tileSize != tiles->gridSize().width()
+        || other.contentBrowserLayout().listView || bounded.contentBrowserLayout().mountedFolders) {
         return false;
     }
-    use->setCurrentIndex(0);
     favoritesOnly->setChecked(true);
+    action("AssetUse0")->trigger();
     if (results->topLevelItemCount() != 1 || !results->currentItem() || !favorite->isChecked()) {
         return false;
     }
@@ -537,12 +578,12 @@ bool assetBrowser() {
         return false;
     }
     favoritesOnly->setChecked(false);
-    use->setCurrentIndex(2);
-    source->setCurrentIndex(1);
+    action("AssetUse2")->trigger();
+    action("AssetSource1")->trigger();
     if (results->topLevelItemCount() != 0) {
         return false;
     }
-    use->setCurrentIndex(1);
+    action("AssetUse1")->trigger();
     search->setText(QStringLiteral("MARKER_PROP.PHLO"));
     if (results->topLevelItemCount() != 1) {
         return false;
@@ -601,7 +642,8 @@ bool assetBrowser() {
         package->topLevelItem(0)->text(3) != QStringLiteral("86")) {
         return false;
     }
-    use->setCurrentIndex(0);
+    if (!detailsMenu->isChecked()) return false;
+    action("AssetUse0")->trigger();
     search->setText(QStringLiteral("broken"));
     if (results->topLevelItemCount() != 1) {
         return false;

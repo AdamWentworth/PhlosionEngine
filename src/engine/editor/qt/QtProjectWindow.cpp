@@ -629,6 +629,32 @@ bool ProjectWindow::setAssetFavorite(const QString& id, bool favorite) {
     return settings.status() == QSettings::NoError;
 }
 
+ContentBrowserLayout ProjectWindow::contentBrowserLayout() const {
+    if (!rememberWorkspace_) return {};
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_ + QStringLiteral("/contentBrowser"));
+    return {
+        .listView = settings.value(QStringLiteral("listView"), false).toBool(),
+        .tileSize = settings.value(QStringLiteral("tileSize"), 136).toInt(),
+        .mountedFolders = settings.value(QStringLiteral("mountedFolders"), false).toBool(),
+        .folderTree = settings.value(QStringLiteral("folderTree"), true).toBool(),
+        .details = settings.value(QStringLiteral("details"), false).toBool(),
+        .includeSubfolders = settings.value(QStringLiteral("includeSubfolders"), false).toBool(),
+    };
+}
+
+void ProjectWindow::saveContentBrowserLayout(const ContentBrowserLayout& layout) {
+    if (!rememberWorkspace_) return;
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_ + QStringLiteral("/contentBrowser"));
+    settings.setValue(QStringLiteral("listView"), layout.listView);
+    settings.setValue(QStringLiteral("tileSize"), layout.tileSize);
+    settings.setValue(QStringLiteral("mountedFolders"), layout.mountedFolders);
+    settings.setValue(QStringLiteral("folderTree"), layout.folderTree);
+    settings.setValue(QStringLiteral("details"), layout.details);
+    settings.setValue(QStringLiteral("includeSubfolders"), layout.includeSubfolders);
+}
+
 QString ProjectWindow::lastReviewFolder() const {
     if (!rememberWorkspace_) {
         return {};

@@ -6,11 +6,11 @@
 #include "engine/editor/EditorAssetBrowser.h"
 
 #include <nlohmann/json.hpp>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCache>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QComboBox>
 #include <QDockWidget>
 #include <QDrag>
 #include <QFileInfo>
@@ -24,6 +24,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -44,6 +45,42 @@
 
 namespace engine::editor::qt {
 namespace {
+
+constexpr int kAssetIndexRole = Qt::UserRole;
+constexpr int kFolderPathRole = Qt::UserRole + 1;
+constexpr int kFolderCountRole = Qt::UserRole + 2;
+constexpr int kTileSizes[]{106, 136, 174};
+
+QToolButton* menuButton(QWidget& parent, const QString& label, const QString& name) {
+    auto* button = new QToolButton(&parent);
+    button->setText(label);
+    button->setObjectName(name);
+    button->setPopupMode(QToolButton::InstantPopup);
+    button->setMenu(new QMenu(button));
+    return button;
+}
+
+QActionGroup* choices(QMenu& menu, const QStringList& labels, const QString& name, int checked = 0) {
+    auto* group = new QActionGroup(&menu);
+    for (const auto& label : labels) {
+        auto* action = menu.addAction(label);
+        const auto index = group->actions().size();
+        action->setObjectName(name + QString::number(index));
+        action->setCheckable(true);
+        action->setData(static_cast<int>(index));
+        group->addAction(action);
+        action->setChecked(index == checked);
+    }
+    return group;
+}
+
+QAction* toggleAction(QMenu& menu, const QString& label, const QString& name, bool checked) {
+    auto* action = menu.addAction(label);
+    action->setObjectName(name);
+    action->setCheckable(true);
+    action->setChecked(checked);
+    return action;
+}
 
 struct PackageFile {
     QString name;
@@ -90,6 +127,7 @@ public:
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const auto tile = option.rect.adjusted(4, 4, -4, -4);
         const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const bool folder = index.data(kFolderPathRole).isValid();
         const auto text = option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
         const auto panel = option.palette.color(selected ? QPalette::Highlight : QPalette::Window);
         auto border = selected ? panel : text;
@@ -105,7 +143,7 @@ public:
         painter->setPen(Qt::NoPen);
         painter->setBrush(option.palette.color(QPalette::Base));
         painter->drawRoundedRect(preview, 3, 3);
-        if (const auto image = thumbnail_(index); !image.isNull()) {
+        if (const auto image = folder ? QImage{} : thumbnail_(index); !image.isNull()) {
             const auto size = image.size().scaled(preview.size() - QSize(2, 2), Qt::KeepAspectRatio);
             QRect target(QPoint{}, size);
             target.moveCenter(preview.center());
@@ -113,7 +151,7 @@ public:
             painter->drawImage(target, image);
         } else {
             const auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-            const int extent = preview.height() / 2;
+            const int extent = folder ? preview.height() * 2 / 3 : preview.height() / 2;
             QRect target(QPoint{}, QSize(extent, extent));
             target.moveCenter(preview.center());
             icon.paint(painter, target);
@@ -125,8 +163,11 @@ public:
         auto secondary = text;
         secondary.setAlpha(175);
         painter->setPen(secondary);
-        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(
-            index.siblingAtColumn(1).data().toString(), Qt::ElideRight, line.width()));
+        const auto count = index.data(kFolderCountRole).toULongLong();
+        const auto subtitle = folder
+            ? (count == 1 ? QStringLiteral("1 asset") : QStringLiteral("%1 assets").arg(count))
+            : index.siblingAtColumn(1).data().toString();
+        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(subtitle, Qt::ElideRight, line.width()));
         if (option.state.testFlag(QStyle::State_HasFocus)) {
             painter->setPen(QPen(text, 1, Qt::DotLine));
             painter->setBrush(Qt::NoBrush);
@@ -167,47 +208,63 @@ public:
                  std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
                  std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
-          preview_(std::move(preview)), place_(std::move(place)), viewportPlacement_(viewportPlacement) {
+          preview_(std::move(preview)), place_(std::move(place)), viewportPlacement_(viewportPlacement),
+          presentation_(window.contentBrowserLayout()) {
         auto* layout = new QVBoxLayout(this);
+        layout->setSpacing(6);
+        auto* navigation = new QHBoxLayout;
+        back_ = navigationButton(*navigation, QStringLiteral("←"), QStringLiteral("Previous folder"), "ContentBrowserBack",
+            QKeySequence(Qt::ALT | Qt::Key_Left), [this] { stepHistory(-1); });
+        forward_ = navigationButton(*navigation, QStringLiteral("→"), QStringLiteral("Next folder"), "ContentBrowserForward",
+            QKeySequence(Qt::ALT | Qt::Key_Right), [this] { stepHistory(1); });
+        up_ = navigationButton(*navigation, QStringLiteral("↑"), QStringLiteral("Parent folder"), "ContentBrowserUp",
+            QKeySequence(Qt::ALT | Qt::Key_Up), [this] { openFolder(parentFolder(category_)); });
+        breadcrumbs_ = new QHBoxLayout;
+        navigation->addLayout(breadcrumbs_, 1);
+        refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
+        refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
+        navigation->addWidget(refresh_);
+        auto* viewOptions = menuButton(*this, QStringLiteral("View"), QStringLiteral("ContentBrowserView"));
+        navigation->addWidget(viewOptions);
+        layout->addLayout(navigation);
+
         auto* filters = new QHBoxLayout;
+        filterButton_ = menuButton(*this, QStringLiteral("Filters"), QStringLiteral("ContentBrowserFilters"));
+        filters->addWidget(filterButton_);
         search_ = new QLineEdit(this);
         setFocusProxy(search_);
         search_->setPlaceholderText(QStringLiteral("Search assets"));
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
         filters->addWidget(search_, 1);
-        source_ = new QComboBox(this);
-        source_->setAccessibleName(QStringLiteral("Asset source"));
-        source_->addItem(QStringLiteral("All sources"), static_cast<int>(AssetBrowserSource::All));
-        source_->addItem(QStringLiteral("Cooked files"), static_cast<int>(AssetBrowserSource::Cooked));
-        source_->addItem(QStringLiteral("Project assets"), static_cast<int>(AssetBrowserSource::Project));
-        filters->addWidget(source_);
-        use_ = new QComboBox(this);
-        use_->setAccessibleName(QStringLiteral("Asset use"));
-        use_->addItem(QStringLiteral("All uses"), static_cast<int>(AssetBrowserUse::All));
-        use_->addItem(QStringLiteral("3D preview"), static_cast<int>(AssetBrowserUse::Previewable));
-        use_->addItem(QStringLiteral("Placeable"), static_cast<int>(AssetBrowserUse::Placeable));
-        filters->addWidget(use_);
-        display_ = new QComboBox(this);
-        display_->setObjectName(QStringLiteral("AssetCatalogDisplay"));
-        display_->setAccessibleName(QStringLiteral("Asset display mode"));
-        display_->addItems({QStringLiteral("Tiles"), QStringLiteral("List")});
-        filters->addWidget(display_);
-        tileSize_ = new QComboBox(this);
-        tileSize_->setObjectName(QStringLiteral("AssetCatalogTileSize"));
-        tileSize_->setAccessibleName(QStringLiteral("Asset tile size"));
-        tileSize_->addItem(QStringLiteral("Small"), 106);
-        tileSize_->addItem(QStringLiteral("Medium"), 136);
-        tileSize_->addItem(QStringLiteral("Large"), 174);
-        tileSize_->setCurrentIndex(1);
-        filters->addWidget(tileSize_);
-        refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
-        refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
-        filters->addWidget(refresh_);
+        auto& filterMenu = *filterButton_->menu();
+        typeMenu_ = filterMenu.addMenu(QStringLiteral("Asset type"));
+        source_ = choices(*filterMenu.addMenu(QStringLiteral("Source")),
+            {QStringLiteral("All sources"), QStringLiteral("Cooked files"), QStringLiteral("Project assets")},
+            QStringLiteral("AssetSource"));
+        use_ = choices(*filterMenu.addMenu(QStringLiteral("Use")),
+            {QStringLiteral("All uses"), QStringLiteral("3D preview"), QStringLiteral("Placeable")},
+            QStringLiteral("AssetUse"));
+        filterMenu.addSeparator();
+        auto* clearFilters = filterMenu.addAction(QStringLiteral("Clear filters"));
         layout->addLayout(filters);
 
-        breadcrumbs_ = new QHBoxLayout;
-        layout->addLayout(breadcrumbs_);
+        auto& viewMenu = *viewOptions->menu();
+        auto* display = choices(viewMenu, {QStringLiteral("Tiles"), QStringLiteral("List")},
+            QStringLiteral("AssetDisplay"), presentation_.listView ? 1 : 0);
+        auto* sizeMenu = viewMenu.addMenu(QStringLiteral("Thumbnail size"));
+        auto* tileSize = choices(*sizeMenu, {QStringLiteral("Small"), QStringLiteral("Medium"), QStringLiteral("Large")},
+            QStringLiteral("AssetTileSize"), presentation_.tileSize == 106 ? 0 : presentation_.tileSize == 174 ? 2 : 1);
+        viewMenu.addSeparator();
+        auto* grouping = choices(*viewMenu.addMenu(QStringLiteral("Browse by")),
+            {QStringLiteral("Project collections"), QStringLiteral("Content paths")},
+            QStringLiteral("AssetGrouping"), presentation_.mountedFolders ? 1 : 0);
+        auto* subfolders = toggleAction(viewMenu, QStringLiteral("Include subfolders"), QStringLiteral("AssetSubfolders"),
+            presentation_.includeSubfolders);
+        auto* folderTree = toggleAction(viewMenu, QStringLiteral("Folder tree"), QStringLiteral("AssetFolderTree"),
+            presentation_.folderTree);
+        detailsAction_ = toggleAction(viewMenu, QStringLiteral("Asset details"), QStringLiteral("AssetDetailsPane"),
+            presentation_.details);
         auto* body = new QSplitter(Qt::Horizontal, this);
         body->setChildrenCollapsible(false);
         folders_ = new QTreeWidget(body);
@@ -217,13 +274,13 @@ public:
         folders_->setUniformRowHeights(true);
         folders_->setMinimumWidth(116);
         body->addWidget(folders_);
-        auto* views = new QStackedWidget(body);
-        views->setMinimumWidth(112);
+        views_ = new QStackedWidget(body);
+        views_->setMinimumWidth(112);
         const auto placeableId = [this] {
             const auto* asset = assetFor(results_->currentItem());
             return placementEnabled_ && asset && asset->sceneInstantiable ? QByteArray::fromStdString(asset->id) : QByteArray{};
         };
-        results_ = new AssetResults<QTreeWidget>(views, placeableId);
+        results_ = new AssetResults<QTreeWidget>(views_, placeableId);
         results_->setDragDropMode(viewportPlacement_ ? QAbstractItemView::DragOnly : QAbstractItemView::NoDragDrop);
         results_->setObjectName(QStringLiteral("AssetCatalogResults"));
         results_->setHeaderLabels({QStringLiteral("Asset"), QStringLiteral("Type")});
@@ -234,7 +291,7 @@ public:
         results_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         results_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         results_->setContextMenuPolicy(Qt::CustomContextMenu);
-        tiles_ = new AssetResults<QListView>(views, placeableId);
+        tiles_ = new AssetResults<QListView>(views_, placeableId);
         tiles_->setObjectName(QStringLiteral("AssetCatalogTiles"));
         tiles_->setAccessibleName(QStringLiteral("Asset tiles"));
         tiles_->setModel(results_->model());
@@ -248,10 +305,12 @@ public:
         tiles_->setDragDropMode(viewportPlacement_ ? QAbstractItemView::DragOnly : QAbstractItemView::NoDragDrop);
         tiles_->setContextMenuPolicy(Qt::CustomContextMenu);
         tiles_->setItemDelegate(new AssetTileDelegate(*tiles_, [this](const QModelIndex& index) { return thumbnail(index); }));
-        views->addWidget(tiles_);
-        views->addWidget(results_);
-        body->addWidget(views);
+        views_->addWidget(tiles_);
+        views_->addWidget(results_);
+        body->addWidget(views_);
         resizeTiles();
+        views_->setCurrentIndex(presentation_.listView ? 1 : 0);
+        sizeMenu->setEnabled(!presentation_.listView);
 
         auto* detailPanel = new QWidget(body);
         auto* details = new QVBoxLayout(detailPanel);
@@ -294,7 +353,6 @@ public:
         detailTabs_->setTabVisible(1, false);
         detailTabs_->tabBar()->hide();
         details->addWidget(detailTabs_, 1);
-        auto* actions = new QHBoxLayout;
         inspectButton_ = new QPushButton(QStringLiteral("Inspect Cooked File"), this);
         inspectButton_->setObjectName(QStringLiteral("InspectCookedAsset"));
         previewButton_ = new QPushButton(QStringLiteral("Preview"), this);
@@ -302,20 +360,20 @@ public:
         favorite_ = new QPushButton(QStringLiteral("Favorite"), this);
         favorite_->setObjectName(QStringLiteral("FavoriteAsset"));
         favorite_->setCheckable(true);
-        actions->addWidget(previewButton_);
-        actions->addWidget(addButton_);
-        actions->addWidget(inspectButton_);
-        actions->addWidget(favorite_);
-        actions->addStretch();
-        details->addLayout(actions);
         body->addWidget(detailPanel);
         body->setStretchFactor(1, 1);
-        body->setSizes({183, 550, 350});
+        body->setSizes({182, 650, 280});
+        folders_->setVisible(presentation_.folderTree);
+        detailPanel->setVisible(presentation_.details);
         layout->addWidget(body, 1);
 
         matches_ = new QLabel(this);
         auto* footer = new QHBoxLayout;
         footer->addWidget(matches_, 1);
+        footer->addWidget(previewButton_);
+        footer->addWidget(addButton_);
+        footer->addWidget(inspectButton_);
+        footer->addWidget(favorite_);
         favoritesOnly_ = new QCheckBox(QStringLiteral("Favorites only"), this);
         favoritesOnly_->setObjectName(QStringLiteral("FavoriteAssetsOnly"));
         footer->addWidget(favoritesOnly_);
@@ -324,21 +382,54 @@ public:
         connect(refresh_, &QPushButton::clicked, this, &AssetBrowser::rescan);
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
         connect(folders_, &QTreeWidget::currentItemChanged, this, [this](const QTreeWidgetItem* item) {
-            if (!item) return;
-            category_ = item->data(0, Qt::UserRole).toString();
-            rebuildBreadcrumbs();
-            filter();
+            if (item) openFolder(item->data(0, kFolderPathRole).toString());
         });
-        connect(display_, &QComboBox::currentIndexChanged, this, [this, views](int index) {
-            views->setCurrentIndex(index);
-            tileSize_->setEnabled(index == 0);
+        connect(display, &QActionGroup::triggered, this, [this, sizeMenu](const QAction* action) {
+            const int index = action->data().toInt();
+            presentation_.listView = index == 1;
+            views_->setCurrentIndex(index);
+            resizeTiles();
+            sizeMenu->setEnabled(index == 0);
             auto* view = index == 0 ? static_cast<QAbstractItemView*>(tiles_) : results_;
             if (view->currentIndex().isValid()) view->scrollTo(view->currentIndex());
             view->setFocus();
+            savePresentation();
         });
-        connect(tileSize_, &QComboBox::currentIndexChanged, this, &AssetBrowser::resizeTiles);
-        connect(source_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
-        connect(use_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(tileSize, &QActionGroup::triggered, this, [this](const QAction* action) {
+            presentation_.tileSize = kTileSizes[action->data().toInt()];
+            resizeTiles();
+            savePresentation();
+        });
+        connect(grouping, &QActionGroup::triggered, this, [this](const QAction* action) {
+            const bool mounted = action->data().toInt() == 1;
+            if (mounted == presentation_.mountedFolders) return;
+            presentation_.mountedFolders = mounted;
+            const auto selected = currentAssetId();
+            category_.clear();
+            history_ = {category_};
+            historyIndex_ = 0;
+            rebuildFolders();
+            showFilteredAssets(selected);
+            savePresentation();
+        });
+        connect(subfolders, &QAction::toggled, this, [this](bool visible) {
+            presentation_.includeSubfolders = visible;
+            filter();
+            savePresentation();
+        });
+        connect(folderTree, &QAction::toggled, this, [this](bool visible) {
+            folders_->setVisible(visible);
+            presentation_.folderTree = visible;
+            savePresentation();
+        });
+        connect(detailsAction_, &QAction::toggled, this, [this, detailPanel](bool visible) {
+            detailPanel->setVisible(visible);
+            presentation_.details = visible;
+            savePresentation();
+        });
+        connect(source_, &QActionGroup::triggered, this, &AssetBrowser::filter);
+        connect(use_, &QActionGroup::triggered, this, &AssetBrowser::filter);
+        connect(clearFilters, &QAction::triggered, this, [this] { clearAssetFilters(); filter(); });
         connect(favoritesOnly_, &QCheckBox::toggled, this, &AssetBrowser::filter);
         connect(favorite_, &QPushButton::clicked, this, &AssetBrowser::setFavorite);
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
@@ -346,11 +437,11 @@ public:
             packageNote_->setText(selected ? selected->toolTip(1) : QString{});
             packageNote_->setVisible(!packageNote_->text().isEmpty());
         });
-        connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(assetFor(item)); });
-        connect(tiles_, &QListView::activated, this, [this](const QModelIndex& index) { previewItem(assetFor(index)); });
+        connect(results_, &QTreeWidget::itemActivated, this, [this](const QTreeWidgetItem* item) { activateItem(item); });
+        connect(tiles_, &QListView::activated, this, [this](const QModelIndex& index) { activateItem(results_->itemFromIndex(index)); });
         for (auto* view : {static_cast<QAbstractItemView*>(results_), static_cast<QAbstractItemView*>(tiles_)}) {
             connect(view, &QWidget::customContextMenuRequested, this, [this, view](const QPoint& position) {
-                showContextMenu(assetFor(view->indexAt(position)), *view, position);
+                showContextMenu(view->indexAt(position), *view, position);
             });
         }
         connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(assetFor(results_->currentItem())); });
@@ -380,9 +471,8 @@ public:
             std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
         }
         appendProjectAssets(runtime_, assets_);
-        addButton_->setVisible(std::ranges::any_of(assets_, &WorkspaceAsset::sceneInstantiable));
-        inspectButton_->setVisible(std::ranges::any_of(assets_, isInspectable));
         rebuildFolders();
+        rebuildTypes();
         showFilteredAssets(selectedId);
     }
 
@@ -432,7 +522,8 @@ public:
 
 private:
     const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
-        return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
+        const auto value = item ? item->data(0, kAssetIndexRole) : QVariant{};
+        return value.isValid() && value.toULongLong() < assets_.size() ? &assets_[value.toULongLong()] : nullptr;
     }
 
     const WorkspaceAsset* assetFor(const QModelIndex& item) const {
@@ -440,9 +531,75 @@ private:
     }
 
     void resizeTiles() {
-        const int width = tileSize_->currentData().toInt();
+        const int width = std::ranges::find(kTileSizes, presentation_.tileSize) == std::end(kTileSizes)
+            ? kTileSizes[1] : presentation_.tileSize;
         tiles_->setGridSize(QSize(width, width - 5));
+        views_->setMinimumHeight(presentation_.listView ? 0 : tiles_->gridSize().height() + 2);
     }
+
+    QToolButton* navigationButton(QHBoxLayout& row, const QString& symbol, const QString& label,
+                                  const char* name, const QKeySequence& keys, std::function<void()> activate) {
+        auto* button = new QToolButton(this);
+        button->setText(symbol);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(label);
+        button->setToolTip(QStringLiteral("%1 (%2)").arg(label, keys.toString(QKeySequence::NativeText)));
+        row.addWidget(button);
+        connect(button, &QToolButton::clicked, this, std::move(activate));
+        auto* shortcut = new QShortcut(keys, this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, button, &QToolButton::click);
+        return button;
+    }
+
+    AssetBrowserGrouping grouping() const {
+        return presentation_.mountedFolders ? AssetBrowserGrouping::ContentPaths : AssetBrowserGrouping::Collections;
+    }
+
+    static QString parentFolder(const QString& path) {
+        const auto slash = path.lastIndexOf(u'/');
+        return slash < 0 ? QString{} : path.left(slash);
+    }
+
+    void openFolder(const QString& path, bool remember = true) {
+        if (path == category_ || !folderItems_.contains(path)) return;
+        category_ = path;
+        if (remember) {
+            history_.resize(historyIndex_ + 1);
+            history_.append(path);
+            ++historyIndex_;
+        }
+        showFolderLocation();
+        filter();
+    }
+
+    qsizetype nearbyHistory(int direction) const {
+        for (auto index = historyIndex_ + direction; index >= 0 && index < history_.size(); index += direction) {
+            if (history_[index] != category_ && folderItems_.contains(history_[index])) return index;
+        }
+        return -1;
+    }
+
+    void stepHistory(int direction) {
+        const auto index = nearbyHistory(direction);
+        if (index < 0) return;
+        historyIndex_ = index;
+        openFolder(history_[index], false);
+    }
+
+    void showFolderLocation() {
+        const QSignalBlocker block(folders_);
+        auto* current = folderItems_.value(category_);
+        for (auto* parent = current->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
+        folders_->setCurrentItem(current);
+        folders_->scrollToItem(current);
+        back_->setEnabled(nearbyHistory(-1) >= 0);
+        forward_->setEnabled(nearbyHistory(1) >= 0);
+        up_->setEnabled(!category_.isEmpty());
+        rebuildBreadcrumbs();
+    }
+
+    void savePresentation() { window_.saveContentBrowserLayout(presentation_); }
 
     void rebuildFolders() {
         const QSignalBlocker block(folders_);
@@ -452,25 +609,28 @@ private:
         }
         folderItems_.clear();
         folders_->clear();
-        auto* root = new QTreeWidgetItem(folders_, {QStringLiteral("All Assets")});
+        auto* root = new QTreeWidgetItem(folders_, {QStringLiteral("Content")});
         root->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
         folderItems_.insert(QString{}, root);
-        for (const auto& category : assetBrowserCategories(assets_)) {
+        for (const auto& category : assetBrowserCategories(assets_, grouping())) {
             const auto path = QString::fromStdString(category.path);
             auto* item = new QTreeWidgetItem(folderItems_.value(QString::fromStdString(category.parent), root),
                                              {QString::fromStdString(category.label)});
             item->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
-            item->setData(0, Qt::UserRole, path);
+            item->setData(0, kFolderPathRole, path);
+            item->setData(0, kFolderCountRole, static_cast<qulonglong>(category.count));
             item->setToolTip(0, path);
             folderItems_.insert(path, item);
             item->setExpanded(expanded.contains(path));
         }
-        if (!folderItems_.contains(category_)) category_.clear();
-        auto* current = folderItems_.value(category_, root);
-        for (auto* parent = current->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
+        if (!folderItems_.contains(category_)) {
+            do {
+                category_ = parentFolder(category_);
+            } while (!folderItems_.contains(category_));
+            history_[historyIndex_] = category_;
+        }
         root->setExpanded(true);
-        folders_->setCurrentItem(current);
-        rebuildBreadcrumbs();
+        showFolderLocation();
     }
 
     void rebuildBreadcrumbs() {
@@ -487,12 +647,10 @@ private:
             crumb->setAutoRaise(true);
             crumb->setStyleSheet(QStringLiteral("QToolButton { color: palette(window-text); }"));
             crumb->setToolTip(path.isEmpty() ? label : path);
-            connect(crumb, &QToolButton::clicked, this, [this, path] {
-                if (auto* item = folderItems_.value(path)) folders_->setCurrentItem(item);
-            });
+            connect(crumb, &QToolButton::clicked, this, [this, path] { openFolder(path); });
             breadcrumbs_->addWidget(crumb);
         };
-        addCrumb(QStringLiteral("All Assets"), {});
+        addCrumb(QStringLiteral("Content"), {});
         QString path;
         for (const auto& part : category_.split(u'/', Qt::SkipEmptyParts)) {
             path = path.isEmpty() ? part : path + u'/' + part;
@@ -500,6 +658,38 @@ private:
             addCrumb(part, path);
         }
         breadcrumbs_->addStretch();
+    }
+
+    void rebuildTypes() {
+        QSet<QString> available;
+        for (const auto& asset : assets_) {
+            if (!asset.typeName.empty()) available.insert(QString::fromStdString(asset.typeName));
+        }
+        selectedTypes_.intersect(available);
+        auto types = available.values();
+        types.sort(Qt::CaseInsensitive);
+        typeMenu_->clear();
+        typeMenu_->setEnabled(!types.empty());
+        for (const auto& type : types) {
+            auto* action = toggleAction(*typeMenu_, type, QStringLiteral("AssetTypeFilter"), selectedTypes_.contains(type));
+            connect(action, &QAction::toggled, this, [this, type](bool enabled) {
+                if (enabled) selectedTypes_.insert(type);
+                else selectedTypes_.remove(type);
+                filter();
+            });
+        }
+    }
+
+    void clearAssetFilters() {
+        const QSignalBlocker blockFavorites(favoritesOnly_);
+        favoritesOnly_->setChecked(false);
+        source_->actions().front()->setChecked(true);
+        use_->actions().front()->setChecked(true);
+        for (auto* action : typeMenu_->actions()) {
+            const QSignalBlocker block(action);
+            action->setChecked(false);
+        }
+        selectedTypes_.clear();
     }
 
     QImage thumbnail(const QModelIndex& index) {
@@ -536,12 +726,39 @@ private:
         return {};
     }
 
-    void showContextMenu(const WorkspaceAsset* asset, QAbstractItemView& view, const QPoint& position) {
-        if (!asset) return;
-        const auto id = QString::fromStdString(asset->id);
+    void activateItem(const QTreeWidgetItem* item) {
+        if (!item) return;
+        if (const auto path = item->data(0, kFolderPathRole); path.isValid()) {
+            openFolder(path.toString());
+        } else {
+            previewItem(assetFor(item));
+        }
+    }
+
+    void showContextMenu(const QModelIndex& index, QAbstractItemView& view, const QPoint& position) {
+        if (!index.isValid()) return;
         QMenu actions(&view);
+        const auto global = view.viewport()->mapToGlobal(position);
+        if (const auto path = index.data(kFolderPathRole); path.isValid()) {
+            auto* open = actions.addAction(QStringLiteral("Open Folder"));
+            if (actions.exec(global) == open) openFolder(path.toString());
+            return;
+        }
+        const auto* asset = assetFor(index);
+        if (!asset) return;
+        const auto id = asset->id;
+        const auto path = QString::fromUtf8(assetBrowserFolder(*asset, grouping()));
+        auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
         auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
-        if (actions.exec(view.viewport()->mapToGlobal(position)) == copy) QApplication::clipboard()->setText(id);
+        auto* picked = actions.exec(global);
+        if (picked == copy) QApplication::clipboard()->setText(QString::fromStdString(id));
+        if (picked == reveal && folderItems_.contains(path)) {
+            clearAssetFilters();
+            const QSignalBlocker block(search_);
+            search_->clear();
+            openFolder(path);
+            showFilteredAssets(id);
+        }
     }
 
     std::string currentAssetId() const {
@@ -555,19 +772,41 @@ private:
         const QSignalBlocker block(results_);
         results_->clear();
         favorites_ = window_.favoriteAssets();
-        auto indices = filterAssetBrowser(assets_, category_.toStdString(),
-            search_->text().trimmed().toStdString(), 0,
-            {static_cast<AssetBrowserSource>(source_->currentData().toInt()),
-             static_cast<AssetBrowserUse>(use_->currentData().toInt())});
+        const auto query = search_->text().trimmed();
+        const auto source = static_cast<AssetBrowserSource>(source_->checkedAction()->data().toInt());
+        const auto use = static_cast<AssetBrowserUse>(use_->checkedAction()->data().toInt());
+        const auto filterCount = selectedTypes_.size() + (source != AssetBrowserSource::All) +
+            (use != AssetBrowserUse::All) + favoritesOnly_->isChecked();
+        filterButton_->setText(filterCount ? QStringLiteral("Filters (%1)").arg(filterCount) : QStringLiteral("Filters"));
+        const bool browsing = query.isEmpty() && filterCount == 0;
+        auto indices = filterAssetBrowser(assets_, category_.toStdString(), query.toStdString(), 0,
+            {source, use, grouping(), !browsing || presentation_.includeSubfolders});
         if (favoritesOnly_->isChecked()) {
             std::erase_if(indices, [&](const auto index) { return !favorites_.contains(QString::fromStdString(assets_[index].id)); });
+        }
+        if (!selectedTypes_.isEmpty()) {
+            std::erase_if(indices, [&](const auto index) { return !selectedTypes_.contains(QString::fromStdString(assets_[index].typeName)); });
+        }
+        int folderCount = 0;
+        if (browsing) {
+            const auto* folder = folderItems_.value(category_);
+            folderCount = folder->childCount();
+            for (int i = 0; i < folderCount; ++i) {
+                const auto* child = folder->child(i);
+                auto* item = new QTreeWidgetItem(results_, {child->text(0), QStringLiteral("Folder")});
+                item->setData(0, kFolderPathRole, child->data(0, kFolderPathRole));
+                item->setData(0, kFolderCountRole, child->data(0, kFolderCountRole));
+                item->setIcon(0, child->icon(0));
+                item->setToolTip(0, child->toolTip(0));
+                item->setFlags(item->flags() & ~Qt::ItemIsDragEnabled);
+            }
         }
         for (const auto index : indices) {
             const auto& asset = assets_[index];
             auto* item = new QTreeWidgetItem(results_, {
                 QString::fromStdString(asset.displayName), QString::fromStdString(asset.typeName)
             });
-            item->setData(0, Qt::UserRole, static_cast<qulonglong>(index));
+            item->setData(0, kAssetIndexRole, static_cast<qulonglong>(index));
             item->setIcon(0, workspaceIcon(workspaceIconKind(QString::fromStdString(asset.typeName))));
             item->setFlags(item->flags().setFlag(Qt::ItemIsDragEnabled, viewportPlacement_ && asset.sceneInstantiable));
             auto tip = QString::fromStdString(asset.displayName + "\n" + asset.path);
@@ -577,13 +816,18 @@ private:
                 results_->setCurrentItem(item);
             }
         }
-        matches_->setText(assets_.empty() ? QStringLiteral("No project assets") : indices.empty()
-            ? QStringLiteral("No assets match") : QStringLiteral("%1 of %2 assets").arg(indices.size()).arg(assets_.size()));
+        matches_->setText(assets_.empty() ? QStringLiteral("No project assets")
+            : folderCount > 0 ? QStringLiteral("%1 folders · %2 assets").arg(folderCount).arg(indices.size())
+            : indices.empty() ? QStringLiteral("No assets match") : QStringLiteral("%1 assets").arg(indices.size()));
         showDetails();
     }
 
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
+        previewButton_->setVisible(asset && asset->previewable3d);
+        inspectButton_->setVisible(asset && isInspectable(*asset));
+        addButton_->setVisible(asset && asset->sceneInstantiable);
+        favorite_->setVisible(asset != nullptr);
         previewButton_->setEnabled(asset && asset->previewable3d);
         inspectButton_->setEnabled(!inspectionBusy_ && asset && isInspectable(*asset));
         favorite_->setEnabled(asset && !asset->id.empty());
@@ -632,6 +876,7 @@ private:
         if (inspectionBusy_ || !selected || !isInspectable(*selected)) {
             return;
         }
+        detailsAction_->setChecked(true);
         inspectionBusy_ = true;
         inspectedId_ = selected->id;
         inspection_ = {QStringLiteral("Inspecting cooked file…"), {}};
@@ -689,17 +934,26 @@ private:
     std::function<void(const WorkspaceAsset&)> preview_;
     std::function<void(const WorkspaceAsset&)> place_;
     bool viewportPlacement_;
+    ContentBrowserLayout presentation_;
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
     QString category_;
+    QStringList history_{QString{}};
+    qsizetype historyIndex_ = 0;
     QHash<QString, QTreeWidgetItem*> folderItems_;
     QTreeWidget* folders_ = nullptr;
     QHBoxLayout* breadcrumbs_ = nullptr;
-    QComboBox* source_ = nullptr;
-    QComboBox* use_ = nullptr;
-    QComboBox* display_ = nullptr;
-    QComboBox* tileSize_ = nullptr;
+    QToolButton* back_ = nullptr;
+    QToolButton* forward_ = nullptr;
+    QToolButton* up_ = nullptr;
+    QToolButton* filterButton_ = nullptr;
+    QActionGroup* source_ = nullptr;
+    QActionGroup* use_ = nullptr;
+    QMenu* typeMenu_ = nullptr;
+    QAction* detailsAction_ = nullptr;
+    QSet<QString> selectedTypes_;
     QPushButton* refresh_ = nullptr;
+    QStackedWidget* views_ = nullptr;
     QTreeWidget* results_ = nullptr;
     QListView* tiles_ = nullptr;
     QTabWidget* detailTabs_ = nullptr;
@@ -731,7 +985,7 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
                              std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement) {
-    auto* dock = new QDockWidget(QStringLiteral("Asset Browser"), &window);
+    auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
                                      viewportPlacement, dock));

@@ -49,20 +49,30 @@ struct AssetBrowserCategory {
 
 enum class AssetBrowserSource { All, Cooked, Project };
 enum class AssetBrowserUse { All, Previewable, Placeable };
+enum class AssetBrowserGrouping { Collections, ContentPaths };
 
 struct AssetBrowserFilters {
     AssetBrowserSource source = AssetBrowserSource::All;
     AssetBrowserUse use = AssetBrowserUse::All;
+    AssetBrowserGrouping grouping = AssetBrowserGrouping::Collections;
+    bool recursive = true;
 };
 
 inline std::string_view assetCategory(const WorkspaceAsset& asset) {
     return asset.category.empty() ? std::string_view("Other") : asset.category;
 }
 
-inline bool assetInCategory(const WorkspaceAsset& asset, std::string_view category) {
-    const auto path = assetCategory(asset);
-    return category.empty() || path == category ||
-        (path.starts_with(category) && path.size() > category.size() && path[category.size()] == '/');
+inline std::string_view assetBrowserFolder(const WorkspaceAsset& asset, AssetBrowserGrouping grouping) {
+    if (grouping == AssetBrowserGrouping::Collections || asset.projectRuntimeAsset) return assetCategory(asset);
+    const std::string_view path = asset.path;
+    const auto slash = path.rfind('/');
+    return slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash);
+}
+
+inline bool assetInCategory(const WorkspaceAsset& asset, std::string_view category, AssetBrowserFilters filters = {}) {
+    const auto path = assetBrowserFolder(asset, filters.grouping);
+    return path == category || (filters.recursive && (category.empty() ||
+        (path.starts_with(category) && path.size() > category.size() && path[category.size()] == '/')));
 }
 
 inline char assetNameLetter(std::string_view name) {
@@ -78,10 +88,12 @@ inline bool assetSearchContains(std::string_view text, std::string_view query) {
         || query.empty();
 }
 
-inline std::vector<AssetBrowserCategory> assetBrowserCategories(std::span<const WorkspaceAsset> assets) {
+inline std::vector<AssetBrowserCategory> assetBrowserCategories(std::span<const WorkspaceAsset> assets,
+    AssetBrowserGrouping grouping = AssetBrowserGrouping::Collections) {
     std::map<std::string, std::size_t> counts;
     for (const auto& asset : assets) {
-        const auto path = assetCategory(asset);
+        const auto path = assetBrowserFolder(asset, grouping);
+        if (path.empty()) continue;
         for (std::size_t end = path.find('/');; end = path.find('/', end + 1)) {
             ++counts[std::string(path.substr(0, end))];
             if (end == std::string_view::npos) break;
@@ -105,7 +117,7 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
             (filters.source == AssetBrowserSource::Project && !asset.projectRuntimeAsset) ||
             (filters.use == AssetBrowserUse::Previewable && !asset.previewable3d) ||
             (filters.use == AssetBrowserUse::Placeable && !asset.sceneInstantiable)) continue;
-        if (!assetInCategory(asset, category) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
+        if (!assetInCategory(asset, category, filters) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
         if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
             assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||
             assetSearchContains(asset.path, query)) indices.push_back(i);

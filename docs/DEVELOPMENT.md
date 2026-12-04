@@ -199,7 +199,7 @@ editor choice. Projects without a setup script open directly in Qt. Use
 The status bar reports the drawable size in pixels, Qt's scale factor, and
 viewport focus. **View > Focus** moves the keyboard between the viewport
 (Ctrl+Shift+F6), Hierarchy (Ctrl+Shift+F7), Inspector (Ctrl+Shift+F8), and
-Asset Browser search (Ctrl+Shift+F9). The dock shortcuts also reveal hidden
+Content Browser search (Ctrl+Shift+F9). The dock shortcuts also reveal hidden
 docks. Use **View > Find Command** or Ctrl+Shift+P to search available menu
 commands. Use the arrow keys to move through the matches and Enter to run one.
 Use **Edit > Preferences > Rendering** to change the renderer
@@ -285,15 +285,24 @@ Pass `--select-object=marker --frame-selection` to start with a scene object
 framed by its project-provided bounds. Repeat `--select-object` for a group.
 The timing report includes the selected stable IDs.
 
-The **Asset Browser** lists the assets published by the project's editor plugin.
+The **Content Browser** lists the assets published by the project's editor plugin.
 It also indexes cooked scenes, prefabs, and loose textures from the project's
 content mounts and applies the descriptor's asset-browser exclusions.
-Choose a folder in the tree or use the breadcrumb above the results to go
-back up. Search by name, ID, type, or path within the selected folder.
-Switch between **Tiles** and **List**, or use the size picker to enlarge tiles.
+Open a folder from the tree or the tile grid. The toolbar provides breadcrumbs
+and Back, Forward, and Up buttons. Alt+Left, Alt+Right, and Alt+Up work while
+the browser has focus. Search by name, ID, type, or path within the current
+folder and its descendants. **Filters** can narrow the results by asset type,
+source, or use.
+
+Use **View** to switch between **Tiles** and **List**, resize thumbnails, or
+show the asset details pane. **Browse by** switches between project-defined
+collections and project-relative paths for mounted assets. **Include subfolders**
+shows all descendants while browsing. The editor remembers these view options
+per project.
 Textures and supported cooked meshes show previews, and other assets show type
 icons. Projects can supply a tile image at `content/thumbnails/<asset-id>.png`.
-Select an asset to read and copy its metadata. **Preview** or double-click opens a supported asset in the same
+Select an asset and open **Asset details** to read and copy its metadata.
+**Preview** or double-click opens a supported asset in the same
 native viewport. Use **Back to Scene** to resume editing. **Refresh** scans the
 content mounts in the background while you browse the current catalog. The
 public fixture publishes its active scene archive and the typed meshes used by
@@ -306,9 +315,9 @@ by the preview kind. Animated previews can select a clip, pause, scrub, and
 change playback speed. Model previews also expose quality, lighting, and
 material views.
 Use **Favorite** to keep a frequently used asset in the project's local list.
-**Favorites only** combines with the other Asset Browser filters. Right-click
-an asset and choose **Copy Asset ID** to reuse its exact catalog ID in a scene
-plan or a preview command.
+**Favorites only** combines with the other Content Browser filters. Right-click
+an asset and choose **Show in Folder** to jump to it from a search, or choose
+**Copy Asset ID** to reuse its exact catalog ID in a scene plan or preview command.
 
 Right-drag to orbit the asset. Middle-drag or Shift-right-drag pans, and
 scrolling zooms. With the viewport focused, the arrow keys orbit and
@@ -336,7 +345,7 @@ Preview. The editor saves and selects a new enabled instance using the asset's
 default transform and an open placement position. **Undo Scene Edit** removes
 the new instance and **Redo Scene Edit** restores it.
 
-Projects can also accept a drag from the Asset Browser into the Scene viewport.
+Projects can also accept a drag from the Content Browser into the Scene viewport.
 The project plugin decides how the drop position maps into its scene and saves
 the new instance through the same editing history as **Add to Scene**.
 
@@ -503,7 +512,7 @@ transform in `scene_transform_plan`. Add `--write` to save the checked plan.
 Pass `--game-previews` to list the scenarios the project offers for the open
 scene. Hidden Qt metrics for a running Game scenario report `game_ticks`,
 which counts the fixed updates processed since that scenario started.
-Pass `--assets` to include the Qt Asset Browser catalog, including mounted
+Pass `--assets` to include the Qt Content Browser catalog, including mounted
 prefabs and project runtime assets. Prefab dependency counts and content hashes
 come from the cooked file header.
 Use `--asset-query=<text>` to search names, IDs, types, categories, and paths.

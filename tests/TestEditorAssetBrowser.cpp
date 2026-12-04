@@ -43,6 +43,9 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         return fail("Category tree must contain ancestors, readable labels and descendant counts.");
     if (filterAssetBrowser(assets, "", "").size() != assets.size())
         return fail("Clearing filters must restore the complete catalog.");
+    if (filterAssetBrowser(assets, "Battle VFX", "", 0, {.recursive = false}).size() != 0 ||
+        filterAssetBrowser(assets, "Battle VFX/Spark", "", 0, {.recursive = false}) != std::vector<std::size_t>{1, 2})
+        return fail("Direct browsing must show only the contents of the selected folder.");
     if (filterAssetBrowser(assets, "", "", 0, {.use=AssetBrowserUse::Previewable}) != std::vector<std::size_t>{2, 3} ||
         filterAssetBrowser(assets, "Models", "ANIMATED", 0, {.source=AssetBrowserSource::Cooked, .use=AssetBrowserUse::Placeable}) !=
             std::vector<std::size_t>{3} ||
@@ -94,6 +97,11 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         || mounted[2].typeName != "Texture" || mounted[2].previewable3d) {
         return fail("The mounted catalog must include loose textures, hide package internals and honor exclusions and overlapping mounts.");
     }
+    const auto pathFolders = assetBrowserCategories(mounted, AssetBrowserGrouping::ContentPaths);
+    if (pathFolders.size() != 1 || pathFolders.front().path != "cooked" || pathFolders.front().count != 3 ||
+        filterAssetBrowser(mounted, "cooked", "", 0, {.grouping = AssetBrowserGrouping::ContentPaths,
+            .recursive = false}) != std::vector<std::size_t>{0, 1, 2})
+        return fail("Mounted files must be browsable using their project-relative paths.");
     const auto report = describeWorkspaceAsset(mounted[1]);
     if (report.at("properties").at("Declared dependencies") != "2" ||
         report.at("properties").at("Content mount") != "example" ||
