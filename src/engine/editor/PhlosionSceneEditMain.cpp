@@ -30,7 +30,7 @@ using nlohmann::json;
 
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
-                        "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
+                        "[--asset-origin=project|library|workspace] [--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] "
                         "[--script=<path> | --plan=<path> | --placement-plan=<path> | --actor-field-plan=<path>] [--write]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]\n"
@@ -108,6 +108,12 @@ Options parseOptions(int argc, char** argv) {
             options.assetQuery = value;
         } else if (name == "--asset-category" && options.assetCategory.empty()) {
             options.assetCategory = value;
+        } else if (name == "--asset-origin" && !options.assetFilters.origin) {
+            constexpr std::array<std::pair<std::string_view, AssetOrigin>, 3> origins{{
+                {"project", AssetOrigin::Project}, {"library", AssetOrigin::Library}, {"workspace", AssetOrigin::Workspace}}};
+            const auto found = std::ranges::find_if(origins, [&](const auto& origin) { return origin.first == value; });
+            if (found == origins.end()) throw std::runtime_error("Choose --asset-origin=project, library, or workspace.");
+            options.assetFilters.origin = found->second;
         } else if (name == "--asset-source" && options.assetFilters.source == AssetBrowserSource::All) {
             if (value != "cooked" && value != "project") {
                 throw std::runtime_error("Choose --asset-source=cooked or --asset-source=project.");
@@ -134,7 +140,8 @@ Options parseOptions(int argc, char** argv) {
         throw std::runtime_error("Actor detail inspection and edits require separate commands.");
     }
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
-        options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
+        options.assetFilters.origin || options.assetFilters.source != AssetBrowserSource::All ||
+        options.assetFilters.use != AssetBrowserUse::All)) {
         throw std::runtime_error("Asset catalog filters require --assets.");
     }
     if (options.validateCookedAssets && !options.cookedAssets.empty()) {

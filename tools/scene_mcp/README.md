@@ -48,7 +48,10 @@ project, plugin, and environment file you trust to run locally.
   validates a proposed boolean or number. It returns the project and scene IDs
   and the expected and proposed values. Review those values before saving.
 - `list_assets` pages through the scene's catalog. Combine `query`, `category`,
-  `source`, and `use` to narrow the results before paging. `source` accepts
+  `origin`, `source`, and `use` to narrow the results before paging. Search terms
+  can match across names, types and paths. Wrap a phrase in double quotes to
+  search for it as a unit. `origin` accepts `project`, `library`, or `workspace`.
+  `source` accepts
   `cooked` or `project`. `use` accepts `previewable` or `placeable`. `total`
   counts matches across all pages. `inspect_asset` reads one entry and checks
   its cooked dependencies where supported. A cooked model's material references

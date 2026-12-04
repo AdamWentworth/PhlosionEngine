@@ -235,6 +235,11 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
                                                     "category": selected["category"].split("/")[0]})
         assert any(item["id"] == selected["id"] for item in matches["assets"])
         assert (await call(client, "list_assets", {"category": "fixture/no-such-category"}))["total"] == 0
+        search = await call(client, "list_assets", {"query": f"{selected['id']} \"{selected['type']}\"",
+                                                     "origin": "project", "source": "project"})
+        assert any(item["id"] == selected["id"] for item in search["assets"])
+        for origin in ("library", "workspace"):
+            assert (await call(client, "list_assets", {"origin": origin, "source": "project"}))["total"] == 0
         placeable = next(item for item in assets if item["scene_instantiable"])
         placement = await call(client, "prepare_asset_placement", {"asset_id": placeable["id"]})
         saved_scene = await call(client, "inspect_scene")

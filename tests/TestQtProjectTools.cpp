@@ -41,6 +41,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QToolBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -842,25 +843,38 @@ bool importModel() {
     bool choseSource = false;
     bool choseTarget = false;
     bool choseReimport = false;
+    auto selectedSource = source;
     QTimer driveDialogs;
     QObject::connect(&driveDialogs, &QTimer::timeout, &window, [&] {
         if (!choseReimport) {
-            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+            for (auto* menu : catalog->findChildren<QMenu*>()) {
+                if (!menu->isVisible()) continue;
                 for (auto* action : menu->actions()) {
                     if (!action->text().startsWith(QStringLiteral("Reimport Model"))) continue;
+                    const auto item = menu->actionGeometry(action).center();
+                    const QPointF local(item);
+                    const QPointF global(menu->mapToGlobal(item));
                     choseReimport = true;
-                    menu->setActiveAction(action);
-                    QCoreApplication::postEvent(menu, new QKeyEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier));
+                    QCoreApplication::postEvent(menu, new QMouseEvent(QEvent::MouseButtonPress, local, global,
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier));
+                    QCoreApplication::postEvent(menu, new QMouseEvent(QEvent::MouseButtonRelease, local, global,
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier));
                     return;
                 }
             }
         }
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (auto* sourceDialog = qobject_cast<QFileDialog*>(dialog)) {
-            if (choseSource) return;
-            sourceDialog->setDirectory(root);
-            sourceDialog->selectFile(source);
-            choseSource = QMetaObject::invokeMethod(sourceDialog, "accept");
+            auto* input = sourceDialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+            auto* buttons = sourceDialog->findChild<QDialogButtonBox*>();
+            auto* openSource = buttons ? buttons->button(QDialogButtonBox::Open) : nullptr;
+            if (!input || !openSource) return;
+            const auto absoluteSource = QDir::toNativeSeparators(selectedSource);
+            if (input->text() != absoluteSource) input->setText(absoluteSource);
+            if (openSource->isEnabled()) {
+                choseSource = true;
+                openSource->click();
+            }
         } else if (dialog && !choseTarget) {
             const auto* id = dialog->findChild<QLineEdit*>(QStringLiteral("StaticModelImportId"));
             auto* buttons = dialog->findChild<QDialogButtonBox*>();
@@ -875,7 +889,16 @@ bool importModel() {
     QTimer timeout;
     timeout.setSingleShot(true);
     QObject::connect(&timeout, &QTimer::timeout, &window, [] {
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            std::cerr << "Timed out in " << dialog->windowTitle().toStdString() << '\n';
+            if (const auto* picker = qobject_cast<QFileDialog*>(dialog)) {
+                std::cerr << "Selected source " << picker->selectedFiles().join(QStringLiteral(", ")).toStdString() << '\n';
+            }
+            if (const auto* summary = dialog->findChild<QLabel*>(QStringLiteral("StaticModelCandidateSummary"))) {
+                std::cerr << summary->text().toStdString() << '\n';
+            }
+            dialog->reject();
+        }
         if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) menu->close();
     });
     driveDialogs.start(10);
@@ -913,9 +936,11 @@ bool importModel() {
     revision.replace(R"("POSITION":0}})", R"("POSITION":0},"material":0})");
     revision.replace(R"("buffers":[)",
         R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.1,0.8,0.2,1]}}],"buffers":[)");
-    if (originalHash.empty() || revision == document || !model.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        model.write(revision) != revision.size()) return false;
-    model.close();
+    selectedSource = root.filePath(QStringLiteral("revised-prop.gltf"));
+    QFile revisedSource(selectedSource);
+    if (originalHash.empty() || revision == document || !revisedSource.open(QIODevice::WriteOnly) ||
+        revisedSource.write(revision) != revision.size()) return false;
+    revisedSource.close();
 
     auto* displayList = dock->findChild<QAction*>(QStringLiteral("AssetDisplay1"));
     if (!displayList) return false;
@@ -934,7 +959,11 @@ bool importModel() {
         Q_ARG(QPoint, assetRect.center()));
     driveDialogs.stop();
     timeout.stop();
-    if (!menuOpened || !choseReimport || !choseSource || !choseTarget) return false;
+    if (!menuOpened || !choseReimport || !choseSource || !choseTarget) {
+        std::cerr << "Reimport did not complete its menu and dialogs. Menu " << menuOpened
+                  << ", action " << choseReimport << ", source " << choseSource << ", review " << choseTarget << '\n';
+        return false;
+    }
 
     QEventLoop waitRevision;
     QTimer trackRevision;

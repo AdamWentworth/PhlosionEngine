@@ -574,7 +574,8 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                     limit: Annotated[int, Field(ge=1, le=200)] = 50,
                     query: AssetSearch = "", category: AssetSearch = "",
                     source: Literal["all", "cooked", "project"] = "all",
-                    use: Literal["all", "previewable", "placeable"] = "all") -> dict[str, Any]:
+                    use: Literal["all", "previewable", "placeable"] = "all",
+                    origin: Literal["all", "project", "library", "workspace"] = "all") -> dict[str, Any]:
         """Search available assets by text, category and descendants, source, and supported use. Return a page of matches."""
         arguments = ["--assets"]
         for flag, value in (("asset-query", query.strip()), ("asset-category", category.strip())):
@@ -582,6 +583,8 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                 arguments.append(f"--{flag}={value}")
         if source != "all":
             arguments.append(f"--asset-source={source}")
+        if origin != "all":
+            arguments.append(f"--asset-origin={origin}")
         if use != "all":
             arguments.append(f"--asset-use={use}")
         assets = scene.run(*arguments)["assets"]

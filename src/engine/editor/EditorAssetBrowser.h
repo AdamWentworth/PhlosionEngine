@@ -140,8 +140,27 @@ inline std::vector<AssetBrowserCategory> assetBrowserCategories(std::span<const 
     return result;
 }
 
+inline std::vector<std::string_view> assetSearchTerms(std::string_view query) {
+    constexpr std::string_view whitespace = " \t\n\r";
+    std::vector<std::string_view> terms;
+    while (!query.empty()) {
+        const auto start = query.find_first_not_of(whitespace);
+        if (start == std::string_view::npos) break;
+        query.remove_prefix(start);
+        const bool quoted = query.front() == '"';
+        if (quoted) query.remove_prefix(1);
+        const auto end = quoted ? query.find('"') : query.find_first_of(whitespace);
+        const auto term = query.substr(0, end);
+        if (!term.empty()) terms.push_back(term);
+        if (end == std::string_view::npos) break;
+        query.remove_prefix(end + 1);
+    }
+    return terms;
+}
+
 inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsset> assets,
     std::string_view category, std::string_view query, char letter = 0, AssetBrowserFilters filters = {}) {
+    const auto terms = assetSearchTerms(query);
     std::vector<std::size_t> indices;
     for (std::size_t i = 0; i < assets.size(); ++i) {
         const auto& asset = assets[i];
@@ -151,10 +170,13 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
             (filters.use == AssetBrowserUse::Previewable && !asset.previewable3d) ||
             (filters.use == AssetBrowserUse::Placeable && !asset.sceneInstantiable)) continue;
         if (!assetInCategory(asset, category, filters) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
-        if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
-            assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||
-            assetSearchContains(asset.path, query) || assetSearchContains(asset.searchTerms, query) ||
-            assetSearchContains(assetBrowserFolder(asset, filters.grouping), query)) indices.push_back(i);
+        const auto matches = [&](std::string_view term) {
+            return assetSearchContains(asset.displayName, term) || assetSearchContains(asset.id, term) ||
+                assetSearchContains(asset.typeName, term) || assetSearchContains(asset.category, term) ||
+                assetSearchContains(asset.path, term) || assetSearchContains(asset.searchTerms, term) ||
+                assetSearchContains(assetBrowserFolder(asset, filters.grouping), term);
+        };
+        if (std::ranges::all_of(terms, matches)) indices.push_back(i);
     }
     return indices;
 }

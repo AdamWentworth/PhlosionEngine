@@ -307,6 +307,7 @@ public:
         search_->setObjectName(QStringLiteral("AssetSearch"));
         setFocusProxy(search_);
         search_->setPlaceholderText(QStringLiteral("Search assets"));
+        search_->setToolTip(QStringLiteral("Enter words to match across names, types and paths. Use quotes for an exact phrase."));
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
         filters->addWidget(search_, 1);

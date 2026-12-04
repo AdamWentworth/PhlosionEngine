@@ -17,8 +17,9 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         WorkspaceAsset{.id="three", .displayName="Spark - Damage", .typeName="Visual Effect", .category="Battle VFX/Spark", .path="three",
                        .previewable3d=true, .projectRuntimeAsset=true},
         WorkspaceAsset{.id="four", .displayName="Fox", .typeName="Animated Model", .category="Models/Archive/Animals", .path="four",
-                       .previewable3d=true, .sceneInstantiable=true},
-        WorkspaceAsset{.id="five", .displayName="Other", .typeName="Model", .category="Models/ArchiveExtra", .path="five"},
+                       .previewable3d=true, .sceneInstantiable=true, .origin=AssetOrigin::Library},
+        WorkspaceAsset{.id="five", .displayName="Other", .typeName="Model", .category="Models/ArchiveExtra", .path="five",
+                       .origin=AssetOrigin::Workspace},
         WorkspaceAsset{.id="six", .displayName="123", .path="misc"},
     };
     const auto fail = [&](const char* reason) { outFail = reason; return false; };
@@ -34,6 +35,12 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     if (!filterAssetBrowser(assets, "missing", "").empty() ||
         !filterAssetBrowser({}, "", "").empty() || !assetBrowserCategories({}).empty())
         return fail("Missing/empty collections must stay empty.");
+    if (filterAssetBrowser(assets, "", R"(fox "animated model" archive)") != std::vector<std::size_t>{3} ||
+        filterAssetBrowser(assets, "", R"(spark "visual effect")") != std::vector<std::size_t>{1, 2} ||
+        !filterAssetBrowser(assets, "", R"(fox "model animated")").empty() ||
+        filterAssetBrowser(assets, "", "  model  archive  ", 0, {.origin = AssetOrigin::Workspace}) !=
+            std::vector<std::size_t>{4})
+        return fail("Catalog searches must combine words, quoted phrases, and asset origins.");
     const auto categories = assetBrowserCategories(assets);
     const auto models = std::find_if(categories.begin(), categories.end(),
         [](const auto& row) { return row.path == "Models"; });
