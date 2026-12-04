@@ -8,6 +8,8 @@
 
 namespace engine::editor {
 
+enum class AssetOrigin : std::uint8_t { Project, Library, Workspace };
+
 struct ContentMount {
     std::string id;
     std::filesystem::path root;
@@ -89,15 +91,22 @@ struct ProjectDescriptor {
     std::string privateAssetDepotEnvironment;
 };
 
+struct AssetBrowserSources {
+    std::filesystem::path workspace;
+    std::vector<std::string> libraryMounts;
+};
+
 bool parseProjectDescriptor(
     const std::string& jsonText,
     ProjectDescriptor& out,
-    std::string* outError = nullptr);
+    std::string* outError = nullptr,
+    AssetBrowserSources* outAssetBrowserSources = nullptr);
 
 bool loadProjectDescriptor(
     const std::filesystem::path& descriptorPath,
     ProjectDescriptor& out,
-    std::string* outError = nullptr);
+    std::string* outError = nullptr,
+    AssetBrowserSources* outAssetBrowserSources = nullptr);
 
 bool resolveStartupScenePath(
     const std::filesystem::path& descriptorPath,

@@ -444,6 +444,8 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
         material.category = "Materials/" + collection;
         material.path = projectPath;
         material.contentFolder = owner.contentFolder;
+        material.origin = owner.origin;
+        material.sourceAssetIds.push_back(owner.id);
         material.properties = {{"Model", owner.displayName}, {"Project path", projectPath}};
         for (const auto& binding : slots[index].textures) {
             const auto dimensions = std::to_string(binding.width) + " × " + std::to_string(binding.height);
@@ -464,7 +466,11 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
                 texture.typeName = "Texture";
                 texture.category = "Textures/" + collection;
                 texture.contentFolder = owner.contentFolder;
+                texture.origin = owner.origin;
                 texture.properties = {{"Dimensions", dimensions}, {"Project path", texturePath}};
+            }
+            if (texture.sourceAssetIds.empty() || texture.sourceAssetIds.back() != owner.id) {
+                texture.sourceAssetIds.push_back(owner.id);
             }
             texture.searchTerms += "\n" + use;
         }
@@ -476,7 +482,8 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
 
 std::vector<WorkspaceAsset> discoverCookedAssets(
     const std::filesystem::path& projectRoot,
-    const engine::editor::ProjectDescriptor& descriptor) {
+    const ProjectDescriptor& descriptor,
+    const AssetBrowserSources& sources) {
     struct PendingAsset {
         engine::editor::WorkspaceAsset view;
         int sortOrder = 0;
@@ -484,7 +491,19 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
     std::vector<PendingAsset> pending;
     std::map<std::filesystem::path, std::size_t> materialOwners;
     std::set<std::string> listedPaths;
+    using BrowserMount = std::pair<const ContentMount*, AssetOrigin>;
+    std::vector<BrowserMount> mounts;
+    const ContentMount drafts{.id = "workspace", .root = sources.workspace,
+        .assetBrowserExcludePatterns = {}, .required = false};
+    if (!drafts.root.empty()) mounts.emplace_back(&drafts, AssetOrigin::Workspace);
     for (const auto& mount : descriptor.contentMounts) {
+        mounts.emplace_back(&mount, std::ranges::find(sources.libraryMounts, mount.id) != sources.libraryMounts.end()
+            ? AssetOrigin::Library : AssetOrigin::Project);
+    }
+    // Prefer explicit draft and library sources when a broad project mount also includes them.
+    std::ranges::stable_sort(mounts, std::ranges::greater{}, &BrowserMount::second);
+    for (const auto& [mountPtr, origin] : mounts) {
+        const auto& mount = *mountPtr;
         const std::filesystem::path mountRoot =
             (projectRoot / mount.root)
                 .lexically_normal();
@@ -575,7 +594,8 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                                  ? "Unavailable"
                                  : byteCountLabel(bytes)},
                         },
-                        .contentFolder = folder.generic_string()},
+                        .contentFolder = folder.generic_string(),
+                        .origin = origin},
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
@@ -679,7 +699,46 @@ nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset) {
     return {{"id", asset.id}, {"display_name", asset.displayName}, {"type", asset.typeName},
             {"category", asset.category}, {"path", asset.path}, {"previewable", asset.previewable3d},
             {"scene_instantiable", asset.sceneInstantiable}, {"project_runtime", asset.projectRuntimeAsset},
+            {"origin", assetOriginLabel(asset.origin)}, {"used_in_scene", asset.usedInScene},
             {"properties", std::move(properties)}};
+}
+
+std::string_view assetOriginLabel(AssetOrigin origin) {
+    switch (origin) {
+    case AssetOrigin::Library: return "Libraries";
+    case AssetOrigin::Workspace: return "Workspace";
+    default: return "Project Content";
+    }
+}
+
+void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeEditorAssetBrowserFn describe,
+                                 std::vector<WorkspaceAsset>& assets) {
+    std::set<std::string, std::less<>> libraries, used;
+    if (describe) {
+        std::string records;
+        describe(&runtime, &records);
+        const auto context = nlohmann::json::parse(records, nullptr, false);
+        if (context.is_object()) {
+            const auto readIds = [&](const char* key, auto& ids) {
+                const auto rows = context.find(key);
+                if (rows == context.end() || !rows->is_array()) return;
+                for (const auto& id : *rows) {
+                    if (const auto value = id.get_ptr<const std::string*>(); value && !value->empty()) ids.insert(*value);
+                }
+            };
+            readIds("library_ids", libraries);
+            readIds("used_ids", used);
+        }
+    }
+    for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
+        const auto object = runtime.layoutObject(index);
+        if (object.prefabAssetId && *object.prefabAssetId && !object.suppressed) used.emplace(object.prefabAssetId);
+    }
+    for (auto& asset : assets) {
+        if (asset.projectRuntimeAsset) asset.origin = libraries.contains(asset.id) ? AssetOrigin::Library : AssetOrigin::Project;
+        asset.usedInScene = asset.origin != AssetOrigin::Workspace && (used.contains(asset.id) ||
+            std::ranges::any_of(asset.sourceAssetIds, [&](const auto& id) { return used.contains(id); }));
+    }
 }
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset) {
     return asset.path.find("://") != std::string::npos

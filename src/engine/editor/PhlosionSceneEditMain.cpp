@@ -214,12 +214,13 @@ const WorkspaceAsset& findAsset(std::span<const WorkspaceAsset> assets, const st
 void editScene(const Options& options) {
     const auto path = std::filesystem::absolute(options.project);
     ProjectDescriptor descriptor;
+    AssetBrowserSources sources;
     std::string error;
-    if (!loadProjectDescriptor(path, descriptor, &error)) {
+    if (!loadProjectDescriptor(path, descriptor, &error, &sources)) {
         throw std::runtime_error(error);
     }
     if (!options.cookedAssets.empty()) {
-        const auto assets = discoverCookedAssets(path.parent_path(), descriptor);
+        const auto assets = discoverCookedAssets(path.parent_path(), descriptor, sources);
         auto inspected = json::array();
         for (const auto& id : options.cookedAssets) {
             inspected.push_back(inspectWorkspaceAsset(path.parent_path(), findAsset(assets, id)));
@@ -270,8 +271,9 @@ void editScene(const Options& options) {
     json catalog;
     json placementReport;
     if (options.assets || !options.asset.empty() || placement) {
-        auto assets = discoverCookedAssets(path.parent_path(), descriptor);
+        auto assets = discoverCookedAssets(path.parent_path(), descriptor, sources);
         appendProjectAssets(*runtime, assets);
+        updateWorkspaceAssetContext(*runtime, module.function<DescribeEditorAssetBrowserFn>(kDescribeEditorAssetBrowserSymbol), assets);
         if (placement) {
             placementReport = describeWorkspaceAsset(placement->resolve(descriptor.projectId, descriptor.startupSceneId, assets, *runtime));
         }

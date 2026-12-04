@@ -55,6 +55,17 @@ constexpr int kFolderPathRole = Qt::UserRole + 1;
 constexpr int kFolderCountRole = Qt::UserRole + 2;
 constexpr int kTileSizes[]{106, 136, 174};
 const auto kFavoritesFolder = QStringLiteral(":favorites");
+const auto kUsedFolder = QStringLiteral(":used");
+constexpr std::array kAssetOrigins{AssetOrigin::Project, AssetOrigin::Library, AssetOrigin::Workspace};
+
+QString sourceFolder(AssetOrigin origin) {
+    return QString::fromUtf8(assetOriginLabel(origin));
+}
+
+QString assetFolderKey(const WorkspaceAsset& asset, AssetBrowserGrouping grouping) {
+    const auto folder = QString::fromUtf8(assetBrowserFolder(asset, grouping));
+    return folder.isEmpty() ? sourceFolder(asset.origin) : sourceFolder(asset.origin) + u'/' + folder;
+}
 
 QToolButton* menuButton(QWidget& parent, const QString& label, const QString& name) {
     auto* button = new QToolButton(&parent);
@@ -243,11 +254,14 @@ public:
                  std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
                  std::function<void(std::string_view)> selectInstances,
                  std::function<std::string(const WorkspaceAsset&)> projectParts,
-                 std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage, QWidget* parent)
+                 std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
+                 DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sourceConfig, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
           preview_(std::move(preview)), place_(std::move(place)), selectInstances_(std::move(selectInstances)),
           projectParts_(std::move(projectParts)),
           projectPartImage_(std::move(projectPartImage)),
+          describeCatalog_(describeCatalog),
+          sourceConfig_(sourceConfig),
           viewportPlacement_(viewportPlacement),
           presentation_(window.contentBrowserLayout()) {
         auto* layout = new QVBoxLayout(this);
@@ -283,7 +297,7 @@ public:
         auto& filterMenu = *filterButton_->menu();
         typeMenu_ = filterMenu.addMenu(QStringLiteral("Asset type"));
         source_ = choices(*filterMenu.addMenu(QStringLiteral("Source")),
-            {QStringLiteral("All sources"), QStringLiteral("Cooked files"), QStringLiteral("Project assets")},
+            {QStringLiteral("All entries"), QStringLiteral("Cooked files"), QStringLiteral("Game-provided")},
             QStringLiteral("AssetSource"));
         use_ = choices(*filterMenu.addMenu(QStringLiteral("Use")),
             {QStringLiteral("All uses"), QStringLiteral("3D preview"), QStringLiteral("Placeable")},
@@ -541,7 +555,7 @@ public:
         });
         category_ = presentation_.folder;
         history_ = {category_};
-        reload(discoverCookedAssets(projectRoot_, descriptor_));
+        reload(discoverCookedAssets(projectRoot_, descriptor_, sourceConfig_));
     }
 
     void reload(std::optional<std::vector<WorkspaceAsset>> cookedAssets = std::nullopt) {
@@ -565,6 +579,7 @@ public:
             std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
         }
         appendProjectAssets(runtime_, assets_);
+        updateWorkspaceAssetContext(runtime_, describeCatalog_, assets_);
         rebuildFolders();
         rebuildTypes();
         showFilteredAssets(selectedId);
@@ -583,9 +598,9 @@ public:
             QString error;
         };
         auto result = std::make_shared<ScanResult>();
-        auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, result] {
+        auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, sources = sourceConfig_, result] {
             try {
-                result->assets = discoverCookedAssets(root, descriptor);
+                result->assets = discoverCookedAssets(root, descriptor, sources);
             } catch (const std::exception& error) {
                 result->error = QString::fromUtf8(error.what());
             }
@@ -614,6 +629,16 @@ public:
 
     std::span<const WorkspaceAsset> assets() const { return assets_; }
 
+    void refreshUsage() {
+        if (category_ == kUsedFolder && !usageRefreshPending_) {
+            usageRefreshPending_ = true;
+            QTimer::singleShot(0, this, [this] {
+                usageRefreshPending_ = false;
+                if (category_ == kUsedFolder) filter();
+            });
+        }
+    }
+
     bool supportsParts(std::string_view id) const {
         const auto asset = std::ranges::find(assets_, id, &WorkspaceAsset::id);
         return asset != assets_.end() && hasParts(*asset);
@@ -628,7 +653,7 @@ public:
     bool reveal(std::string_view id) {
         const auto asset = std::ranges::find(assets_, id, &WorkspaceAsset::id);
         if (asset == assets_.end()) return false;
-        const auto path = QString::fromUtf8(assetBrowserFolder(*asset, grouping()));
+        const auto path = assetFolderKey(*asset, grouping());
         if (!folderItems_.contains(path)) return false;
         clearAssetFilters();
         folderSearch_->clear();
@@ -715,7 +740,8 @@ private:
         auto* current = folderItems_.value(category_);
         for (auto* parent = current->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
         folders_->setCurrentItem(current);
-        folders_->scrollToItem(current);
+        if (category_.isEmpty()) folders_->scrollToTop();
+        else folders_->scrollToItem(current);
         back_->setEnabled(nearbyHistory(-1) >= 0);
         forward_->setEnabled(nearbyHistory(1) >= 0);
         up_->setEnabled(!category_.isEmpty());
@@ -757,16 +783,41 @@ private:
         favorites->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
         folders_->insertTopLevelItem(0, favorites);
         folderItems_.insert(kFavoritesFolder, favorites);
-        for (const auto& category : assetBrowserCategories(assets_, grouping())) {
-            const auto path = QString::fromStdString(category.path);
-            auto* item = new QTreeWidgetItem(folderItems_.value(QString::fromStdString(category.parent), root),
-                                             {QString::fromStdString(category.label)});
-            item->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
-            item->setData(0, kFolderPathRole, path);
-            item->setData(0, kFolderCountRole, static_cast<qulonglong>(category.count));
-            item->setToolTip(0, path);
-            folderItems_.insert(path, item);
-            item->setExpanded(expanded.contains(path));
+        auto* used = new QTreeWidgetItem({QStringLiteral("Used in This Scene")});
+        used->setData(0, kFolderPathRole, kUsedFolder);
+        used->setIcon(0, workspaceIcon(WorkspaceIcon::Scene));
+        folders_->insertTopLevelItem(1, used);
+        folderItems_.insert(kUsedFolder, used);
+        for (const auto origin : kAssetOrigins) {
+            const auto source = sourceFolder(origin);
+            auto* scope = new QTreeWidgetItem(root, {source});
+            scope->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
+            scope->setData(0, kFolderPathRole, source);
+            scope->setData(0, kFolderCountRole,
+                static_cast<qulonglong>(std::ranges::count(assets_, origin, &WorkspaceAsset::origin)));
+            scope->setExpanded(expanded.contains(source));
+            folderItems_.insert(source, scope);
+            for (const auto& category : assetBrowserCategories(assets_, grouping(), origin)) {
+                const auto path = source + u'/' + QString::fromStdString(category.path);
+                auto* parent = category.parent.empty() ? scope : folderItems_.value(source + u'/' + QString::fromStdString(category.parent));
+                auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(category.label)});
+                item->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
+                item->setData(0, kFolderPathRole, path);
+                item->setData(0, kFolderCountRole, static_cast<qulonglong>(category.count));
+                item->setToolTip(0, path);
+                folderItems_.insert(path, item);
+                item->setExpanded(expanded.contains(path));
+            }
+        }
+        if (!category_.isEmpty() && !folderItems_.contains(category_)) {
+            for (const auto origin : kAssetOrigins) {
+                const auto migrated = sourceFolder(origin) + u'/' + category_;
+                if (folderItems_.contains(migrated)) {
+                    category_ = migrated;
+                    history_[historyIndex_] = category_;
+                    break;
+                }
+            }
         }
         if (!folderItems_.contains(category_)) {
             do {
@@ -797,9 +848,9 @@ private:
             breadcrumbs_->addWidget(crumb);
         };
         addCrumb(QStringLiteral("Content"), {});
-        if (category_ == kFavoritesFolder) {
+        if (category_ == kFavoritesFolder || category_ == kUsedFolder) {
             breadcrumbs_->addWidget(new QLabel(QStringLiteral("/"), this));
-            addCrumb(QStringLiteral("Favorites"), category_);
+            addCrumb(folderItems_.value(category_)->text(0), category_);
             breadcrumbs_->addStretch();
             return;
         }
@@ -956,6 +1007,18 @@ private:
         const auto source = static_cast<AssetBrowserSource>(source_->checkedAction()->data().toInt());
         const auto use = static_cast<AssetBrowserUse>(use_->checkedAction()->data().toInt());
         const bool favoritesOnly = category_ == kFavoritesFolder;
+        const bool usedOnly = category_ == kUsedFolder;
+        if (usedOnly) updateWorkspaceAssetContext(runtime_, describeCatalog_, assets_);
+        std::optional<AssetOrigin> origin;
+        auto folderPath = std::string{};
+        for (const auto candidate : kAssetOrigins) {
+            const auto scope = sourceFolder(candidate);
+            if (category_ == scope || category_.startsWith(scope + u'/')) {
+                origin = candidate;
+                folderPath = category_.mid(scope.size() + 1).toStdString();
+                break;
+            }
+        }
         const auto filterCount = selectedTypes_.size() + (source != AssetBrowserSource::All) +
             (use != AssetBrowserUse::All);
         filterButton_->setText(filterCount ? QStringLiteral("Filters (%1)").arg(filterCount) : QStringLiteral("Filters"));
@@ -963,9 +1026,11 @@ private:
             it.value()->setVisible(selectedTypes_.contains(it.key()));
         }
         typeFilters_->setVisible(!selectedTypes_.isEmpty());
-        const bool browsing = query.isEmpty() && filterCount == 0 && !favoritesOnly;
-        auto indices = filterAssetBrowser(assets_, favoritesOnly ? std::string{} : category_.toStdString(), query.toStdString(), 0,
-            {source, use, grouping(), !browsing || presentation_.includeSubfolders});
+        const bool browsing = query.isEmpty() && filterCount == 0 && !favoritesOnly && !usedOnly;
+        auto indices = filterAssetBrowser(assets_, folderPath, query.toStdString(), 0,
+            {source, use, grouping(), !browsing || presentation_.includeSubfolders, origin});
+        if (usedOnly) std::erase_if(indices, [&](const auto index) { return !assets_[index].usedInScene; });
+        if (browsing && category_.isEmpty() && !presentation_.includeSubfolders) indices.clear();
         if (favoritesOnly) {
             std::erase_if(indices, [&](const auto index) { return !favorites_.contains(QString::fromStdString(assets_[index].id)); });
         }
@@ -997,7 +1062,8 @@ private:
             item->setData(0, kAssetIndexRole, static_cast<qulonglong>(index));
             item->setIcon(0, workspaceIcon(workspaceIconKind(QString::fromStdString(asset.typeName))));
             item->setFlags(item->flags().setFlag(Qt::ItemIsDragEnabled, viewportPlacement_ && asset.sceneInstantiable));
-            auto tip = QString::fromStdString(asset.displayName + "\n" + asset.path);
+            auto tip = QString::fromStdString(asset.displayName + "\n" + asset.path) +
+                QStringLiteral("\n%1").arg(QString::fromUtf8(assetOriginLabel(asset.origin)));
             if (viewportPlacement_ && asset.sceneInstantiable) tip += QStringLiteral("\nDrag into Scene to place.");
             item->setToolTip(0, tip);
             if (asset.id == selectedId && !selectedId.empty()) {
@@ -1045,9 +1111,9 @@ private:
             details_->setPlainText(QStringLiteral("Select an asset to see its details."));
             return;
         }
-        auto text = QStringLiteral("%1\nAsset ID  %2\nCategory  %3")
+        auto text = QStringLiteral("%1\nAsset ID  %2\nCategory  %3\nSource  %4")
             .arg(QString::fromStdString(asset->displayName), QString::fromStdString(asset->id),
-                 QString::fromStdString(asset->category));
+                 QString::fromStdString(asset->category), QString::fromUtf8(assetOriginLabel(asset->origin)));
         for (const auto& property : asset->properties) {
             text += QStringLiteral("\n%1  %2").arg(QString::fromStdString(property.name), QString::fromStdString(property.value));
         }
@@ -1297,6 +1363,8 @@ private:
     std::function<void(std::string_view)> selectInstances_;
     std::function<std::string(const WorkspaceAsset&)> projectParts_;
     std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage_;
+    DescribeEditorAssetBrowserFn describeCatalog_;
+    AssetBrowserSources sourceConfig_;
     bool viewportPlacement_;
     ContentBrowserLayout presentation_;
     std::vector<WorkspaceAsset> assets_;
@@ -1351,6 +1419,7 @@ private:
     bool scanning_ = false;
     bool rescanRequested_ = false;
     bool placementEnabled_ = true;
+    bool usageRefreshPending_ = false;
 };
 
 } // namespace
@@ -1361,12 +1430,13 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
                              std::function<void(std::string_view)> selectInstances,
                              std::function<std::string(const WorkspaceAsset&)> projectParts,
-                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage) {
+                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
+                             DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sources) {
     auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
                                      viewportPlacement, std::move(selectInstances), std::move(projectParts),
-                                     std::move(projectPartImage), dock));
+                                     std::move(projectPartImage), describeCatalog, sources, dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
@@ -1378,6 +1448,10 @@ void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted) {
     } else {
         browser.reload();
     }
+}
+
+void refreshAssetBrowserUsage(QDockWidget& dock) {
+    static_cast<AssetBrowser*>(dock.widget())->refreshUsage();
 }
 
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {

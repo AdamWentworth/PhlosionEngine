@@ -99,11 +99,13 @@ std::string replaceConfigurationToken(
 bool parseProjectDescriptor(
     const std::string& jsonText,
     ProjectDescriptor& out,
-    std::string* outError) {
+    std::string* outError,
+    AssetBrowserSources* outAssetBrowserSources) {
     try {
         const nlohmann::json root = nlohmann::json::parse(jsonText);
         (void)engine::render::parseRendererPolicy(jsonText);
         ProjectDescriptor parsed;
+        AssetBrowserSources assetSources;
         parsed.schemaVersion = root.at("schema_version").get<std::uint32_t>();
         parsed.projectId = root.at("project_id").get<std::string>();
         parsed.displayName = root.at("display_name").get<std::string>();
@@ -129,6 +131,11 @@ bool parseProjectDescriptor(
                     std::vector<std::string>{});
             mount.required = mountJson.value("required", true);
             mount.assetBrowserFolder = mountJson.value("asset_browser_folder", std::string{});
+            const auto source = mountJson.value("asset_browser_origin", std::string("project"));
+            if (source != "project" && source != "library") {
+                return fail("A content mount's asset_browser_origin must be project or library.", outError);
+            }
+            if (source == "library") assetSources.libraryMounts.push_back(mount.id);
             if (mount.id.empty() || !isPortableRelativePath(mount.root)) {
                 return fail(
                     "Content mounts require an id and a portable relative root.",
@@ -161,6 +168,11 @@ bool parseProjectDescriptor(
         }
         if (parsed.contentMounts.empty()) {
             return fail("At least one content mount is required.", outError);
+        }
+        assetSources.workspace = root.value("asset_browser_workspace", std::string{});
+        if (!assetSources.workspace.empty() && (!isPortableRelativePath(assetSources.workspace) ||
+            assetSources.workspace.lexically_normal() == ".")) {
+            return fail("The asset-browser workspace must be a portable project-relative directory.", outError);
         }
 
         parsed.startupSceneId =
@@ -513,6 +525,7 @@ bool parseProjectDescriptor(
         }
 
         out = std::move(parsed);
+        if (outAssetBrowserSources) *outAssetBrowserSources = std::move(assetSources);
         if (outError) {
             outError->clear();
         }
@@ -528,7 +541,8 @@ bool parseProjectDescriptor(
 bool loadProjectDescriptor(
     const std::filesystem::path& descriptorPath,
     ProjectDescriptor& out,
-    std::string* outError) {
+    std::string* outError,
+    AssetBrowserSources* outAssetBrowserSources) {
     std::ifstream input(descriptorPath, std::ios::binary);
     if (!input) {
         return fail(
@@ -538,7 +552,7 @@ bool loadProjectDescriptor(
     }
     std::ostringstream buffer;
     buffer << input.rdbuf();
-    return parseProjectDescriptor(buffer.str(), out, outError);
+    return parseProjectDescriptor(buffer.str(), out, outError, outAssetBrowserSources);
 }
 
 bool resolveStartupScenePath(

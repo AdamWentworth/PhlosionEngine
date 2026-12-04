@@ -225,7 +225,7 @@ public:
         std::ostringstream contents;
         contents << file.rdbuf();
         const auto projectJson = contents.str();
-        if (!parseProjectDescriptor(projectJson, descriptor, &error)) {
+        if (!parseProjectDescriptor(projectJson, descriptor, &error, &assetBrowserSources)) {
             throw std::runtime_error(error);
         }
         if (!descriptor.editorPackages.empty()) {
@@ -281,6 +281,7 @@ public:
         sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
+        describeAssetBrowser = library_.function<DescribeEditorAssetBrowserFn>(kDescribeEditorAssetBrowserSymbol);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -419,6 +420,7 @@ public:
     const EditorClock::time_point startupBegan;
     qt::StartupTimings startup;
     ProjectDescriptor descriptor;
+    AssetBrowserSources assetBrowserSources;
     std::string defaultSceneId;
     std::filesystem::path path;
     std::vector<std::string> enrolledRenderers;
@@ -432,6 +434,7 @@ public:
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
+    DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -2606,6 +2609,7 @@ private:
         if (hierarchy_) {
             selectObjects(hierarchy_->refresh(preferredIds, reveal), false);
         }
+        if (assets_) qt::refreshAssetBrowserUsage(*assets_);
     }
 
     void resetTransform() {
@@ -3539,7 +3543,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement,
         [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); }, std::move(describeParts),
-        [&project](const char* id, const char* key) { return project.assetPartImage(id, key); });
+        [&project](const char* id, const char* key) { return project.assetPartImage(id, key); },
+        project.describeAssetBrowser, project.assetBrowserSources);
     sceneWindow->bindAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);
@@ -3554,7 +3559,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     }
     panels->addAction(assets->toggleViewAction());
     window.addContentDrawer(*view, *assets);
-    window.resizeDocks({assets}, {265}, Qt::Vertical);
+    window.resizeDocks({assets}, {302}, Qt::Vertical);
     auto* focus = view->addMenu(QStringLiteral("&Focus"));
     window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),
         *viewport);

@@ -47,11 +47,11 @@ public:
         contents->addWidget(description_);
         form_ = new QFormLayout;
         contents->addLayout(form_);
-        run_ = new QPushButton(body);
-        contents->addWidget(run_, 0, Qt::AlignLeft);
+        run_ = new QPushButton(this);
         contents->addStretch();
         scroll->setWidget(body);
         layout->addWidget(scroll, 1);
+        layout->addWidget(run_, 0, Qt::AlignLeft);
         connect(picker_, &QComboBox::currentIndexChanged, this, &ProjectCommands::showCommand);
         connect(run_, &QPushButton::clicked, this, &ProjectCommands::run);
     }

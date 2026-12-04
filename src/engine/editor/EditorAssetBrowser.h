@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProjectDescriptor.h"
 #include <nlohmann/json_fwd.hpp>
 
 #include <algorithm>
@@ -15,7 +16,8 @@
 namespace engine::editor {
 
 class IEditorProjectRuntime;
-struct ProjectDescriptor;
+inline constexpr char kDescribeEditorAssetBrowserSymbol[] = "phlosionDescribeEditorAssetBrowserV1";
+using DescribeEditorAssetBrowserFn = void (*)(const IEditorProjectRuntime*, std::string*);
 
 struct WorkspaceProperty {
     std::string name;
@@ -35,13 +37,20 @@ struct WorkspaceAsset {
     std::string thumbnailPath{};
     std::string searchTerms{};
     std::optional<std::string> contentFolder{};
+    AssetOrigin origin = AssetOrigin::Project;
+    bool usedInScene = false;
+    std::vector<std::string> sourceAssetIds{};
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
+void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeEditorAssetBrowserFn describe,
+                                 std::vector<WorkspaceAsset>& assets);
+std::string_view assetOriginLabel(AssetOrigin origin);
 nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset);
 nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
 std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,
-                                                 const ProjectDescriptor& descriptor);
+                                                 const ProjectDescriptor& descriptor,
+                                                 const AssetBrowserSources& sources = {});
 std::string resolveAssetPreviewPath(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
 
 struct AssetBrowserCategory {
@@ -60,6 +69,7 @@ struct AssetBrowserFilters {
     AssetBrowserUse use = AssetBrowserUse::All;
     AssetBrowserGrouping grouping = AssetBrowserGrouping::Collections;
     bool recursive = true;
+    std::optional<AssetOrigin> origin{};
 };
 
 inline std::string_view assetCategory(const WorkspaceAsset& asset) {
@@ -94,9 +104,10 @@ inline bool assetSearchContains(std::string_view text, std::string_view query) {
 }
 
 inline std::vector<AssetBrowserCategory> assetBrowserCategories(std::span<const WorkspaceAsset> assets,
-    AssetBrowserGrouping grouping = AssetBrowserGrouping::Collections) {
+    AssetBrowserGrouping grouping = AssetBrowserGrouping::Collections, std::optional<AssetOrigin> origin = {}) {
     std::map<std::string, std::size_t> counts;
     for (const auto& asset : assets) {
+        if (origin && asset.origin != *origin) continue;
         const auto path = assetBrowserFolder(asset, grouping);
         if (path.empty()) continue;
         for (std::size_t end = path.find('/');; end = path.find('/', end + 1)) {
@@ -118,7 +129,8 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
     std::vector<std::size_t> indices;
     for (std::size_t i = 0; i < assets.size(); ++i) {
         const auto& asset = assets[i];
-        if ((filters.source == AssetBrowserSource::Cooked && asset.projectRuntimeAsset) ||
+        if ((filters.origin && asset.origin != *filters.origin) ||
+            (filters.source == AssetBrowserSource::Cooked && asset.projectRuntimeAsset) ||
             (filters.source == AssetBrowserSource::Project && !asset.projectRuntimeAsset) ||
             (filters.use == AssetBrowserUse::Previewable && !asset.previewable3d) ||
             (filters.use == AssetBrowserUse::Placeable && !asset.sceneInstantiable)) continue;

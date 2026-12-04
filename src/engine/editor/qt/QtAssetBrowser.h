@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/editor/EditorAssetParts.h"
+#include "engine/editor/EditorAssetBrowser.h"
 
 #include <functional>
 #include <filesystem>
@@ -27,8 +28,11 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement = false,
                              std::function<void(std::string_view)> selectInstances = {},
                              std::function<std::string(const WorkspaceAsset&)> projectParts = {},
-                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage = {});
+                             std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage = {},
+                             DescribeEditorAssetBrowserFn describeCatalog = nullptr,
+                             const AssetBrowserSources& sources = {});
 void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted = false);
+void refreshAssetBrowserUsage(QDockWidget& dock);
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled);
 std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock);
 bool revealAssetInBrowser(QDockWidget& dock, std::string_view id);

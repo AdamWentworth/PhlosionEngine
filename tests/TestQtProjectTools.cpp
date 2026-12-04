@@ -484,12 +484,18 @@ bool assetBrowser() {
 
     Runtime runtime;
     ProjectDescriptor descriptor;
+    const AssetBrowserSources sources{.workspace = "drafts", .libraryMounts = {"fixture-library"}};
     descriptor.contentMounts.push_back({.id = "fixture", .root = ".", .assetBrowserExcludePatterns = {}});
+    descriptor.contentMounts.push_back({.id = "fixture-library", .root = "depot",
+        .assetBrowserExcludePatterns = {}});
     const auto descriptorPath = folder.filePath(QStringLiteral("phlosion.project.json"));
     const qt::ProjectBrowserPaths profile{folder.filePath(QStringLiteral("state")), {}, {}};
     qt::ProjectWindow window(descriptorPath, QStringLiteral("Fixture"), profile, true);
     window.recordProjectOpened();
-    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
+    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {},
+        false, {}, {}, {}, [](const IEditorProjectRuntime*, std::string* records) {
+            *records = R"({"used_ids":["fixture/marker","drafts/draft.png","depot/shared.png"]})";
+        }, sources);
     window.addContentDrawer(*window.menuBar()->addMenu(QStringLiteral("View")), *dock);
     const QKeyEvent drawerKey(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier);
     if (!window.triggerWorkspaceShortcut(drawerKey) || !dock->isHidden() ||
@@ -520,14 +526,20 @@ bool assetBrowser() {
         || list->isChecked() || detailsMenu->isChecked() || back->isEnabled() || forward->isEnabled() || up->isEnabled()) {
         return false;
     }
-    auto* root = folders->topLevelItem(1);
-    auto* markers = root ? root->child(0) : nullptr;
+    auto* root = folders->topLevelItem(2);
+    if (!root || root->childCount() != 3 || root->child(0)->text(0) != QStringLiteral("Project Content")
+        || root->child(1)->text(0) != QStringLiteral("Libraries")
+        || root->child(2)->text(0) != QStringLiteral("Workspace")) return false;
+    auto* project = root->child(0);
+    auto* markers = project->child(0);
     if (!markers || markers->text(0) != QStringLiteral("Markers")
         || results->topLevelItem(0)->text(1) != QStringLiteral("Folder")) return false;
     folderSearch->setText(QStringLiteral("runtime"));
-    if (markers->isHidden() || !root->child(1)->isHidden()) return false;
+    if (markers->isHidden() || !project->child(1)->isHidden()) return false;
     folderSearch->clear();
-    if (root->child(1)->isHidden()) return false;
+    if (project->child(1)->isHidden()) return false;
+    tiles->activated(tiles->model()->index(0, 0));
+    if (folders->currentItem() != project) return false;
     tiles->activated(tiles->model()->index(0, 0));
     if (folders->currentItem() != markers || results->topLevelItemCount() != 1
         || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime") || !back->isEnabled()) return false;
@@ -535,7 +547,7 @@ bool assetBrowser() {
     if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(1) != QStringLiteral("Mesh")) return false;
     search->clear();
     back->click();
-    if (folders->currentItem() != root || !forward->isEnabled()) return false;
+    if (folders->currentItem() != project || !forward->isEnabled()) return false;
     forward->click();
     if (folders->currentItem() != markers || !up->isEnabled()) return false;
     tiles->activated(tiles->model()->index(0, 0));
@@ -553,12 +565,13 @@ bool assetBrowser() {
     auto* subfolders = action("AssetSubfolders");
     if (!subfolders) return false;
     subfolders->trigger();
-    if (results->topLevelItemCount() != 5) return false;
+    if (results->topLevelItemCount() != 6) return false;
     subfolders->trigger();
     paths->trigger();
-    root = folders->topLevelItem(1);
-    if (root->childCount() != 2 || root->child(1)->text(0) != QStringLiteral("props")
-        || root->child(1)->child(0)->text(0) != QStringLiteral("assemblies") || results->topLevelItemCount() != 3) return false;
+    root = folders->topLevelItem(2);
+    project = root->child(0);
+    if (project->childCount() != 2 || project->child(1)->text(0) != QStringLiteral("props")
+        || project->child(1)->child(0)->text(0) != QStringLiteral("assemblies") || results->topLevelItemCount() != 3) return false;
     QAction* mesh = nullptr;
     QAction* objectPrefab = nullptr;
     for (auto* type : dock->findChildren<QAction*>(QStringLiteral("AssetTypeFilter"))) {
@@ -692,9 +705,34 @@ bool assetBrowser() {
     dock->hide();
     if (qt::revealAssetInBrowser(*dock, "unknown") || !dock->isHidden() ||
         !qt::revealAssetInBrowser(*dock, "fixture/marker") || dock->isHidden()) return false;
-    return search->text().isEmpty() &&
+    if (!(search->text().isEmpty() &&
         folders->currentItem()->text(0) == QStringLiteral("Runtime") &&
-        tiles->currentIndex().data().toString() == QStringLiteral("Runtime Marker") && list->isChecked();
+        tiles->currentIndex().data().toString() == QStringLiteral("Runtime Marker") && list->isChecked())) return false;
+
+    const auto writeTexture = [&](const QString& dir, const QString& name) {
+        if (!QDir(folder.path()).mkpath(dir)) return false;
+        QImage texture(4, 4, QImage::Format_RGBA8888);
+        texture.fill(Qt::white);
+        return texture.save(folder.filePath(dir + u'/' + name));
+    };
+    if (!writeTexture(QStringLiteral("depot"), QStringLiteral("shared.png"))
+        || !writeTexture(QStringLiteral("drafts"), QStringLiteral("draft.png"))) return false;
+    action("AssetGrouping0")->trigger();
+    qt::reloadAssetBrowser(*dock, true);
+    if (!awaitRefresh()) return false;
+    root = folders->topLevelItem(2);
+    folders->setCurrentItem(root->child(1));
+    if (results->topLevelItemCount() != 1 ||
+        !results->topLevelItem(0)->text(0).contains(QStringLiteral("shared"), Qt::CaseInsensitive)) return false;
+    folders->setCurrentItem(root->child(2));
+    if (results->topLevelItemCount() != 1 ||
+        !results->topLevelItem(0)->text(0).contains(QStringLiteral("draft"), Qt::CaseInsensitive)) return false;
+    folders->setCurrentItem(folders->topLevelItem(1));
+    if (results->topLevelItemCount() != 2) return false;
+    search->setText(QStringLiteral("draft"));
+    if (results->topLevelItemCount() != 0) return false;
+    folders->setCurrentItem(root);
+    return results->topLevelItemCount() == 1;
 }
 
 bool commands() {
