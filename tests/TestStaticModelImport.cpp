@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <bit>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -87,7 +88,8 @@ void verify() {
     StaticModelImportResult result;
     std::string error;
     const auto inputs = fixture.file("triangle.gltf");
-    require(importStaticModel(project, descriptor, sources, "project", "inspection-prop", inputs, result, &error), error);
+    StaticModelImportRequest request{.mountId = "project", .assetId = "inspection-prop", .source = inputs, .expectedCookedHash = {}};
+    require(importStaticModel(project, descriptor, sources, request, result, &error), error);
     require(result.assetPath.starts_with("content/Imported/objects/") && result.vertices == 6 &&
             result.triangles == 2 && result.bytes.textureCount == 1, "Incorrect static import report.");
     const auto path = project / result.assetPath;
@@ -116,19 +118,73 @@ void verify() {
     require(model.at("material_references").at(0).at("status") == "verified", "Cooked texture failed inspection.");
 
     StaticModelImportResult second;
-    require(importStaticModel(repeat, descriptor, sources, "project", "inspection-prop", inputs, second, &error), error);
+    require(importStaticModel(repeat, descriptor, sources, request, second, &error), error);
     require(second.assetPath == result.assetPath && read(repeat / second.assetPath) == accepted,
         "A second project path changed the cook bytes.");
     second.assetPath = "unchanged";
-    require(!importStaticModel(project, descriptor, sources, "project", "inspection-prop", inputs, second, &error) &&
+    require(!importStaticModel(project, descriptor, sources, request, second, &error) &&
             second.assetPath == "unchanged" && error.find("already exists") != std::string::npos &&
             read(path) == accepted, "A duplicate import replaced the accepted model.");
-    require(!importStaticModel(project, descriptor, sources, "library", "candidate", inputs, second, &error) &&
+    require(!importStaticModel(project, descriptor, sources, {"library", "candidate", inputs, {}}, second, &error) &&
             !fs::exists(project / "library"), "The importer wrote into a shared library.");
-    require(!importStaticModel(project, descriptor, sources, "project", "../candidate", inputs, second, &error),
+    require(!importStaticModel(project, descriptor, sources, {"project", "../candidate", inputs, {}}, second, &error),
             "The importer accepted a nonportable asset ID.");
-    require(!importStaticModel(project, descriptor, sources, "project", "blend", fixture.file("blend.gltf"), second, &error) &&
+    require(!importStaticModel(project, descriptor, sources, {"project", "blend", fixture.file("blend.gltf"), {}}, second, &error) &&
             error.find("alpha-cutout") != std::string::npos, "Unsupported blend material was accepted.");
+
+    const auto slots = [](const std::vector<WorkspaceAsset>& assets) {
+        std::vector<std::string> ids;
+        for (const auto& asset : assets) if (asset.typeName == "Material") ids.push_back(asset.id);
+        return ids;
+    };
+    const auto beforeSlots = slots(catalog);
+    require(beforeSlots.size() == 2, "The model needs two stable material slot IDs.");
+    request.expectedCookedHash = parseStaticModelCookedHash(model.at("content_hash").get<std::string>());
+    require(request.expectedCookedHash.has_value(), "The inspected model has no usable guard.");
+    auto changed = sceneDocument();
+    changed["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = {1.f, 0.25f, 0.5f, 1.f};
+    require(fixture.writeText("update.gltf", changed.dump()), "Could not write a model revision.");
+    request.source = fixture.file("update.gltf");
+    require(importStaticModel(project, descriptor, sources, request, second, &error) && second.assetPath == result.assetPath,
+            "Reimport failed to keep the existing asset path. " + error);
+    require(read(path) != accepted, "Reimport did not replace the root.");
+    require(engine::models::loadModelObject(path.string(), mesh, &error) &&
+            mesh.vertices.front().color == glm::vec4(1.f, 0.25f, 0.5f, 1.f), "The new root did not load the revised model.");
+    const auto previous = path.parent_path() / "old-reader.phlo";
+    {
+        std::ofstream saved(previous, std::ios::binary);
+        saved << accepted;
+    }
+    require(engine::models::loadModelObject(previous.string(), mesh, &error) &&
+            mesh.vertices.front().color == glm::vec4(0.5f, 0.75f, 1.f, 1.f),
+            "An existing reader lost the child files cited by its root.");
+    fs::remove(previous);
+    require(!importStaticModel(project, descriptor, sources, request, second, &error) &&
+            error.find("since inspection") != std::string::npos, "A stale guard overwrote the new model.");
+    catalog = discoverCookedAssets(project, descriptor, sources);
+    require(slots(catalog) == beforeSlots, "Reimport changed the material slot IDs.");
+    const auto reimported = std::ranges::find(catalog, result.assetPath, &WorkspaceAsset::id);
+    require(reimported != catalog.end(), "Reimported model disappeared from the catalog.");
+    const auto after = inspectWorkspaceAsset(project, *reimported).at("cooked_model");
+    request.expectedCookedHash = parseStaticModelCookedHash(after.at("content_hash").get<std::string>());
+    require(request.expectedCookedHash.has_value(), "The revised root has no usable guard.");
+
+    changed["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = {0.25f, 1.f, 0.5f, 1.f};
+    require(fixture.writeText("competing.gltf", changed.dump()), "Could not write the competing revision.");
+    auto competing = request;
+    competing.source = fixture.file("competing.gltf");
+    request.source = inputs;
+    const auto publish = [&](const StaticModelImportRequest& proposal) {
+        StaticModelImportResult outcome;
+        return importStaticModel(project, descriptor, sources, proposal, outcome);
+    };
+    auto left = std::async(std::launch::async, publish, request);
+    auto right = std::async(std::launch::async, publish, competing);
+    const bool firstWon = left.get();
+    require(firstWon != right.get(), "Competing reimports did not publish exactly one root.");
+    const auto validation = validateCookedAssets(project, descriptor, sources);
+    require(validation.assetCount == 1 && validation.issues.empty(),
+            "Versioned children, internal locks or temporary packages leaked into the cooked asset catalog.");
 }
 
 } // namespace

@@ -5,6 +5,7 @@
 
 #include "engine/assets/phlosion/PhlosionBinaryCodec.h"
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
+#include "engine/core/ConditionalFileWrite.h"
 #include "engine/core/Paths.h"
 
 #include <ktx.h>
@@ -200,6 +201,28 @@ struct StagingDirectoryCleanup {
         fs::remove_all(path, ignored);
     }
 };
+
+bool publishCookedFile(const fs::path& staging, const fs::path& destination,
+    std::optional<std::string_view> expected, std::string* outError) {
+    std::vector<std::uint8_t> bytes;
+    if (!readFile(staging, bytes, outError)) return false;
+    const std::string_view source(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    using enum engine::files::ConditionalWriteResult;
+    switch (engine::files::writeTextFileIfUnchanged(destination, expected, source)) {
+    case Saved: return true;
+    case Changed:
+        if (expected) return fail(outError, "The cooked asset changed before reimport could finish.");
+        {
+            std::vector<std::uint8_t> existing;
+            if (!readFile(destination, existing, outError)) return false;
+            if (existing == bytes) return true;
+            return fail(outError, "The immutable model resource name is already in use by different bytes.");
+        }
+    case Busy: return fail(outError, "Another editor is publishing this cooked asset. Try again after that import finishes.");
+    case Failed: return fail(outError, "Could not write cooked asset file " + destination.generic_string() + ".");
+    }
+    return fail(outError, "Could not publish cooked asset file.");
+}
 
 bool publishDirectoryAtomically(
     const fs::path& staging,
@@ -1950,6 +1973,16 @@ bool cookModelObject(
     }
     outStats.cookedBytes += fileBytes;
 
+    if (options.expectedRoot) {
+        for (auto& resource : resources) {
+            const auto path = fs::path(resource.path);
+            const auto filename = path.stem().string() + "-" + lowerHex64(resource.hash) + path.extension().string();
+            fs::rename(directory / path, directory / filename, errorCode);
+            if (errorCode) return fail(outError, "Could not stage a versioned model resource. " + errorCode.message());
+            resource.path = filename;
+        }
+    }
+
     nlohmann::json phloManifest = commonManifest;
     phloManifest["root_type"] = "Prefab";
     phloManifest["prefab_kind"] = prefabKind;
@@ -2001,6 +2034,14 @@ bool cookModelObject(
                 "Phlosion object dependency count changed during staging.";
         }
         return false;
+    }
+    if (options.expectedRoot) {
+        for (const auto& resource : resources) {
+            if (!publishCookedFile(directory / resource.path, targetDirectory / resource.path, std::nullopt, outError)) {
+                return false;
+            }
+        }
+        return publishCookedFile(objectPath, targetObjectPath, options.expectedRoot, outError);
     }
     if (!publishDirectoryAtomically(
             directory,

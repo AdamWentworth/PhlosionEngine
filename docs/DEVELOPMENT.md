@@ -566,7 +566,9 @@ and a project content mount. Forge cooks the model into that mount's
 **Imported** folder and selects the asset when the catalog refreshes. Use
 **Preview** to view it in the native viewport and **Inspect Cooked File** to
 check its resource and source hashes. The import copies no source documents
-into the cooked mount. Existing asset IDs require a different name.
+into the cooked mount. **Import** creates a new ID. Right-click a Forge static model and choose
+**Reimport Model** to publish a revision at the same path. If an editor changed
+the cooked asset since the catalog read it, refresh the entry before retrying.
 
 The static importer bakes scene node transforms, preserves vertex colors and
 ordinary opaque or alpha-cutout PBR materials, and cooks their texture maps
@@ -577,6 +579,15 @@ the documented glTF subset need a source-specific import path.
 The same import is available in the terminal.
 
     PhlosionForge import-static --project=<descriptor> --mount=<mount-id> --source=<prop.gltf> --asset-id=<id>
+
+For a scripted reimport, get the prefab's cooked content hash from
+`PhlosionSceneEdit --cooked-asset` and pass it as the expected version.
+
+    PhlosionForge reimport-static --project=<descriptor> --mount=<mount-id> --source=<updated.gltf> --asset-id=<id> --expected-content-hash=<hex>
+
+Reimport publishes new resource files before changing the prefab. Existing
+readers can still use the prior resource files. The model and material slot
+IDs stay stable across revisions.
 
 ### Validate cooked assets
 

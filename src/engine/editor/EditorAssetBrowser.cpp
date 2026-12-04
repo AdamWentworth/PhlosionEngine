@@ -139,10 +139,15 @@ struct PrefabMetadata {
     std::uint64_t contentHash;
     std::uint32_t dependencyCount;
     std::filesystem::path materialPath;
+    std::string importId;
 };
 
-std::string materialSlotId(std::string_view path, std::size_t index) {
-    return std::string(path) + "#slot/" + std::to_string(index + 1);
+std::string materialSlotId(const WorkspaceAsset& model, std::string_view path, std::size_t index) {
+    const bool imported = std::ranges::find(model.properties, "Import asset ID", &WorkspaceProperty::name)
+        != model.properties.end();
+    const auto stablePath = imported ? std::filesystem::path(model.path).replace_filename("model.phmat").generic_string()
+                                     : std::string(path);
+    return stablePath + "#slot/" + std::to_string(index + 1);
 }
 
 std::string cookedHashText(std::uint64_t contentHash) {
@@ -223,7 +228,7 @@ nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phl
         const auto label = "Material " + std::to_string(index + 1);
         const auto materialPath = resourcePath("materials");
         auto part = json{{"name", label}, {"type", "Material"}, {"path", materialPath},
-            {"asset_id", materialSlotId(materialPath, index)}};
+            {"asset_id", materialSlotId(asset, materialPath, index)}};
         std::string detail;
         for (const auto& binding : slots[index].textures) {
             uses[binding.assetId].push_back(label + " · " + binding.channel);
@@ -335,8 +340,13 @@ std::optional<PrefabMetadata> inspectCookedPrefab(
                 materials = (path.parent_path() / candidate).lexically_normal();
             }
         }
-        return PrefabMetadata{manifest.value("prefab_kind", std::string{}),
-                              inspection.contentHash, inspection.dependencyCount, std::move(materials)};
+        std::string importId;
+        if (manifest.contains("import_sources") && manifest.at("import_sources").is_array() &&
+            manifest.value("source_model", std::string{}).starts_with("forge/static/")) {
+            importId = manifest.value("object_id", std::string{});
+        }
+        return PrefabMetadata{manifest.value("prefab_kind", std::string{}), inspection.contentHash,
+                              inspection.dependencyCount, std::move(materials), std::move(importId)};
     } catch (...) {
         return std::nullopt;
     }
@@ -469,7 +479,7 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
     for (std::size_t index = 0; index < slots.size(); ++index) {
         const auto materialName = owner.displayName + " · Material " + std::to_string(index + 1);
         WorkspaceAsset material;
-        material.id = materialSlotId(projectPath, index);
+        material.id = materialSlotId(owner, projectPath, index);
         material.displayName = materialName;
         material.typeName = "Material";
         material.category = "Materials/" + collection;
@@ -549,6 +559,14 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             recursive_directory_iterator end;
         while (!iteratorError && iterator != end) {
             const auto entry = *iterator;
+            const auto localName = entry.path().filename().string();
+            const bool cookerTemporary = entry.path().parent_path().filename() == "objects" &&
+                (localName.find(".partial.") != std::string::npos || localName.find(".backup.") != std::string::npos);
+            if (localName == ".phlosion" || cookerTemporary) {
+                iterator.disable_recursion_pending();
+                iterator.increment(iteratorError);
+                continue;
+            }
             iterator.increment(iteratorError);
             std::error_code typeError;
             if (!entry.is_regular_file(typeError) ||
@@ -598,8 +616,9 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 ? cookedPrefabAssetType(metadata->kind) : *discoveredType;
             const auto name = cookedAssetDisplayName(entry.path(), type);
             const auto folder = std::filesystem::path(mount.assetBrowserFolder) /
-                (metadata && !metadata->materialPath.empty() && !mount.assetBrowserFolder.empty()
-                    ? std::filesystem::path(name) : relativeToMount.parent_path());
+                (metadata && !metadata->importId.empty() ? std::filesystem::path("Imported")
+                    : metadata && !metadata->materialPath.empty() && !mount.assetBrowserFolder.empty()
+                        ? std::filesystem::path(name) : relativeToMount.parent_path());
             std::error_code sizeError;
             const std::uintmax_t bytes =
                 entry.file_size(sizeError);
@@ -634,6 +653,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                     materialOwners.try_emplace(metadata->materialPath, pending.size() - 1);
                 }
                 properties.push_back({"Prefab kind", metadata->kind.empty() ? "Unspecified" : metadata->kind});
+                if (!metadata->importId.empty()) properties.push_back({"Import asset ID", metadata->importId});
                 properties.push_back({"Declared dependencies", std::to_string(metadata->dependencyCount)});
                 properties.push_back({"Declared content hash", cookedHashText(metadata->contentHash)});
             } else if (prefab) {

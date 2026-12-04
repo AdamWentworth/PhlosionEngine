@@ -1,10 +1,14 @@
 #include "StaticModelImport.h"
 
 #include "engine/assets/ResourceBank.h"
+#include "engine/assets/phlosion/PhlosionResourceContainer.h"
+
+#include <nlohmann/json.hpp>
 #include "engine/render/gltf/GltfSceneAsset.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <stdexcept>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -69,6 +73,31 @@ fs::path projectImportDirectory(const fs::path& root, const ProjectDescriptor& p
         }
     }
     return output;
+}
+
+std::string readExpectedImportRoot(const fs::path& destination, std::uint64_t expectedHash) {
+    if (!fs::is_regular_file(destination) || fs::canonical(destination) != destination) {
+        throw std::runtime_error("The imported model is unavailable at its project path.");
+    }
+    assets::ResourceLoadContext context;
+    assets::ResourceFileStore store(context, destination.parent_path());
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+    assets::phrc::Document document;
+    if (!store.readBytes(destination.filename().generic_string(), bytes, &error) ||
+        !assets::phrc::decode(bytes, document, &error)) {
+        throw std::runtime_error(error);
+    }
+    if (document.contentHash != expectedHash) {
+        throw std::runtime_error("The cooked asset changed since inspection. Refresh it before reimporting.");
+    }
+    const auto manifest = nlohmann::json::parse(document.manifestJson);
+    if (document.magic != assets::phrc::magic("PHLO") || manifest.value("prefab_kind", std::string{}) != "Static Mesh" ||
+        !manifest.value("source_model", std::string{}).starts_with("forge/static/") ||
+        !manifest.contains("import_sources") || !manifest.at("import_sources").is_array()) {
+        throw std::runtime_error("Only Forge static model imports can be updated here.");
+    }
+    return {bytes.begin(), bytes.end()};
 }
 
 models::CachedTextureRgba takeTexture(const gltf::GltfSceneTexture& texture) {
@@ -184,6 +213,14 @@ std::string suggestStaticModelImportId(std::string_view name) {
     return id;
 }
 
+std::optional<std::uint64_t> parseStaticModelCookedHash(std::string_view value) {
+    if (value.empty() || value.size() > 16) return std::nullopt;
+    std::uint64_t hash = 0;
+    const auto converted = std::from_chars(value.data(), value.data() + value.size(), hash, 16);
+    if (converted.ec != std::errc{} || converted.ptr != value.data() + value.size()) return std::nullopt;
+    return hash;
+}
+
 std::vector<std::string> staticModelImportMounts(const ProjectDescriptor& project, const AssetBrowserSources& sources) {
     std::vector<std::string> result;
     for (const auto& mount : project.contentMounts) {
@@ -193,24 +230,27 @@ std::vector<std::string> staticModelImportMounts(const ProjectDescriptor& projec
 }
 
 bool importStaticModel(const fs::path& projectRoot, const ProjectDescriptor& project,
-    const AssetBrowserSources& sources, std::string_view mountId, std::string_view assetId,
-    const fs::path& sourcePath, StaticModelImportResult& result, std::string* error) {
+    const AssetBrowserSources& sources, const StaticModelImportRequest& request,
+    StaticModelImportResult& result, std::string* error) {
     try {
-        if (!validAssetId(assetId)) return fail(error, "Use a portable asset ID with lowercase letters, digits and hyphens.");
-        auto extension = sourcePath.extension().string();
+        if (!validAssetId(request.assetId)) return fail(error, "Use a portable asset ID with lowercase letters, digits and hyphens.");
+        auto extension = request.source.extension().string();
         std::ranges::transform(extension, extension.begin(), [](char c) {
             return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
         });
         if (extension != ".gltf" && extension != ".glb") return fail(error, "Choose a .gltf or .glb source.");
         const auto root = fs::canonical(projectRoot);
-        const auto output = projectImportDirectory(root, project, sources, mountId);
-        const std::string identity = "forge/static/" + std::string(assetId) + ".gltf";
+        const auto output = projectImportDirectory(root, project, sources, request.mountId);
+        const std::string identity = "forge/static/" + request.assetId + ".gltf";
         const fs::path destination = models::objectPathForModel(identity, output.generic_string());
-        if (fs::exists(destination.parent_path())) {
+        std::optional<std::string> priorRoot;
+        if (request.expectedCookedHash) {
+            priorRoot = readExpectedImportRoot(destination, *request.expectedCookedHash);
+        } else if (fs::exists(destination.parent_path())) {
             return fail(error, "An imported model with that asset ID already exists on this mount.");
         }
 
-        const auto source = fs::canonical(sourcePath);
+        const auto source = fs::canonical(request.source);
         assets::ResourceLoadContext context;
         assets::ResourceFileStore store(context, source.parent_path());
         std::shared_ptr<const gltf::GltfSceneAsset> asset;
@@ -228,7 +268,8 @@ bool importStaticModel(const fs::path& projectRoot, const ProjectDescriptor& pro
         StaticModelImportResult ready{.assetPath = destination.lexically_relative(root).generic_string(),
             .vertices = static_cast<std::uint32_t>(mesh.vertices.size()),
             .triangles = static_cast<std::uint32_t>(mesh.indices.size() / 3), .bytes = {}};
-        const models::ModelCookOptions options{.sources = inputFiles, .replaceExisting = false};
+        models::ModelCookOptions options{.sources = inputFiles, .replaceExisting = false};
+        if (priorRoot) options.expectedRoot = *priorRoot;
         if (!models::cookModelObject(identity, mesh, output.generic_string(), "Static Mesh", options, ready.bytes, error)) return false;
         result = std::move(ready);
         if (error) error->clear();

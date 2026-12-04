@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,6 +30,9 @@ struct ModelCookSource {
 struct ModelCookOptions {
     std::span<const ModelCookSource> sources{};
     bool replaceExisting = true;
+    // Publish immutable child files first, then replace the root only if its
+    // bytes still match. Existing readers keep access to the prior children.
+    std::optional<std::string_view> expectedRoot{};
 };
 
 std::string objectPathForModel(

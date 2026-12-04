@@ -279,16 +279,14 @@ public:
             QKeySequence(Qt::ALT | Qt::Key_Up), [this] { openFolder(parentFolder(category_)); });
         breadcrumbs_ = new QHBoxLayout;
         navigation->addLayout(breadcrumbs_, 1);
-        auto* import = new QPushButton(QStringLiteral("Import…"), this);
-        import->setObjectName(QStringLiteral("ImportStaticModel"));
-        import->setAccessibleName(QStringLiteral("Import Static Model"));
+        import_ = new QPushButton(QStringLiteral("Import…"), this);
+        import_->setObjectName(QStringLiteral("ImportStaticModel"));
+        import_->setAccessibleName(QStringLiteral("Import Static Model"));
         const auto importMounts = staticModelImportMounts(descriptor_, sourceConfig_);
-        import->setEnabled(!importMounts.empty());
-        if (importMounts.empty()) import->setToolTip(QStringLiteral("This project has no project content mount."));
-        connect(import, &QPushButton::clicked, this, [this, import, importMounts] {
-            importStaticModelDialog(*import, importMounts);
-        });
-        navigation->addWidget(import);
+        import_->setEnabled(!importMounts.empty());
+        if (importMounts.empty()) import_->setToolTip(QStringLiteral("This project has no project content mount."));
+        connect(import_, &QPushButton::clicked, this, [this, importMounts] { importStaticModelDialog(importMounts); });
+        navigation->addWidget(import_);
         refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
         refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
         navigation->addWidget(refresh_);
@@ -689,7 +687,7 @@ public:
     }
 
 private:
-    void importStaticModelDialog(QPushButton& button, const std::vector<std::string>& mounts) {
+    void importStaticModelDialog(const std::vector<std::string>& mounts) {
         const auto source = QFileDialog::getOpenFileName(this, QStringLiteral("Import Static Model"), {},
             QStringLiteral("glTF models (*.gltf *.glb)"));
         if (source.isEmpty()) return;
@@ -723,28 +721,54 @@ private:
         assetId->selectAll();
         assetId->setFocus();
         if (dialog.exec() != QDialog::Accepted) return;
-        startModelImport(button, QFileInfo(source).filesystemFilePath(), destination->currentText().toStdString(),
-                         assetId->text().trimmed().toStdString());
+        startModelImport({.mountId = destination->currentText().toStdString(), .assetId = assetId->text().trimmed().toStdString(),
+                          .source = QFileInfo(source).filesystemFilePath(), .expectedCookedHash = {}});
     }
 
-    void startModelImport(QPushButton& button, std::filesystem::path source, std::string mount, std::string id) {
-        button.setEnabled(false);
-        button.setText(QStringLiteral("Importing…"));
+    std::optional<StaticModelImportRequest> reimportRequest(const WorkspaceAsset& asset) const {
+        if (asset.origin != AssetOrigin::Project || asset.projectRuntimeAsset || !import_->isEnabled()) return std::nullopt;
+        const auto property = [&](const char* name) {
+            return std::ranges::find(asset.properties, name, &WorkspaceProperty::name);
+        };
+        const auto mount = property("Content mount");
+        const auto id = property("Import asset ID");
+        const auto hash = property("Declared content hash");
+        if (mount == asset.properties.end() || id == asset.properties.end() || hash == asset.properties.end()) return std::nullopt;
+        const auto expected = parseStaticModelCookedHash(hash->value);
+        if (!expected) return std::nullopt;
+        return StaticModelImportRequest{.mountId = mount->value, .assetId = id->value, .source = {}, .expectedCookedHash = expected};
+    }
+
+    void reimportStaticModelDialog(StaticModelImportRequest request) {
+        const auto source = QFileDialog::getOpenFileName(this, QStringLiteral("Choose Model Source to Reimport"), {},
+            QStringLiteral("glTF models (*.gltf *.glb)"));
+        if (source.isEmpty()) return;
+        request.source = QFileInfo(source).filesystemFilePath();
+        startModelImport(std::move(request));
+    }
+
+    void startModelImport(StaticModelImportRequest request) {
+        import_->setEnabled(false);
+        const bool reimport = request.expectedCookedHash.has_value();
+        import_->setText(reimport ? QStringLiteral("Reimporting…") : QStringLiteral("Importing…"));
         auto result = std::make_shared<StaticModelImportResult>();
         auto error = std::make_shared<std::string>();
         auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, sources = sourceConfig_,
-                source = std::move(source), mount = std::move(mount), id = std::move(id), result, error] {
-            importStaticModel(root, descriptor, sources, mount, id, source, *result, error.get());
+                request = std::move(request), result, error] {
+            if (!importStaticModel(root, descriptor, sources, request, *result, error.get()) && error->empty()) {
+                *error = "The model could not be published.";
+            }
         });
-        connect(worker, &QThread::finished, this, [this, &button, result, error] {
-            button.setEnabled(true);
-            button.setText(QStringLiteral("Import…"));
+        connect(worker, &QThread::finished, this, [this, reimport, result, error] {
+            import_->setEnabled(true);
+            import_->setText(QStringLiteral("Import…"));
             if (!error->empty()) {
                 window_.statusBar()->showMessage(QStringLiteral("Model import failed. %1").arg(QString::fromStdString(*error)), 15000);
                 return;
             }
             importedAssetToReveal_ = result->assetPath;
-            window_.statusBar()->showMessage(QStringLiteral("Imported %1.").arg(QString::fromStdString(result->assetPath)), 8000);
+            window_.statusBar()->showMessage((reimport ? QStringLiteral("Reimported %1.") : QStringLiteral("Imported %1."))
+                .arg(QString::fromStdString(result->assetPath)), 8000);
             rescan();
         });
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
@@ -1141,6 +1165,8 @@ private:
         if (parts) parts->setEnabled(!inspectionBusy_);
         auto* inspect = isInspectable(*asset) ? actions.addAction(QStringLiteral("Inspect Cooked File")) : nullptr;
         if (inspect) inspect->setEnabled(!inspectionBusy_);
+        const auto request = reimportRequest(*asset);
+        auto* reimport = request ? actions.addAction(QStringLiteral("Reimport Model…")) : nullptr;
         actions.addSeparator();
         auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
         const bool favorite = favorites_.contains(QString::fromStdString(id));
@@ -1160,6 +1186,7 @@ private:
         if (instances && picked == instances) selectInstances_(id);
         if (parts && picked == parts) inspectParts(id);
         if (picked == inspect && currentAssetId() == id) inspectAsset(false);
+        if (reimport && picked == reimport && import_->isEnabled()) reimportStaticModelDialog(*request);
     }
 
     std::string currentAssetId() const {
@@ -1557,6 +1584,7 @@ private:
     QSet<QString> selectedTypes_;
     QToolBar* typeFilters_ = nullptr;
     QHash<QString, QAction*> filterChips_;
+    QPushButton* import_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QStackedWidget* views_ = nullptr;
     QSplitter* body_ = nullptr;
