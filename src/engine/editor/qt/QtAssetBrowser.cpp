@@ -1,10 +1,13 @@
 #include "QtAssetBrowser.h"
+#include "QtAssetThumbnail.h"
 #include "QtProjectWindow.h"
+#include "QtWorkspaceIcons.h"
 
 #include "engine/editor/EditorAssetBrowser.h"
 
 #include <nlohmann/json.hpp>
 #include <QApplication>
+#include <QCache>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -15,15 +18,22 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QMenu>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QThread>
+#include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -48,10 +58,11 @@ struct CookedInspection {
     std::vector<PackageFile> files;
 };
 
-class AssetResults final : public QTreeWidget {
+template<typename View>
+class AssetResults final : public View {
 public:
     AssetResults(QWidget* parent, std::function<QByteArray()> currentPlaceableId)
-        : QTreeWidget(parent), currentPlaceableId_(std::move(currentPlaceableId)) {}
+        : View(parent), currentPlaceableId_(std::move(currentPlaceableId)) {}
 
 private:
     void startDrag(Qt::DropActions actions) override {
@@ -68,6 +79,70 @@ private:
 
     std::function<QByteArray()> currentPlaceableId_;
 };
+
+class AssetTileDelegate final : public QStyledItemDelegate {
+public:
+    AssetTileDelegate(QListView& view, std::function<QImage(const QModelIndex&)> thumbnail)
+        : QStyledItemDelegate(&view), view_(view), thumbnail_(std::move(thumbnail)) {}
+
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return view_.gridSize(); }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const auto tile = option.rect.adjusted(4, 4, -4, -4);
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const auto text = option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
+        const auto panel = option.palette.color(selected ? QPalette::Highlight : QPalette::Window);
+        auto border = selected ? panel : text;
+        if (!selected) border.setAlpha(50);
+        const int textHeight = option.fontMetrics.height();
+        const int previewHeight = std::max(0, tile.height() - 2 * textHeight - 12);
+        const QRect preview(tile.x() + 4, tile.y() + 4, tile.width() - 8, previewHeight);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(border);
+        painter->setBrush(panel);
+        painter->drawRoundedRect(tile, 5, 5);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(option.palette.color(QPalette::Base));
+        painter->drawRoundedRect(preview, 3, 3);
+        if (const auto image = thumbnail_(index); !image.isNull()) {
+            const auto size = image.size().scaled(preview.size() - QSize(2, 2), Qt::KeepAspectRatio);
+            QRect target(QPoint{}, size);
+            target.moveCenter(preview.center());
+            painter->setRenderHint(QPainter::SmoothPixmapTransform);
+            painter->drawImage(target, image);
+        } else {
+            const auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            const int extent = preview.height() / 2;
+            QRect target(QPoint{}, QSize(extent, extent));
+            target.moveCenter(preview.center());
+            icon.paint(painter, target);
+        }
+        auto line = QRect(tile.x() + 7, preview.bottom() + 4, tile.width() - 14, textHeight);
+        painter->setPen(text);
+        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, line.width()));
+        line.translate(0, textHeight);
+        auto secondary = text;
+        secondary.setAlpha(175);
+        painter->setPen(secondary);
+        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(
+            index.siblingAtColumn(1).data().toString(), Qt::ElideRight, line.width()));
+        if (option.state.testFlag(QStyle::State_HasFocus)) {
+            painter->setPen(QPen(text, 1, Qt::DotLine));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(tile.adjusted(2, 2, -2, -2), 3, 3);
+        }
+        painter->restore();
+    }
+
+private:
+    QListView& view_;
+    std::function<QImage(const QModelIndex&)> thumbnail_;
+};
+
+bool isInspectable(const WorkspaceAsset& asset) {
+    return !asset.projectRuntimeAsset && (asset.path.ends_with(".phlo") || asset.path.ends_with(".phscene"));
+}
 
 void appendPackageFiles(std::vector<PackageFile>& out, const nlohmann::json& entries, bool packed) {
     for (const auto& entry : entries) {
@@ -101,9 +176,6 @@ public:
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
         filters->addWidget(search_, 1);
-        category_ = new QComboBox(this);
-        category_->setAccessibleName(QStringLiteral("Asset category"));
-        filters->addWidget(category_);
         source_ = new QComboBox(this);
         source_->setAccessibleName(QStringLiteral("Asset source"));
         source_->addItem(QStringLiteral("All sources"), static_cast<int>(AssetBrowserSource::All));
@@ -116,16 +188,42 @@ public:
         use_->addItem(QStringLiteral("3D preview"), static_cast<int>(AssetBrowserUse::Previewable));
         use_->addItem(QStringLiteral("Placeable"), static_cast<int>(AssetBrowserUse::Placeable));
         filters->addWidget(use_);
+        display_ = new QComboBox(this);
+        display_->setObjectName(QStringLiteral("AssetCatalogDisplay"));
+        display_->setAccessibleName(QStringLiteral("Asset display mode"));
+        display_->addItems({QStringLiteral("Tiles"), QStringLiteral("List")});
+        filters->addWidget(display_);
+        tileSize_ = new QComboBox(this);
+        tileSize_->setObjectName(QStringLiteral("AssetCatalogTileSize"));
+        tileSize_->setAccessibleName(QStringLiteral("Asset tile size"));
+        tileSize_->addItem(QStringLiteral("Small"), 106);
+        tileSize_->addItem(QStringLiteral("Medium"), 136);
+        tileSize_->addItem(QStringLiteral("Large"), 174);
+        tileSize_->setCurrentIndex(1);
+        filters->addWidget(tileSize_);
         refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
         refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
         filters->addWidget(refresh_);
         layout->addLayout(filters);
 
-        auto* body = new QHBoxLayout;
-        results_ = new AssetResults(this, [this] {
+        breadcrumbs_ = new QHBoxLayout;
+        layout->addLayout(breadcrumbs_);
+        auto* body = new QSplitter(Qt::Horizontal, this);
+        body->setChildrenCollapsible(false);
+        folders_ = new QTreeWidget(body);
+        folders_->setObjectName(QStringLiteral("AssetCatalogFolders"));
+        folders_->setAccessibleName(QStringLiteral("Asset folders"));
+        folders_->setHeaderHidden(true);
+        folders_->setUniformRowHeights(true);
+        folders_->setMinimumWidth(116);
+        body->addWidget(folders_);
+        auto* views = new QStackedWidget(body);
+        views->setMinimumWidth(112);
+        const auto placeableId = [this] {
             const auto* asset = assetFor(results_->currentItem());
             return placementEnabled_ && asset && asset->sceneInstantiable ? QByteArray::fromStdString(asset->id) : QByteArray{};
-        });
+        };
+        results_ = new AssetResults<QTreeWidget>(views, placeableId);
         results_->setDragDropMode(viewportPlacement_ ? QAbstractItemView::DragOnly : QAbstractItemView::NoDragDrop);
         results_->setObjectName(QStringLiteral("AssetCatalogResults"));
         results_->setHeaderLabels({QStringLiteral("Asset"), QStringLiteral("Type")});
@@ -136,10 +234,29 @@ public:
         results_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         results_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         results_->setContextMenuPolicy(Qt::CustomContextMenu);
-        body->addWidget(results_, 3);
+        tiles_ = new AssetResults<QListView>(views, placeableId);
+        tiles_->setObjectName(QStringLiteral("AssetCatalogTiles"));
+        tiles_->setAccessibleName(QStringLiteral("Asset tiles"));
+        tiles_->setModel(results_->model());
+        tiles_->setSelectionModel(results_->selectionModel());
+        tiles_->setViewMode(QListView::IconMode);
+        tiles_->setMovement(QListView::Static);
+        tiles_->setResizeMode(QListView::Adjust);
+        tiles_->setWrapping(true);
+        tiles_->setUniformItemSizes(true);
+        tiles_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        tiles_->setDragDropMode(viewportPlacement_ ? QAbstractItemView::DragOnly : QAbstractItemView::NoDragDrop);
+        tiles_->setContextMenuPolicy(Qt::CustomContextMenu);
+        tiles_->setItemDelegate(new AssetTileDelegate(*tiles_, [this](const QModelIndex& index) { return thumbnail(index); }));
+        views->addWidget(tiles_);
+        views->addWidget(results_);
+        body->addWidget(views);
+        resizeTiles();
 
-        auto* details = new QVBoxLayout;
-        detailTabs_ = new QTabWidget(this);
+        auto* detailPanel = new QWidget(body);
+        auto* details = new QVBoxLayout(detailPanel);
+        details->setContentsMargins(4, 0, 0, 0);
+        detailTabs_ = new QTabWidget(detailPanel);
         detailTabs_->tabBar()->setStyleSheet(QStringLiteral(
             "QTabBar::tab { background: palette(window); color: palette(window-text);"
             " padding: 3px 8px; border: 1px solid palette(mid); }"
@@ -191,8 +308,10 @@ public:
         actions->addWidget(favorite_);
         actions->addStretch();
         details->addLayout(actions);
-        body->addLayout(details, 2);
-        layout->addLayout(body, 1);
+        body->addWidget(detailPanel);
+        body->setStretchFactor(1, 1);
+        body->setSizes({183, 550, 350});
+        layout->addWidget(body, 1);
 
         matches_ = new QLabel(this);
         auto* footer = new QHBoxLayout;
@@ -204,7 +323,20 @@ public:
 
         connect(refresh_, &QPushButton::clicked, this, &AssetBrowser::rescan);
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
-        connect(category_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
+        connect(folders_, &QTreeWidget::currentItemChanged, this, [this](const QTreeWidgetItem* item) {
+            if (!item) return;
+            category_ = item->data(0, Qt::UserRole).toString();
+            rebuildBreadcrumbs();
+            filter();
+        });
+        connect(display_, &QComboBox::currentIndexChanged, this, [this, views](int index) {
+            views->setCurrentIndex(index);
+            tileSize_->setEnabled(index == 0);
+            auto* view = index == 0 ? static_cast<QAbstractItemView*>(tiles_) : results_;
+            if (view->currentIndex().isValid()) view->scrollTo(view->currentIndex());
+            view->setFocus();
+        });
+        connect(tileSize_, &QComboBox::currentIndexChanged, this, &AssetBrowser::resizeTiles);
         connect(source_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(use_, &QComboBox::currentIndexChanged, this, &AssetBrowser::filter);
         connect(favoritesOnly_, &QCheckBox::toggled, this, &AssetBrowser::filter);
@@ -214,18 +346,14 @@ public:
             packageNote_->setText(selected ? selected->toolTip(1) : QString{});
             packageNote_->setVisible(!packageNote_->text().isEmpty());
         });
-        connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(item); });
-        connect(results_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& position) {
-            const auto* asset = assetFor(results_->itemAt(position));
-            if (!asset) return;
-            const auto id = QString::fromStdString(asset->id);
-            QMenu actions(results_);
-            auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
-            if (actions.exec(results_->viewport()->mapToGlobal(position)) == copy) {
-                QApplication::clipboard()->setText(id);
-            }
-        });
-        connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(results_->currentItem()); });
+        connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) { previewItem(assetFor(item)); });
+        connect(tiles_, &QListView::activated, this, [this](const QModelIndex& index) { previewItem(assetFor(index)); });
+        for (auto* view : {static_cast<QAbstractItemView*>(results_), static_cast<QAbstractItemView*>(tiles_)}) {
+            connect(view, &QWidget::customContextMenuRequested, this, [this, view](const QPoint& position) {
+                showContextMenu(assetFor(view->indexAt(position)), *view, position);
+            });
+        }
+        connect(previewButton_, &QPushButton::clicked, this, [this] { previewItem(assetFor(results_->currentItem())); });
         connect(inspectButton_, &QPushButton::clicked, this, &AssetBrowser::inspectCookedFile);
         connect(addButton_, &QPushButton::clicked, this, [this] {
             if (const auto* asset = assetFor(results_->currentItem()); placementEnabled_ && asset && asset->sceneInstantiable) {
@@ -236,33 +364,25 @@ public:
     }
 
     void reload(std::optional<std::vector<WorkspaceAsset>> cookedAssets = std::nullopt) {
-        const auto currentCategory = category_->currentData();
         const auto selectedId = currentAssetId();
         ++catalogRevision_;
         inspectedId_.clear();
         inspection_ = {};
-        const QSignalBlocker block(category_);
         {
             const QSignalBlocker blockResults(results_);
             results_->clear();
         }
         if (cookedAssets) {
             assets_ = std::move(*cookedAssets);
+            thumbnails_.clear();
+            ++thumbnailRevision_;
         } else {
             std::erase_if(assets_, [](const WorkspaceAsset& asset) { return asset.projectRuntimeAsset; });
         }
         appendProjectAssets(runtime_, assets_);
         addButton_->setVisible(std::ranges::any_of(assets_, &WorkspaceAsset::sceneInstantiable));
-        inspectButton_->setVisible(std::ranges::any_of(assets_, [](const WorkspaceAsset& asset) {
-            return !asset.projectRuntimeAsset;
-        }));
-        category_->clear();
-        category_->addItem(QStringLiteral("All categories"), QString{});
-        for (const auto& category : assetBrowserCategories(assets_)) {
-            const auto path = QString::fromStdString(category.path);
-            category_->addItem(path, path);
-        }
-        category_->setCurrentIndex(std::max(0, category_->findData(currentCategory)));
+        inspectButton_->setVisible(std::ranges::any_of(assets_, isInspectable));
+        rebuildFolders();
         showFilteredAssets(selectedId);
     }
 
@@ -315,6 +435,115 @@ private:
         return item ? &assets_[static_cast<std::size_t>(item->data(0, Qt::UserRole).toULongLong())] : nullptr;
     }
 
+    const WorkspaceAsset* assetFor(const QModelIndex& item) const {
+        return item.isValid() ? assetFor(results_->itemFromIndex(item)) : nullptr;
+    }
+
+    void resizeTiles() {
+        const int width = tileSize_->currentData().toInt();
+        tiles_->setGridSize(QSize(width, width - 5));
+    }
+
+    void rebuildFolders() {
+        const QSignalBlocker block(folders_);
+        QSet<QString> expanded;
+        for (auto it = folderItems_.cbegin(); it != folderItems_.cend(); ++it) {
+            if (it.value()->isExpanded()) expanded.insert(it.key());
+        }
+        folderItems_.clear();
+        folders_->clear();
+        auto* root = new QTreeWidgetItem(folders_, {QStringLiteral("All Assets")});
+        root->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
+        folderItems_.insert(QString{}, root);
+        for (const auto& category : assetBrowserCategories(assets_)) {
+            const auto path = QString::fromStdString(category.path);
+            auto* item = new QTreeWidgetItem(folderItems_.value(QString::fromStdString(category.parent), root),
+                                             {QString::fromStdString(category.label)});
+            item->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
+            item->setData(0, Qt::UserRole, path);
+            item->setToolTip(0, path);
+            folderItems_.insert(path, item);
+            item->setExpanded(expanded.contains(path));
+        }
+        if (!folderItems_.contains(category_)) category_.clear();
+        auto* current = folderItems_.value(category_, root);
+        for (auto* parent = current->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
+        root->setExpanded(true);
+        folders_->setCurrentItem(current);
+        rebuildBreadcrumbs();
+    }
+
+    void rebuildBreadcrumbs() {
+        while (auto* entry = breadcrumbs_->takeAt(0)) {
+            if (auto* widget = entry->widget()) {
+                widget->hide();
+                widget->deleteLater();
+            }
+            delete entry;
+        }
+        const auto addCrumb = [this](const QString& label, const QString& path) {
+            auto* crumb = new QToolButton(this);
+            crumb->setText(label);
+            crumb->setAutoRaise(true);
+            crumb->setStyleSheet(QStringLiteral("QToolButton { color: palette(window-text); }"));
+            crumb->setToolTip(path.isEmpty() ? label : path);
+            connect(crumb, &QToolButton::clicked, this, [this, path] {
+                if (auto* item = folderItems_.value(path)) folders_->setCurrentItem(item);
+            });
+            breadcrumbs_->addWidget(crumb);
+        };
+        addCrumb(QStringLiteral("All Assets"), {});
+        QString path;
+        for (const auto& part : category_.split(u'/', Qt::SkipEmptyParts)) {
+            path = path.isEmpty() ? part : path + u'/' + part;
+            breadcrumbs_->addWidget(new QLabel(QStringLiteral("/"), this));
+            addCrumb(part, path);
+        }
+        breadcrumbs_->addStretch();
+    }
+
+    QImage thumbnail(const QModelIndex& index) {
+        const auto* asset = assetFor(index);
+        if (!asset) return {};
+        const auto key = QString::fromStdString(asset->id);
+        if (const auto* cached = thumbnails_.object(key)) return *cached;
+        if (thumbnailBusy_) return {};
+        thumbnailBusy_ = true;
+        // Painting requests only visible assets. One worker at a time keeps catalog
+        // changes responsive and avoids starting a renderer for each tile.
+        QTimer::singleShot(0, this, [this, asset = *asset, key, revision = thumbnailRevision_] {
+            if (revision != thumbnailRevision_) {
+                thumbnailBusy_ = false;
+                tiles_->viewport()->update();
+                return;
+            }
+            auto result = std::make_shared<QImage>();
+            auto* worker = QThread::create([root = projectRoot_, asset, result] {
+                try {
+                    *result = loadAssetThumbnail(root, asset);
+                } catch (const std::exception&) {
+                    // The type icon is the fallback for unreadable preview files.
+                }
+            });
+            connect(worker, &QThread::finished, this, [this, result, key, revision] {
+                thumbnailBusy_ = false;
+                if (revision == thumbnailRevision_) thumbnails_.insert(key, new QImage(*result));
+                tiles_->viewport()->update();
+            });
+            connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+            worker->start(QThread::LowPriority);
+        });
+        return {};
+    }
+
+    void showContextMenu(const WorkspaceAsset* asset, QAbstractItemView& view, const QPoint& position) {
+        if (!asset) return;
+        const auto id = QString::fromStdString(asset->id);
+        QMenu actions(&view);
+        auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
+        if (actions.exec(view.viewport()->mapToGlobal(position)) == copy) QApplication::clipboard()->setText(id);
+    }
+
     std::string currentAssetId() const {
         const auto* selected = assetFor(results_->currentItem());
         return selected ? selected->id : std::string{};
@@ -326,7 +555,7 @@ private:
         const QSignalBlocker block(results_);
         results_->clear();
         favorites_ = window_.favoriteAssets();
-        auto indices = filterAssetBrowser(assets_, category_->currentData().toString().toStdString(),
+        auto indices = filterAssetBrowser(assets_, category_.toStdString(),
             search_->text().trimmed().toStdString(), 0,
             {static_cast<AssetBrowserSource>(source_->currentData().toInt()),
              static_cast<AssetBrowserUse>(use_->currentData().toInt())});
@@ -339,10 +568,11 @@ private:
                 QString::fromStdString(asset.displayName), QString::fromStdString(asset.typeName)
             });
             item->setData(0, Qt::UserRole, static_cast<qulonglong>(index));
+            item->setIcon(0, workspaceIcon(workspaceIconKind(QString::fromStdString(asset.typeName))));
             item->setFlags(item->flags().setFlag(Qt::ItemIsDragEnabled, viewportPlacement_ && asset.sceneInstantiable));
-            if (viewportPlacement_ && asset.sceneInstantiable) {
-                item->setToolTip(0, QStringLiteral("Drag into the Scene viewport to position this asset."));
-            }
+            auto tip = QString::fromStdString(asset.displayName + "\n" + asset.path);
+            if (viewportPlacement_ && asset.sceneInstantiable) tip += QStringLiteral("\nDrag into Scene to place.");
+            item->setToolTip(0, tip);
             if (asset.id == selectedId && !selectedId.empty()) {
                 results_->setCurrentItem(item);
             }
@@ -355,7 +585,7 @@ private:
     void showDetails() {
         const auto* asset = assetFor(results_->currentItem());
         previewButton_->setEnabled(asset && asset->previewable3d);
-        inspectButton_->setEnabled(!inspectionBusy_ && asset && !asset->projectRuntimeAsset);
+        inspectButton_->setEnabled(!inspectionBusy_ && asset && isInspectable(*asset));
         favorite_->setEnabled(asset && !asset->id.empty());
         favorite_->setChecked(asset && favorites_.contains(QString::fromStdString(asset->id)));
         updatePlacementButton(asset);
@@ -399,7 +629,7 @@ private:
 
     void inspectCookedFile() {
         const auto* selected = assetFor(results_->currentItem());
-        if (inspectionBusy_ || !selected || selected->projectRuntimeAsset) {
+        if (inspectionBusy_ || !selected || !isInspectable(*selected)) {
             return;
         }
         inspectionBusy_ = true;
@@ -446,8 +676,8 @@ private:
         addButton_->setEnabled(placementEnabled_ && asset && asset->sceneInstantiable);
     }
 
-    void previewItem(const QTreeWidgetItem* item) {
-        if (const auto* asset = assetFor(item); asset && asset->previewable3d) {
+    void previewItem(const WorkspaceAsset* asset) {
+        if (asset && asset->previewable3d) {
             preview_(*asset);
         }
     }
@@ -461,11 +691,17 @@ private:
     bool viewportPlacement_;
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
-    QComboBox* category_ = nullptr;
+    QString category_;
+    QHash<QString, QTreeWidgetItem*> folderItems_;
+    QTreeWidget* folders_ = nullptr;
+    QHBoxLayout* breadcrumbs_ = nullptr;
     QComboBox* source_ = nullptr;
     QComboBox* use_ = nullptr;
+    QComboBox* display_ = nullptr;
+    QComboBox* tileSize_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QTreeWidget* results_ = nullptr;
+    QListView* tiles_ = nullptr;
     QTabWidget* detailTabs_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
     QTreeWidget* packageFiles_ = nullptr;
@@ -478,6 +714,9 @@ private:
     QCheckBox* favoritesOnly_ = nullptr;
     QStringList favorites_;
     std::uint64_t catalogRevision_ = 0;
+    std::uint64_t thumbnailRevision_ = 0;
+    QCache<QString, QImage> thumbnails_{256};
+    bool thumbnailBusy_ = false;
     std::string inspectedId_;
     CookedInspection inspection_;
     bool inspectionBusy_ = false;

@@ -1,8 +1,13 @@
 #include "QtSceneHierarchy.h"
+#include "QtWorkspaceIcons.h"
 
 #include "engine/editor/EditorProjectPlugin.h"
 
+#include <QDrag>
+#include <QDropEvent>
 #include <QLineEdit>
+#include <QMimeData>
+#include <QPersistentModelIndex>
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -15,6 +20,75 @@ namespace {
 constexpr int kFolderPathRole = Qt::UserRole + 1;
 constexpr int kSearchTextRole = Qt::UserRole + 2;
 constexpr int kLayoutIndexRole = Qt::UserRole + 3;
+constexpr auto kHierarchyDrag = "application/x-phlosion-hierarchy-object";
+
+class HierarchyTree final : public QTreeWidget {
+public:
+    explicit HierarchyTree(QWidget* parent) : QTreeWidget(parent) {
+        setDragDropMode(QAbstractItemView::DragDrop);
+        setDefaultDropAction(Qt::MoveAction);
+        setDropIndicatorShown(false);
+    }
+
+    std::function<bool(const QByteArray&, const QString&)> moveObject;
+
+private:
+    void startDrag(Qt::DropActions) override {
+        auto* item = currentItem();
+        if (!moveObject || !item || selectedItems().size() != 1 || !item->flags().testFlag(Qt::ItemIsDragEnabled)) return;
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kHierarchyDrag), item->data(0, Qt::UserRole).toByteArray());
+        auto* drag = new QDrag(this);
+        drag->setMimeData(mime);
+        drag->exec(Qt::MoveAction);
+    }
+
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (accepts(*event)) event->acceptProposedAction();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        auto* item = folderAt(*event);
+        highlight(item ? indexFromItem(item) : QModelIndex{});
+        if (item) event->acceptProposedAction();
+        else event->ignore();
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent* event) override {
+        highlight({});
+        event->accept();
+    }
+
+    void dropEvent(QDropEvent* event) override {
+        auto* folder = folderAt(*event);
+        highlight({});
+        if (folder && moveObject(event->mimeData()->data(QString::fromLatin1(kHierarchyDrag)),
+                                 folder->data(0, kFolderPathRole).toString())) {
+            event->acceptProposedAction();
+        } else {
+            event->ignore();
+        }
+    }
+
+    bool accepts(const QDropEvent& event) const {
+        return moveObject && event.source() == this && event.mimeData()->hasFormat(QString::fromLatin1(kHierarchyDrag));
+    }
+
+    QTreeWidgetItem* folderAt(const QDropEvent& event) const {
+        if (!accepts(event)) return nullptr;
+        auto* item = itemAt(event.position().toPoint());
+        return item && !item->data(0, Qt::UserRole).isValid() ? item : nullptr;
+    }
+
+    void highlight(const QModelIndex& index) {
+        if (index == target_) return;
+        if (auto* old = itemFromIndex(target_)) old->setBackground(0, QBrush{});
+        target_ = index;
+        if (auto* item = itemFromIndex(index)) item->setBackground(0, palette().highlight());
+    }
+
+    QPersistentModelIndex target_;
+};
 
 QString categoryPath(const EditorProjectLayoutObject& object) {
     return object.categoryPath
@@ -25,6 +99,9 @@ QString categoryPath(const EditorProjectLayoutObject& object) {
 void updateObject(QTreeWidgetItem& item, const EditorProjectLayoutObject& object) {
     const auto name = QString::fromUtf8(object.displayName ? object.displayName : object.stableId);
     item.setText(0, object.suppressed ? QStringLiteral("%1 (disabled)").arg(name) : name);
+    item.setFlags(item.flags().setFlag(Qt::ItemIsDragEnabled, (object.capabilities & EditorProjectLayoutReparent) != 0));
+    item.setIcon(0, workspaceIcon(workspaceIconKind(QString::fromUtf8(object.typeName)), object.suppressed));
+    item.setToolTip(0, QString::fromUtf8(object.typeName));
     item.setData(0, kSearchTextRole, QStringLiteral("%1\n%2\n%3")
         .arg(item.text(0), QString::fromUtf8(object.stableId), QString::fromUtf8(object.typeName)));
 }
@@ -40,7 +117,7 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     filter_->setAccessibleName(filter_->placeholderText());
     filter_->setClearButtonEnabled(true);
     layout->addWidget(filter_);
-    tree_ = new QTreeWidget(this);
+    tree_ = new HierarchyTree(this);
     tree_->setAccessibleName(QStringLiteral("Scene objects"));
     tree_->setHeaderHidden(true);
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -52,11 +129,16 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     connect(tree_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) { rememberExpansion(*item, false); });
 }
 
+void SceneHierarchy::setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler) {
+    static_cast<HierarchyTree*>(tree_)->moveObject = std::move(handler);
+}
+
 void SceneHierarchy::setScene(const QString& title) {
     const QSignalBlocker block(tree_);
     tree_->clear();
     collapsedFolders_.clear();
     root_ = new QTreeWidgetItem(tree_, {title});
+    root_->setIcon(0, workspaceIcon(WorkspaceIcon::Scene));
     root_->setFlags(root_->flags() & ~Qt::ItemIsSelectable);
     rebuildObjects();
     applyFilter();
@@ -171,6 +253,7 @@ QTreeWidgetItem* SceneHierarchy::folder(const QString& path) {
     const auto slash = path.lastIndexOf(u'/');
     const auto parent = slash < 0 ? QString{} : path.left(slash);
     auto* item = new QTreeWidgetItem(folder(parent), {path.mid(slash + 1)});
+    item->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
     item->setFlags(item->flags() & ~Qt::ItemIsSelectable);
     item->setData(0, kFolderPathRole, path);
     item->setData(0, kSearchTextRole, path);

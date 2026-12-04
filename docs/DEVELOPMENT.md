@@ -241,9 +241,11 @@ Delete Object** to remove it. The imported marker stays available as the
 source for copies. Duplication and deletion use the same scene undo history,
 and saved copies appear in Game Preview and Cook & Play.
 
-The Hierarchy groups objects by the folder paths supplied by the project.
+The Hierarchy groups objects by the folder paths supplied by the project and
+uses distinct icons for folders, meshes, lights, cameras and other object types.
 Use **Filter scene objects** to find an object by name, stable ID, type, or
-folder. For an editable marker or instance, enter a path such as
+folder. Drag an editable marker or instance onto an existing folder or the
+scene root to move it there. To create a folder, enter a path such as
 `Set Dressing/Lights` in the Inspector's **Folder** field and press Enter.
 Clear the field and press Enter to move the object to the scene root.
 Folder moves use scene undo and redo and preserve the object's transform.
@@ -284,10 +286,14 @@ framed by its project-provided bounds. Repeat `--select-object` for a group.
 The timing report includes the selected stable IDs.
 
 The **Asset Browser** lists the assets published by the project's editor plugin.
-It also indexes cooked scenes and prefabs from the project's content mounts
-and applies the descriptor's asset-browser exclusions.
-Filter by category or search by name, ID, type, or path. Select a row to read and
-copy its metadata. **Preview** or double-click opens a supported asset in the same
+It also indexes cooked scenes, prefabs, and loose textures from the project's
+content mounts and applies the descriptor's asset-browser exclusions.
+Choose a folder in the tree or use the breadcrumb above the results to go
+back up. Search by name, ID, type, or path within the selected folder.
+Switch between **Tiles** and **List**, or use the size picker to enlarge tiles.
+Textures and supported cooked meshes show previews, and other assets show type
+icons. Projects can supply a tile image at `content/thumbnails/<asset-id>.png`.
+Select an asset to read and copy its metadata. **Preview** or double-click opens a supported asset in the same
 native viewport. Use **Back to Scene** to resume editing. **Refresh** scans the
 content mounts in the background while you browse the current catalog. The
 public fixture publishes its active scene archive and the typed meshes used by

@@ -121,7 +121,7 @@ std::optional<CookedAssetType> cookedAssetType(
         return CookedAssetType{
             "Skeleton", "Skeletons", 5};
     }
-    if (extension == ".ktx2") {
+    if (extension == ".ktx2" || extension == ".png" || extension == ".jpg" || extension == ".jpeg") {
         return CookedAssetType{
             "Texture", "Textures", 6};
     }
@@ -361,14 +361,16 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             if (!discoveredType) {
                 continue;
             }
-            if (discoveredType->typeName !=
-                    std::string_view("Prefab") &&
-                discoveredType->typeName !=
-                    std::string_view("World Scene")) {
+            const std::string_view typeName = discoveredType->typeName;
+            if (typeName != "Prefab" && typeName != "World Scene" && typeName != "Texture") {
                 continue;
             }
             const auto relativeToMount =
                 entry.path().lexically_relative(mountRoot);
+            if (typeName == "Texture" && std::ranges::any_of(relativeToMount.parent_path(),
+                    [](const auto& part) { return part == "dependencies" || part == "thumbnails"; })) {
+                continue;
+            }
             const std::string mountRelativePath =
                 relativeToMount.generic_string();
             if (relativeToMount.empty() ||

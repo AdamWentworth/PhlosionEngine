@@ -4,6 +4,7 @@
 #include "engine/models/PhlosionTextureDependencyStore.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,9 @@ bool loadModelObject(
     const std::string& phloPath,
     engine::models::MeshData& out,
     std::string* outError = nullptr);
+
+// Reads just the mesh and bind pose for lightweight editor previews.
+bool loadModelPreviewGeometry(const std::filesystem::path& phloPath, MeshData& out);
 
 bool listModelObjectTextureDependencies(
     const std::string& phloPath,

@@ -5,6 +5,8 @@
 #include <QSet>
 #include <QWidget>
 
+#include <functional>
+
 class QLineEdit;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -24,6 +26,7 @@ public:
     QList<QByteArray> refresh(const QList<QByteArray>& selectedIds, bool reveal = false);
     QList<QByteArray> selectedObjectIds() const;
     void selectObject(const QByteArray& id, bool toggle = false);
+    void setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler);
 
 private:
     void rebuildObjects();

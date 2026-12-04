@@ -1,9 +1,11 @@
+#include "engine/assets/phlosion/PhlosionMeshAsset.h"
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/editor/ProjectDescriptor.h"
 #include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtAssetBrowser.h"
 #include "engine/editor/qt/QtAssetPreview.h"
+#include "engine/editor/qt/QtAssetThumbnail.h"
 #include "engine/editor/qt/QtCookManifest.h"
 #include "engine/editor/qt/QtGroupTransform.h"
 #include "engine/editor/qt/QtProjectCommands.h"
@@ -33,6 +35,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
+#include <QListView>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
@@ -40,6 +43,9 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QToolButton>
+#include <ktx.h>
+#include <stb_image_write.h>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
@@ -369,6 +375,70 @@ bool viewportImageComparison(const QString& editor) {
         compare(other, false, 2) && compare(folder.filePath(QStringLiteral("missing.png")), false, 2);
 }
 
+bool assetThumbnails() {
+    using namespace engine::assets::phlosion;
+    QTemporaryDir folder;
+    if (!folder.isValid() || !QDir(folder.path()).mkpath(QStringLiteral("content/thumbnails/fixture"))) return false;
+    const auto root = QDir(folder.path()).filesystemPath();
+    const auto thumbnailFor = [&](const char* id, const char* path) {
+        WorkspaceAsset entry;
+        entry.id = id;
+        entry.path = path;
+        return qt::loadAssetThumbnail(root, entry);
+    };
+    QImage image(32, 16, QImage::Format_RGBA8888);
+    image.fill(QColor(44, 140, 190));
+    if (!image.save(folder.filePath(QStringLiteral("color.png")))
+        || !image.save(folder.filePath(QStringLiteral("content/thumbnails/fixture/marker.png")))) return false;
+    const auto texture = thumbnailFor("texture", "color.png");
+    const auto authored = thumbnailFor("fixture/marker", "fixture://marker");
+    const auto missing = thumbnailFor("missing", "missing.png");
+    if (texture.isNull() || texture.pixelColor(16, 8) != image.pixelColor(16, 8) || texture != authored
+        || !missing.isNull()) return false;
+
+    QImage rgba(160, 160, QImage::Format_RGBA8888);
+    rgba.fill(QColor(144, 58, 220));
+    ktxTextureCreateInfo textureInfo{};
+    textureInfo.vkFormat = 37; // VK_FORMAT_R8G8B8A8_UNORM
+    textureInfo.baseWidth = rgba.width();
+    textureInfo.baseHeight = rgba.height();
+    textureInfo.numDimensions = 2;
+    textureInfo.baseDepth = textureInfo.numLevels = textureInfo.numLayers = textureInfo.numFaces = 1;
+    ktxTexture2* raw = nullptr;
+    if (ktxTexture2_Create(&textureInfo, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) != KTX_SUCCESS) return false;
+    const auto ktxPath = folder.filePath(QStringLiteral("color.ktx2"));
+    const bool written = ktxTexture_SetImageFromMemory(ktxTexture(raw), 0, 0, 0, rgba.constBits(), rgba.sizeInBytes()) == KTX_SUCCESS
+        && ktxTexture_WriteToNamedFile(ktxTexture(raw), QFile::encodeName(ktxPath).constData()) == KTX_SUCCESS;
+    ktxTexture2_Destroy(raw);
+    if (!written) return false;
+    const auto cookedTexture = thumbnailFor("cooked-color", "color.ktx2");
+    if (cookedTexture != rgba) return false;
+
+    QFile jpeg(folder.filePath(QStringLiteral("color.jpg")));
+    if (!jpeg.open(QIODevice::WriteOnly) || !stbi_write_jpg_to_func([](void* file, void* data, int size) {
+            static_cast<QFile*>(file)->write(static_cast<const char*>(data), size);
+        }, &jpeg, image.width(), image.height(), 4, image.constBits(), 90)) return false;
+    jpeg.close();
+    const auto jpegImage = thumbnailFor("loose-color", "color.jpg");
+    const auto jpegColor = jpegImage.pixelColor(16, 8);
+    if (!jpegColor.isValid() || std::abs(jpegColor.blue() - 190) > 4) return false;
+
+    const MeshAsset mesh{
+        .meshId = "marker", .vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}}, .indices = {0, 1, 2},
+        .submeshes = {{0, 3, 0}}, .materialSlots = {"marker"}, .bounds = {{-1, -1, 0}, {1, 1, 0}}};
+    std::vector<std::uint8_t> meshBytes;
+    std::vector<std::uint8_t> prefabBytes;
+    if (!encodeMeshAsset(mesh, meshBytes)
+        || !encodePrefabArchive("fixture/prop", "Object", "{}", {{"mesh.phmesh", meshBytes}}, prefabBytes)) return false;
+    QFile prefab(folder.filePath(QStringLiteral("prop.phlo")));
+    const auto byteCount = static_cast<qint64>(prefabBytes.size());
+    if (!prefab.open(QIODevice::WriteOnly) ||
+        prefab.write(reinterpret_cast<const char*>(prefabBytes.data()), byteCount) != byteCount) return false;
+    prefab.close();
+    const auto thumbnail = thumbnailFor("fixture/prop", "prop.phlo");
+    return !thumbnail.isNull() && thumbnail.pixelColor(thumbnail.width() / 2, thumbnail.height() / 2).alpha() > 0;
+}
+
 bool assetBrowser() {
     QTemporaryDir folder;
     if (!folder.isValid()) {
@@ -398,6 +468,10 @@ bool assetBrowser() {
     window.recordProjectOpened();
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
     auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
+    auto* tiles = dock->findChild<QListView*>(QStringLiteral("AssetCatalogTiles"));
+    auto* folders = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogFolders"));
+    auto* display = dock->findChild<QComboBox*>(QStringLiteral("AssetCatalogDisplay"));
+    auto* size = dock->findChild<QComboBox*>(QStringLiteral("AssetCatalogTileSize"));
     auto* package = dock->findChild<QTreeWidget*>(QStringLiteral("CookedPackageFiles"));
     auto* search = dock->findChild<QLineEdit*>();
     auto* details = dock->findChild<QPlainTextEdit*>();
@@ -411,15 +485,31 @@ bool assetBrowser() {
         if (filter->accessibleName() == QStringLiteral("Asset source")) source = filter;
         if (filter->accessibleName() == QStringLiteral("Asset use")) use = filter;
     }
-    if (!results || !package || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly || !source || !use ||
-        results->topLevelItemCount() != 3 || favorite->isEnabled()) {
+    if (!results || !tiles || !folders || !display || !size || !package || !search || !details || !inspect || !refresh
+        || !favorite || !favoritesOnly || !source || !use || results->topLevelItemCount() != 3 || favorite->isEnabled()
+        || tiles->viewMode() != QListView::IconMode || tiles->selectionModel() != results->selectionModel()
+        || display->currentText() != QStringLiteral("Tiles")) {
+        return false;
+    }
+    auto* root = folders->topLevelItem(0);
+    if (!root || !root->child(0)) return false;
+    folders->setCurrentItem(root->child(0));
+    if (results->topLevelItemCount() >= 3) return false;
+    for (auto* crumb : dock->findChildren<QToolButton*>()) {
+        if (!crumb->isHidden() && crumb->text() == QStringLiteral("All Assets")) crumb->click();
+    }
+    const auto oldSize = tiles->gridSize();
+    size->setCurrentIndex(2);
+    if (folders->currentItem() != root || results->topLevelItemCount() != 3 || tiles->gridSize().width() <= oldSize.width()) {
         return false;
     }
     use->setCurrentIndex(2);
     if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime Marker")) {
         return false;
     }
-    results->setCurrentItem(results->topLevelItem(0));
+    tiles->setCurrentIndex(tiles->model()->index(0, 0));
+    display->setCurrentIndex(1);
+    if (results->currentItem() != results->topLevelItem(0) || size->isEnabled()) return false;
     if (inspect->isEnabled() || !favorite->isEnabled() || favorite->isChecked()) {
         return false;
     }
@@ -1528,6 +1618,10 @@ int main(int argc, char** argv) {
     }
     if (!assetBrowser()) {
         std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
+        return 1;
+    }
+    if (!assetThumbnails()) {
+        std::cerr << "Qt asset thumbnails failed to display a texture, authored image, or cooked mesh.\n";
         return 1;
     }
     if (!viewportImageComparison(app.arguments().value(3))) {

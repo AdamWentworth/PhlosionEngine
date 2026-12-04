@@ -67,8 +67,11 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
         }
     } cleanup{temp};
     std::filesystem::create_directory(temp / "cooked");
+    std::filesystem::create_directory(temp / "cooked/dependencies");
+    std::filesystem::create_directory(temp / "cooked/thumbnails");
     for (const auto* path : {"cooked/saved.phscene", "cooked/hidden.phlo", "cooked/loose.phmesh",
-                             "cooked/another_asset.ktx2", "cooked/unrelated.phmat"}) {
+                             "cooked/another_asset.ktx2", "cooked/unrelated.phmat",
+                             "cooked/dependencies/palette.ktx2", "cooked/thumbnails/post.png"}) {
         std::ofstream(temp / path) << "catalog artifact";
     }
     std::vector<std::uint8_t> prefabBytes;
@@ -84,11 +87,12 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     descriptor.contentMounts.push_back({.id = "example", .root = "cooked", .assetBrowserExcludePatterns = {"hidden.*"}});
     descriptor.contentMounts.push_back({.id = "overlap", .root = ".", .assetBrowserExcludePatterns = {"cooked/hidden.*"}});
     const auto mounted = discoverCookedAssets(temp, descriptor);
-    if (mounted.size() != 2 || mounted[0].id != "cooked/saved.phscene" || mounted[0].previewable3d
+    if (mounted.size() != 3 || mounted[0].id != "cooked/saved.phscene" || mounted[0].previewable3d
         || mounted[1].id != "cooked/prop_model.phlo" || !mounted[1].previewable3d
         || mounted[1].displayName != "prop model" || mounted[1].projectRuntimeAsset
-        || mounted[1].typeName != "Object Prefab") {
-        return fail("The mounted catalog must honor exclusions and give overlapping mounts a unique asset entry.");
+        || mounted[1].typeName != "Object Prefab" || mounted[2].id != "cooked/another_asset.ktx2"
+        || mounted[2].typeName != "Texture" || mounted[2].previewable3d) {
+        return fail("The mounted catalog must include loose textures, hide package internals and honor exclusions and overlapping mounts.");
     }
     const auto report = describeWorkspaceAsset(mounted[1]);
     if (report.at("properties").at("Declared dependencies") != "2" ||

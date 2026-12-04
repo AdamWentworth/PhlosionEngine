@@ -1934,6 +1934,36 @@ bool cookModelObject(
     return true;
 }
 
+bool loadModelPreviewGeometry(const std::filesystem::path& phloPath, MeshData& out) {
+    Document root;
+    if (!readDocument(phloPath, "PHLO", root, nullptr)) return false;
+    try {
+        const auto manifest = nlohmann::json::parse(root.manifestJson);
+        if (manifest.at("root_type") != "Prefab" || manifest.at("schema_version") != root.schemaVersion) return false;
+        const auto& counts = manifest.at("counts");
+        if (counts.at("vertices").get<std::size_t>() > 200'000 || counts.at("indices").get<std::size_t>() > 270'000) {
+            return false;
+        }
+        const auto& resources = manifest.at("resources");
+        const auto directory = phloPath.parent_path();
+        Document mesh;
+        Document skeleton;
+        if (!loadChildDocument(directory, root, resources.at("mesh").get<std::string>(), "PHME", mesh, nullptr) ||
+            !loadChildDocument(directory, root, resources.at("skeleton").get<std::string>(), "PHSK", skeleton, nullptr)) {
+            return false;
+        }
+        const auto* geometry = dataChunk(mesh, nullptr);
+        const auto* pose = dataChunk(skeleton, nullptr);
+        MeshData decoded;
+        if (!geometry || !pose || !readMeshBytes(*geometry, decoded, nullptr) ||
+            !readSkeletonBytes(*pose, skeleton.schemaVersion, decoded, nullptr)) return false;
+        out = std::move(decoded);
+        return true;
+    } catch (const nlohmann::json::exception&) {
+        return false;
+    }
+}
+
 bool loadModelObject(
     const std::string& phloPath,
     MeshData& out,

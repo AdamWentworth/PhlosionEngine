@@ -793,6 +793,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
     add_executable(PhlosionQtEditor
         src/engine/editor/qt/PhlosionQtEditorMain.cpp
         src/engine/editor/qt/QtAssetBrowser.cpp
+        src/engine/editor/qt/QtAssetThumbnail.cpp
         src/engine/editor/qt/QtAssetPreview.cpp
         src/engine/editor/qt/QtAutomationMetrics.cpp
         src/engine/editor/qt/QtCookManifest.cpp
@@ -811,7 +812,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtSceneSourceMonitor.cpp
         src/engine/editor/qt/QtSdlGameInput.cpp
     )
-    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_sdl_replay Qt6::Widgets SDL2::SDL2)
+    target_link_libraries(PhlosionQtEditor PRIVATE engine_render engine_editor_core engine_models_core engine_sdl_replay Qt6::Widgets SDL2::SDL2 KTX::ktx)
     qt6_add_resources(PhlosionQtEditor project_picker_branding
         PREFIX "/phlosion/branding"
         BASE "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/editor/branding"
@@ -2122,6 +2123,7 @@ if (PHLOSION_BUILD_TESTS)
         add_executable(PhlosionQtProjectToolsTests
             tests/TestQtProjectTools.cpp
             src/engine/editor/qt/QtAssetBrowser.cpp
+            src/engine/editor/qt/QtAssetThumbnail.cpp
             src/engine/editor/qt/QtAssetPreview.cpp
             src/engine/editor/qt/QtCookManifest.cpp
             src/engine/editor/qt/QtGroupTransform.cpp
@@ -2135,7 +2137,8 @@ if (PHLOSION_BUILD_TESTS)
         if (TARGET PhlosionQtRejectedGameplayFixture)
             add_dependencies(PhlosionQtProjectToolsTests PhlosionQtRejectedGameplayFixture)
         endif()
-        target_link_libraries(PhlosionQtProjectToolsTests PRIVATE Qt6::Widgets engine_editor_core)
+        target_link_libraries(PhlosionQtProjectToolsTests PRIVATE
+            Qt6::Widgets engine_editor_core engine_models_core Phlosion::ImageCodecs KTX::ktx)
         target_compile_definitions(PhlosionQtProjectToolsTests PRIVATE PHLOSION_EDITOR_BUILD_CONFIGURATION="$<CONFIG>")
         phlosion_apply_settings(PhlosionQtProjectToolsTests)
         add_test(NAME PhlosionQtProjectToolsContracts COMMAND PhlosionQtProjectToolsTests

@@ -27,9 +27,10 @@ public:
 
     std::vector<EditorProjectLayoutObject> objects{
         {.stableId = "yard", .displayName = "Courtyard", .typeName = "World"},
-        {.stableId = "prop-lamp", .displayName = "Lamp", .typeName = "Mesh", .categoryPath = "Props/Lights"},
+        {.stableId = "prop-lamp", .displayName = "Lamp", .typeName = "Mesh",
+            .categoryPath = "Props/Lights", .capabilities = EditorProjectLayoutReparent},
         {.stableId = "prop-torch", .displayName = "Torch", .typeName = "VFX", .categoryPath = "Props/Lights",
-            .suppressed = true}
+            .capabilities = 0, .suppressed = true}
     };
 };
 
@@ -58,7 +59,11 @@ bool groupingAndFilter() {
     auto* props = lights->parent();
     if (lights != torch->parent() || lights->text(0) != QStringLiteral("Lights")
         || props->text(0) != QStringLiteral("Props") || yard->parent() != tree.topLevelItem(0)
-        || torch->text(0) != QStringLiteral("Torch (disabled)")) {
+        || torch->text(0) != QStringLiteral("Torch (disabled)")
+        || !lamp->flags().testFlag(Qt::ItemIsDragEnabled) || torch->flags().testFlag(Qt::ItemIsDragEnabled)
+        || lights->icon(0).isNull() || lamp->icon(0).isNull() || torch->icon(0).isNull()
+        || lamp->icon(0).pixmap(20, 20).toImage() == lights->icon(0).pixmap(20, 20).toImage()
+        || lamp->icon(0).pixmap(20, 20).toImage() == torch->icon(0).pixmap(20, 20).toImage()) {
         return false;
     }
     hierarchy.selectObject("prop-lamp");

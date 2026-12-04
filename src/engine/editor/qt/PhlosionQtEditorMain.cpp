@@ -877,6 +877,9 @@ public:
 
     void bindHierarchy(qt::SceneHierarchy& hierarchy) {
         hierarchy_ = &hierarchy;
+        hierarchy.setFolderMoveHandler([this](const QByteArray& id, const QString& path) {
+            return reparentObject(id, path);
+        });
         auto& tree = hierarchy.tree();
         connect(&tree, &QTreeWidget::itemSelectionChanged, this, [this] {
             if (hierarchy_) {
@@ -2287,19 +2290,24 @@ private:
     }
 
     void reparentSelectedObject() {
+        if (inspector_) reparentObject(QByteArray(singleSelectedId()), inspector_->folderField()->text());
+    }
+
+    bool reparentObject(const QByteArray& id, const QString& folder) {
         cancelDrag();
         const auto object = selectedObject();
-        if (!editingScene() || !inspector_ || !(object.capabilities & EditorProjectLayoutReparent)) {
-            return;
+        if (!editingScene() || id.isEmpty() || id != singleSelectedId() || !(object.capabilities & EditorProjectLayoutReparent)) {
+            return false;
         }
-        const auto path = inspector_->folderField()->text().trimmed().toUtf8();
+        const auto path = folder.trimmed().toUtf8();
         std::string error;
-        const bool saved = sceneSaved(runtime_.reparentLayoutObject({singleSelectedId(), path.constData()}, &error));
+        const bool saved = sceneSaved(runtime_.reparentLayoutObject({id.constData(), path.constData()}, &error));
         if (saved) {
             refreshHierarchy(selectedIds_, true);
         }
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Object moved and saved.") : QString::fromStdString(error), 5000);
+        return saved;
     }
 
     void duplicateSelectedObject() {
