@@ -1,8 +1,0 @@
-BEACON RELAY
-
-Move with WASD or the arrow keys.
-Link the cyan, amber and violet beacons in that order, then reach the extraction gate.
-R restarts the relay. Esc exits.
-
-Launch BeaconRelay.exe on Windows or BeaconRelay on Linux.
-Run with --api=vulkan to choose Vulkan. Windows defaults to D3D12.

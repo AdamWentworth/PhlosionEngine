@@ -401,15 +401,13 @@ Percentages are illustrative milestones, not estimates of time or effort. Priori
 8. Complete a small playable project's import, edit, cook, package and release path.
 9. Expand manual authoring and large-scale runtime capabilities in response to real games.
 
-### Original game workflow checkpoint
+### Windows import-to-play verification
 
-[Beacon Relay](../examples/beacon_relay/README.md) completes a bounded Stage 2
-workflow for one original project. Its source glTF imports to a Phlosion
-prefab, a Qt scene edit reaches the deterministic cook, and the resulting
-Windows package plays on D3D12 and Vulkan after relocation. The checkpoint
-covers static beacon geometry and one playable arena. Broader importer
-coverage, navigation, player save/load and more platforms remain independent
-Stage 2 work.
+The December 4 workflow check ran on ADAM-GPU with D3D12 and Vulkan. It
+verified glTF import, an editable Qt scene, cancel and undo/redo, deterministic
+cooks, and playback from a relocated Windows package with bundled runtime
+libraries. The runtime rejected a damaged archive. Commit `4900c98` records
+the tested source. The Windows installation and drivers were already present.
 
 ## 10. Feasibility and portfolio value
 
