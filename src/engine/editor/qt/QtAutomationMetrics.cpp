@@ -150,6 +150,13 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         }},
         {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
+    if (context.assetCatalog) {
+        const auto& catalog = *context.assetCatalog;
+        document["startup"]["content_catalog"] = {
+            {"discovery_ms", catalog.discoveryMs}, {"publish_ms", catalog.publishMs},
+            {"cooked_assets", catalog.cookedCount}, {"total_assets", catalog.totalCount}, {"background", catalog.background}
+        };
+    }
     auto& selection = document["capture"]["selection"] = json::array();
     auto& sceneOpens = document["capture"]["scene_opens"] = json::array();
     for (const auto& [timings, frame] : sceneOpens_) {

@@ -17,6 +17,7 @@
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDrag>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -259,7 +260,8 @@ public:
                  std::function<void(std::string_view)> selectInstances,
                  std::function<std::string(const WorkspaceAsset&)> projectParts,
                  std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
-                 DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sourceConfig, QWidget* parent)
+                 DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sourceConfig,
+                 AssetCatalogStartup startup, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
           preview_(std::move(preview)), place_(std::move(place)), selectInstances_(std::move(selectInstances)),
           projectParts_(std::move(projectParts)),
@@ -571,7 +573,16 @@ public:
         });
         category_ = presentation_.folder;
         history_ = {category_};
-        reload(discoverCookedAssets(projectRoot_, descriptor_, sourceConfig_));
+        if (startup == AssetCatalogStartup::Background) {
+            initialScanPending_ = true;
+            reload();
+            rescan();
+        } else {
+            QElapsedTimer discovery;
+            discovery.start();
+            auto cooked = discoverCookedAssets(projectRoot_, descriptor_, sourceConfig_);
+            publishCatalog(std::move(cooked), discovery.nsecsElapsed() / 1'000'000.0, false);
+        }
     }
 
     void reload(std::optional<std::vector<WorkspaceAsset>> cookedAssets = std::nullopt) {
@@ -612,33 +623,41 @@ public:
         struct ScanResult {
             std::vector<WorkspaceAsset> assets;
             QString error;
+            double discoveryMs = 0.0;
         };
         auto result = std::make_shared<ScanResult>();
         auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, sources = sourceConfig_, result] {
+            QElapsedTimer discovery;
+            discovery.start();
             try {
                 result->assets = discoverCookedAssets(root, descriptor, sources);
+                result->discoveryMs = discovery.nsecsElapsed() / 1'000'000.0;
             } catch (const std::exception& error) {
                 result->error = QString::fromUtf8(error.what());
             }
         });
         connect(worker, &QThread::finished, this, [this, result] {
             scanning_ = false;
+            const bool initial = std::exchange(initialScanPending_, false);
             refresh_->setText(QStringLiteral("Refresh"));
             refresh_->setEnabled(true);
+            const bool scanAgain = std::exchange(rescanRequested_, false);
             if (result->error.isEmpty()) {
-                reload(std::move(result->assets));
-                if (!importedAssetToReveal_.empty() && reveal(importedAssetToReveal_)) {
-                    importedAssetToReveal_.clear();
+                publishCatalog(std::move(result->assets), result->discoveryMs, true);
+                if (!assetToReveal_.empty() && reveal(assetToReveal_)) assetToReveal_.clear();
+                if (!scanAgain && !assetToReveal_.empty()) {
+                    window_.statusBar()->showMessage(QStringLiteral("The source asset is unavailable in this project."), 3500);
+                    assetToReveal_.clear();
                 }
             } else {
+                if (initial) filter();
+                if (!scanAgain) assetToReveal_.clear();
                 window_.statusBar()->showMessage(QStringLiteral("Could not refresh cooked assets. %1").arg(result->error), 8000);
             }
-            if (std::exchange(rescanRequested_, false)) {
-                rescan();
-            }
+            if (scanAgain) rescan();
         });
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
+        worker->start(initialScanPending_ ? QThread::LowPriority : QThread::InheritPriority);
     }
 
     void setPlacementEnabled(bool enabled) {
@@ -647,6 +666,22 @@ public:
     }
 
     std::span<const WorkspaceAsset> assets() const { return assets_; }
+    std::optional<AssetCatalogTimings> startupTimings() const { return startupTimings_; }
+
+    bool showAsset(QDockWidget& dock, std::string_view id) {
+        if (id.empty()) return false;
+        if (std::ranges::find(assets_, id, &WorkspaceAsset::id) == assets_.end()) {
+            if (!initialScanPending_) return false;
+            assetToReveal_ = id;
+            dock.show();
+            dock.raise();
+            return true;
+        }
+        assetToReveal_.clear();
+        dock.show();
+        dock.raise();
+        return reveal(id);
+    }
 
     void refreshUsage() {
         if (category_ == kUsedFolder && !usageRefreshPending_) {
@@ -687,6 +722,17 @@ public:
     }
 
 private:
+    void publishCatalog(std::vector<WorkspaceAsset> cookedAssets, double discoveryMs, bool background) {
+        const auto cookedCount = cookedAssets.size();
+        QElapsedTimer update;
+        update.start();
+        reload(std::move(cookedAssets));
+        if (!startupTimings_) {
+            startupTimings_ = AssetCatalogTimings{discoveryMs, update.nsecsElapsed() / 1'000'000.0,
+                cookedCount, assets_.size(), background};
+        }
+    }
+
     void importStaticModelDialog(const std::vector<std::string>& mounts) {
         const auto source = QFileDialog::getOpenFileName(this, QStringLiteral("Import Static Model"), {},
             QStringLiteral("glTF models (*.gltf *.glb)"));
@@ -766,7 +812,7 @@ private:
                 window_.statusBar()->showMessage(QStringLiteral("Model import failed. %1").arg(QString::fromStdString(*error)), 15000);
                 return;
             }
-            importedAssetToReveal_ = result->assetPath;
+            assetToReveal_ = result->assetPath;
             window_.statusBar()->showMessage((reimport ? QStringLiteral("Reimported %1.") : QStringLiteral("Imported %1."))
                 .arg(QString::fromStdString(result->assetPath)), 8000);
             rescan();
@@ -1267,7 +1313,8 @@ private:
                 results_->setCurrentItem(item);
             }
         }
-        matches_->setText(assets_.empty() ? QStringLiteral("No project assets")
+        matches_->setText(initialScanPending_ ? QStringLiteral("Loading cooked assets…")
+            : assets_.empty() ? QStringLiteral("No project assets")
             : folderCount > 0 ? QStringLiteral("%1 folders · %2 assets").arg(folderCount).arg(indices.size())
             : indices.empty() ? QStringLiteral("No assets match") : QStringLiteral("%1 assets").arg(indices.size()));
         showDetails();
@@ -1615,8 +1662,10 @@ private:
     CookedInspection inspection_;
     bool inspectionBusy_ = false;
     bool scanning_ = false;
+    bool initialScanPending_ = false;
     bool rescanRequested_ = false;
-    std::string importedAssetToReveal_;
+    std::optional<AssetCatalogTimings> startupTimings_;
+    std::string assetToReveal_;
     bool placementEnabled_ = true;
     bool usageRefreshPending_ = false;
 };
@@ -1630,12 +1679,12 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              std::function<void(std::string_view)> selectInstances,
                              std::function<std::string(const WorkspaceAsset&)> projectParts,
                              std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
-                             DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sources) {
+                             DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sources, AssetCatalogStartup startup) {
     auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
                                      viewportPlacement, std::move(selectInstances), std::move(projectParts),
-                                     std::move(projectPartImage), describeCatalog, sources, dock));
+                                     std::move(projectPartImage), describeCatalog, sources, startup, dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
@@ -1661,12 +1710,12 @@ std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock) {
     return static_cast<const AssetBrowser*>(dock.widget())->assets();
 }
 
+std::optional<AssetCatalogTimings> assetBrowserStartupTimings(const QDockWidget& dock) {
+    return static_cast<const AssetBrowser*>(dock.widget())->startupTimings();
+}
+
 bool revealAssetInBrowser(QDockWidget& dock, std::string_view id) {
-    const auto& browser = *static_cast<const AssetBrowser*>(dock.widget());
-    if (std::ranges::find(browser.assets(), id, &WorkspaceAsset::id) == browser.assets().end()) return false;
-    dock.show();
-    dock.raise();
-    return static_cast<AssetBrowser*>(dock.widget())->reveal(id);
+    return static_cast<AssetBrowser*>(dock.widget())->showAsset(dock, id);
 }
 
 bool canInspectAssetParts(const QDockWidget& dock, std::string_view id) {

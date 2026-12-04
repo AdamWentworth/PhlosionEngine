@@ -3395,6 +3395,7 @@ private:
                         .viewportCaptureFrame = scriptedCapture_ && viewportCaptureComplete()
                             ? std::optional{captureFrame_} : std::nullopt,
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
+                        .assetCatalog = qt::assetBrowserStartupTimings(*assets_),
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
                         .previewInfo = previewInfo,
@@ -3699,7 +3700,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement,
         [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); }, std::move(describeParts),
         [&project](const char* id, const char* key) { return project.assetPartImage(id, key); },
-        project.describeAssetBrowser, project.assetBrowserSources);
+        project.describeAssetBrowser, project.assetBrowserSources,
+        launch.interactive() && !launch.assetPreview ? qt::AssetCatalogStartup::Background : qt::AssetCatalogStartup::Synchronous);
     sceneWindow->bindAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);

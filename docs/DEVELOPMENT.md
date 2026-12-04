@@ -650,8 +650,12 @@ The report includes the native backend and the final drawable dimensions.
 `--metrics-warmup-samples=<count>` excludes that many initial presented frames
 from steady summaries and defaults to 10. Bounded Qt runs use the editor's
 normal vsync setting and report present wait separately. The report is written
-after the final frame. Use a separate timing run when benchmarking screenshot
-captures.
+after the final frame. `startup.content_catalog` measures discovery of cooked
+files and the time to publish the results into the browser. It includes the
+number of cooked assets and the total after adding project-provided assets.
+Interactive launches scan cooked files in the background so the workspace can
+open first. Bounded launches complete the catalog before capture. Use a separate
+timing run when benchmarking screenshots.
 
 Projects with `play_configurations` have a **Play** menu for their standalone
 launch profiles. A profile can build a CMake target first. **Play Output**

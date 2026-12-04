@@ -1,5 +1,7 @@
 #pragma once
 
+#include "QtAssetBrowser.h"
+
 #include "engine/editor/EditorPerformance.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorSceneTransformScript.h"
@@ -63,6 +65,7 @@ struct AutomationMetricsContext {
     std::optional<int> viewportCaptureFrame;
     std::optional<float> fixedDelta;
     std::span<const WorkspaceAsset> assets;
+    std::optional<AssetCatalogTimings> assetCatalog;
     std::string_view requestedAsset;
     const WorkspaceAsset* previewAsset = nullptr;
     const Camera3D* previewCamera = nullptr;

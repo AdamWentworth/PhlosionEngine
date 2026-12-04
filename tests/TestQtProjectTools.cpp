@@ -766,6 +766,46 @@ bool assetBrowser() {
         !report->findChild<QTreeWidget*>(QStringLiteral("CookedAssetValidationIssues"));
 }
 
+bool backgroundAssetCatalog() {
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) return false;
+    const QDir root(sandbox.path());
+    if (!root.mkpath(QStringLiteral("content/props"))) return false;
+    QFile asset(root.filePath(QStringLiteral("content/props/new_prop.phlo")));
+    std::vector<std::uint8_t> bytes;
+    if (!engine::assets::phlosion::encodePrefabArchive("fixture/new-prop", "Object", "{}",
+            {}, {{"fixture.phmesh", 1u}}, bytes) || !asset.open(QIODevice::WriteOnly) ||
+        asset.write(reinterpret_cast<const char*>(bytes.data()), static_cast<qint64>(bytes.size())) !=
+            static_cast<qint64>(bytes.size())) return false;
+    asset.close();
+
+    Runtime runtime;
+    ProjectDescriptor descriptor;
+    descriptor.contentMounts.push_back({.id = "fixture", .root = "content", .assetBrowserExcludePatterns = {}});
+    qt::ProjectWindow window(root.filePath(QStringLiteral("phlosion.project.json")), QStringLiteral("Catalog Fixture"),
+        {root.filePath(QStringLiteral("state")), {}, {}}, false);
+    auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {},
+        false, {}, {}, {}, nullptr, {}, qt::AssetCatalogStartup::Background);
+    const auto initial = qt::assetBrowserAssets(*dock);
+    if (initial.size() != 1 || initial.front().id != "fixture/marker" || qt::assetBrowserStartupTimings(*dock) ||
+        !qt::revealAssetInBrowser(*dock, "content/props/new_prop.phlo")) return false;
+
+    QEventLoop wait;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+        if (qt::assetBrowserStartupTimings(*dock)) wait.quit();
+    });
+    QTimer::singleShot(5000, &wait, &QEventLoop::quit);
+    poll.start(10);
+    wait.exec();
+    const auto timing = qt::assetBrowserStartupTimings(*dock);
+    const auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
+    return timing && timing->background && timing->cookedCount == 1 && timing->totalCount == 2 &&
+        timing->discoveryMs >= 0 && timing->publishMs >= 0 && results && results->currentItem() &&
+        results->currentItem()->text(0).contains(QStringLiteral("new prop"), Qt::CaseInsensitive) &&
+        !qt::revealAssetInBrowser(*dock, "unknown");
+}
+
 bool importModel() {
     QTemporaryDir sandbox;
     if (!sandbox.isValid()) return false;
@@ -1898,6 +1938,10 @@ int main(int argc, char** argv) {
     }
     if (!assetBrowser()) {
         std::cerr << "Qt asset filtering, selection refresh, or cooked-file inspection failed.\n";
+        return 1;
+    }
+    if (!backgroundAssetCatalog()) {
+        std::cerr << "The background Content Browser did not preserve its startup reveal.\n";
         return 1;
     }
     if (!assetThumbnails()) {
