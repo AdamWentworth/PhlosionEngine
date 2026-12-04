@@ -31,8 +31,10 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
+#include <QStatusBar>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -426,6 +428,28 @@ bool ProjectWindow::triggerWorkspaceShortcut(const QKeyEvent& event) {
     return true;
 }
 
+void ProjectWindow::addContentDrawer(QMenu& view, QDockWidget& dock) {
+    auto* action = view.addAction(QStringLiteral("Content Drawer"));
+    action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Space")));
+    action->setAutoRepeat(false);
+    action->setCheckable(true);
+    action->setChecked(!dock.isHidden());
+    connect(&dock, &QDockWidget::visibilityChanged, action, &QAction::setChecked);
+    connect(action, &QAction::triggered, &dock, [&dock](bool visible) {
+        dock.setVisible(visible);
+        if (visible) {
+            dock.raise();
+            if (dock.isFloating()) dock.activateWindow();
+            dock.widget()->setFocus(Qt::ShortcutFocusReason);
+        }
+    });
+    auto* button = new QToolButton(statusBar());
+    button->setObjectName(QStringLiteral("ContentDrawer"));
+    button->setDefaultAction(action);
+    statusBar()->insertPermanentWidget(0, button);
+    workspaceShortcuts_.push_back(action);
+}
+
 void ProjectWindow::restoreWorkspace() {
     if (!rememberWorkspace_) {
         return;
@@ -640,6 +664,7 @@ ContentBrowserLayout ProjectWindow::contentBrowserLayout() const {
         .folderTree = settings.value(QStringLiteral("folderTree"), true).toBool(),
         .details = settings.value(QStringLiteral("details"), false).toBool(),
         .includeSubfolders = settings.value(QStringLiteral("includeSubfolders"), false).toBool(),
+        .folder = settings.value(QStringLiteral("folder")).toString(),
     };
 }
 
@@ -653,6 +678,7 @@ void ProjectWindow::saveContentBrowserLayout(const ContentBrowserLayout& layout)
     settings.setValue(QStringLiteral("folderTree"), layout.folderTree);
     settings.setValue(QStringLiteral("details"), layout.details);
     settings.setValue(QStringLiteral("includeSubfolders"), layout.includeSubfolders);
+    settings.setValue(QStringLiteral("folder"), layout.folder);
 }
 
 QString ProjectWindow::contentBrowserThumbnailCache() const {

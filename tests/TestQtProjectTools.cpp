@@ -41,6 +41,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QToolBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -489,6 +490,10 @@ bool assetBrowser() {
     qt::ProjectWindow window(descriptorPath, QStringLiteral("Fixture"), profile, true);
     window.recordProjectOpened();
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, QDir(folder.path()).filesystemPath(), {}, {});
+    window.addContentDrawer(*window.menuBar()->addMenu(QStringLiteral("View")), *dock);
+    const QKeyEvent drawerKey(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier);
+    if (!window.triggerWorkspaceShortcut(drawerKey) || !dock->isHidden() ||
+        !window.triggerWorkspaceShortcut(drawerKey) || dock->isHidden()) return false;
     auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
     auto* tiles = dock->findChild<QListView*>(QStringLiteral("AssetCatalogTiles"));
     auto* folders = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogFolders"));
@@ -501,23 +506,28 @@ bool assetBrowser() {
     auto* forward = dock->findChild<QToolButton*>(QStringLiteral("ContentBrowserForward"));
     auto* up = dock->findChild<QToolButton*>(QStringLiteral("ContentBrowserUp"));
     auto* package = dock->findChild<QTreeWidget*>(QStringLiteral("CookedPackageFiles"));
-    auto* search = dock->findChild<QLineEdit*>();
+    auto* search = dock->findChild<QLineEdit*>(QStringLiteral("AssetSearch"));
+    auto* folderSearch = dock->findChild<QLineEdit*>(QStringLiteral("AssetFolderSearch"));
+    auto* chips = dock->findChild<QToolBar*>(QStringLiteral("ActiveAssetFilters"));
     auto* details = dock->findChild<QPlainTextEdit*>();
     auto* inspect = dock->findChild<QPushButton*>(QStringLiteral("InspectCookedAsset"));
     auto* refresh = dock->findChild<QPushButton*>(QStringLiteral("RefreshAssetCatalog"));
     auto* favorite = dock->findChild<QPushButton*>(QStringLiteral("FavoriteAsset"));
-    auto* favoritesOnly = dock->findChild<QCheckBox*>(QStringLiteral("FavoriteAssetsOnly"));
     if (!results || !tiles || !folders || !list || !large || !paths || !detailsMenu || !back || !forward || !up
-        || !package || !search || !details || !inspect || !refresh || !favorite || !favoritesOnly
+        || !package || !search || !folderSearch || !chips || !details || !inspect || !refresh || !favorite
         || results->topLevelItemCount() != 3 || favorite->isEnabled()
         || tiles->viewMode() != QListView::IconMode || tiles->selectionModel() != results->selectionModel()
         || list->isChecked() || detailsMenu->isChecked() || back->isEnabled() || forward->isEnabled() || up->isEnabled()) {
         return false;
     }
-    auto* root = folders->topLevelItem(0);
+    auto* root = folders->topLevelItem(1);
     auto* markers = root ? root->child(0) : nullptr;
     if (!markers || markers->text(0) != QStringLiteral("Markers")
         || results->topLevelItem(0)->text(1) != QStringLiteral("Folder")) return false;
+    folderSearch->setText(QStringLiteral("runtime"));
+    if (markers->isHidden() || !root->child(1)->isHidden()) return false;
+    folderSearch->clear();
+    if (root->child(1)->isHidden()) return false;
     tiles->activated(tiles->model()->index(0, 0));
     if (folders->currentItem() != markers || results->topLevelItemCount() != 1
         || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime") || !back->isEnabled()) return false;
@@ -543,10 +553,10 @@ bool assetBrowser() {
     auto* subfolders = action("AssetSubfolders");
     if (!subfolders) return false;
     subfolders->trigger();
-    if (results->topLevelItemCount() != 6) return false;
+    if (results->topLevelItemCount() != 5) return false;
     subfolders->trigger();
     paths->trigger();
-    root = folders->topLevelItem(0);
+    root = folders->topLevelItem(1);
     if (root->childCount() != 2 || root->child(1)->text(0) != QStringLiteral("props")
         || root->child(1)->child(0)->text(0) != QStringLiteral("assemblies") || results->topLevelItemCount() != 3) return false;
     QAction* mesh = nullptr;
@@ -560,7 +570,13 @@ bool assetBrowser() {
     if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(1) != QStringLiteral("Mesh")) return false;
     objectPrefab->trigger();
     if (results->topLevelItemCount() != 2) return false;
-    objectPrefab->trigger();
+    const auto chipActions = chips->actions();
+    const auto prefabChip = std::ranges::find_if(chipActions, [](const QAction* chip) {
+        return chip->text().startsWith(QStringLiteral("Object Prefab"));
+    });
+    if (prefabChip == chipActions.end() || !(*prefabChip)->isVisible()) return false;
+    (*prefabChip)->trigger();
+    if (objectPrefab->isChecked() || results->topLevelItemCount() != 1) return false;
     mesh->trigger();
     action("AssetUse2")->trigger();
     if (results->topLevelItemCount() != 1 || results->topLevelItem(0)->text(0) != QStringLiteral("Runtime Marker")) {
@@ -583,7 +599,7 @@ bool assetBrowser() {
         || other.contentBrowserLayout().listView || bounded.contentBrowserLayout().mountedFolders) {
         return false;
     }
-    favoritesOnly->setChecked(true);
+    folders->setCurrentItem(folders->topLevelItem(0));
     action("AssetUse0")->trigger();
     if (results->topLevelItemCount() != 1 || !results->currentItem() || !favorite->isChecked()) {
         return false;
@@ -598,7 +614,8 @@ bool assetBrowser() {
     if (results->topLevelItemCount() != 0 || !reopened.favoriteAssets().isEmpty()) {
         return false;
     }
-    favoritesOnly->setChecked(false);
+    if (reopened.contentBrowserLayout().folder.isEmpty()) return false;
+    folders->setCurrentItem(root);
     action("AssetUse2")->trigger();
     action("AssetSource1")->trigger();
     if (results->topLevelItemCount() != 0) {
@@ -671,11 +688,11 @@ bool assetBrowser() {
     }
     results->setCurrentItem(results->topLevelItem(0));
     if (!inspectFile().contains(QStringLiteral("Cooked file inspection failed"))) return false;
-    favoritesOnly->setChecked(true);
+    folders->setCurrentItem(folders->topLevelItem(0));
     dock->hide();
     if (qt::revealAssetInBrowser(*dock, "unknown") || !dock->isHidden() ||
         !qt::revealAssetInBrowser(*dock, "fixture/marker") || dock->isHidden()) return false;
-    return search->text().isEmpty() && !favoritesOnly->isChecked() &&
+    return search->text().isEmpty() &&
         folders->currentItem()->text(0) == QStringLiteral("Runtime") &&
         tiles->currentIndex().data().toString() == QStringLiteral("Runtime Marker") && list->isChecked();
 }

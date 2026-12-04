@@ -44,6 +44,7 @@ struct ContentBrowserLayout {
     bool folderTree = true;
     bool details = false;
     bool includeSubfolders = false;
+    QString folder{};
 };
 
 class ProjectWindow final : public QMainWindow {
@@ -55,6 +56,7 @@ public:
     QAction& addFocusAction(QMenu& menu, const QString& label, const QKeySequence& shortcut,
                             QWidget& target, QDockWidget* dock = nullptr);
     QAction& addCommandPaletteAction(QMenu& view);
+    void addContentDrawer(QMenu& view, QDockWidget& dock);
     bool triggerWorkspaceShortcut(const QKeyEvent& event);
     void restoreWorkspace();
     void recordProjectOpened();

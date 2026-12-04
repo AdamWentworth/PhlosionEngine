@@ -14,6 +14,7 @@ struct ContentMount {
     std::vector<std::string>
         assetBrowserExcludePatterns;
     bool required = true;
+    std::string assetBrowserFolder{};
 };
 
 struct ProjectEnvironment {

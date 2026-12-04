@@ -7,9 +7,9 @@
 
 #include <nlohmann/json.hpp>
 #include <QActionGroup>
+#include <QtAlgorithms>
 #include <QApplication>
 #include <QCache>
-#include <QCheckBox>
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -36,6 +36,7 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -53,6 +54,7 @@ constexpr int kAssetIndexRole = Qt::UserRole;
 constexpr int kFolderPathRole = Qt::UserRole + 1;
 constexpr int kFolderCountRole = Qt::UserRole + 2;
 constexpr int kTileSizes[]{106, 136, 174};
+const auto kFavoritesFolder = QStringLiteral(":favorites");
 
 QToolButton* menuButton(QWidget& parent, const QString& label, const QString& name) {
     auto* button = new QToolButton(&parent);
@@ -164,17 +166,30 @@ public:
             target.moveCenter(preview.center());
             icon.paint(painter, target);
         }
+        auto title = index.data().toString();
+        const auto count = index.data(kFolderCountRole).toULongLong();
+        auto subtitle = folder
+            ? (count == 1 ? QStringLiteral("1 asset") : QStringLiteral("%1 assets").arg(count))
+            : index.siblingAtColumn(1).data().toString();
+        if (subtitle == QStringLiteral("Texture")) {
+            const auto separator = title.lastIndexOf(QStringLiteral(" · "));
+            if (separator >= 0) {
+                subtitle = title.mid(separator + 3);
+                title.truncate(separator);
+            }
+        }
         auto line = QRect(tile.x() + 7, preview.bottom() + 4, tile.width() - 14, textHeight);
         painter->setPen(text);
-        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, line.width()));
+        painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(title, Qt::ElideRight, line.width()));
         line.translate(0, textHeight);
         auto secondary = text;
         secondary.setAlpha(175);
         painter->setPen(secondary);
-        const auto count = index.data(kFolderCountRole).toULongLong();
-        const auto subtitle = folder
-            ? (count == 1 ? QStringLiteral("1 asset") : QStringLiteral("%1 assets").arg(count))
-            : index.siblingAtColumn(1).data().toString();
+        if (!folder) {
+            const auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            icon.paint(painter, QRect(line.topLeft(), QSize(textHeight, textHeight)));
+            line.adjust(textHeight + 3, 0, 0, 0);
+        }
         painter->drawText(line, Qt::AlignVCenter, option.fontMetrics.elidedText(subtitle, Qt::ElideRight, line.width()));
         if (option.state.testFlag(QStyle::State_HasFocus)) {
             painter->setPen(QPen(text, 1, Qt::DotLine));
@@ -249,7 +264,7 @@ public:
         refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
         refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
         navigation->addWidget(refresh_);
-        auto* viewOptions = menuButton(*this, QStringLiteral("View"), QStringLiteral("ContentBrowserView"));
+        auto* viewOptions = menuButton(*this, QStringLiteral("Settings"), QStringLiteral("ContentBrowserView"));
         navigation->addWidget(viewOptions);
         layout->addLayout(navigation);
 
@@ -257,6 +272,7 @@ public:
         filterButton_ = menuButton(*this, QStringLiteral("Filters"), QStringLiteral("ContentBrowserFilters"));
         filters->addWidget(filterButton_);
         search_ = new QLineEdit(this);
+        search_->setObjectName(QStringLiteral("AssetSearch"));
         setFocusProxy(search_);
         search_->setPlaceholderText(QStringLiteral("Search assets"));
         search_->setAccessibleName(QStringLiteral("Search assets"));
@@ -275,6 +291,11 @@ public:
         filterMenu.addSeparator();
         auto* clearFilters = filterMenu.addAction(QStringLiteral("Clear filters"));
         layout->addLayout(filters);
+        typeFilters_ = new QToolBar(this);
+        typeFilters_->setObjectName(QStringLiteral("ActiveAssetFilters"));
+        typeFilters_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        typeFilters_->hide();
+        layout->addWidget(typeFilters_);
 
         auto& viewMenu = *viewOptions->menu();
         auto* display = choices(viewMenu, {QStringLiteral("Tiles"), QStringLiteral("List")},
@@ -284,23 +305,34 @@ public:
             QStringLiteral("AssetTileSize"), presentation_.tileSize == 106 ? 0 : presentation_.tileSize == 174 ? 2 : 1);
         viewMenu.addSeparator();
         auto* grouping = choices(*viewMenu.addMenu(QStringLiteral("Browse by")),
-            {QStringLiteral("Project collections"), QStringLiteral("Content paths")},
+            {QStringLiteral("Content folders"), QStringLiteral("Package paths")},
             QStringLiteral("AssetGrouping"), presentation_.mountedFolders ? 1 : 0);
         auto* subfolders = toggleAction(viewMenu, QStringLiteral("Include subfolders"), QStringLiteral("AssetSubfolders"),
             presentation_.includeSubfolders);
-        auto* folderTree = toggleAction(viewMenu, QStringLiteral("Folder tree"), QStringLiteral("AssetFolderTree"),
+        auto* folderTree = toggleAction(viewMenu, QStringLiteral("Show Sources"), QStringLiteral("AssetFolderTree"),
             presentation_.folderTree);
         detailsAction_ = toggleAction(viewMenu, QStringLiteral("Asset details"), QStringLiteral("AssetDetailsPane"),
             presentation_.details);
         body_ = new QSplitter(Qt::Horizontal, this);
         body_->setChildrenCollapsible(false);
-        folders_ = new QTreeWidget(body_);
+        auto* sources = new QWidget(body_);
+        auto* sourceLayout = new QVBoxLayout(sources);
+        sourceLayout->setContentsMargins(0, 0, 0, 0);
+        sourceLayout->addWidget(new QLabel(QStringLiteral("Sources"), sources));
+        folderSearch_ = new QLineEdit(sources);
+        folderSearch_->setObjectName(QStringLiteral("AssetFolderSearch"));
+        folderSearch_->setPlaceholderText(QStringLiteral("Search folders"));
+        folderSearch_->setAccessibleName(QStringLiteral("Search folders"));
+        folderSearch_->setClearButtonEnabled(true);
+        sourceLayout->addWidget(folderSearch_);
+        folders_ = new QTreeWidget(sources);
         folders_->setObjectName(QStringLiteral("AssetCatalogFolders"));
         folders_->setAccessibleName(QStringLiteral("Asset folders"));
         folders_->setHeaderHidden(true);
         folders_->setUniformRowHeights(true);
         folders_->setMinimumWidth(116);
-        body_->addWidget(folders_);
+        sourceLayout->addWidget(folders_, 1);
+        body_->addWidget(sources);
         views_ = new QStackedWidget(body_);
         views_->setMinimumWidth(112);
         const auto placeableId = [this] {
@@ -420,7 +452,7 @@ public:
         body_->addWidget(detailPanel);
         body_->setStretchFactor(1, 1);
         body_->setSizes({182, 650, 280});
-        folders_->setVisible(presentation_.folderTree);
+        sources->setVisible(presentation_.folderTree);
         detailPanel->setVisible(presentation_.details);
         layout->addWidget(body_, 1);
 
@@ -431,13 +463,11 @@ public:
         footer->addWidget(addButton_);
         footer->addWidget(inspectButton_);
         footer->addWidget(favorite_);
-        favoritesOnly_ = new QCheckBox(QStringLiteral("Favorites only"), this);
-        favoritesOnly_->setObjectName(QStringLiteral("FavoriteAssetsOnly"));
-        footer->addWidget(favoritesOnly_);
         layout->addLayout(footer);
 
         connect(refresh_, &QPushButton::clicked, this, &AssetBrowser::rescan);
         connect(search_, &QLineEdit::textChanged, this, &AssetBrowser::filter);
+        connect(folderSearch_, &QLineEdit::textChanged, this, &AssetBrowser::filterFolders);
         connect(folders_, &QTreeWidget::currentItemChanged, this, [this](const QTreeWidgetItem* item) {
             if (item) openFolder(item->data(0, kFolderPathRole).toString());
         });
@@ -474,8 +504,8 @@ public:
             filter();
             savePresentation();
         });
-        connect(folderTree, &QAction::toggled, this, [this](bool visible) {
-            folders_->setVisible(visible);
+        connect(folderTree, &QAction::toggled, this, [this, sources](bool visible) {
+            sources->setVisible(visible);
             presentation_.folderTree = visible;
             savePresentation();
         });
@@ -487,8 +517,7 @@ public:
         connect(source_, &QActionGroup::triggered, this, &AssetBrowser::filter);
         connect(use_, &QActionGroup::triggered, this, &AssetBrowser::filter);
         connect(clearFilters, &QAction::triggered, this, [this] { clearAssetFilters(); filter(); });
-        connect(favoritesOnly_, &QCheckBox::toggled, this, &AssetBrowser::filter);
-        connect(favorite_, &QPushButton::clicked, this, &AssetBrowser::setFavorite);
+        connect(favorite_, &QPushButton::clicked, this, [this](bool enabled) { setFavorite(currentAssetId(), enabled); });
         connect(results_, &QTreeWidget::currentItemChanged, this, &AssetBrowser::showDetails);
         connect(packageFiles_, &QTreeWidget::currentItemChanged, this, [this](const QTreeWidgetItem* selected) {
             packageNote_->setText(selected ? selected->toolTip(1) : QString{});
@@ -510,6 +539,8 @@ public:
                 place_(*asset);
             }
         });
+        category_ = presentation_.folder;
+        history_ = {category_};
         reload(discoverCookedAssets(projectRoot_, descriptor_));
     }
 
@@ -600,6 +631,7 @@ public:
         const auto path = QString::fromUtf8(assetBrowserFolder(*asset, grouping()));
         if (!folderItems_.contains(path)) return false;
         clearAssetFilters();
+        folderSearch_->clear();
         const QSignalBlocker block(search_);
         search_->clear();
         openFolder(path);
@@ -643,7 +675,7 @@ private:
     }
 
     AssetBrowserGrouping grouping() const {
-        return presentation_.mountedFolders ? AssetBrowserGrouping::ContentPaths : AssetBrowserGrouping::Collections;
+        return presentation_.mountedFolders ? AssetBrowserGrouping::ContentPaths : AssetBrowserGrouping::ContentFolders;
     }
 
     static QString parentFolder(const QString& path) {
@@ -661,6 +693,7 @@ private:
         }
         showFolderLocation();
         filter();
+        savePresentation();
     }
 
     qsizetype nearbyHistory(int direction) const {
@@ -689,7 +722,24 @@ private:
         rebuildBreadcrumbs();
     }
 
-    void savePresentation() { window_.saveContentBrowserLayout(presentation_); }
+    void savePresentation() {
+        presentation_.folder = category_;
+        window_.saveContentBrowserLayout(presentation_);
+    }
+
+    void filterFolders(const QString& query) {
+        const QSignalBlocker block(folders_);
+        for (int i = 0; i < folders_->topLevelItemCount(); ++i) filterFolder(*folders_->topLevelItem(i), query.trimmed());
+    }
+
+    static bool filterFolder(QTreeWidgetItem& folder, const QString& query, bool ancestorMatches = false) {
+        const bool matches = ancestorMatches || folder.text(0).contains(query, Qt::CaseInsensitive);
+        bool childMatches = false;
+        for (int i = 0; i < folder.childCount(); ++i) childMatches |= filterFolder(*folder.child(i), query, matches);
+        folder.setHidden(!matches && !childMatches);
+        if (childMatches && !query.isEmpty()) folder.setExpanded(true);
+        return matches || childMatches;
+    }
 
     void rebuildFolders() {
         const QSignalBlocker block(folders_);
@@ -702,6 +752,11 @@ private:
         auto* root = new QTreeWidgetItem(folders_, {QStringLiteral("Content")});
         root->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
         folderItems_.insert(QString{}, root);
+        auto* favorites = new QTreeWidgetItem({QStringLiteral("Favorites")});
+        favorites->setData(0, kFolderPathRole, kFavoritesFolder);
+        favorites->setIcon(0, workspaceIcon(WorkspaceIcon::Folder));
+        folders_->insertTopLevelItem(0, favorites);
+        folderItems_.insert(kFavoritesFolder, favorites);
         for (const auto& category : assetBrowserCategories(assets_, grouping())) {
             const auto path = QString::fromStdString(category.path);
             auto* item = new QTreeWidgetItem(folderItems_.value(QString::fromStdString(category.parent), root),
@@ -721,6 +776,7 @@ private:
         }
         root->setExpanded(true);
         showFolderLocation();
+        filterFolders(folderSearch_->text());
     }
 
     void rebuildBreadcrumbs() {
@@ -741,6 +797,12 @@ private:
             breadcrumbs_->addWidget(crumb);
         };
         addCrumb(QStringLiteral("Content"), {});
+        if (category_ == kFavoritesFolder) {
+            breadcrumbs_->addWidget(new QLabel(QStringLiteral("/"), this));
+            addCrumb(QStringLiteral("Favorites"), category_);
+            breadcrumbs_->addStretch();
+            return;
+        }
         QString path;
         for (const auto& part : category_.split(u'/', Qt::SkipEmptyParts)) {
             path = path.isEmpty() ? part : path + u'/' + part;
@@ -759,20 +821,24 @@ private:
         auto types = available.values();
         types.sort(Qt::CaseInsensitive);
         typeMenu_->clear();
+        qDeleteAll(typeFilters_->actions());
+        filterChips_.clear();
         typeMenu_->setEnabled(!types.empty());
         for (const auto& type : types) {
             auto* action = toggleAction(*typeMenu_, type, QStringLiteral("AssetTypeFilter"), selectedTypes_.contains(type));
+            auto* chip = typeFilters_->addAction(type + QStringLiteral("  ×"));
+            chip->setToolTip(QStringLiteral("Remove %1 filter").arg(type));
+            connect(chip, &QAction::triggered, action, [action] { action->setChecked(false); });
             connect(action, &QAction::toggled, this, [this, type](bool enabled) {
                 if (enabled) selectedTypes_.insert(type);
                 else selectedTypes_.remove(type);
                 filter();
             });
+            filterChips_.insert(type, chip);
         }
     }
 
     void clearAssetFilters() {
-        const QSignalBlocker blockFavorites(favoritesOnly_);
-        favoritesOnly_->setChecked(false);
         source_->actions().front()->setChecked(true);
         use_->actions().front()->setChecked(true);
         for (auto* action : typeMenu_->actions()) {
@@ -842,23 +908,37 @@ private:
         }
         const auto* asset = assetFor(index);
         if (!asset) return;
+        view.setCurrentIndex(index);
         const auto id = asset->id;
-        auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
-        auto* preview = isSurface(*asset) ? actions.addAction(QStringLiteral("Preview")) : nullptr;
-        auto* instances = selectInstances_ ? actions.addAction(QStringLiteral("Select Scene Instances")) : nullptr;
+        auto* preview = asset->previewable3d || isSurface(*asset) ? actions.addAction(QStringLiteral("Open")) : nullptr;
+        auto* place = asset->sceneInstantiable ? actions.addAction(QStringLiteral("Add to Scene")) : nullptr;
+        if (place) place->setEnabled(placementEnabled_);
+        auto* instances = selectInstances_ && (asset->sceneInstantiable || asset->previewable3d)
+            ? actions.addAction(QStringLiteral("Select Scene Instances")) : nullptr;
         if (instances) instances->setEnabled(placementEnabled_);
-        auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
-        auto* parts = hasParts(*asset) ? actions.addAction(QStringLiteral("Inspect Asset Parts")) : nullptr;
+        auto* parts = hasParts(*asset) ? actions.addAction(QStringLiteral("Asset Parts")) : nullptr;
         if (parts) parts->setEnabled(!inspectionBusy_);
+        auto* inspect = isInspectable(*asset) ? actions.addAction(QStringLiteral("Inspect Cooked File")) : nullptr;
+        if (inspect) inspect->setEnabled(!inspectionBusy_);
+        actions.addSeparator();
+        auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
+        const bool favorite = favorites_.contains(QString::fromStdString(id));
+        auto* saveFavorite = actions.addAction(favorite ? QStringLiteral("Remove from Favorites") : QStringLiteral("Add to Favorites"));
+        auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
+        auto* copyPath = actions.addAction(QStringLiteral("Copy Asset Path"));
         auto* picked = actions.exec(global);
+        if (!picked) return;
+        const auto selected = std::ranges::find(assets_, id, &WorkspaceAsset::id);
+        if (selected == assets_.end()) return;
         if (picked == copy) QApplication::clipboard()->setText(QString::fromStdString(id));
+        if (picked == copyPath) QApplication::clipboard()->setText(QString::fromStdString(selected->path));
         if (picked == reveal) this->reveal(id);
-        if (preview && picked == preview) {
-            const auto selected = std::ranges::find(assets_, id, &WorkspaceAsset::id);
-            if (selected != assets_.end()) previewItem(&*selected);
-        }
+        if (picked == preview) previewItem(&*selected);
+        if (picked == place && placementEnabled_) place_(*selected);
+        if (picked == saveFavorite) setFavorite(id, !favorite);
         if (instances && picked == instances) selectInstances_(id);
         if (parts && picked == parts) inspectParts(id);
+        if (picked == inspect && currentAssetId() == id) inspectAsset(false);
     }
 
     std::string currentAssetId() const {
@@ -875,18 +955,26 @@ private:
         const auto query = search_->text().trimmed();
         const auto source = static_cast<AssetBrowserSource>(source_->checkedAction()->data().toInt());
         const auto use = static_cast<AssetBrowserUse>(use_->checkedAction()->data().toInt());
+        const bool favoritesOnly = category_ == kFavoritesFolder;
         const auto filterCount = selectedTypes_.size() + (source != AssetBrowserSource::All) +
-            (use != AssetBrowserUse::All) + favoritesOnly_->isChecked();
+            (use != AssetBrowserUse::All);
         filterButton_->setText(filterCount ? QStringLiteral("Filters (%1)").arg(filterCount) : QStringLiteral("Filters"));
-        const bool browsing = query.isEmpty() && filterCount == 0;
-        auto indices = filterAssetBrowser(assets_, category_.toStdString(), query.toStdString(), 0,
+        for (auto it = filterChips_.cbegin(); it != filterChips_.cend(); ++it) {
+            it.value()->setVisible(selectedTypes_.contains(it.key()));
+        }
+        typeFilters_->setVisible(!selectedTypes_.isEmpty());
+        const bool browsing = query.isEmpty() && filterCount == 0 && !favoritesOnly;
+        auto indices = filterAssetBrowser(assets_, favoritesOnly ? std::string{} : category_.toStdString(), query.toStdString(), 0,
             {source, use, grouping(), !browsing || presentation_.includeSubfolders});
-        if (favoritesOnly_->isChecked()) {
+        if (favoritesOnly) {
             std::erase_if(indices, [&](const auto index) { return !favorites_.contains(QString::fromStdString(assets_[index].id)); });
         }
         if (!selectedTypes_.isEmpty()) {
             std::erase_if(indices, [&](const auto index) { return !selectedTypes_.contains(QString::fromStdString(assets_[index].typeName)); });
         }
+        std::stable_sort(indices.begin(), indices.end(), [this](auto left, auto right) {
+            return assets_[left].displayName < assets_[right].displayName;
+        });
         int folderCount = 0;
         if (browsing) {
             const auto* folder = folderItems_.value(category_);
@@ -969,8 +1057,7 @@ private:
         details_->setPlainText(text);
     }
 
-    void setFavorite(bool favorite) {
-        const auto id = currentAssetId();
+    void setFavorite(const std::string& id, bool favorite) {
         if (window_.setAssetFavorite(QString::fromStdString(id), favorite)) {
             showFilteredAssets(id);
         } else {
@@ -1214,6 +1301,7 @@ private:
     ContentBrowserLayout presentation_;
     std::vector<WorkspaceAsset> assets_;
     QLineEdit* search_ = nullptr;
+    QLineEdit* folderSearch_ = nullptr;
     QString category_;
     QStringList history_{QString{}};
     qsizetype historyIndex_ = 0;
@@ -1229,6 +1317,8 @@ private:
     QMenu* typeMenu_ = nullptr;
     QAction* detailsAction_ = nullptr;
     QSet<QString> selectedTypes_;
+    QToolBar* typeFilters_ = nullptr;
+    QHash<QString, QAction*> filterChips_;
     QPushButton* refresh_ = nullptr;
     QStackedWidget* views_ = nullptr;
     QSplitter* body_ = nullptr;
@@ -1250,7 +1340,6 @@ private:
     QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
     QPushButton* favorite_ = nullptr;
-    QCheckBox* favoritesOnly_ = nullptr;
     QStringList favorites_;
     std::uint64_t catalogRevision_ = 0;
     std::uint64_t thumbnailRevision_ = 0;

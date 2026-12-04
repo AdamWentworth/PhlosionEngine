@@ -6,6 +6,7 @@
 #include <cctype>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,6 +34,7 @@ struct WorkspaceAsset {
     bool projectRuntimeAsset = false;
     std::string thumbnailPath{};
     std::string searchTerms{};
+    std::optional<std::string> contentFolder{};
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);
@@ -51,7 +53,7 @@ struct AssetBrowserCategory {
 
 enum class AssetBrowserSource { All, Cooked, Project };
 enum class AssetBrowserUse { All, Previewable, Placeable };
-enum class AssetBrowserGrouping { Collections, ContentPaths };
+enum class AssetBrowserGrouping { Collections, ContentPaths, ContentFolders };
 
 struct AssetBrowserFilters {
     AssetBrowserSource source = AssetBrowserSource::All;
@@ -66,6 +68,7 @@ inline std::string_view assetCategory(const WorkspaceAsset& asset) {
 
 inline std::string_view assetBrowserFolder(const WorkspaceAsset& asset, AssetBrowserGrouping grouping) {
     if (grouping == AssetBrowserGrouping::Collections || asset.projectRuntimeAsset) return assetCategory(asset);
+    if (grouping == AssetBrowserGrouping::ContentFolders && asset.contentFolder) return *asset.contentFolder;
     const std::string_view path = asset.path;
     const auto slash = path.rfind('/');
     return slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash);
@@ -122,7 +125,8 @@ inline std::vector<std::size_t> filterAssetBrowser(std::span<const WorkspaceAsse
         if (!assetInCategory(asset, category, filters) || (letter && assetNameLetter(asset.displayName) != letter)) continue;
         if (query.empty() || assetSearchContains(asset.displayName, query) || assetSearchContains(asset.id, query) ||
             assetSearchContains(asset.typeName, query) || assetSearchContains(asset.category, query) ||
-            assetSearchContains(asset.path, query) || assetSearchContains(asset.searchTerms, query)) indices.push_back(i);
+            assetSearchContains(asset.path, query) || assetSearchContains(asset.searchTerms, query) ||
+            assetSearchContains(assetBrowserFolder(asset, filters.grouping), query)) indices.push_back(i);
     }
     return indices;
 }

@@ -3553,6 +3553,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         sceneWindow->previewAsset(*match, &*request);
     }
     panels->addAction(assets->toggleViewAction());
+    window.addContentDrawer(*view, *assets);
     window.resizeDocks({assets}, {265}, Qt::Vertical);
     auto* focus = view->addMenu(QStringLiteral("&Focus"));
     window.addFocusAction(*focus, QStringLiteral("&Viewport"), QKeySequence(QStringLiteral("Ctrl+Shift+F6")),

@@ -128,11 +128,16 @@ bool parseProjectDescriptor(
                     "asset_browser_exclude",
                     std::vector<std::string>{});
             mount.required = mountJson.value("required", true);
+            mount.assetBrowserFolder = mountJson.value("asset_browser_folder", std::string{});
             if (mount.id.empty() || !isPortableRelativePath(mount.root)) {
                 return fail(
                     "Content mounts require an id and a portable relative root.",
                     outError);
             }
+            if (!mount.assetBrowserFolder.empty() && !isPortableRelativePath(mount.assetBrowserFolder)) {
+                return fail("An asset-browser folder must be a portable relative path.", outError);
+            }
+            mount.assetBrowserFolder = std::filesystem::path(mount.assetBrowserFolder).lexically_normal().generic_string();
             const auto duplicate = std::find_if(
                 parsed.contentMounts.begin(),
                 parsed.contentMounts.end(),

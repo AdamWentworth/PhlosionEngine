@@ -443,6 +443,7 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
         material.typeName = "Material";
         material.category = "Materials/" + collection;
         material.path = projectPath;
+        material.contentFolder = owner.contentFolder;
         material.properties = {{"Model", owner.displayName}, {"Project path", projectPath}};
         for (const auto& binding : slots[index].textures) {
             const auto dimensions = std::to_string(binding.width) + " × " + std::to_string(binding.height);
@@ -462,6 +463,7 @@ void appendMaterialAssets(const std::filesystem::path& projectRoot, const std::f
                 texture.displayName = use;
                 texture.typeName = "Texture";
                 texture.category = "Textures/" + collection;
+                texture.contentFolder = owner.contentFolder;
                 texture.properties = {{"Dimensions", dimensions}, {"Project path", texturePath}};
             }
             texture.searchTerms += "\n" + use;
@@ -544,6 +546,10 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             const auto metadata = prefab ? inspectCookedPrefab(entry.path()) : std::nullopt;
             const auto type = metadata && !metadata->kind.empty()
                 ? cookedPrefabAssetType(metadata->kind) : *discoveredType;
+            const auto name = cookedAssetDisplayName(entry.path(), type);
+            const auto folder = std::filesystem::path(mount.assetBrowserFolder) /
+                (metadata && !metadata->materialPath.empty() && !mount.assetBrowserFolder.empty()
+                    ? std::filesystem::path(name) : relativeToMount.parent_path());
             std::error_code sizeError;
             const std::uintmax_t bytes =
                 entry.file_size(sizeError);
@@ -551,10 +557,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 .view =
                     engine::editor::WorkspaceAsset{
                         .id = projectPath,
-                        .displayName =
-                            cookedAssetDisplayName(
-                                entry.path(),
-                                type),
+                        .displayName = name,
                         .typeName = type.typeName,
                         .category = type.category,
                         .path = projectPath,
@@ -571,7 +574,8 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                              sizeError
                                  ? "Unavailable"
                                  : byteCountLabel(bytes)},
-                        }},
+                        },
+                        .contentFolder = folder.generic_string()},
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
