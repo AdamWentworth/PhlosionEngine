@@ -436,6 +436,7 @@ int editScene(const Options& options) {
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
     if (options.assets) {
         report["assets"] = std::move(catalog);
+        report["layout_revision"] = scenePlacementLayoutRevision(*runtime);
     }
     if (!assetReport.is_null()) {
         report["asset"] = std::move(assetReport);

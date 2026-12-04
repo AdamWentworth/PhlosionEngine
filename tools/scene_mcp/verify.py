@@ -244,6 +244,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
         placement = await call(client, "prepare_asset_placement", {"asset_id": placeable["id"]})
         saved_scene = await call(client, "inspect_scene")
         assert placement["expected_object_ids"] == sorted(item["id"] for item in saved_scene["layout_objects"])
+        assert placement["expected_layout_revision"].startswith("v1-")
         await rejects(client, "prepare_asset_placement", {"asset_id": "fixture/missing"}, "unavailable for scene placement")
         placement_path = root / "prepared placement.json"
         placement_path.write_text(json.dumps(placement), encoding="utf-8")
@@ -255,6 +256,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
         assert json.loads(report_line)["scene_asset_placement"] == placeable
         for change, diagnostic in (
             ({"expected_object_ids": ids[:1]}, "object list changed"),
+            ({"expected_layout_revision": "v1-0000000000000000"}, "layout changed after review"),
             ({"asset_path": "fixture/changed-reference"}, "planned asset changed"),
             ({"scene_id": "fixture/alternate"}, "different project or scene"),
         ):

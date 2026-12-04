@@ -612,7 +612,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         if len(matches) != 1 or not matches[0]["scene_instantiable"]:
             raise ToolError(f"Asset {asset_id!r} is unavailable for scene placement.")
         asset = matches[0]
-        return {
+        plan = {
             "schema": "phlosion-asset-placement-plan-v1",
             "project_id": scene.project_id,
             "scene_id": scene.scene_id,
@@ -621,6 +621,9 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             "asset_type": asset["type"],
             "expected_object_ids": sorted(item["id"] for item in report["layout_objects"]),
         }
+        if revision := report.get("layout_revision"):
+            plan["expected_layout_revision"] = revision
+        return plan
 
     @server.tool(annotations=read_only)
     def list_game_previews() -> dict[str, Any]:

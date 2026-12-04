@@ -438,7 +438,8 @@ to save them.
 
 Use **Edit > Review Asset Placement…** to open a plan from
 `prepare_asset_placement`. Qt checks the project, scene, current object IDs,
-and asset reference. It shows the asset preview when available. **Add to
+and asset reference. New plans also check the saved transforms and visibility
+of those objects. It shows the asset preview when available. **Add to
 Scene** uses the project's usual placement and undo commands.
 `PhlosionSceneEdit --placement-plan=<file>` checks the same plan from the
 command line and reports the resolved asset. To save a reviewed placement

@@ -23,6 +23,8 @@ using DropEditorSceneAssetFn = bool (*)(IEditorProjectRuntime*, const char*, con
                                        std::string*, std::string*);
 inline constexpr char kDropEditorSceneAssetSymbol[] = "phlosionDropEditorSceneAssetV1";
 
+std::string scenePlacementLayoutRevision(const IEditorProjectRuntime& runtime);
+
 class GuardedAssetPlacementPlan {
 public:
     static GuardedAssetPlacementPlan read(const std::filesystem::path& path);
@@ -36,6 +38,7 @@ private:
     std::string assetPath_;
     std::string assetType_;
     std::vector<std::string> expectedObjects_;
+    std::string expectedLayoutRevision_;
 };
 
 } // namespace engine::editor

@@ -186,6 +186,7 @@ endif()
 string(JSON asset_id GET "${report}" assets 0 id)
 string(JSON asset_path GET "${report}" assets 0 path)
 string(JSON asset_type GET "${report}" assets 0 type)
+string(JSON revision GET "${report}" layout_revision)
 set(expected_ids "[]")
 math(EXPR last_object "${object_count} - 1")
 foreach(index RANGE ${last_object})
@@ -195,7 +196,31 @@ endforeach()
 set(plan "${root}/placement.json")
 file(WRITE "${plan}" "{\"schema\":\"phlosion-asset-placement-plan-v1\",\"project_id\":\"phlosion-public-asset-fixture\","
     "\"scene_id\":\"fixture/scene\",\"asset_id\":\"${asset_id}\",\"asset_path\":\"${asset_path}\","
-    "\"asset_type\":\"${asset_type}\",\"expected_object_ids\":${expected_ids}}")
+    "\"asset_type\":\"${asset_type}\",\"expected_object_ids\":${expected_ids},"
+    "\"expected_layout_revision\":\"${revision}\"}")
+file(COPY_FILE "${scene}" "${root}/before-layout-revision.json")
+set(move "${root}/move-after-review.json")
+file(WRITE "${move}" [=[
+{"schema":"phlosion-scene-transform-script-v1","project_id":"phlosion-public-asset-fixture",
+ "scene_id":"fixture/scene","steps":[
+    {"frame":0,"op":"apply","object":"marker","rotation_degrees":[0,80,0]}
+]}
+]=])
+execute_process(COMMAND "${TOOL}" "--project=${project}" "--script=${move}" --write
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0")
+    message(FATAL_ERROR "Could not move the existing object after reviewing placement.\n${output}\n${errors}")
+endif()
+file(SHA256 "${scene}" moved)
+execute_process(COMMAND "${EDITOR}" "--project=${project}" "--renderer=${API}" --hidden --frames=3
+    "--apply-asset-placement=${plan}" TIMEOUT ${editor_timeout}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${root}/stale-layout-revision.log" "${output}\n${errors}")
+file(SHA256 "${scene}" after)
+if (NOT result STREQUAL "1" OR NOT errors MATCHES "layout changed after review" OR NOT after STREQUAL moved)
+    message(FATAL_ERROR "Placement accepted a changed transform or modified the scene. See ${root}/stale-layout-revision.log")
+endif()
+file(COPY_FILE "${root}/before-layout-revision.json" "${scene}")
 set(history "${root}/placement-history.json")
 file(WRITE "${history}" [=[
 {"schema":"phlosion-scene-transform-script-v1","steps":[
