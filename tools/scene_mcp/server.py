@@ -12,7 +12,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Annotated, Any, Literal, Self
 
@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, mode
 
 ObjectId = Annotated[str, Field(min_length=1)]
 AssetSearch = Annotated[str, Field(max_length=512)]
+CandidatePath = Annotated[str, Field(min_length=1, max_length=512)]
 Component = Annotated[FiniteFloat, Field(strict=True, ge=-3.4028234663852886e38, le=3.4028234663852886e38)]
 Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
@@ -35,6 +36,7 @@ GameRenderFrame = Annotated[int, Field(ge=2, le=9999)]
 RecordingSeconds = Annotated[FiniteFloat, Field(ge=1, le=30)]
 TRANSFORM_FIELDS = ("translation", "rotation_degrees", "scale", "suppressed")
 REPORT_PREFIX = "[PhlosionSceneEdit] "
+FORGE_REPORT_PREFIX = "[PhlosionForge] "
 QT_REPORT_PREFIX = "[Phlosion Qt Editor] "
 QT_SCENE_REPORT_PREFIX = "[Qt Scene] "
 QT_PLAY_REPORT_PREFIX = "[Qt Play] "
@@ -218,6 +220,24 @@ def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[st
     return completed.stdout
 
 
+def read_native_report(output: str, prefix: str) -> dict[str, Any]:
+    reports = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+    try:
+        report = json.loads(reports[0]) if len(reports) == 1 else None
+    except ValueError as error:
+        raise ToolError("The native tool produced invalid JSON.") from error
+    if not isinstance(report, dict):
+        raise ToolError("The native tool returned an unexpected report.")
+    return report
+
+
+def portable_relative_path(value: str) -> PurePosixPath:
+    path = PurePosixPath(value)
+    if path.is_absolute() or not path.parts or ".." in path.parts or any(ch in value for ch in "\\:\0"):
+        raise ValueError("Use a relative path inside the project's asset workspace.")
+    return path
+
+
 def native_environment(source: Path | None) -> dict[str, str]:
     environment = dict(os.environ)
     if source is None:
@@ -265,12 +285,8 @@ class SceneCommand:
         command = [str(self.executable), f"--project={self.project}", *arguments]
         output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command",
                             self.environment, accepted_statuses=accepted_statuses)
-        reports = [line[len(REPORT_PREFIX):] for line in output.splitlines() if line.startswith(REPORT_PREFIX)]
-        try:
-            report = json.loads(reports[0]) if len(reports) == 1 else None
-        except ValueError as error:
-            raise ToolError("The scene command produced an invalid JSON report.") from error
-        if not isinstance(report, dict) or report.get("schema") != schema or report.get("project_id") != self.project_id:
+        report = read_native_report(output, REPORT_PREFIX)
+        if report.get("schema") != schema or report.get("project_id") != self.project_id:
             raise ToolError("The scene command returned an unexpected report for the project.")
         return report
 
@@ -499,9 +515,30 @@ class SceneCommand:
         return report
 
 
-def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None, supports_cook: bool) -> MCPServer:
+def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None, supports_cook: bool,
+                  forge: Path | None, workspace: Path | None) -> MCPServer:
     server = MCPServer("Phlosion Scene")
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+    if forge is not None and workspace is not None:
+        @server.tool(annotations=read_only)
+        def inspect_static_model_candidate(path: CandidatePath) -> dict[str, Any]:
+            """Inspect one glTF or GLB source in the project's asset workspace before importing it."""
+            try:
+                relative = portable_relative_path(path)
+                candidate_root = workspace.resolve(strict=True)
+                source = candidate_root.joinpath(*relative.parts).resolve(strict=True)
+            except (OSError, ValueError) as error:
+                raise ToolError(f"Could not open workspace candidate. {error}") from error
+            if (candidate_root == scene.project.parent or not candidate_root.is_relative_to(scene.project.parent)
+                    or not source.is_relative_to(candidate_root) or not source.is_file()):
+                raise ToolError("Choose a model file inside the project's asset workspace.")
+            output = run_native([str(forge), "inspect-static", f"--source={source}"], scene.working_directory,
+                                scene.timeout, (FORGE_REPORT_PREFIX,), "Forge", scene.environment)
+            report = read_native_report(output, FORGE_REPORT_PREFIX)
+            if report.get("schema") != "phlosion-static-model-candidate-v1":
+                raise ToolError("Forge returned an unexpected model candidate report.")
+            return report | {"workspace_path": source.relative_to(candidate_root).as_posix()}
 
     @server.tool(annotations=read_only)
     def inspect_scene(object_ids: ObjectIds | None = None) -> dict[str, Any]:
@@ -721,6 +758,7 @@ def main() -> None:
     parser.add_argument("--project", required=True, type=Path, help="Path to the trusted Phlosion project descriptor.")
     parser.add_argument("--scene", required=True, help="Stable scene ID.")
     parser.add_argument("--qt-editor", type=Path, help="Path to PhlosionQtEditor to enable viewport capture.")
+    parser.add_argument("--forge", type=Path, help="Path to PhlosionForge to inspect models in the project workspace.")
     parser.add_argument("--working-directory", type=Path, help="Native scene tool working directory.")
     parser.add_argument("--environment-file", type=Path, help="Project environment overrides for native tools as JSON.")
     parser.add_argument("--timeout", default=120.0, type=float, help="Native scene tool timeout in seconds.")
@@ -745,6 +783,13 @@ def main() -> None:
         qt_editor = args.qt_editor.resolve(strict=True) if args.qt_editor else None
         if qt_editor is not None and not qt_editor.is_file():
             raise ValueError("The Qt editor must be an executable file.")
+        forge = args.forge.resolve(strict=True) if args.forge else None
+        workspace = None
+        if forge is not None:
+            configured = descriptor.get("asset_browser_workspace")
+            if not forge.is_file() or not isinstance(configured, str) or not configured:
+                raise ValueError("--forge requires a PhlosionForge executable and a project asset_browser_workspace.")
+            workspace = project.parent.joinpath(*portable_relative_path(configured).parts)
         environment = native_environment(args.environment_file)
     except (OSError, TypeError, ValueError, KeyError) as error:
         parser.error(str(error))
@@ -754,7 +799,7 @@ def main() -> None:
     startup_id = startup.get("scene_id") if isinstance(startup, dict) else None
     supports_cook = (isinstance(play, dict) and play.get("supports_capture") is True and
                      (play.get("supports_scene_selection") is True or args.scene == startup_id))
-    create_server(scene, args.allow_write, qt_editor, supports_cook).run(transport="stdio")
+    create_server(scene, args.allow_write, qt_editor, supports_cook, forge, workspace).run(transport="stdio")
 
 
 if __name__ == "__main__":

@@ -108,6 +108,15 @@ For headless review, add `"schema": "phlosion-actor-field-edit-v1"` to the
 plan JSON. Run `PhlosionSceneEdit --project=<descriptor> --scene=<id>
 --actor-field-plan=<json>` to validate it. Add `--write` to apply the change.
 
+## Review a model candidate
+
+Pass `--forge <path-to-PhlosionForge>` and set `asset_browser_workspace` in
+the project descriptor to enable `inspect_static_model_candidate`. Give it a
+glTF or GLB path relative to the workspace. Forge returns the proposed mesh
+counts, bounds, material slots, and source file hashes without making a
+cooked asset. Review the source in Qt or pass the `source_hash` to Forge with
+`--expected-source-hash` when accepting that candidate.
+
 ## Review a viewport
 
 Pass `--qt-editor <path-to-PhlosionQtEditor>` to expose `capture_viewport`.

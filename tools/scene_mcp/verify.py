@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -73,7 +74,7 @@ async def preview(client: Client, renderer: str, plan: dict[str, Any]) -> bytes:
     return image
 
 
-async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
+async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path | None) -> None:
     executable_suffix = ".exe" if sys.platform == "win32" else ""
     if sys.platform == "win32":
         plugin = binary / "PublicAssetFixtureEditorPlugin.dll"
@@ -105,6 +106,28 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                   "list_game_previews", "list_project_commands", "prepare_transforms", "prepare_arrangement",
                   "prepare_asset_placement", "prepare_actor_field_edit"}
     environment = {"PHLOSION_FIXTURE_CASE": "not-an-authored-case", "PHLOSION_FIXTURE_LOGICAL_FRAME": "invalid"}
+    if forge is not None:
+        workspace = root / "Candidate Workspace"
+        models = workspace / "props"
+        models.mkdir(parents=True)
+        settings = json.loads(descriptor.read_bytes())
+        settings["asset_browser_workspace"] = workspace.name
+        descriptor.write_text(json.dumps(settings), encoding="utf-8")
+        triangle = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        (models / "triangle.bin").write_bytes(triangle)
+        source = models / "Scope Check.gltf"
+        source.write_text(json.dumps({
+            "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "scene": 0,
+            "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                           "min": [0, 0, 0], "max": [1, 1, 0]}],
+            "bufferViews": [{"buffer": 0, "byteLength": len(triangle)}],
+            "buffers": [{"byteLength": len(triangle), "uri": "triangle.bin"}],
+        }), encoding="utf-8")
+        outside = root / "outside.gltf"
+        shutil.copyfile(source, outside)
+        arguments += ["--forge", str(forge.resolve(strict=True))]
+        read_tools.add("inspect_static_model_candidate")
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
             shutil.copy2(binary / f"{name}{executable_suffix}", root)
@@ -131,6 +154,15 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == read_tools
         assert all(tool.annotations.read_only_hint for tool in tools)
+        if forge is not None:
+            candidate = await call(client, "inspect_static_model_candidate", {"path": "props/Scope Check.gltf"})
+            assert candidate["suggested_asset_id"] == "scope-check" and candidate["triangles"] == 1
+            assert candidate["workspace_path"] == "props/Scope Check.gltf"
+            assert [entry["path"] for entry in candidate["sources"]] == ["Scope Check.gltf", "triangle.bin"]
+            assert re.fullmatch(r"[0-9a-f]{16}", candidate["source_hash"])
+            assert not (root / "content").exists()
+            for path in ("../outside.gltf", str(outside)):
+                await rejects(client, "inspect_static_model_candidate", {"path": path}, "relative path")
         games = await call(client, "list_game_previews")
         assert games["scene_id"] == "fixture/scene"
         scenario, = games["scenarios"]
@@ -439,6 +471,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_directory", type=Path, help="Directory with the built scene tool and public fixture.")
     parser.add_argument("--qt-editor", type=Path, help="Also verify hidden Qt captures.")
+    parser.add_argument("--forge", type=Path, help="Also verify read-only Forge candidate inspection.")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="phlosion mcp fixture ") as directory:
-        asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory), args.qt_editor))
+        asyncio.run(verify(args.bin_directory.resolve(strict=True), Path(directory), args.qt_editor, args.forge))
