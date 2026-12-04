@@ -279,6 +279,10 @@ public:
         refresh_->setObjectName(QStringLiteral("RefreshAssetCatalog"));
         navigation->addWidget(refresh_);
         auto* viewOptions = menuButton(*this, QStringLiteral("Settings"), QStringLiteral("ContentBrowserView"));
+        auto* validate = viewOptions->menu()->addAction(QStringLiteral("Validate Cooked Assets…"));
+        validate->setObjectName(QStringLiteral("ValidateCookedAssets"));
+        viewOptions->menu()->addSeparator();
+        connect(validate, &QAction::triggered, this, [this, validate] { startCookedAssetValidation(*validate); });
         navigation->addWidget(viewOptions);
         layout->addLayout(navigation);
 
@@ -668,6 +672,93 @@ public:
     }
 
 private:
+    void startCookedAssetValidation(QAction& action) {
+        action.setEnabled(false);
+        window_.statusBar()->showMessage(QStringLiteral("Validating cooked assets…"));
+        struct Result {
+            CookedAssetValidation validation;
+            QString error;
+        };
+        auto result = std::make_shared<Result>();
+        auto* worker = QThread::create([root = projectRoot_, descriptor = descriptor_, sources = sourceConfig_, result] {
+            try {
+                result->validation = validateCookedAssets(root, descriptor, sources);
+            } catch (const std::exception& error) {
+                result->error = QString::fromUtf8(error.what());
+            }
+        });
+        connect(worker, &QThread::finished, this, [this, &action, result] {
+            action.setEnabled(true);
+            window_.statusBar()->clearMessage();
+            if (!result->error.isEmpty()) {
+                window_.statusBar()->showMessage(QStringLiteral("Could not validate cooked assets. %1").arg(result->error), 8000);
+                return;
+            }
+            showCookedAssetValidation(result->validation);
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
+    }
+
+    void showCookedAssetValidation(const CookedAssetValidation& validation) {
+        auto* dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setObjectName(QStringLiteral("CookedAssetValidation"));
+        dialog->setWindowTitle(QStringLiteral("Cooked Asset Validation"));
+        auto* layout = new QVBoxLayout(dialog);
+        auto summary = QStringLiteral("Cooked assets checked — %1.").arg(validation.assetCount);
+        summary += validation.issues.empty() ? QStringLiteral(" No issues found.")
+            : QStringLiteral(" Issues found — %1.").arg(validation.issues.size());
+        auto* heading = new QLabel(summary, dialog);
+        heading->setObjectName(QStringLiteral("CookedAssetValidationSummary"));
+        layout->addWidget(heading);
+        if (validation.externalArchiveDependencies) {
+            auto* note = new QLabel(QStringLiteral("The project resolves external archive dependencies at runtime. "
+                "References outside this check — %1.").arg(validation.externalArchiveDependencies), dialog);
+            note->setWordWrap(true);
+            layout->addWidget(note);
+        }
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        if (!validation.issues.empty()) {
+            auto* results = new QTreeWidget(dialog);
+            results->setObjectName(QStringLiteral("CookedAssetValidationIssues"));
+            results->setHeaderLabels({QStringLiteral("Asset Path"), QStringLiteral("Dependency"), QStringLiteral("Problem")});
+            results->setRootIsDecorated(false);
+            results->header()->resizeSection(0, 270);
+            results->header()->resizeSection(1, 195);
+            for (const auto& issue : validation.issues) {
+                const auto path = QString::fromStdString(issue.path);
+                const auto dependency = QString::fromStdString(issue.dependency);
+                const auto problem = QString::fromStdString(issue.diagnostic);
+                auto* item = new QTreeWidgetItem(results, {path, dependency, problem});
+                item->setData(0, Qt::UserRole, QString::fromStdString(issue.assetId));
+                item->setToolTip(0, path);
+                item->setToolTip(1, dependency);
+                item->setToolTip(2, problem);
+            }
+            layout->addWidget(results, 1);
+            auto* browse = buttons->addButton(QStringLiteral("Browse Asset"), QDialogButtonBox::ActionRole);
+            browse->setObjectName(QStringLiteral("BrowseInvalidCookedAsset"));
+            const auto revealIssue = [this, dialog](QTreeWidgetItem* item) {
+                const auto id = item->data(0, Qt::UserRole).toString().toStdString();
+                if (!id.empty() && reveal(id)) dialog->close();
+            };
+            connect(results, &QTreeWidget::currentItemChanged, browse, [this, browse](QTreeWidgetItem* item) {
+                browse->setEnabled(item && std::ranges::find(assets_, item->data(0, Qt::UserRole).toString().toStdString(),
+                    &WorkspaceAsset::id) != assets_.end());
+            });
+            connect(results, &QTreeWidget::itemDoubleClicked, dialog, revealIssue);
+            connect(browse, &QPushButton::clicked, dialog, [results, revealIssue] {
+                if (auto* item = results->currentItem()) revealIssue(item);
+            });
+            results->setCurrentItem(results->topLevelItem(0));
+            dialog->resize(880, 330);
+        }
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+        layout->addWidget(buttons);
+        dialog->show();
+    }
+
     const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
         const auto value = item ? item->data(0, kAssetIndexRole) : QVariant{};
         return value.isValid() && value.toULongLong() < assets_.size() ? &assets_[value.toULongLong()] : nullptr;

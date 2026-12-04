@@ -558,6 +558,21 @@ results for model textures. Select a row to see its path or diagnostic when
 available. **Details** includes the complete archive or model report.
 Inspection runs in the background. **Refresh** rescans mounted assets and
 retains the selected asset when it is still listed.
+
+Choose **Content Browser > Settings > Validate Cooked Assets** before sharing
+a build. Validation checks required content mounts and cataloged project and
+library archives and models. It
+reports damaged package files and missing or changed model textures. Select a
+reported asset and choose **Browse Asset** to jump to its catalog entry.
+Workspace drafts are excluded. The report counts the external archive
+references that the project still needs to resolve in playback.
+
+Run the same check from a script with
+`PhlosionSceneEdit --project=<descriptor> --validate-cooked-assets`. It reads
+cooked files without loading the project plugin. The JSON report accompanies
+exit code `0` for a clean check and `2` for reported issues. Invocation and
+descriptor errors return `1`.
+
 Pending previews are discarded before the final inventory. Saving, undo, and
 redo require `--write` and a script that identifies the project and scene.
 Use an `expect` step to check the source transform before saving an edit.

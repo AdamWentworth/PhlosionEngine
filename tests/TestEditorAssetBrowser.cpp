@@ -175,5 +175,37 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
     if (folderAssets.size() != 3 || std::ranges::none_of(folderAssets, [&](const auto index) {
         return organized[index].typeName == "Texture";
     })) return fail("A content folder must hold its model, material and texture together.");
+
+    std::filesystem::create_directory(temp / "drafts");
+    std::ofstream(temp / "drafts/candidate.phlo") << "unfinished";
+    const AssetBrowserSources sources{.workspace = "drafts"};
+    const auto validation = validateCookedAssets(temp, descriptor, sources);
+    if (validation.assetCount != 4 || validation.externalArchiveDependencies != 2 ||
+        validation.issues.size() != 1 || validation.issues.front().assetId != "cooked/saved.phscene") {
+        return fail("Validation must report corrupt archives, inspect real model packages, and skip drafts and loose browser entries.");
+    }
+    const auto inspection = inspectWorkspaceAsset(temp, *prefab);
+    const auto& reference = inspection.at("cooked_model").at("material_references").at(0);
+    const auto sharedPath = temp / reference.at("project_path").get<std::string>();
+    const auto checkBrokenTexture = [&](std::string_view reason) {
+        const auto report = validateCookedAssets(temp, descriptor, sources);
+        return report.assetCount == validation.assetCount && report.issues.size() == 3 &&
+            std::ranges::count_if(report.issues, [&](const CookedAssetIssue& issue) {
+                return issue.dependency == reference.at("id").get<std::string>() &&
+                    issue.diagnostic.find(reason) != std::string::npos;
+            }) == 2;
+    };
+    std::ofstream(sharedPath, std::ios::binary | std::ios::app).put('x');
+    if (!checkBrokenTexture("hash mismatch")) return fail("Validation must report a shared texture's hash mismatch against both models.");
+    std::filesystem::remove(sharedPath);
+    if (!checkBrokenTexture("Could not open")) return fail("Validation must report a shared texture missing from both models.");
+
+    descriptor.environments.push_back({"test/missing-scene", "Missing Scene", "cooked", "example", "removed.phscene"});
+    descriptor.contentMounts.push_back({.id = "required-mount", .root = "missing-content"});
+    const auto missing = validateCookedAssets(temp, descriptor, sources);
+    if (missing.assetCount != 4 || missing.issues.size() != 4 ||
+        std::ranges::find(missing.issues, "missing-content", &CookedAssetIssue::path) == missing.issues.end()) {
+        return fail("Validation must find missing required mounts and allow logical scene paths with no cooked file.");
+    }
     return true;
 }

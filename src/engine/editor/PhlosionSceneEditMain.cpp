@@ -30,7 +30,8 @@ constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scen
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--game-previews] [--project-commands] "
                         "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]\n"
-                        "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]";
+                        "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]\n"
+                        "       PhlosionSceneEdit --project=<descriptor> --validate-cooked-assets";
 
 struct Options {
     std::filesystem::path project;
@@ -47,6 +48,7 @@ struct Options {
     bool assets = false;
     bool gamePreviews = false;
     bool projectCommands = false;
+    bool validateCookedAssets = false;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -68,6 +70,10 @@ Options parseOptions(int argc, char** argv) {
         }
         if (arg == "--project-commands" && !options.projectCommands) {
             options.projectCommands = true;
+            continue;
+        }
+        if (arg == "--validate-cooked-assets" && !options.validateCookedAssets) {
+            options.validateCookedAssets = true;
             continue;
         }
         if (separator == std::string_view::npos || separator + 1 == arg.size()) {
@@ -116,7 +122,11 @@ Options parseOptions(int argc, char** argv) {
         options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
         throw std::runtime_error("Asset catalog filters require --assets.");
     }
-    if (!options.cookedAssets.empty() && (!options.scene.empty() || options.write || options.assets ||
+    if (options.validateCookedAssets && !options.cookedAssets.empty()) {
+        throw std::runtime_error("Cooked asset validation cannot be combined with individual asset inspection.");
+    }
+    if ((options.validateCookedAssets || !options.cookedAssets.empty()) &&
+        (!options.scene.empty() || options.write || options.assets ||
         !options.asset.empty() || !options.script.empty() || !options.plan.empty() ||
         !options.placementPlan.empty() || options.gamePreviews || options.projectCommands)) {
         throw std::runtime_error("Cooked asset inspection cannot be combined with scene operations.");
@@ -211,13 +221,27 @@ const WorkspaceAsset& findAsset(std::span<const WorkspaceAsset> assets, const st
     return *match;
 }
 
-void editScene(const Options& options) {
+int editScene(const Options& options) {
     const auto path = std::filesystem::absolute(options.project);
     ProjectDescriptor descriptor;
     AssetBrowserSources sources;
     std::string error;
     if (!loadProjectDescriptor(path, descriptor, &error, &sources)) {
         throw std::runtime_error(error);
+    }
+    if (options.validateCookedAssets) {
+        const auto validation = validateCookedAssets(path.parent_path(), descriptor, sources);
+        auto issues = json::array();
+        for (const auto& issue : validation.issues) {
+            issues.push_back({{"asset_id", issue.assetId}, {"path", issue.path}, {"dependency", issue.dependency},
+                              {"diagnostic", issue.diagnostic}});
+        }
+        const json report{{"schema", "phlosion-cooked-asset-validation-v1"}, {"project_id", descriptor.projectId},
+                          {"checked_assets", validation.assetCount},
+                          {"external_archive_dependencies", validation.externalArchiveDependencies},
+                          {"issues", std::move(issues)}};
+        std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
+        return validation.issues.empty() ? 0 : 2;
     }
     if (!options.cookedAssets.empty()) {
         const auto assets = discoverCookedAssets(path.parent_path(), descriptor, sources);
@@ -228,7 +252,7 @@ void editScene(const Options& options) {
         const json report{{"schema", "phlosion-cooked-asset-report-v1"}, {"project_id", descriptor.projectId},
                           {"assets", std::move(inspected)}};
         std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
-        return;
+        return 0;
     }
     if (!options.scene.empty()) {
         descriptor.startupSceneId = options.scene;
@@ -331,6 +355,7 @@ void editScene(const Options& options) {
         report["scene_asset_placement"] = std::move(placementReport);
     }
     std::cout << "[PhlosionSceneEdit] " << report.dump() << '\n';
+    return 0;
 }
 
 } // namespace
@@ -341,8 +366,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     try {
-        editScene(parseOptions(argc, argv));
-        return 0;
+        return editScene(parseOptions(argc, argv));
     } catch (const std::exception& error) {
         std::cerr << "[PhlosionSceneEdit] " << error.what() << '\n';
         return 1;

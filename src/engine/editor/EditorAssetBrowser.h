@@ -48,6 +48,22 @@ void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeE
 std::string_view assetOriginLabel(AssetOrigin origin);
 nlohmann::json describeWorkspaceAsset(const WorkspaceAsset& asset);
 nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset);
+
+struct CookedAssetIssue {
+    std::string assetId;
+    std::string path;
+    std::string dependency;
+    std::string diagnostic;
+};
+
+struct CookedAssetValidation {
+    std::size_t assetCount = 0;
+    std::size_t externalArchiveDependencies = 0;
+    std::vector<CookedAssetIssue> issues;
+};
+
+CookedAssetValidation validateCookedAssets(const std::filesystem::path& projectRoot,
+    const ProjectDescriptor& descriptor, const AssetBrowserSources& sources = {});
 std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,
                                                  const ProjectDescriptor& descriptor,
                                                  const AssetBrowserSources& sources = {});

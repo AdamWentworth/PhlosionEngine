@@ -115,6 +115,29 @@ if (NOT batch_schema STREQUAL "phlosion-cooked-asset-report-v1" OR NOT batch_cou
 endif()
 run_tool(cooked_unmounted "No asset with ID or path" "--cooked-asset=${root}/other.phlo")
 run_tool(cooked_combined "cannot be combined" --cooked-asset=content/fixture/scene-a.phscene --scene=fixture/scene)
+run_tool(cooked_validation_combined "cannot be combined" --validate-cooked-assets --cooked-asset=content/fixture/scene-a.phscene)
+run_tool(cooked_validation "" --validate-cooked-assets)
+string(JSON validation_schema GET "${report}" schema)
+string(JSON checked GET "${report}" checked_assets)
+string(JSON external GET "${report}" external_archive_dependencies)
+string(JSON issues LENGTH "${report}" issues)
+if (NOT validation_schema STREQUAL "phlosion-cooked-asset-validation-v1" OR NOT checked EQUAL 1 OR
+    NOT external EQUAL dependency_count OR NOT issues EQUAL 0)
+    message(FATAL_ERROR "Validation did not report the cooked scene and its external dependency scope. See ${root}")
+endif()
+file(WRITE "${root}/content/broken.phlo" "invalid package")
+execute_process(COMMAND "${TOOL}" "--project=${project}" --validate-cooked-assets
+    WORKING_DIRECTORY "${root}/cwd" TIMEOUT 12 RESULT_VARIABLE invalid_result
+    OUTPUT_VARIABLE invalid_output ERROR_VARIABLE invalid_error)
+file(WRITE "${root}/cooked_validation_bad.log" "${invalid_output}\n${invalid_error}")
+if (NOT invalid_result STREQUAL "2" OR NOT invalid_output MATCHES "\\[PhlosionSceneEdit\\] ([^\r\n]+)")
+    message(FATAL_ERROR "Validation must return an actionable report and a nonzero exit. See ${root}")
+endif()
+string(JSON broken_path GET "${CMAKE_MATCH_1}" issues 0 path)
+if (NOT broken_path STREQUAL "content/broken.phlo")
+    message(FATAL_ERROR "Validation did not identify the broken package. See ${root}")
+endif()
+file(REMOVE "${root}/content/broken.phlo")
 file(RENAME "${root}/unused-${module_name}" "${root}/${module_name}")
 
 file(WRITE "${root}/preview.json" [=[

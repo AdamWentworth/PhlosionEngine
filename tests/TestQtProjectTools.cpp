@@ -734,7 +734,36 @@ bool assetBrowser() {
     search->setText(QStringLiteral("draft"));
     if (results->topLevelItemCount() != 0) return false;
     folders->setCurrentItem(root);
-    return results->topLevelItemCount() == 1;
+    auto* validate = action("ValidateCookedAssets");
+    if (results->topLevelItemCount() != 1 || !validate) return false;
+    const auto validationReport = [&]() -> QDialog* {
+        QEventLoop wait;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &wait, [&] {
+            if (validate->isEnabled()) wait.quit();
+        });
+        validate->trigger();
+        if (validate->isEnabled()) return nullptr;
+        QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+        poll.start(10);
+        wait.exec();
+        return dock->findChild<QDialog*>(QStringLiteral("CookedAssetValidation"));
+    };
+    auto* report = validationReport();
+    if (!report) return false;
+    auto* issues = report->findChild<QTreeWidget*>(QStringLiteral("CookedAssetValidationIssues"));
+    auto* browse = report->findChild<QPushButton*>(QStringLiteral("BrowseInvalidCookedAsset"));
+    if (!issues || issues->topLevelItemCount() != 1 ||
+        issues->topLevelItem(0)->text(0) != QStringLiteral("broken.phscene") || !browse || !browse->isEnabled()) return false;
+    browse->click();
+    if (report->isVisible() || !results->currentItem() ||
+        !results->currentItem()->text(0).contains(QStringLiteral("broken"), Qt::CaseInsensitive) || !invalid.remove()) return false;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    report = validationReport();
+    if (!report) return false;
+    auto* summary = report->findChild<QLabel*>(QStringLiteral("CookedAssetValidationSummary"));
+    return summary && summary->text().contains(QStringLiteral("No issues found.")) &&
+        !report->findChild<QTreeWidget*>(QStringLiteral("CookedAssetValidationIssues"));
 }
 
 bool commands() {

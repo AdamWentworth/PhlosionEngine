@@ -255,8 +255,8 @@ nlohmann::json describeModelParts(const WorkspaceAsset& asset, const assets::phl
     return parts;
 }
 
-nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, std::string_view path,
-                                    assets::phlosion::CookedArchiveKind kind) {
+assets::phlosion::CookedArchiveInfo readCookedArchive(const std::filesystem::path& projectRoot,
+    std::string_view path, assets::phlosion::CookedArchiveKind kind) {
     assets::ResourceLoadContext context;
     assets::ResourceFileStore store(context, projectRoot);
     std::vector<std::uint8_t> bytes;
@@ -266,6 +266,12 @@ nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, s
         !assets::phlosion::inspectCookedArchive(bytes, kind, archive, &error)) {
         throw std::runtime_error(error);
     }
+    return archive;
+}
+
+nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, std::string_view path,
+                                    assets::phlosion::CookedArchiveKind kind) {
+    const auto archive = readCookedArchive(projectRoot, path, kind);
     auto files = nlohmann::json::array();
     for (const auto& file : archive.files) {
         files.push_back({{"path", file.virtualPath}, {"bytes", file.byteCount},
@@ -280,6 +286,28 @@ nlohmann::json describeCookedArchive(const std::filesystem::path& projectRoot, s
         result["metadata"] = nlohmann::json::parse(archive.metadataJson);
     }
     return result;
+}
+
+nlohmann::json readPrefabManifest(const std::filesystem::path& path) {
+    assets::phrc::ManifestInspection header;
+    std::string error;
+    if (!assets::phrc::inspectFileManifest(path, header, &error)) {
+        throw std::runtime_error(error);
+    }
+    return nlohmann::json::parse(header.manifestJson);
+}
+
+bool isPrefabArchive(const nlohmann::json& manifest) {
+    return manifest.contains("files") && !manifest.contains("resources");
+}
+
+assets::phlosion::CookedModelPackage readCookedModel(const std::filesystem::path& path) {
+    assets::phlosion::CookedModelPackage package;
+    std::string error;
+    if (!assets::phlosion::loadCookedModelPackage(path, package, &error)) {
+        throw std::runtime_error(error);
+    }
+    return package;
 }
 
 std::optional<PrefabMetadata> inspectCookedPrefab(
@@ -762,22 +790,14 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
     if (std::string_view(kind->typeName) != "Prefab") {
         return result;
     }
-    std::string error;
     const auto path = projectRoot / asset.path;
-    assets::phrc::ManifestInspection header;
-    if (!assets::phrc::inspectFileManifest(path, header, &error)) {
-        throw std::runtime_error(error);
-    }
-    const auto manifest = nlohmann::json::parse(header.manifestJson);
-    if (manifest.contains("files") && !manifest.contains("resources")) {
+    const auto manifest = readPrefabManifest(path);
+    if (isPrefabArchive(manifest)) {
         result["cooked_archive"] = describeCookedArchive(projectRoot, asset.path, CookedArchiveKind::Prefab);
         return result;
     }
 
-    assets::phlosion::CookedModelPackage package;
-    if (!assets::phlosion::loadCookedModelPackage(path, package, &error)) {
-        throw std::runtime_error(error);
-    }
+    const auto package = readCookedModel(path);
     auto clips = nlohmann::json::array();
     for (const auto& clip : package.clips) {
         clips.push_back({{"name", clip.name}, {"duration_seconds", clip.durationSeconds}});
@@ -793,6 +813,56 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
     result["asset_parts"] = describeModelParts(asset, package, manifest.at("resources"),
         result["cooked_model"]["material_references"]);
     return result;
+}
+
+CookedAssetValidation validateCookedAssets(const std::filesystem::path& projectRoot,
+    const ProjectDescriptor& descriptor, const AssetBrowserSources& sources) {
+    CookedAssetValidation validation;
+    for (const auto& mount : descriptor.contentMounts) {
+        std::error_code error;
+        if (mount.required && !std::filesystem::is_directory(projectRoot / mount.root, error)) {
+            validation.issues.push_back({{}, mount.root.generic_string(), {}, "Required content mount is unavailable."});
+        }
+    }
+    using assets::phlosion::CookedArchiveKind;
+    std::map<std::pair<std::filesystem::path, std::uint64_t>, std::string> textureErrors;
+    for (const auto& asset : discoverCookedAssets(projectRoot, descriptor, sources)) {
+        if (asset.origin == AssetOrigin::Workspace) continue;
+        const auto kind = cookedAssetType(std::filesystem::path(asset.path).extension().string());
+        if (!kind) continue;
+        const std::string_view type = kind->typeName;
+        if (type != "Prefab" && type != "World Scene") continue;
+
+        ++validation.assetCount;
+        try {
+            const auto path = projectRoot / asset.path;
+            if (type == "World Scene" || isPrefabArchive(readPrefabManifest(path))) {
+                const auto archiveKind = type == "World Scene" ? CookedArchiveKind::Scene : CookedArchiveKind::Prefab;
+                validation.externalArchiveDependencies += readCookedArchive(projectRoot, asset.path, archiveKind).declaredDependencies.size();
+                continue;
+            }
+            const auto package = readCookedModel(path);
+            std::set<std::string> seen;
+            for (const auto& dependency : package.materials.dependencies) {
+                std::filesystem::path texture;
+                std::string error;
+                if (!seen.insert(dependency.assetId).second) {
+                    error = "PHMAT repeats texture dependency: " + dependency.assetId;
+                } else if (models::texture_dependency_store::resolveDependencyPath(path.parent_path(), dependency.assetId, texture, &error)) {
+                    auto [cached, inserted] = textureErrors.try_emplace({texture.lexically_normal(), dependency.expectedContentHash});
+                    if (inserted) {
+                        models::ModelTextureDependency verified;
+                        models::texture_dependency_store::verifyDependency(path.parent_path(), dependency, verified, &cached->second);
+                    }
+                    error = cached->second;
+                }
+                if (!error.empty()) validation.issues.push_back({asset.id, asset.path, dependency.assetId, std::move(error)});
+            }
+        } catch (const std::exception& error) {
+            validation.issues.push_back({asset.id, asset.path, {}, error.what()});
+        }
+    }
+    return validation;
 }
 
 } // namespace engine::editor
