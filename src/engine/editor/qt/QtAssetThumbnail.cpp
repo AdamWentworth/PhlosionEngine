@@ -4,10 +4,14 @@
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
 #include "engine/models/PhlosionModelObject.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QPainter>
+#include <QSaveFile>
 
 #include <ktx.h>
 #include <stb_image.h>
@@ -223,6 +227,35 @@ QImage loadAssetThumbnail(const std::filesystem::path& projectRoot, const Worksp
         const auto& xyz = mesh.vertices[index].position;
         return glm::vec3(xyz[0], xyz[1], xyz[2]);
     }, [](auto, float shade) { return shadedColor({0.64f, 0.75f, 0.85f}, shade); });
+}
+
+QImage loadCachedAssetThumbnail(const std::filesystem::path& projectRoot, const WorkspaceAsset& asset,
+                               const QString& cacheDirectory) {
+    if (cacheDirectory.isEmpty()) return loadAssetThumbnail(projectRoot, asset);
+    const auto name = QCryptographicHash::hash(QByteArray::fromStdString(asset.id), QCryptographicHash::Sha256).toHex();
+    const auto path = QDir(cacheDirectory).filePath(QString::fromLatin1(name) + QStringLiteral(".png"));
+    const auto stamp = [](const QFileInfo& file) {
+        return file.isFile() ? QStringLiteral("%1:%2").arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch())
+                             : QStringLiteral("missing");
+    };
+    const auto source = asset.path.find("://") == std::string::npos
+        ? QFileInfo(projectRoot / QFileInfo(QString::fromStdString(asset.path)).filesystemFilePath()) : QFileInfo{};
+    const QFileInfo authored(authoredThumbnail(projectRoot, asset));
+    const auto revision = QStringLiteral("1\n%1\n%2\n%3")
+        .arg(QString::fromStdString(asset.path), stamp(source), stamp(authored));
+    QImageReader reader(path, "png");
+    const auto size = reader.size();
+    if (size.isValid() && size.width() <= kThumbnailExtent && size.height() <= kThumbnailExtent) {
+        auto image = reader.read();
+        if (!image.isNull() && image.text(QStringLiteral("source_revision")) == revision) return image;
+    }
+    auto image = loadAssetThumbnail(projectRoot, asset);
+    if (!image.isNull() && QDir().mkpath(cacheDirectory)) {
+        image.setText(QStringLiteral("source_revision"), revision);
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly) && image.save(&file, "PNG")) file.commit();
+    }
+    return image;
 }
 
 } // namespace engine::editor::qt

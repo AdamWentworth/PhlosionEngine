@@ -301,6 +301,9 @@ shows all descendants while browsing. The editor remembers these view options
 per project.
 Textures and supported cooked meshes show previews, and other assets show type
 icons. Projects can supply a tile image at `content/thumbnails/<asset-id>.png`.
+Thumbnails load as tiles come into view and persist in the local project
+workspace across launches. Changing a source file or supplied tile image
+invalidates its cached preview.
 Select an asset and open **Asset details** to read and copy its metadata.
 **Preview** or double-click opens a supported asset in the same
 native viewport. Use **Back to Scene** to resume editing. **Refresh** scans the

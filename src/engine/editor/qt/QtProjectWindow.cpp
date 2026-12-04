@@ -655,6 +655,10 @@ void ProjectWindow::saveContentBrowserLayout(const ContentBrowserLayout& layout)
     settings.setValue(QStringLiteral("includeSubfolders"), layout.includeSubfolders);
 }
 
+QString ProjectWindow::contentBrowserThumbnailCache() const {
+    return rememberWorkspace_ ? QFileInfo(settingsPath_).dir().filePath(projectKey_ + QStringLiteral("/thumbnails")) : QString{};
+}
+
 QString ProjectWindow::lastReviewFolder() const {
     if (!rememberWorkspace_) {
         return {};

@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
@@ -395,6 +396,26 @@ bool assetThumbnails() {
     const auto missing = thumbnailFor("missing", "missing.png");
     if (texture.isNull() || texture.pixelColor(16, 8) != image.pixelColor(16, 8) || texture != authored
         || !missing.isNull()) return false;
+
+    WorkspaceAsset cachedAsset;
+    cachedAsset.id = "texture";
+    cachedAsset.path = "color.png";
+    const auto cache = folder.filePath(QStringLiteral("cache"));
+    const auto cached = qt::loadCachedAssetThumbnail(root, cachedAsset, cache);
+    const auto entries = QDir(cache).entryList({QStringLiteral("*.png")}, QDir::Files);
+    if (cached.isNull() || entries.size() != 1) return false;
+    QFile cachedFile(QDir(cache).filePath(entries.front()));
+    const auto cacheTime = QDateTime::fromMSecsSinceEpoch(1'000'000'000'000);
+    if (!cachedFile.open(QIODevice::ReadWrite) || !cachedFile.setFileTime(cacheTime, QFileDevice::FileModificationTime)) return false;
+    cachedFile.close();
+    const auto loadedAgain = qt::loadCachedAssetThumbnail(root, cachedAsset, cache);
+    if (loadedAgain.pixelColor(16, 8) != cached.pixelColor(16, 8) ||
+        QFileInfo(cachedFile.fileName()).lastModified() != cacheTime) return false;
+    QImage replacement(12, 21, QImage::Format_RGBA8888);
+    replacement.fill(QColor(223, 54, 31));
+    if (!replacement.save(folder.filePath(QStringLiteral("color.png")))) return false;
+    const auto refreshed = qt::loadCachedAssetThumbnail(root, cachedAsset, cache);
+    if (refreshed.isNull() || refreshed.pixelColor(16, 8) != replacement.pixelColor(0, 0)) return false;
 
     QImage rgba(160, 160, QImage::Format_RGBA8888);
     rgba.fill(QColor(144, 58, 220));

@@ -71,6 +71,7 @@ public:
     bool setAssetFavorite(const QString& id, bool favorite);
     ContentBrowserLayout contentBrowserLayout() const;
     void saveContentBrowserLayout(const ContentBrowserLayout& layout);
+    QString contentBrowserThumbnailCache() const;
     QString lastReviewFolder() const;
     void saveReviewFolder(const QString& folder);
     void openProjectDialog();

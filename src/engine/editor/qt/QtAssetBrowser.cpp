@@ -119,7 +119,7 @@ private:
 
 class AssetTileDelegate final : public QStyledItemDelegate {
 public:
-    AssetTileDelegate(QListView& view, std::function<QImage(const QModelIndex&)> thumbnail)
+    AssetTileDelegate(QListView& view, std::function<std::optional<QImage>(const QModelIndex&)> thumbnail)
         : QStyledItemDelegate(&view), view_(view), thumbnail_(std::move(thumbnail)) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return view_.gridSize(); }
@@ -143,12 +143,16 @@ public:
         painter->setPen(Qt::NoPen);
         painter->setBrush(option.palette.color(QPalette::Base));
         painter->drawRoundedRect(preview, 3, 3);
-        if (const auto image = folder ? QImage{} : thumbnail_(index); !image.isNull()) {
-            const auto size = image.size().scaled(preview.size() - QSize(2, 2), Qt::KeepAspectRatio);
+        const auto image = folder ? std::optional<QImage>{QImage{}} : thumbnail_(index);
+        if (!image) {
+            painter->setPen(text);
+            painter->drawText(preview, Qt::AlignCenter, QStringLiteral("Loading preview…"));
+        } else if (!image->isNull()) {
+            const auto size = image->size().scaled(preview.size() - QSize(2, 2), Qt::KeepAspectRatio);
             QRect target(QPoint{}, size);
             target.moveCenter(preview.center());
             painter->setRenderHint(QPainter::SmoothPixmapTransform);
-            painter->drawImage(target, image);
+            painter->drawImage(target, *image);
         } else {
             const auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
             const int extent = folder ? preview.height() * 2 / 3 : preview.height() / 2;
@@ -178,7 +182,7 @@ public:
 
 private:
     QListView& view_;
-    std::function<QImage(const QModelIndex&)> thumbnail_;
+    std::function<std::optional<QImage>(const QModelIndex&)> thumbnail_;
 };
 
 bool isInspectable(const WorkspaceAsset& asset) {
@@ -692,9 +696,9 @@ private:
         selectedTypes_.clear();
     }
 
-    QImage thumbnail(const QModelIndex& index) {
+    std::optional<QImage> thumbnail(const QModelIndex& index) {
         const auto* asset = assetFor(index);
-        if (!asset) return {};
+        if (!asset) return QImage{};
         const auto key = QString::fromStdString(asset->id);
         if (const auto* cached = thumbnails_.object(key)) return *cached;
         if (thumbnailBusy_) return {};
@@ -708,9 +712,9 @@ private:
                 return;
             }
             auto result = std::make_shared<QImage>();
-            auto* worker = QThread::create([root = projectRoot_, asset, result] {
+            auto* worker = QThread::create([root = projectRoot_, cache = window_.contentBrowserThumbnailCache(), asset, result] {
                 try {
-                    *result = loadAssetThumbnail(root, asset);
+                    *result = loadCachedAssetThumbnail(root, asset, cache);
                 } catch (const std::exception&) {
                     // The type icon is the fallback for unreadable preview files.
                 }
