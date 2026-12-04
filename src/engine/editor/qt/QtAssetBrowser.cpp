@@ -23,6 +23,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -307,9 +308,18 @@ public:
         search_->setObjectName(QStringLiteral("AssetSearch"));
         setFocusProxy(search_);
         search_->setPlaceholderText(QStringLiteral("Search assets"));
-        search_->setToolTip(QStringLiteral("Enter words to match across names, types and paths. Use quotes for an exact phrase."));
+        const QKeySequence findKeys(QKeySequence::Find);
+        search_->setToolTip(QStringLiteral("%1 focuses search. Press Down to move to results. Use quotes for an exact phrase.")
+            .arg(findKeys.toString(QKeySequence::NativeText)));
         search_->setAccessibleName(QStringLiteral("Search assets"));
         search_->setClearButtonEnabled(true);
+        search_->installEventFilter(this);
+        auto* find = new QShortcut(findKeys, this);
+        find->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(find, &QShortcut::activated, search_, [this] {
+            search_->setFocus(Qt::ShortcutFocusReason);
+            search_->selectAll();
+        });
         filters->addWidget(search_, 1);
         partsButton_ = new QPushButton(QStringLiteral("Asset Parts"), this);
         filters->addWidget(partsButton_);
@@ -723,6 +733,22 @@ public:
     }
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == search_ && event->type() == QEvent::KeyPress) {
+            const auto& key = *static_cast<QKeyEvent*>(event);
+            if (key.key() == Qt::Key_Down && key.modifiers() == Qt::NoModifier) {
+                if (results_->topLevelItemCount() > 0) {
+                    auto* view = static_cast<QAbstractItemView*>(views_->currentWidget());
+                    if (!view->currentIndex().isValid()) view->setCurrentIndex(view->model()->index(0, 0));
+                    view->scrollTo(view->currentIndex());
+                    view->setFocus(Qt::ShortcutFocusReason);
+                }
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
     void publishCatalog(std::vector<WorkspaceAsset> cookedAssets, double discoveryMs, bool background) {
         const auto cookedCount = cookedAssets.size();
         QElapsedTimer update;
