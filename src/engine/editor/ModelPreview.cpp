@@ -1,4 +1,5 @@
 #include "ModelPreview.h"
+#include "engine/core/Environment.h"
 #include "engine/models/PhlosionModelObject.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/IWorldDeformationPreparation.h"
@@ -145,6 +146,7 @@ struct ModelPreview::Impl {
     float animationTime = 0, materialTime = 0, boundsRadius = 1, boundsCenterY = .5f;
     std::size_t materialCount = 0, cookedTextureCount = 0, cookedBoneCount = 0;
     bool ready = false;
+    const bool showGrid = !env::flagEnabled("PHLOSION_ASSET_PREVIEW_HIDE_GRID");
     explicit Impl(std::shared_ptr<const models::ModelProfile> p, ModelPreviewLighting l)
         : profile(p ? std::move(p) : std::make_shared<models::ModelProfile>()),
           lighting(std::move(l)), textured(profile), material(profile), geometry(profile) {}
@@ -652,7 +654,7 @@ void ModelPreview::render(const EditorProjectRenderContext& context) {
     std::string error;
     if (!instance.samplePose(frame,pose,&error)) { impl_->status=error; return; }
     PreviewLines grid{view,projection,width,height,{}}, overlays{view,projection,width,height,{}};
-    impl_->appendGrid(grid);
+    if (impl_->showGrid) impl_->appendGrid(grid);
     impl_->appendSkeleton(pose,overlays);
     impl_->appendWireframe(*instance.mesh(),pose,frame,overlays);
     std::vector<models::batches::WorldIndexedBatch> batches;
