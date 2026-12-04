@@ -175,9 +175,9 @@ bool test_editor_asset_browser_contract(std::string& outFail) {
             return fail("Model parts must link to their published browser entries.");
         }
     }
-    descriptor.contentMounts[0].assetBrowserFolder = "Characters/Pokemon";
+    descriptor.contentMounts[0].assetBrowserFolder = "Environment/Fixtures";
     const auto organized = discoverCookedAssets(temp, descriptor);
-    const auto folderAssets = filterAssetBrowser(organized, "Characters/Pokemon/lamppost", "", 0,
+    const auto folderAssets = filterAssetBrowser(organized, "Environment/Fixtures/lamppost", "", 0,
         {.grouping = AssetBrowserGrouping::ContentFolders, .recursive = false});
     if (folderAssets.size() != 3 || std::ranges::none_of(folderAssets, [&](const auto index) {
         return organized[index].typeName == "Texture";
