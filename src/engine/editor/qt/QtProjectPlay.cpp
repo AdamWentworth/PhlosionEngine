@@ -903,6 +903,7 @@ std::optional<ReviewExportProgram> readReviewExportProgram(const std::string& pr
     const auto variable = definition->at("program_environment").get<std::string>();
     const auto folder = QString::fromStdString(definition->at("folder_name").get<std::string>());
     const auto entrypoint = QString::fromStdString(definition->at("entrypoint").get<std::string>());
+    const auto linuxEntrypoint = QString::fromStdString(definition->value("linux_entrypoint", std::string{}));
     const auto validName = [](const QString& name) {
         return !name.isEmpty() && name == name.trimmed() && !name.endsWith(QLatin1Char('.')) &&
             std::ranges::none_of(name, [](QChar value) {
@@ -911,7 +912,7 @@ std::optional<ReviewExportProgram> readReviewExportProgram(const std::string& pr
     };
     if (variable.empty() ||
         variable.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos ||
-        !validName(folder) || !validName(entrypoint)) {
+        !validName(folder) || !validName(entrypoint) || (!linuxEntrypoint.isEmpty() && !validName(linuxEntrypoint))) {
         throw std::runtime_error("Review export requires a program environment variable and portable folder and entrypoint names.");
     }
     QStringList arguments;
@@ -925,6 +926,11 @@ std::optional<ReviewExportProgram> readReviewExportProgram(const std::string& pr
     if (!QFileInfo(executable).isAbsolute()) {
         throw std::runtime_error("The prepared review exporter must use an absolute program path.");
     }
+#ifdef __linux__
+    if (!linuxEntrypoint.isEmpty()) {
+        return ReviewExportProgram{executable, std::move(arguments), folder, linuxEntrypoint};
+    }
+#endif
     return ReviewExportProgram{executable, std::move(arguments), folder, entrypoint};
 }
 

@@ -587,7 +587,8 @@ or launch fails.
 Projects can register a separate `review_export` for playable builds that use
 their own content pipeline. The descriptor names the `program_environment`
 variable, a list of initial `arguments`, a suggested `folder_name`, and the
-root `entrypoint` a player opens. The project setup supplies the absolute
+root `entrypoint` a player opens. Set `linux_entrypoint` when Linux builds use
+a different launcher name. The project setup supplies the absolute
 program path in that environment variable. Qt runs the program from the project
 directory and appends `--output` with a new staging path.
 

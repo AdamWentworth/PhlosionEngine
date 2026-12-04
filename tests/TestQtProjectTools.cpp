@@ -1028,10 +1028,18 @@ bool reviewExport(const QString& descriptor, const QString& fixture) {
     }
     qputenv("PHLOSION_TEST_REVIEW_PROGRAM", QFile::encodeName(fixture));
     const auto program = qt::readReviewExportProgram(config);
+    const auto platformProgram = qt::readReviewExportProgram(R"({"review_export":{
+        "program_environment":"PHLOSION_TEST_REVIEW_PROGRAM","arguments":[],"folder_name":"review",
+        "entrypoint":"Launch review.cmd","linux_entrypoint":"Launch review.sh"}})");
     qunsetenv("PHLOSION_TEST_REVIEW_PROGRAM");
 
+#ifdef __linux__
+    const auto platformEntrypoint = QStringLiteral("Launch review.sh");
+#else
+    const auto platformEntrypoint = QStringLiteral("Launch review.cmd");
+#endif
     QTemporaryDir root;
-    if (!root.isValid() || !program) {
+    if (!root.isValid() || !program || !platformProgram || platformProgram->entrypoint != platformEntrypoint) {
         return false;
     }
     const bool skipNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
