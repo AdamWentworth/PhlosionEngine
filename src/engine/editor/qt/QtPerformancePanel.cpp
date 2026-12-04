@@ -1,4 +1,7 @@
 #include "QtPerformancePanel.h"
+#include "QtAssetBrowser.h"
+
+#include <QDockWidget>
 #include "QtAutomationMetrics.h"
 #include "QtPerformanceComparison.h"
 
@@ -98,10 +101,27 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     });
 }
 
+void PerformancePanel::setAssetBrowser(QDockWidget& browser) {
+    assetBrowser_ = &browser;
+}
+
 void PerformancePanel::setStartupTimings(const StartupTimings& timings) {
-    startup_->setText(QStringLiteral("First %1 frame %2")
-        .arg(QString::fromUtf8(timings.firstView.data(), static_cast<qsizetype>(timings.firstView.size())),
-             startupDuration(timings.firstPresentMs)));
+    const auto view = QString::fromUtf8(timings.firstView.data(), static_cast<qsizetype>(timings.firstView.size()));
+    startupReport_ = {
+        {QStringLiteral("project_open_ms"), timings.projectOpenMs},
+        {QStringLiteral("project_runtime_open_ms"), timings.projectRuntimeOpenMs},
+        {QStringLiteral("asset_runtime_open_ms"), timings.assetRuntimeOpenMs ? QJsonValue(*timings.assetRuntimeOpenMs) : QJsonValue()},
+        {QStringLiteral("workspace_setup_ms"), timings.workspaceSetupMs},
+        {QStringLiteral("renderer_init_ms"), timings.rendererInitMs},
+        {QStringLiteral("scene_prewarm_ms"), timings.scenePrewarmMs},
+        {QStringLiteral("game_preview_start_ms"), timings.gamePreviewStartMs ? QJsonValue(*timings.gamePreviewStartMs) : QJsonValue()},
+        {QStringLiteral("first_present"), QJsonObject{
+            {QStringLiteral("elapsed_ms"), timings.firstPresentMs}, {QStringLiteral("view"), view},
+            {QStringLiteral("scene"), QString::fromStdString(timings.firstScene)},
+            {QStringLiteral("width"), timings.firstViewport.width()}, {QStringLiteral("height"), timings.firstViewport.height()}
+        }}
+    };
+    startup_->setText(QStringLiteral("First %1 frame %2").arg(view, startupDuration(timings.firstPresentMs)));
     const auto stages = QStringLiteral("Project open %1\nWorkspace %2\nRenderer initialization %3\nScene prewarm %4")
         .arg(startupDuration(timings.projectOpenMs), startupDuration(timings.workspaceSetupMs),
              startupDuration(timings.rendererInitMs), startupDuration(timings.scenePrewarmMs));
@@ -111,6 +131,11 @@ void PerformancePanel::setStartupTimings(const StartupTimings& timings) {
 }
 
 void PerformancePanel::setSceneOpenTimings(const SceneOpenTimings& timings) {
+    sceneOpenReport_ = {
+        {QStringLiteral("scene"), QString::fromStdString(timings.scene)}, {QStringLiteral("reload"), timings.reload},
+        {QStringLiteral("open_ms"), timings.openMs}, {QStringLiteral("prewarm_ms"), timings.prewarmMs},
+        {QStringLiteral("first_present_ms"), timings.firstPresentMs}
+    };
     const auto operation = timings.reload ? QStringLiteral("Reloaded %1 in %2") : QStringLiteral("Opened %1 in %2");
     sceneOpen_->setText(operation.arg(timings.title, startupDuration(timings.firstPresentMs)));
     const auto stages = QStringLiteral("Scene load %1\nScene prewarm %2")
@@ -242,7 +267,7 @@ void PerformancePanel::finish() {
     }
     const auto frame = summarizePerformance(std::move(frames));
     const auto gpuSummary = summarizePerformance(std::move(gpu));
-    const QJsonObject report{
+    QJsonObject report{
         {QStringLiteral("schema"), QStringLiteral("phlosion-performance-recording-v1")},
         {QStringLiteral("context"), metadata}, {QStringLiteral("starting_setup"), startingSetup_},
         {QStringLiteral("warmup_seconds"), request_ ? request_->warmup : 2},
@@ -253,6 +278,20 @@ void PerformancePanel::finish() {
         {QStringLiteral("present_wait"), timingSummary(summarizePerformance(std::move(present)))},
         {QStringLiteral("frames"), records}
     };
+    if (!startupReport_.isEmpty()) {
+        const auto catalog = assetBrowser_ ? assetBrowserStartupTimings(*assetBrowser_) : std::nullopt;
+        auto startup = startupReport_;
+        if (catalog) {
+            startup.insert(QStringLiteral("content_catalog"), QJsonObject{
+                {QStringLiteral("discovery_ms"), catalog->discoveryMs}, {QStringLiteral("publish_ms"), catalog->publishMs},
+                {QStringLiteral("cooked_assets"), static_cast<qint64>(catalog->cookedCount)},
+                {QStringLiteral("total_assets"), static_cast<qint64>(catalog->totalCount)},
+                {QStringLiteral("background"), catalog->background}
+            });
+        }
+        report.insert(QStringLiteral("startup"), startup);
+    }
+    if (!sceneOpenReport_.isEmpty()) report.insert(QStringLiteral("last_scene_open"), sceneOpenReport_);
     auto path = request_ ? request_->output : QString{};
     if (path.isEmpty()) {
         path = QDir(projectDirectory_).filePath(QStringLiteral(".phlosion/performance/recording-%1-%2.json")

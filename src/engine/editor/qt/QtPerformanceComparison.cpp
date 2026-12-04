@@ -40,12 +40,8 @@ QString timing(const PerformanceMetric& metric, int column) {
     return metric.samples ? QStringLiteral("%1 ms").arg(value, 0, 'f', value > 0 && value < .01 ? 4 : 2) : QStringLiteral("—");
 }
 
-QString timingChange(const PerformanceMetric& baseline, const PerformanceMetric& current, int column) {
-    if (!baseline.samples || !current.samples) {
-        return QStringLiteral("—");
-    }
-    const auto base = statistic(baseline, column);
-    const auto difference = statistic(current, column) - base;
+QString timingChange(double base, double current) {
+    const auto difference = current - base;
     const auto signedNumber = [](double value, int digits) {
         return (value > 0 ? QStringLiteral("+") : QString{}) + QString::number(value, 'f', digits);
     };
@@ -177,6 +173,10 @@ void comparePerformanceRecordings(QWidget& parent, const QString& folder, const 
     auto* setup = new QLabel(&dialog);
     setup->setTextFormat(Qt::PlainText);
     setup->setWordWrap(true);
+    auto* launch = new QLabel(&dialog);
+    launch->setAccessibleName(QStringLiteral("Startup timing comparison"));
+    launch->setTextFormat(Qt::PlainText);
+    launch->setWordWrap(true);
     auto* chart = new TimingChart(dialog);
     auto* table = new QTableWidget(static_cast<int>(channelNames.size()), 4, &dialog);
     table->setHorizontalHeaderLabels({QStringLiteral("Timing"), QStringLiteral("Baseline"), QStringLiteral("Comparison"), QStringLiteral("Change")});
@@ -221,6 +221,23 @@ void comparePerformanceRecordings(QWidget& parent, const QString& folder, const 
         }
         setup->setText(differences.isEmpty() ? QString{} : QStringLiteral("Recorded setup differs in %1.").arg(differences.join(QStringLiteral(", "))));
         setup->setVisible(!differences.isEmpty());
+        QStringList launchTimings;
+        const auto compareLaunchTiming = [&](const QString& label, std::optional<double> PerformanceReport::*field) {
+            const auto before = recordings[0] ? recordings[0]->report.*field : std::nullopt;
+            const auto after = recordings[1] ? recordings[1]->report.*field : std::nullopt;
+            if (!before && !after) return;
+            const auto display = [](std::optional<double> value) {
+                return value ? QStringLiteral("%1 ms").arg(*value, 0, 'f', 2) : QStringLiteral("—");
+            };
+            auto line = QStringLiteral("%1 · %2 → %3").arg(label, display(before), display(after));
+            if (before && after) line += QStringLiteral(" · %1").arg(timingChange(*before, *after));
+            launchTimings.push_back(line);
+        };
+        compareLaunchTiming(QStringLiteral("First viewport frame"), &PerformanceReport::firstPresentMs);
+        compareLaunchTiming(QStringLiteral("Content discovery"), &PerformanceReport::catalogDiscoveryMs);
+        compareLaunchTiming(QStringLiteral("Catalog publish"), &PerformanceReport::catalogPublishMs);
+        launch->setText(launchTimings.join(u'\n'));
+        launch->setVisible(!launchTimings.isEmpty());
         swap->setEnabled(recordings[0].has_value() && recordings[1].has_value());
         const auto read = [&](std::size_t index, std::size_t row) {
             return recordings[index] ? recordings[index]->report.summaries[row] : PerformanceMetric{};
@@ -230,7 +247,8 @@ void comparePerformanceRecordings(QWidget& parent, const QString& folder, const 
             const auto column = format->currentIndex();
             table->item(static_cast<int>(row), 1)->setText(timing(baseline, column));
             table->item(static_cast<int>(row), 2)->setText(timing(current, column));
-            table->item(static_cast<int>(row), 3)->setText(timingChange(baseline, current, column));
+            table->item(static_cast<int>(row), 3)->setText(baseline.samples && current.samples
+                ? timingChange(statistic(baseline, column), statistic(current, column)) : QStringLiteral("—"));
         }
         chart->showTimings(recordings[0] ? &recordings[0]->report : nullptr,
                            recordings[1] ? &recordings[1]->report : nullptr, table->currentRow());
@@ -264,6 +282,7 @@ void comparePerformanceRecordings(QWidget& parent, const QString& folder, const 
     files->addWidget(format, 1, 2);
     layout.addLayout(files);
     layout.addWidget(setup);
+    layout.addWidget(launch);
     layout.addWidget(table);
     layout.addWidget(chart, 1);
     layout.addWidget(status);

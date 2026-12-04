@@ -20,6 +20,17 @@ double frameTiming(const nlohmann::json& frame, const char* name) {
     return milliseconds;
 }
 
+std::optional<double> startupTiming(const nlohmann::json& document, std::string_view table, std::string_view field) {
+    const auto startup = document.find("startup");
+    if (startup == document.end() || !startup->is_object()) return std::nullopt;
+    const auto group = startup->find(table);
+    if (group == startup->end() || !group->is_object()) return std::nullopt;
+    const auto value = group->find(field);
+    if (value == group->end() || !value->is_number()) return std::nullopt;
+    const double milliseconds = value->get<double>();
+    return std::isfinite(milliseconds) && milliseconds >= 0 ? std::optional{milliseconds} : std::nullopt;
+}
+
 } // namespace
 
 std::optional<double> performanceTiming(const EditorPerformanceSample& sample, PerformanceChannel channel) {
@@ -64,6 +75,9 @@ PerformanceReport readPerformanceReport(const std::filesystem::path& path) {
     PerformanceReport report;
     report.context = context;
     report.startingSetup = document.value("starting_setup", nlohmann::json::object());
+    report.firstPresentMs = startupTiming(document, "first_present", "elapsed_ms");
+    report.catalogDiscoveryMs = startupTiming(document, "content_catalog", "discovery_ms");
+    report.catalogPublishMs = startupTiming(document, "content_catalog", "publish_ms");
     report.frames.reserve(frames.size());
     for (const auto& frame : frames) {
         EditorPerformanceSample sample;

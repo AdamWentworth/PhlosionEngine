@@ -25,6 +25,7 @@ else()
 endif()
 set(editor "${bin}/PhlosionQtEditor${executable_suffix}")
 set(scene_edit "${bin}/PhlosionSceneEdit${executable_suffix}")
+set(forge "${bin}/PhlosionForge${executable_suffix}")
 set(cooker "${bin}/PublicAssetFixtureCook${executable_suffix}")
 set(runtime "${bin}/PublicAssetFixtureRuntime${executable_suffix}")
 set(project "${bin}/PublicAssetFixture.phlosion.project.json")
@@ -73,6 +74,14 @@ execute_process(
     TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT output MATCHES "phlosion-scene-edit-report-v1" OR NOT output MATCHES "\"id\":\"marker\"")
     message(FATAL_ERROR "The relocated scene editor could not inspect the sample (${result}).\n${output}\n${errors}")
+endif()
+
+execute_process(
+    COMMAND "${forge}" --help
+    WORKING_DIRECTORY "${cwd}"
+    TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result STREQUAL "0" OR NOT output MATCHES "inspect-static" OR NOT output MATCHES "reimport-static")
+    message(FATAL_ERROR "The relocated Forge CLI could not start (${result}).\n${output}\n${errors}")
 endif()
 
 set(cooked "${TEST_ROOT}/cooked sample-${suffix}")

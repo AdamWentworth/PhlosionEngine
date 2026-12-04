@@ -297,6 +297,9 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
                     assert perf["schema"] == "phlosion-performance-summary-v1" and "frames" not in perf
                     assert perf["context"]["view"] == view and perf["context"]["backend"] == renderer
                     assert perf["warmup_seconds"] == 2 and perf["recorded_seconds"] >= 1 - 1e-6
+                    startup = perf["startup"]
+                    assert startup["first_present"]["scene"] == "fixture/scene" and startup["first_present"]["elapsed_ms"] > 0
+                    assert startup["content_catalog"]["total_assets"] > 0 and not startup["content_catalog"]["background"]
                     if view == "Scene":
                         assert perf["starting_setup"]["camera_position"] == camera["position"]
                         assert perf["starting_setup"]["camera_target"] == camera["target"]

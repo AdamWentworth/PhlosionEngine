@@ -11,7 +11,8 @@ file(MAKE_DIRECTORY "${TEST_ROOT}")
 set(report "${TEST_ROOT}/recordings/game report.json")
 set(unfinished "${TEST_ROOT}/unfinished.json")
 set(cancelled "${TEST_ROOT}/cancelled.json")
-file(REMOVE "${report}" "${unfinished}" "${cancelled}")
+set(transition "${TEST_ROOT}/recordings/scene transition.json")
+file(REMOVE "${report}" "${unfinished}" "${cancelled}" "${transition}")
 set(arguments "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}"
     "--state-directory=${TEST_ROOT}/state" --fixed-delta=0.001)
 
@@ -41,6 +42,15 @@ string(JSON p99 GET "${data}" frame p99_ms)
 string(JSON worst GET "${data}" frame max_ms)
 string(JSON gpu_samples GET "${data}" gpu samples)
 string(JSON camera LENGTH "${data}" starting_setup camera_position)
+string(JSON startup_ms GET "${data}" startup first_present elapsed_ms)
+string(JSON startup_view GET "${data}" startup first_present view)
+string(JSON startup_scene GET "${data}" startup first_present scene)
+string(JSON catalog_ms GET "${data}" startup content_catalog discovery_ms)
+string(JSON catalog_total GET "${data}" startup content_catalog total_assets)
+if (startup_ms LESS_EQUAL 0 OR NOT startup_view STREQUAL "Game" OR NOT startup_scene STREQUAL "fixture/scene" OR
+    catalog_ms LESS 0 OR catalog_total LESS 1)
+    message(FATAL_ERROR "The recording omitted the first viewport frame or catalog timing. See ${report}")
+endif()
 if (NOT schema STREQUAL "phlosion-performance-recording-v1" OR NOT host STREQUAL "qt" OR
     NOT backend STREQUAL API OR NOT view STREQUAL "Game" OR NOT scenario STREQUAL "fixture/marker-playback" OR
     NOT warmup EQUAL 0.04 OR duration LESS 0.15 OR NOT samples EQUAL frame_count OR
@@ -65,4 +75,23 @@ execute_process(
 if (NOT result STREQUAL "1" OR EXISTS "${cancelled}" OR
     NOT errors MATCHES "viewport context changed")
     message(FATAL_ERROR "Scene switching did not discard the recording (${result}).\n${errors}")
+endif()
+
+execute_process(
+    COMMAND ${arguments} --frames=120 --open-scene-at=8:fixture/alternate
+        --record-performance-at=12 --record-performance-seconds=0.15 --record-performance-warmup-seconds=0.04
+        "--performance-output=${transition}"
+    TIMEOUT "${recording_timeout}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+file(WRITE "${TEST_ROOT}/transition.log" "${output}\n${errors}")
+if (NOT result STREQUAL "0" OR NOT EXISTS "${transition}")
+    message(FATAL_ERROR "Recording after a scene transition failed (${result}). See ${TEST_ROOT}/transition.log")
+endif()
+file(READ "${transition}" data)
+string(JSON startup_scene GET "${data}" startup first_present scene)
+string(JSON active_scene GET "${data}" context scene)
+string(JSON opened_scene GET "${data}" last_scene_open scene)
+string(JSON scene_ms GET "${data}" last_scene_open first_present_ms)
+if (NOT startup_scene STREQUAL "fixture/scene" OR NOT active_scene STREQUAL "fixture/alternate" OR
+    NOT opened_scene STREQUAL active_scene OR scene_ms LESS_EQUAL 0)
+    message(FATAL_ERROR "The recording lost its startup context or most recent scene change. See ${transition}")
 endif()

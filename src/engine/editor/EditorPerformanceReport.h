@@ -18,6 +18,9 @@ struct PerformanceReport {
     std::vector<EditorPerformanceSample> frames;
     std::array<PerformanceMetric, static_cast<std::size_t>(PerformanceChannel::Count)> summaries;
     double seconds = 0;
+    std::optional<double> firstPresentMs;
+    std::optional<double> catalogDiscoveryMs;
+    std::optional<double> catalogPublishMs;
 };
 
 std::optional<double> performanceTiming(const EditorPerformanceSample& sample, PerformanceChannel channel);

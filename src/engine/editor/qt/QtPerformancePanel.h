@@ -3,6 +3,7 @@
 #include "engine/editor/EditorPerformanceRecording.h"
 
 #include <QJsonObject>
+#include <QPointer>
 #include <QSize>
 #include <QWidget>
 
@@ -10,6 +11,7 @@
 
 class Camera3D;
 class QAction;
+class QDockWidget;
 class QLabel;
 class QPushButton;
 
@@ -53,6 +55,7 @@ public:
 
     bool wantsFrame() const;
     bool wantsRecordingContext(int frame) const;
+    void setAssetBrowser(QDockWidget& browser);
     void setStartupTimings(const StartupTimings& timings);
     void setSceneOpenTimings(const SceneOpenTimings& timings);
     void observe(const EditorPerformanceSample& sample, const PerformanceContext* context,
@@ -74,6 +77,9 @@ private:
     std::optional<PerformanceRequest> request_;
     std::optional<PerformanceContext> recordingContext_;
     QJsonObject startingSetup_;
+    QJsonObject startupReport_;
+    QJsonObject sceneOpenReport_;
+    QPointer<QDockWidget> assetBrowser_;
     EditorPerformanceWindow live_;
     EditorPerformanceRecording recording_;
     QString automationError_;

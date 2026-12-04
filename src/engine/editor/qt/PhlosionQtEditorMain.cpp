@@ -3703,6 +3703,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         project.describeAssetBrowser, project.assetBrowserSources,
         launch.interactive() && !launch.assetPreview ? qt::AssetCatalogStartup::Background : qt::AssetCatalogStartup::Synchronous);
     sceneWindow->bindAssetBrowser(*assets);
+    performancePanel->setAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);
         auto match = std::ranges::find(catalog, request->asset, &WorkspaceAsset::id);

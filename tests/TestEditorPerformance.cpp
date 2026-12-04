@@ -88,8 +88,20 @@ bool test_editor_performance_contract(std::string& error) {
             std::abs(captured.seconds - .055) > 1e-9 ||
             captured.summaries[static_cast<std::size_t>(PerformanceChannel::Frame)].p95Ms != 45 ||
             captured.summaries[static_cast<std::size_t>(PerformanceChannel::Gpu)].samples != 1 ||
-            performanceTiming(captured.frames[0], PerformanceChannel::Gpu)) {
+            performanceTiming(captured.frames[0], PerformanceChannel::Gpu) || captured.firstPresentMs ||
+            captured.catalogDiscoveryMs || captured.catalogPublishMs) {
             error = "Recording comparison must derive timings from frame data and preserve unavailable GPU samples.";
+            return false;
+        }
+        report["startup"] = {{"first_present", {{"elapsed_ms", 1250}}},
+            {"content_catalog", {{"discovery_ms", 225.5}, {"publish_ms", 4}}}};
+        if (!write()) {
+            error = "Could not write the startup recording fixture.";
+            return false;
+        }
+        const auto startup = readPerformanceReport(path);
+        if (startup.firstPresentMs != 1250 || startup.catalogDiscoveryMs != 225.5 || startup.catalogPublishMs != 4) {
+            error = "Recording comparison must preserve first-present and catalog timing.";
             return false;
         }
     } catch (const std::exception& exception) {
