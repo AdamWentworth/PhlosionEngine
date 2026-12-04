@@ -485,6 +485,12 @@ public:
         object_->setTextFormat(Qt::PlainText);
         object_->setWordWrap(true);
         form_->addRow(object_);
+        browseAsset_ = new QPushButton(QStringLiteral("Browse Source Asset"), this);
+        form_->addRow(browseAsset_);
+        readOnlyReason_ = new QLabel(this);
+        readOnlyReason_->setTextFormat(Qt::PlainText);
+        readOnlyReason_->setWordWrap(true);
+        form_->addRow(readOnlyReason_);
         name_ = new QLineEdit(this);
         name_->setAccessibleName(QStringLiteral("Object name"));
         name_->setToolTip(QStringLiteral("Press Enter to save the object name."));
@@ -524,6 +530,7 @@ public:
 
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
     QPushButton* resetButton() const { return reset_; }
+    QPushButton* browseAssetButton() const { return browseAsset_; }
     QLineEdit* nameField() const { return name_; }
     QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
@@ -536,6 +543,10 @@ public:
         const bool canRename = (object.capabilities & EditorProjectLayoutRename) != 0;
         object_->setVisible(!canRename);
         object_->setText(label);
+        form_->setRowVisible(browseAsset_, !multiple && object.prefabAssetId && *object.prefabAssetId);
+        const bool showReason = !multiple && object.stableId && !object.capabilities && object.reason && *object.reason;
+        form_->setRowVisible(readOnlyReason_, showReason);
+        readOnlyReason_->setText(showReason ? QString::fromUtf8(object.reason) : QString{});
         form_->setRowVisible(name_, canRename);
         name_->setText(canRename ? label : QString{});
         const bool canReparent = (object.capabilities & EditorProjectLayoutReparent) != 0;
@@ -573,6 +584,8 @@ private:
     QLineEdit* folder_ = nullptr;
     QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
+    QPushButton* browseAsset_ = nullptr;
+    QLabel* readOnlyReason_ = nullptr;
     std::array<QLabel*, kTransformChannels.size()> headings_{};
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
@@ -893,11 +906,27 @@ public:
                 remove_->trigger();
             }
         });
+        auto* frameKey = new QShortcut(QKeySequence(Qt::Key_F), &tree);
+        frameKey->setContext(Qt::WidgetShortcut);
+        connect(frameKey, &QShortcut::activated, this, &SceneViewport::frameSelection);
+        tree.setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(&tree, &QTreeWidget::customContextMenuRequested, this, [this, &tree](const QPoint& at) {
+            auto* row = tree.itemAt(at);
+            if (!row || row->data(0, Qt::UserRole).toByteArray().isEmpty()) return;
+            if (!row->isSelected()) tree.setCurrentItem(row);
+            QMenu menu(&tree);
+            auto* frame = menu.addAction(QStringLiteral("Frame Selection"));
+            frame->setEnabled(editingScene() && selectionBounds().has_value());
+            connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
+            if (browseSource_ && browseSource_->isEnabled()) menu.addAction(browseSource_);
+            menu.exec(tree.viewport()->mapToGlobal(at));
+        });
     }
 
     void bindInspector(SceneObjectInspector& inspector) {
         inspector_ = &inspector;
         connect(inspector.resetButton(), &QPushButton::clicked, this, &SceneViewport::resetTransform);
+        connect(inspector.browseAssetButton(), &QPushButton::clicked, this, &SceneViewport::browseSelectedAsset);
         connect(inspector.nameField(), &QLineEdit::returnPressed, this, &SceneViewport::renameSelectedObject);
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
@@ -913,19 +942,21 @@ public:
     }
 
     void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
-                           QAction& reviewPlan, QAction& reviewPlacement) {
+                           QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
         duplicate_ = &duplicate;
         remove_ = &remove;
         translateSelection_ = &translateSelection;
         arrangeSelection_ = &arrangeSelection;
         reviewPlan_ = &reviewPlan;
         reviewPlacement_ = &reviewPlacement;
+        browseSource_ = &browseSource;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
         connect(&translateSelection, &QAction::triggered, this, [this] { editSelectedPositions(false); });
         connect(&arrangeSelection, &QAction::triggered, this, [this] { editSelectedPositions(true); });
         connect(&reviewPlan, &QAction::triggered, this, &SceneViewport::reviewTransformPlan);
         connect(&reviewPlacement, &QAction::triggered, this, &SceneViewport::reviewAssetPlacement);
+        connect(&browseSource, &QAction::triggered, this, &SceneViewport::browseSelectedAsset);
         refreshPlacementControls();
     }
 
@@ -976,7 +1007,28 @@ public:
 
     void bindAssetBrowser(QDockWidget& browser) {
         assets_ = &browser;
-        qt::setAssetPlacementEnabled(browser, !game_.active());
+        refreshPlacementControls();
+    }
+
+    void selectAssetInstances(std::string_view assetId) {
+        if (game_.active() || !hierarchy_) return;
+        QList<QByteArray> ids;
+        for (std::size_t index = 0; index < runtime_.layoutObjectCount(); ++index) {
+            const auto object = runtime_.layoutObject(index);
+            if (object.stableId && (object.viewportMask & EditorProjectLayoutViewportScene)
+                && object.prefabAssetId && assetId == object.prefabAssetId) ids.emplaceBack(object.stableId);
+        }
+        if (ids.isEmpty()) {
+            showMessage(QStringLiteral("This asset has no instances in the active scene."), 3500);
+            return;
+        }
+        showScene();
+        refreshHierarchy(ids, true);
+        if (auto* dock = qobject_cast<QDockWidget*>(hierarchy_->parentWidget())) {
+            dock->show();
+            dock->raise();
+        }
+        hierarchy_->tree().setFocus();
     }
 
     void bindAssetPreview(QStackedWidget& stack, qt::AssetPreview& panel) {
@@ -2540,6 +2592,15 @@ private:
         }
     }
 
+    void browseSelectedAsset() {
+        const auto object = selectedObject();
+        if (editingScene() && assets_ && object.prefabAssetId) {
+            if (!qt::revealAssetInBrowser(*assets_, object.prefabAssetId)) {
+                showMessage(QStringLiteral("The source asset is unavailable in this project."), 3500);
+            }
+        }
+    }
+
     void refreshPlacementControls() {
         const bool editing = editingScene();
         if (assets_) {
@@ -2553,6 +2614,8 @@ private:
             redo_->setEnabled(editing && runtime_.canRedoSceneEdit());
         }
         const auto object = selectedObject();
+        const bool canBrowse = editing && assets_ && object.prefabAssetId && *object.prefabAssetId;
+        if (browseSource_) browseSource_->setEnabled(canBrowse);
         if (duplicate_ && remove_) {
             duplicate_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDuplicate));
             remove_->setText(selectedIds_.size() > 1 ? QStringLiteral("De&lete %1 Selected Objects").arg(selectedIds_.size())
@@ -2580,6 +2643,7 @@ private:
         if (inspector_) {
             inspector_->setEnabled(editing);
             inspector_->showObject(object, selectedIds_.size(), selectionEnabledState());
+            inspector_->browseAssetButton()->setEnabled(canBrowse);
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
@@ -3176,6 +3240,7 @@ private:
     QPointer<QAction> arrangeSelection_;
     QPointer<QAction> reviewPlan_;
     QPointer<QAction> reviewPlacement_;
+    QPointer<QAction> browseSource_;
     QPointer<QMenu> sceneCameraMenu_;
     QPointer<QMenu> selectionSetsMenu_;
     QPointer<QAction> saveSelectionSet_;
@@ -3339,6 +3404,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
     auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
     auto* reviewPlacement = edit->addAction(QStringLiteral("Review Asset &Placement…"));
+    auto* browseSource = edit->addAction(QStringLiteral("&Browse Source Asset"));
+    browseSource->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
     auto* status = new QLabel(QStringLiteral("Starting Scene viewport…"));
     auto* statusBar = window.statusBar();
     statusBar->addPermanentWidget(status);
@@ -3392,7 +3459,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement);
+    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview);
@@ -3404,7 +3471,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     layout->addWidget(viewport, 1);
     auto* assets = qt::addAssetBrowser(window, runtime, descriptor, project.path.parent_path(),
         [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->previewAsset(asset); },
-        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement);
+        [sceneWindow](const WorkspaceAsset& asset) { sceneWindow->placeAsset(asset); }, viewportPlacement,
+        [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); });
     sceneWindow->bindAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {
         const auto catalog = qt::assetBrowserAssets(*assets);

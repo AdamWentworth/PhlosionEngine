@@ -210,9 +210,11 @@ class AssetBrowser final : public QWidget {
 public:
     AssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime, const ProjectDescriptor& descriptor,
                  std::filesystem::path projectRoot, std::function<void(const WorkspaceAsset&)> preview,
-                 std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement, QWidget* parent)
+                 std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
+                 std::function<void(std::string_view)> selectInstances, QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
-          preview_(std::move(preview)), place_(std::move(place)), viewportPlacement_(viewportPlacement),
+          preview_(std::move(preview)), place_(std::move(place)), selectInstances_(std::move(selectInstances)),
+          viewportPlacement_(viewportPlacement),
           presentation_(window.contentBrowserLayout()) {
         auto* layout = new QVBoxLayout(this);
         layout->setSpacing(6);
@@ -524,6 +526,22 @@ public:
 
     std::span<const WorkspaceAsset> assets() const { return assets_; }
 
+    bool reveal(std::string_view id) {
+        const auto asset = std::ranges::find(assets_, id, &WorkspaceAsset::id);
+        if (asset == assets_.end()) return false;
+        const auto path = QString::fromUtf8(assetBrowserFolder(*asset, grouping()));
+        if (!folderItems_.contains(path)) return false;
+        clearAssetFilters();
+        const QSignalBlocker block(search_);
+        search_->clear();
+        openFolder(path);
+        showFilteredAssets(id);
+        auto* view = static_cast<QAbstractItemView*>(views_->currentWidget());
+        if (view->currentIndex().isValid()) view->scrollTo(view->currentIndex());
+        view->setFocus();
+        return currentAssetId() == id;
+    }
+
 private:
     const WorkspaceAsset* assetFor(const QTreeWidgetItem* item) const {
         const auto value = item ? item->data(0, kAssetIndexRole) : QVariant{};
@@ -751,18 +769,14 @@ private:
         const auto* asset = assetFor(index);
         if (!asset) return;
         const auto id = asset->id;
-        const auto path = QString::fromUtf8(assetBrowserFolder(*asset, grouping()));
         auto* reveal = actions.addAction(QStringLiteral("Show in Folder"));
+        auto* instances = selectInstances_ ? actions.addAction(QStringLiteral("Select Scene Instances")) : nullptr;
+        if (instances) instances->setEnabled(placementEnabled_);
         auto* copy = actions.addAction(QStringLiteral("Copy Asset ID"));
         auto* picked = actions.exec(global);
         if (picked == copy) QApplication::clipboard()->setText(QString::fromStdString(id));
-        if (picked == reveal && folderItems_.contains(path)) {
-            clearAssetFilters();
-            const QSignalBlocker block(search_);
-            search_->clear();
-            openFolder(path);
-            showFilteredAssets(id);
-        }
+        if (picked == reveal) this->reveal(id);
+        if (instances && picked == instances) selectInstances_(id);
     }
 
     std::string currentAssetId() const {
@@ -937,6 +951,7 @@ private:
     std::filesystem::path projectRoot_;
     std::function<void(const WorkspaceAsset&)> preview_;
     std::function<void(const WorkspaceAsset&)> place_;
+    std::function<void(std::string_view)> selectInstances_;
     bool viewportPlacement_;
     ContentBrowserLayout presentation_;
     std::vector<WorkspaceAsset> assets_;
@@ -988,11 +1003,12 @@ private:
 QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime& runtime,
                              const ProjectDescriptor& descriptor, const std::filesystem::path& projectRoot,
                              std::function<void(const WorkspaceAsset&)> preview,
-                             std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement) {
+                             std::function<void(const WorkspaceAsset&)> place, bool viewportPlacement,
+                             std::function<void(std::string_view)> selectInstances) {
     auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
-                                     viewportPlacement, dock));
+                                     viewportPlacement, std::move(selectInstances), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
@@ -1012,6 +1028,14 @@ void setAssetPlacementEnabled(QDockWidget& dock, bool enabled) {
 
 std::span<const WorkspaceAsset> assetBrowserAssets(const QDockWidget& dock) {
     return static_cast<const AssetBrowser*>(dock.widget())->assets();
+}
+
+bool revealAssetInBrowser(QDockWidget& dock, std::string_view id) {
+    const auto& browser = *static_cast<const AssetBrowser*>(dock.widget());
+    if (std::ranges::find(browser.assets(), id, &WorkspaceAsset::id) == browser.assets().end()) return false;
+    dock.show();
+    dock.raise();
+    return static_cast<AssetBrowser*>(dock.widget())->reveal(id);
 }
 
 } // namespace engine::editor::qt

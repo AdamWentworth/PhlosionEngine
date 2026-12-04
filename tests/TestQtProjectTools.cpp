@@ -670,7 +670,14 @@ bool assetBrowser() {
         return false;
     }
     results->setCurrentItem(results->topLevelItem(0));
-    return inspectFile().contains(QStringLiteral("Cooked file inspection failed"));
+    if (!inspectFile().contains(QStringLiteral("Cooked file inspection failed"))) return false;
+    favoritesOnly->setChecked(true);
+    dock->hide();
+    if (qt::revealAssetInBrowser(*dock, "unknown") || !dock->isHidden() ||
+        !qt::revealAssetInBrowser(*dock, "fixture/marker") || dock->isHidden()) return false;
+    return search->text().isEmpty() && !favoritesOnly->isChecked() &&
+        folders->currentItem()->text(0) == QStringLiteral("Runtime") &&
+        tiles->currentIndex().data().toString() == QStringLiteral("Runtime Marker") && list->isChecked();
 }
 
 bool commands() {

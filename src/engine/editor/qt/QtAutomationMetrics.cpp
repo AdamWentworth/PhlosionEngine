@@ -58,8 +58,12 @@ nlohmann::json describeProject(const AutomationMetricsContext& context) {
     for (std::size_t index = 0; index < context.runtime.layoutObjectCount(); ++index) {
         const auto object = context.runtime.layoutObject(index);
         if (object.stableId && object.displayName) {
-            layout.push_back({{"id", object.stableId}, {"capabilities", object.capabilities},
-                              {"viewport_mask", object.viewportMask}, {"viewport_visible", object.viewportVisible}});
+            json entry{{"id", object.stableId}, {"capabilities", object.capabilities},
+                       {"viewport_mask", object.viewportMask}, {"viewport_visible", object.viewportVisible}};
+            if (object.prefabAssetId && *object.prefabAssetId) {
+                entry["prefab_asset_id"] = object.prefabAssetId;
+            }
+            layout.push_back(std::move(entry));
         }
     }
     return project;

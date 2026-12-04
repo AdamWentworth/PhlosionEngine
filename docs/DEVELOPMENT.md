@@ -253,7 +253,9 @@ Folder moves use scene undo and redo and preserve the object's transform.
 Ctrl-click objects in Scene or Hierarchy to toggle selection. Shift-click
 in Hierarchy selects a range. Filtering keeps the selection, and the
 Inspector shows how many objects are selected. Use **Frame** or **F** in
-Scene to frame the group. With fixture marker copies selected, choose
+Scene or Hierarchy to frame the group. For an object with a source asset, use
+**Browse Source Asset** in the Inspector or Hierarchy context menu, or press
+Ctrl+B, to find its catalog entry. With fixture marker copies selected, choose
 **Delete Selected Objects** or press **Delete** in Scene or Hierarchy.
 One undo restores the whole group.
 
@@ -321,6 +323,8 @@ Use **Favorite** to keep a frequently used asset in the project's local list.
 **Favorites only** combines with the other Content Browser filters. Right-click
 an asset and choose **Show in Folder** to jump to it from a search, or choose
 **Copy Asset ID** to reuse its exact catalog ID in a scene plan or preview command.
+**Select Scene Instances** reveals and selects all objects in the open scene
+that use that asset.
 
 Right-drag to orbit the asset. Middle-drag or Shift-right-drag pans, and
 scrolling zooms. With the viewport focused, the arrow keys orbit and

@@ -160,6 +160,13 @@ bool multiSelection() {
         return false;
     }
     hierarchy.selectObject("prop-torch", true);
+    hierarchy.selectObject("prop-lamp");
+    filter->setText(QStringLiteral("lamp"));
+    if (hierarchy.refresh(both, true) != both || !filter->text().isEmpty()
+        || torch->isHidden() || !torch->parent()->isExpanded() || hierarchy.selectedObjectIds() != both) {
+        std::cerr << "Revealing instances must show every selected row, including those outside the current filter.\n";
+        return false;
+    }
     runtime.objects.erase(runtime.objects.begin() + 1);
     const QList<QByteArray> survivor{"prop-torch"};
     if (hierarchy.refresh(both) != survivor || hierarchy.selectedObjectIds() != survivor) {

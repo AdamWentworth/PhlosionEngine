@@ -181,7 +181,7 @@ QList<QByteArray> SceneHierarchy::refresh(const QList<QByteArray>& selectedIds, 
         }
     }
     if (active && reveal) {
-        revealItem(*active);
+        for (const auto& id : remaining) revealItem(*objects_.value(id));
     }
     tree_->setCurrentItem(active, 0, QItemSelectionModel::NoUpdate);
     tree_->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);

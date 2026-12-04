@@ -142,6 +142,7 @@ json layoutObjects(const IEditorProjectRuntime& runtime) {
         entry["type"] = object.typeName ? object.typeName : "";
         entry["category"] = object.categoryPath ? object.categoryPath : "";
         entry["coordinate_system"] = object.coordinateSystem ? object.coordinateSystem : "";
+        if (object.prefabAssetId && *object.prefabAssetId) entry["prefab_asset_id"] = object.prefabAssetId;
         const std::array translationAxes{
             editorProjectLayoutCanTranslateAxis(object.capabilities, 0),
             editorProjectLayoutCanTranslateAxis(object.capabilities, 1),
