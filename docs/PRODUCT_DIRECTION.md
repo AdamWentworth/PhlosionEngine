@@ -167,8 +167,9 @@ folder for each project. On ADAM-PC, the relocated Windows runtime rendered
 the saved station, the party summary, the trainer battle, and the Bite damage
 effect on D3D12 and Vulkan. Restricting native assets to the encounter's cast
 and its verified textures reduced the package from 1,160 MiB to 923 MiB.
-The Linux review also launched the relocated station with software Vulkan on
-Ubuntu 24.04 WSL. Its runtime loaded with the source and build folders hidden.
+The same Qt workflow published the Linux review on Ubuntu 24.04 WSL. The
+relocated runtime rendered the saved field and entered the trainer battle on
+software Vulkan with the source and build folders hidden.
 
 The terminal `PhlosionSceneEdit` tool uses the same transform and asset
 catalog contracts as Qt. It can list scene objects, prepare guarded edits, and
