@@ -1078,6 +1078,27 @@ bool projectSetup() {
         return false;
     }
     projectFile.close();
+    QString setupError;
+    QString setupDetails;
+    QTimer inspect;
+    QObject::connect(&inspect, &QTimer::timeout, &parent, [&] {
+        if (auto* error = parent.findChild<QMessageBox*>()) {
+            setupError = error->informativeText();
+            setupDetails = error->detailedText();
+            error->accept();
+        }
+    });
+    const auto runSetup = [&] {
+        setupError.clear();
+        setupDetails.clear();
+        inspect.start(10);
+        const auto result = qt::launchProjectSetup(&parent, descriptor, paths);
+        inspect.stop();
+        return result;
+    };
+    const auto reportedScriptFailure = [&] {
+        return setupError.contains(QStringLiteral("code 7")) && setupDetails.contains(QStringLiteral("Fixture setup failed"));
+    };
     const auto writeLauncher = [&](const QByteArray& body) {
         QFile script(project.filePath(QStringLiteral("tools/Launch-QtEditor.ps1")));
         const QByteArray parameters = "param([string]$EditorExecutable, [string]$Configuration, "
@@ -1102,7 +1123,7 @@ bool projectSetup() {
     if (!writeShell("printf '%s\\n' \"$PWD\" \"$@\" > setup-result.txt\n") ||
         !QFile::copy(descriptor, alternate) ||
         qt::launchProjectSetup(&parent, alternate, paths) != qt::ProjectSetupResult::Unavailable ||
-        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+        runSetup() != qt::ProjectSetupResult::Launched) {
         return false;
     }
     QFile report(project.filePath(QStringLiteral("setup-result.txt")));
@@ -1117,17 +1138,7 @@ bool projectSetup() {
         !writeShell("printf 'Fixture setup failed\\n' >&2\nexit 7\n")) {
         return false;
     }
-    bool explained = false;
-    QTimer inspect;
-    QObject::connect(&inspect, &QTimer::timeout, &parent, [&] {
-        if (auto* error = parent.findChild<QMessageBox*>()) {
-            explained = error->informativeText().contains(QStringLiteral("code 7")) &&
-                error->detailedText().contains(QStringLiteral("Fixture setup failed"));
-            error->accept();
-        }
-    });
-    inspect.start(10);
-    return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
+    return runSetup() == qt::ProjectSetupResult::Failed && reportedScriptFailure();
 #elif !defined(_WIN32)
     return writeLauncher("exit 7\n") &&
         qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Unavailable;
@@ -1151,15 +1162,32 @@ bool projectSetup() {
             state=$StateDirectory; projects=$ProjectsDirectory; directory=(Get-Location).Path
         }
         [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'setup-result.json'), ($result | ConvertTo-Json))
-)") || qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+)")) {
         return false;
     }
     QFile report(project.filePath(QStringLiteral("setup-result.json")));
-    if (!report.open(QIODevice::ReadOnly)) {
+    const auto legacyResult = project.filePath(QStringLiteral("legacy-result.txt"));
+    const auto initial = runSetup();
+    const auto blockedByPolicy = [&] {
+        const bool securityError = setupDetails.contains(QStringLiteral("PSSecurityException")) ||
+            setupDetails.contains(QStringLiteral("SecurityError"));
+        return securityError && setupDetails.contains(QStringLiteral("UnauthorizedAccess"));
+    };
+    if (initial == qt::ProjectSetupResult::Failed && blockedByPolicy()) {
+        // Restricted and signed-script policies can block unsigned fixture scripts.
+        // Both launchers must report the policy error and leave the project closed.
+        if (report.exists() || QFileInfo::exists(legacyResult) ||
+            !QFile::remove(project.filePath(QStringLiteral("tools/Launch-QtEditor.ps1")))) return false;
+        const bool rejected = runSetup() == qt::ProjectSetupResult::Failed && blockedByPolicy() &&
+            !QFileInfo::exists(legacyResult);
+        if (rejected) std::cout << "Qt reported the Windows script policy for both project launchers.\n";
+        return rejected;
+    }
+    if (initial != qt::ProjectSetupResult::Launched || !report.open(QIODevice::ReadOnly)) {
+        std::cerr << setupError.toStdString() << '\n' << setupDetails.toStdString() << '\n';
         return false;
     }
     const auto values = QJsonDocument::fromJson(report.readAll()).object();
-    const auto legacyResult = project.filePath(QStringLiteral("legacy-result.txt"));
     if (values.value(QStringLiteral("editor")).toString() != QCoreApplication::applicationFilePath() ||
         values.value(QStringLiteral("config")).toString() != QStringLiteral(PHLOSION_EDITOR_BUILD_CONFIGURATION) ||
         values.value(QStringLiteral("state")).toString() != paths.stateDirectory ||
@@ -1171,19 +1199,9 @@ bool projectSetup() {
     if (!writeLauncher("Write-Output 'Fixture setup failed'\r\nexit 7\r\n")) {
         return false;
     }
-    bool explained = false;
-    QTimer inspect;
-    QObject::connect(&inspect, &QTimer::timeout, &parent, [&] {
-        if (auto* error = parent.findChild<QMessageBox*>()) {
-            explained = error->informativeText().contains(QStringLiteral("code 7")) &&
-                error->detailedText().contains(QStringLiteral("Fixture setup failed"));
-            error->accept();
-        }
-    });
-    inspect.start(10);
-    if (qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Failed || !explained ||
+    if (runSetup() != qt::ProjectSetupResult::Failed || !reportedScriptFailure() ||
         QFileInfo::exists(legacyResult) || !QFile::remove(project.filePath(QStringLiteral("tools/Launch-QtEditor.ps1"))) ||
-        qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched) {
+        runSetup() != qt::ProjectSetupResult::Launched) {
         return false;
     }
     QFile legacy(legacyResult);
@@ -1193,15 +1211,14 @@ bool projectSetup() {
     legacy.close();
     if (!QFile::remove(legacyResult) || !writeLegacyLauncher(R"(
         [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'legacy-result.txt'), 'plain')
-)") || qt::launchProjectSetup(&parent, descriptor, paths) != qt::ProjectSetupResult::Launched ||
+)") || runSetup() != qt::ProjectSetupResult::Launched ||
         !legacy.open(QIODevice::ReadOnly) || legacy.readAll() != "plain") {
         return false;
     }
-    explained = false;
     if (!writeLegacyLauncher("Write-Output 'Fixture setup failed'\r\nexit 7\r\n")) {
         return false;
     }
-    return qt::launchProjectSetup(&parent, descriptor, paths) == qt::ProjectSetupResult::Failed && explained;
+    return runSetup() == qt::ProjectSetupResult::Failed && reportedScriptFailure();
 #endif
 }
 
