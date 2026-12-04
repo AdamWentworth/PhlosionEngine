@@ -1,4 +1,5 @@
 #include "QtPerformancePanel.h"
+#include "QtGamePreview.h"
 #include "QtAssetBrowser.h"
 
 #include <QDockWidget>
@@ -70,6 +71,14 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     sceneOpen_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     sceneOpen_->hide();
     layout->addWidget(sceneOpen_);
+    gamePreparation_ = new QLabel(this);
+    gamePreparation_->setAccessibleName(QStringLiteral("Last Game preparation timings"));
+    gamePreparation_->setTextFormat(Qt::PlainText);
+    gamePreparation_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    gamePreparation_->setWordWrap(true);
+    gamePreparation_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    gamePreparation_->hide();
+    layout->addWidget(gamePreparation_);
     record_ = new QPushButton(QStringLiteral("Record 30 Seconds"), this);
     record_->setMinimumWidth(record_->sizeHint().width());
     record_->setEnabled(!request_);
@@ -143,6 +152,24 @@ void PerformancePanel::setSceneOpenTimings(const SceneOpenTimings& timings) {
     sceneOpen_->setToolTip(stages);
     sceneOpen_->setAccessibleDescription(stages);
     sceneOpen_->show();
+}
+
+void PerformancePanel::setGamePreparation(QString scene, QString scenario, const GamePreparationTimings& timings) {
+    const auto total = timings.initializeMs.value_or(0.0) + timings.selectMs;
+    gamePreparationReport_ = {
+        {QStringLiteral("scene"), scene}, {QStringLiteral("scenario"), scenario},
+        {QStringLiteral("prepare_ms"), total}, {QStringLiteral("select_ms"), timings.selectMs},
+        {QStringLiteral("initialize_ms"), timings.initializeMs ? QJsonValue(*timings.initializeMs) : QJsonValue()}
+    };
+    gamePreparation_->setText(QStringLiteral("Game prepared in %1").arg(startupDuration(total)));
+    const auto initialization = timings.initializeMs
+        ? QStringLiteral("Initialize %1").arg(startupDuration(*timings.initializeMs))
+        : QStringLiteral("Reused the prepared Game preview");
+    const auto detail = QStringLiteral("%1 / %2\n%3\nSelect scenario %4")
+        .arg(scene, scenario, initialization, startupDuration(timings.selectMs));
+    gamePreparation_->setToolTip(detail);
+    gamePreparation_->setAccessibleDescription(detail);
+    gamePreparation_->show();
 }
 
 bool PerformancePanel::wantsFrame() const {
@@ -292,6 +319,7 @@ void PerformancePanel::finish() {
         report.insert(QStringLiteral("startup"), startup);
     }
     if (!sceneOpenReport_.isEmpty()) report.insert(QStringLiteral("last_scene_open"), sceneOpenReport_);
+    if (!gamePreparationReport_.isEmpty()) report.insert(QStringLiteral("last_game_preparation"), gamePreparationReport_);
     auto path = request_ ? request_->output : QString{};
     if (path.isEmpty()) {
         path = QDir(projectDirectory_).filePath(QStringLiteral(".phlosion/performance/recording-%1-%2.json")

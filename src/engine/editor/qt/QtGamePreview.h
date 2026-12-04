@@ -28,6 +28,11 @@ struct GameReplayReview {
     int frames = 0;
 };
 
+struct GamePreparationTimings {
+    std::optional<double> initializeMs;
+    double selectMs = 0.0;
+};
+
 class GamePreview {
 public:
     GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
@@ -61,6 +66,7 @@ public:
     double remainder() const;
     std::uint64_t fixedTicks() const { return fixedTicks_; }
     Camera3D& camera() { return camera_; }
+    const GamePreparationTimings& lastPreparation() const { return lastPreparation_; }
 
 private:
     enum class State { Stopped, Playing, Paused };
@@ -73,6 +79,7 @@ private:
     EditorGamePreviewClock clock_;
     Camera3D camera_{45.0f, 1.0f, 0.1f, 1'000.0f};
     State state_ = State::Stopped;
+    GamePreparationTimings lastPreparation_;
     int reviewFrames_ = 0;
     bool stepReplayFrame_ = false;
     bool needsSceneReloadBeforeLivePlay_ = false;

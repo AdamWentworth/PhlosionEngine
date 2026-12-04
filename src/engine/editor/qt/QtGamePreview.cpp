@@ -7,6 +7,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -83,7 +84,13 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
         error = "Reload the scene before returning to live Game input.";
         return false;
     }
+    using Clock = std::chrono::steady_clock;
+    const auto elapsedMs = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    GamePreparationTimings preparation;
     if (!initialized_ || !runtime_.gamePreviewReady()) {
+        const auto started = Clock::now();
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
         camera_.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
@@ -92,10 +99,14 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
         if (!initialized_) {
             return false;
         }
+        preparation.initializeMs = elapsedMs(started);
     }
+    const auto selecting = Clock::now();
     if (!runtime_.selectGamePreview(id, &error)) {
         return false;
     }
+    preparation.selectMs = elapsedMs(selecting);
+    lastPreparation_ = preparation;
     if (review) {
         sdlInput_->setReplay(std::move(review->input));
         reviewFrames_ = review->frames;

@@ -1619,6 +1619,9 @@ private:
             return false;
         }
         if (preparing) showMessage(QStringLiteral("Game preview ready."), 3000);
+        if (performance_) {
+            performance_->setGamePreparation(QString::fromStdString(sceneId_), QString::fromUtf8(id), game_.lastPreparation());
+        }
         closeAssetPreview();
         if (commands_) {
             qt::reloadProjectCommands(*commands_);

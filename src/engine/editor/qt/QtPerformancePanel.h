@@ -48,6 +48,8 @@ struct PerformanceContext {
     bool operator==(const PerformanceContext&) const = default;
 };
 
+struct GamePreparationTimings;
+
 class PerformancePanel final : public QWidget {
 public:
     PerformancePanel(QString projectId, QString projectDirectory,
@@ -58,6 +60,7 @@ public:
     void setAssetBrowser(QDockWidget& browser);
     void setStartupTimings(const StartupTimings& timings);
     void setSceneOpenTimings(const SceneOpenTimings& timings);
+    void setGamePreparation(QString scene, QString scenario, const GamePreparationTimings& timings);
     void observe(const EditorPerformanceSample& sample, const PerformanceContext* context,
                  const Camera3D& camera, const IEditorProjectRuntime& runtime);
     void cancelRecording(QString reason);
@@ -79,6 +82,7 @@ private:
     QJsonObject startingSetup_;
     QJsonObject startupReport_;
     QJsonObject sceneOpenReport_;
+    QJsonObject gamePreparationReport_;
     QPointer<QDockWidget> assetBrowser_;
     EditorPerformanceWindow live_;
     EditorPerformanceRecording recording_;
@@ -87,6 +91,7 @@ private:
     QLabel* statistics_ = nullptr;
     QLabel* startup_ = nullptr;
     QLabel* sceneOpen_ = nullptr;
+    QLabel* gamePreparation_ = nullptr;
     QLabel* recordingStatus_ = nullptr;
     QPushButton* record_ = nullptr;
     QAction* compare_ = nullptr;
