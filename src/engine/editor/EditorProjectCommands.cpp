@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -61,6 +62,45 @@ std::optional<std::vector<ProjectCommandField>> readActorFields(const IEditorPro
     const auto declaration = tools->details(&runtime, actorId);
     if (declaration.fieldCount > 32) return std::nullopt;
     return copyFields(declaration, false);
+}
+
+ActorFieldEditResult editActorField(IEditorProjectRuntime& runtime, const EditorSceneActorTools* tools,
+    const std::string& actorId, const std::string& fieldId, ActorFieldValue expected, ActorFieldValue value, bool apply) {
+    if (!tools || !tools->setDetail) throw std::runtime_error("This project does not support saving Inspector fields.");
+    const auto currentValue = [](const ProjectCommandField& field) -> ActorFieldValue {
+        if (field.kind == EditorProjectCommandFieldKind::Boolean) return field.defaultBoolean;
+        return field.defaultFloat;
+    };
+    const auto fields = readActorFields(runtime, tools, actorId.c_str());
+    if (!fields) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
+    const auto field = std::ranges::find(*fields, fieldId, &ProjectCommandField::id);
+    if (field == fields->end()) throw std::runtime_error("Unknown Inspector field " + fieldId + " on " + actorId + ".");
+    const auto before = currentValue(*field);
+    if (before.index() != expected.index() || before.index() != value.index()) {
+        throw std::runtime_error("The expected and new values must match the Inspector field type.");
+    }
+    if (before != expected) throw std::runtime_error("The Inspector field changed. Inspect it again before editing.");
+    EditorProjectCommandValue input{.id = fieldId.c_str()};
+    if (const auto* number = std::get_if<float>(&value)) {
+        if (!std::isfinite(*number) || *number < field->minimum || *number > field->maximum) {
+            throw std::runtime_error("The new value is outside the Inspector field range.");
+        }
+        input.floatValue = *number;
+    } else {
+        input.booleanValue = std::get<bool>(value);
+    }
+    if (!apply || before == value) return {before, value};
+
+    std::string error;
+    if (!tools->setDetail(&runtime, actorId.c_str(), input, &error)) {
+        throw std::runtime_error(error.empty() ? "The project rejected the Inspector field edit." : error);
+    }
+    const auto updated = readActorFields(runtime, tools, actorId.c_str());
+    if (updated) {
+        const auto match = std::ranges::find(*updated, fieldId, &ProjectCommandField::id);
+        if (match != updated->end() && match->kind == field->kind) return {before, currentValue(*match)};
+    }
+    return {before, std::nullopt};
 }
 
 } // namespace engine::editor

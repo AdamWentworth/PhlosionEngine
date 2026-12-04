@@ -541,6 +541,18 @@ public:
         return {.fields = actorFields_.data(), .fieldCount = actorFields_.size()};
     }
 
+    bool setActorDetail(const char* id, const EditorProjectCommandValue& value, std::string* error) {
+        const auto* marker = placement_.editable() && id ? placement_.find(id) : nullptr;
+        if (!marker || !value.id) return false;
+        auto next = marker->transform;
+        bool enabled = marker->enabled;
+        const std::string_view field(value.id);
+        if (field == "marker-enabled") enabled = value.booleanValue;
+        else if (field == "marker-scale-x") next.scale[0] = value.floatValue;
+        else return false;
+        return setLayoutObjectOverride({id, next.translation, next.rotationDegrees, next.scale, !enabled}, error);
+    }
+
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
         return placement_.preview(edit.stableId ? edit.stableId : "",
             {edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed, error);
@@ -787,7 +799,10 @@ PHLOSION_EDITOR_PROJECT_EXPORT const EditorSceneActorTools* phlosionEditorSceneA
     static const EditorSceneActorTools tools{
         [](const IEditorProjectRuntime* runtime, const char* id) {
             return static_cast<const FixtureEditorRuntime*>(runtime)->actorDetails(id);
-        }, nullptr, nullptr, nullptr};
+        },
+        [](IEditorProjectRuntime* runtime, const char* id, const EditorProjectCommandValue& value, std::string* error) {
+            return static_cast<FixtureEditorRuntime*>(runtime)->setActorDetail(id, value, error);
+        }, nullptr, nullptr};
     return &tools;
 }
 

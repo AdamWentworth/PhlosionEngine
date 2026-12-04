@@ -125,6 +125,32 @@ class EditPlan(BaseModel):
                 "scene_id": self.scene_id, "steps": steps}
 
 
+ActorFieldValue = StrictBool | Component
+
+
+class ActorFieldPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: ObjectId
+    scene_id: ObjectId
+    object_id: ObjectId
+    field_id: ObjectId
+    expected: ActorFieldValue
+    value: ActorFieldValue
+
+
+class ActorFieldReport(BaseModel):
+    object_id: ObjectId
+    field_id: ObjectId
+    saved: StrictBool
+    before: ActorFieldValue
+    after: ActorFieldValue | None
+
+
+class AppliedActorField(BaseModel):
+    edit: ActorFieldReport
+    reverse: ActorFieldPlan | None
+
+
 class AppliedTransforms(BaseModel):
     objects: dict[str, Transform]
     reverse: EditPlan
@@ -248,7 +274,7 @@ class SceneCommand:
             raise ToolError("The scene command returned an unexpected report for the project.")
         return report
 
-    def check_plan(self, plan: TransformPlan) -> None:
+    def check_plan(self, plan: TransformPlan | ActorFieldPlan) -> None:
         if (plan.project_id, plan.scene_id) != (self.project_id, self.scene_id):
             raise ToolError("The plan belongs to a different project or scene.")
 
@@ -261,6 +287,20 @@ class SceneCommand:
             if write:
                 arguments.append("--write")
             return self.run(*arguments)
+
+    def actor_field_report(self, plan: ActorFieldPlan, *, write: bool = False) -> ActorFieldReport:
+        self.check_plan(plan)
+        with TemporaryDirectory(prefix="phlosion-actor-field-") as directory:
+            source = Path(directory, "actor-field.json")
+            document = plan.model_dump(mode="json") | {"schema": "phlosion-actor-field-edit-v1"}
+            source.write_text(json.dumps(document), encoding="utf-8")
+            arguments = [f"--actor-field-plan={source}"]
+            if write:
+                arguments.append("--write")
+            report = ActorFieldReport.model_validate(self.run(*arguments)["actor_field_edit"])
+            if (report.object_id, report.field_id, report.saved) != (plan.object_id, plan.field_id, write):
+                raise ToolError("The Inspector edit returned a different object, field, or save status.")
+            return report
 
     def apply(self, plan: TransformPlan) -> AppliedTransforms:
         report = self.plan_report(plan, write=True)
@@ -481,6 +521,18 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return scene.run(f"--actor-details={object_id}")["actor_details"]
 
     @server.tool(annotations=read_only)
+    def prepare_actor_field_edit(object_id: ObjectId, field_id: ObjectId, value: ActorFieldValue) -> ActorFieldPlan:
+        """Read the saved value and validate a proposed Inspector field change without saving the scene."""
+        details = inspect_actor_details(object_id)
+        field = next((field for field in details["fields"] if field["id"] == field_id), None)
+        if field is None:
+            raise ToolError(f"Unknown Inspector field {field_id!r} on {object_id!r}.")
+        plan = ActorFieldPlan(project_id=scene.project_id, scene_id=scene.scene_id, object_id=object_id,
+                              field_id=field_id, expected=field["value"], value=value)
+        scene.actor_field_report(plan)
+        return plan
+
+    @server.tool(annotations=read_only)
     def list_assets(offset: Annotated[int, Field(ge=0)] = 0,
                     limit: Annotated[int, Field(ge=1, le=200)] = 50,
                     query: AssetSearch = "", category: AssetSearch = "",
@@ -651,6 +703,15 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         def apply_transforms(plan: TransformPlan) -> AppliedTransforms:
             """Save a prepared plan as one batch and return a guarded reverse plan."""
             return scene.apply(plan)
+
+        @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False, open_world_hint=False))
+        def apply_actor_field_edit(plan: ActorFieldPlan) -> AppliedActorField:
+            """Save one guarded Inspector field and return a reverse plan when the saved field remains available."""
+            edit = scene.actor_field_report(plan, write=True)
+            reverse = None
+            if edit.after is not None:
+                reverse = plan.model_copy(update={"expected": edit.after, "value": edit.before})
+            return AppliedActorField(edit=edit, reverse=reverse)
     return server
 
 
@@ -663,7 +724,7 @@ def main() -> None:
     parser.add_argument("--working-directory", type=Path, help="Native scene tool working directory.")
     parser.add_argument("--environment-file", type=Path, help="Project environment overrides for native tools as JSON.")
     parser.add_argument("--timeout", default=120.0, type=float, help="Native scene tool timeout in seconds.")
-    parser.add_argument("--allow-write", action="store_true", help="Expose the guarded scene save tool.")
+    parser.add_argument("--allow-write", action="store_true", help="Expose guarded scene save tools.")
     args = parser.parse_args()
     if not 0 < args.timeout <= 900:
         parser.error("--timeout must be between 0 and 900 seconds.")

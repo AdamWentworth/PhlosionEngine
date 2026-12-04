@@ -103,7 +103,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                  "--project", str(descriptor), "--scene", "fixture/scene", "--environment-file", str(project_environment)]
     read_tools = {"inspect_scene", "inspect_actor_details", "list_assets", "inspect_asset", "validate_cooked_assets",
                   "list_game_previews", "list_project_commands", "prepare_transforms", "prepare_arrangement",
-                  "prepare_asset_placement"}
+                  "prepare_asset_placement", "prepare_actor_field_edit"}
     environment = {"PHLOSION_FIXTURE_CASE": "not-an-authored-case", "PHLOSION_FIXTURE_LOGICAL_FRAME": "invalid"}
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
@@ -143,7 +143,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert [item["id"] for item in report["layout_objects"]] == ids
         assert all(item["coordinate_system"] and item["editable"]["translation"] for item in report["layout_objects"])
         marker = await call(client, "inspect_actor_details", {"object_id": "marker"})
-        assert marker["object_id"] == "marker"
+        assert marker["object_id"] == "marker" and marker["editable"]
         fields = {field["id"]: field for field in marker["fields"]}
         layout_marker = next(item for item in report["layout_objects"] if item["id"] == "marker")
         assert fields["marker-enabled"]["type"] == "boolean"
@@ -152,6 +152,19 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         assert fields["marker-scale-x"]["value"] == layout_marker["scale"][0]
         await rejects(client, "inspect_actor_details", {"object_id": "fixture/missing"}, "Unknown scene object")
 
+        enabled = fields["marker-enabled"]["value"]
+        old_scale = fields["marker-scale-x"]["value"]
+        visibility = await call(client, "prepare_actor_field_edit", {
+            "object_id": "marker", "field_id": "marker-enabled", "value": not enabled})
+        scale = await call(client, "prepare_actor_field_edit", {
+            "object_id": "marker", "field_id": "marker-scale-x", "value": old_scale + 0.5})
+        assert visibility["expected"] is enabled and visibility["value"] is (not enabled)
+        assert scale["expected"] == old_scale and scale["value"] == old_scale + 0.5
+        await rejects(client, "prepare_actor_field_edit", {"object_id": "marker", "field_id": "marker-scale-x",
+                      "value": False}, "must match")
+        await rejects(client, "prepare_actor_field_edit", {"object_id": "marker", "field_id": "marker-scale-x",
+                      "value": -1}, "outside the Inspector field range")
+        assert authored.read_bytes() == original
         valid = await call(client, "validate_cooked_assets")
         assert valid["valid"] and valid["total_issues"] == 0
         content = root / "content"
@@ -305,7 +318,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
     async with Client(writer, read_timeout_seconds=125, mode="legacy") as client:
         assert client.protocol_version.startswith("2025-")
         tools = (await client.list_tools()).tools
-        writer_tools = {"apply_transforms"}
+        writer_tools = {"apply_transforms", "apply_actor_field_edit"}
         if qt_editor is not None:
             writer_tools.add("save_viewport_performance")
         assert {tool.name for tool in tools} == read_tools | writer_tools
@@ -322,6 +335,21 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             assert len(report["frames"]) == summary["frame"]["samples"] > 0
             assert report["frames"][summary["slowest_frames"][0]["sample_index"]]["frame_ms"] == summary["frame"]["max_ms"]
             assert report["starting_setup"]["camera_position"] == camera["position"]
+            assert authored.read_bytes() == original
+        for field_plan in (visibility, scale):
+            await rejects(client, "apply_actor_field_edit", {"plan": field_plan | {"project_id": "different"}},
+                          "different project or scene")
+            updated = await call(client, "apply_actor_field_edit", {"plan": field_plan})
+            assert updated["edit"]["saved"] and updated["edit"]["before"] == field_plan["expected"]
+            assert updated["edit"]["after"] == field_plan["value"] and updated["reverse"] is not None
+            modified = authored.read_bytes()
+            assert modified != original
+            if field_plan["field_id"] == "marker-enabled":
+                for renderer, image in baseline.items():
+                    assert await viewport(client, renderer) != image
+            await rejects(client, "apply_actor_field_edit", {"plan": field_plan}, "Inspector field changed")
+            assert authored.read_bytes() == modified
+            await call(client, "apply_actor_field_edit", {"plan": updated["reverse"]})
             assert authored.read_bytes() == original
         wrong_scene = copy.deepcopy(plan)
         wrong_scene["scene_id"] = "fixture/alternate"
@@ -398,7 +426,8 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == read_tools - {"capture_cooked_scene"}
 
-    print("Verified stdio discovery, scene and actor inspection, cooked asset validation, guarded save, stale rejection and reverse save.")
+    print("Verified stdio discovery, scene and actor inspection, and cooked asset validation.")
+    print("Verified guarded transform and Inspector edits, stale rejection, and reverse saves.")
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
         print("Verified bounded Game scenario captures and fixed tick counts through the save and reverse workflow.")

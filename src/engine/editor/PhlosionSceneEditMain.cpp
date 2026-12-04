@@ -10,7 +10,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -29,7 +32,7 @@ constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scen
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] "
-                        "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]\n"
+                        "[--script=<path> | --plan=<path> | --placement-plan=<path> | --actor-field-plan=<path>] [--write]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --validate-cooked-assets";
 
@@ -38,6 +41,7 @@ struct Options {
     std::filesystem::path script;
     std::filesystem::path plan;
     std::filesystem::path placementPlan;
+    std::filesystem::path actorFieldPlan;
     std::string scene;
     std::string actorDetails;
     std::string asset;
@@ -88,6 +92,8 @@ Options parseOptions(int argc, char** argv) {
             options.script = value;
         } else if (name == "--plan" && options.plan.empty()) {
             options.plan = value;
+        } else if (name == "--actor-field-plan" && options.actorFieldPlan.empty()) {
+            options.actorFieldPlan = value;
         } else if (name == "--placement-plan" && options.placementPlan.empty()) {
             options.placementPlan = value;
         } else if (name == "--scene" && options.scene.empty()) {
@@ -116,13 +122,16 @@ Options parseOptions(int argc, char** argv) {
             throw std::runtime_error("Unknown or repeated scene edit option " + std::string(name));
         }
     }
-    if (options.project.empty() || (options.write && options.script.empty() && options.plan.empty()) ||
-        (!options.script.empty() && !options.plan.empty()) ||
-        (!options.placementPlan.empty() && (!options.script.empty() || !options.plan.empty()))) {
+    const auto editCount = std::ranges::count(std::array{
+        options.script.empty(), options.plan.empty(), options.placementPlan.empty(), options.actorFieldPlan.empty()}, false);
+    if (options.project.empty() || editCount > 1 ||
+        (options.write && (editCount == 0 || !options.placementPlan.empty()))) {
         throw std::runtime_error(kUsage);
     }
-    if (options.write && !options.actorDetails.empty()) {
-        throw std::runtime_error("Actor detail inspection cannot be combined with scene writes.");
+    if ((options.write && !options.actorDetails.empty()) ||
+        (!options.actorFieldPlan.empty() && (options.assets || !options.asset.empty() || options.projectCommands ||
+            options.gamePreviews || !options.actorDetails.empty()))) {
+        throw std::runtime_error("Actor detail inspection and edits require separate commands.");
     }
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
         options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
@@ -134,7 +143,8 @@ Options parseOptions(int argc, char** argv) {
     if ((options.validateCookedAssets || !options.cookedAssets.empty()) &&
         (!options.scene.empty() || options.write || options.assets ||
         !options.asset.empty() || !options.script.empty() || !options.plan.empty() ||
-        !options.placementPlan.empty() || options.gamePreviews || options.projectCommands || !options.actorDetails.empty())) {
+        !options.placementPlan.empty() || !options.actorFieldPlan.empty() || options.gamePreviews ||
+        options.projectCommands || !options.actorDetails.empty())) {
         throw std::runtime_error("Cooked asset inspection cannot be combined with scene operations.");
     }
     return options;
@@ -220,26 +230,72 @@ json describeProjectCommands(const IEditorProjectRuntime& runtime) {
     return result;
 }
 
-json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
-    const std::string& actorId, const json& objects) {
+void requireSceneObject(const json& objects, const std::string& actorId) {
     if (std::ranges::none_of(objects, [&](const auto& object) { return object.at("id") == actorId; })) {
         throw std::runtime_error("Unknown scene object " + actorId + ".");
     }
+}
+
+const EditorSceneActorTools* actorTools(const DynamicLibrary& module) {
     const auto provider = module.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol);
-    const auto* tools = provider ? provider() : nullptr;
+    return provider ? provider() : nullptr;
+}
+
+json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
+    const std::string& actorId, const json& objects) {
+    requireSceneObject(objects, actorId);
+    const auto* tools = actorTools(module);
     const auto fields = readActorFields(runtime, tools, actorId.c_str());
     if (!fields) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
     auto details = json::array();
     for (const auto& field : *fields) {
         details.push_back(describeCommandField(field, "value"));
     }
-    json result{{"object_id", actorId}, {"fields", std::move(details)}};
+    json result{{"object_id", actorId}, {"fields", std::move(details)}, {"editable", tools && tools->setDetail}};
     EditorSceneCameraPose pose;
     if (tools && tools->cameraPose && tools->cameraPose(&runtime, actorId.c_str(), &pose)) {
         result["camera"] = {{"position", pose.position}, {"target", pose.target},
             {"vertical_fov_degrees", pose.verticalFovDegrees}, {"near_plane", pose.nearPlane}, {"far_plane", pose.farPlane}};
     }
     return result;
+}
+
+ActorFieldValue actorFieldValue(const json& value) {
+    if (value.is_boolean()) return value.get<bool>();
+    if (value.is_number()) {
+        const auto number = value.get<double>();
+        if (std::isfinite(number) && std::abs(number) <= std::numeric_limits<float>::max()) {
+            return static_cast<float>(number);
+        }
+    }
+    throw std::runtime_error("Actor field values must be booleans or finite numbers.");
+}
+
+json applyActorFieldPlan(const Options& options, const ProjectDescriptor& descriptor, IEditorProjectRuntime& runtime,
+    const DynamicLibrary& module) {
+    if (!std::filesystem::is_regular_file(options.actorFieldPlan) || std::filesystem::file_size(options.actorFieldPlan) > 16'384) {
+        throw std::runtime_error("The Inspector edit plan must be a file no larger than 16 KiB.");
+    }
+    std::ifstream source(options.actorFieldPlan, std::ios::binary);
+    const auto plan = json::parse(source);
+    if (!plan.is_object() || plan.size() != 7 || plan.value("schema", "") != "phlosion-actor-field-edit-v1") {
+        throw std::runtime_error("Use the phlosion-actor-field-edit-v1 schema.");
+    }
+    if (plan.at("project_id") != descriptor.projectId || plan.at("scene_id") != descriptor.startupSceneId) {
+        throw std::runtime_error("The Inspector edit plan belongs to a different project or scene.");
+    }
+    const auto actorId = plan.at("object_id").get<std::string>();
+    const auto fieldId = plan.at("field_id").get<std::string>();
+    if (actorId.find('\0') != std::string::npos || fieldId.find('\0') != std::string::npos) {
+        throw std::runtime_error("Inspector IDs cannot contain null bytes.");
+    }
+    requireSceneObject(layoutObjects(runtime), actorId);
+    const auto edit = editActorField(runtime, actorTools(module), actorId, fieldId,
+        actorFieldValue(plan.at("expected")), actorFieldValue(plan.at("value")), options.write);
+    const auto describeValue = [](const auto value) { return json(value); };
+    return {{"object_id", actorId}, {"field_id", fieldId}, {"saved", options.write},
+            {"before", std::visit(describeValue, edit.before)},
+            {"after", edit.after ? std::visit(describeValue, *edit.after) : json(nullptr)}};
 }
 
 const WorkspaceAsset& findAsset(std::span<const WorkspaceAsset> assets, const std::string& id) {
@@ -323,6 +379,9 @@ int editScene(const Options& options) {
         throw std::runtime_error(error.empty() ? "The editor plugin could not open the scene." : error);
     }
 
+    json actorFieldReport;
+    if (!options.actorFieldPlan.empty()) actorFieldReport = applyActorFieldPlan(options, descriptor, *runtime, module);
+
     json assetReport;
     json catalog;
     json placementReport;
@@ -383,6 +442,7 @@ int editScene(const Options& options) {
     if (options.projectCommands) {
         report["project_commands"] = describeProjectCommands(*runtime);
     }
+    if (!actorFieldReport.is_null()) report["actor_field_edit"] = std::move(actorFieldReport);
     if (!options.actorDetails.empty()) {
         report["actor_details"] = describeActorDetails(*runtime, module, options.actorDetails, report.at("layout_objects"));
     }

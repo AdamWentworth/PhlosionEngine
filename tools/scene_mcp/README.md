@@ -44,6 +44,9 @@ project, plugin, and environment file you trust to run locally.
 - `inspect_actor_details` returns the saved Inspector fields for one actor.
   Projects can supply typed values and a camera pose through the same plugin
   contract used by Qt. An actor without custom settings has an empty field list.
+- `prepare_actor_field_edit` reads the saved value of one Inspector field and
+  validates a proposed boolean or number. It returns the project and scene IDs
+  and the expected and proposed values. Review those values before saving.
 - `list_assets` pages through the scene's catalog. Combine `query`, `category`,
   `source`, and `use` to narrow the results before paging. `source` accepts
   `cooked` or `project`. `use` accepts `previewable` or `placeable`. `total`
@@ -93,6 +96,17 @@ A successful save returns the actual transforms and a `reverse` plan. Apply
 that plan through the same tool to restore the previous transforms if they are
 still current. Keep the reverse plan if you want a record after the server
 closes.
+
+`--allow-write` also enables `apply_actor_field_edit` for projects that supply
+an Inspector setter. Pass the plan returned by `prepare_actor_field_edit`.
+The engine rejects stale values and checks the field type and range before
+calling the project's save. A successful save returns the observed value and
+a guarded reverse plan when that field is still available. Qt can reload the
+saved scene to show the new Inspector value.
+
+For headless review, add `"schema": "phlosion-actor-field-edit-v1"` to the
+plan JSON. Run `PhlosionSceneEdit --project=<descriptor> --scene=<id>
+--actor-field-plan=<json>` to validate it. Add `--write` to apply the change.
 
 ## Review a viewport
 
