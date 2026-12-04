@@ -809,12 +809,16 @@ bool backgroundAssetCatalog() {
     Runtime runtime;
     ProjectDescriptor descriptor;
     descriptor.contentMounts.push_back({.id = "fixture", .root = "content", .assetBrowserExcludePatterns = {}});
+    descriptor.contentMounts.push_back({.id = "library", .root = "missing-library"});
+    descriptor.contentMounts.push_back({.id = "optional", .root = "optional-content", .required = false});
     qt::ProjectWindow window(root.filePath(QStringLiteral("phlosion.project.json")), QStringLiteral("Catalog Fixture"),
         {root.filePath(QStringLiteral("state")), {}, {}}, false);
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {},
         false, {}, {}, {}, nullptr, {}, qt::AssetCatalogStartup::Background);
     const auto initial = qt::assetBrowserAssets(*dock);
-    if (initial.size() != 1 || initial.front().id != "fixture/marker" || qt::assetBrowserStartupTimings(*dock) ||
+    auto* missing = dock->findChild<QPushButton*>(QStringLiteral("MissingContentMounts"));
+    auto* refresh = dock->findChild<QPushButton*>(QStringLiteral("RefreshAssetCatalog"));
+    if (!missing || !missing->isHidden() || !refresh || initial.size() != 1 || initial.front().id != "fixture/marker" || qt::assetBrowserStartupTimings(*dock) ||
         !qt::revealAssetInBrowser(*dock, "content/props/new_prop.phlo")) return false;
 
     QEventLoop wait;
@@ -827,10 +831,24 @@ bool backgroundAssetCatalog() {
     wait.exec();
     const auto timing = qt::assetBrowserStartupTimings(*dock);
     const auto* results = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
-    return timing && timing->background && timing->cookedCount == 1 && timing->totalCount == 2 &&
-        timing->discoveryMs >= 0 && timing->publishMs >= 0 && results && results->currentItem() &&
-        results->currentItem()->text(0).contains(QStringLiteral("new prop"), Qt::CaseInsensitive) &&
-        !qt::revealAssetInBrowser(*dock, "unknown");
+    if (!timing || !timing->background || timing->cookedCount != 1 || timing->totalCount != 2 ||
+        timing->discoveryMs < 0 || timing->publishMs < 0 || !results || !results->currentItem() ||
+        !results->currentItem()->text(0).contains(QStringLiteral("new prop"), Qt::CaseInsensitive) ||
+        qt::revealAssetInBrowser(*dock, "unknown") || missing->isHidden() ||
+        !missing->accessibleDescription().contains(QDir::toNativeSeparators(root.filePath(QStringLiteral("missing-library")))) ||
+        missing->accessibleDescription().contains(QStringLiteral("optional-content"))) return false;
+    if (!root.mkdir(QStringLiteral("missing-library"))) return false;
+    QEventLoop refreshWait;
+    QTimer refreshPoll;
+    QObject::connect(&refreshPoll, &QTimer::timeout, &refreshWait, [&] {
+        if (refresh->isEnabled()) refreshWait.quit();
+    });
+    refresh->click();
+    if (refresh->isEnabled()) return false;
+    QTimer::singleShot(5000, &refreshWait, &QEventLoop::quit);
+    refreshPoll.start(10);
+    refreshWait.exec();
+    return refresh->isEnabled() && missing->isHidden() && missing->accessibleDescription().isEmpty();
 }
 
 bool importModel() {

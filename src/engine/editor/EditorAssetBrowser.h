@@ -62,6 +62,8 @@ struct CookedAssetValidation {
     std::vector<CookedAssetIssue> issues;
 };
 
+std::vector<CookedAssetIssue> validateCookedAssetMounts(const std::filesystem::path& projectRoot,
+    const ProjectDescriptor& descriptor);
 CookedAssetValidation validateCookedAssets(const std::filesystem::path& projectRoot,
     const ProjectDescriptor& descriptor, const AssetBrowserSources& sources = {});
 std::vector<WorkspaceAsset> discoverCookedAssets(const std::filesystem::path& projectRoot,

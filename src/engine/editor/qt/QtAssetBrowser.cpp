@@ -15,6 +15,7 @@
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDockWidget>
 #include <QDrag>
 #include <QElapsedTimer>
@@ -28,6 +29,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -502,6 +504,20 @@ public:
         matches_ = new QLabel(this);
         auto* footer = new QHBoxLayout;
         footer->addWidget(matches_, 1);
+        missingContent_ = new QPushButton(QStringLiteral("Missing Content"), this);
+        missingContent_->setObjectName(QStringLiteral("MissingContentMounts"));
+        missingContent_->setToolTip(QStringLiteral("Show required content folders that the project cannot read."));
+        missingContent_->hide();
+        footer->addWidget(missingContent_);
+        connect(missingContent_, &QPushButton::clicked, this, [this] {
+            QMessageBox message(QMessageBox::Warning, QStringLiteral("Missing Content"),
+                QStringLiteral("Restore access to these project folders, then click Refresh in the Content Browser."),
+                QMessageBox::Ok, this);
+            message.setObjectName(QStringLiteral("MissingContentMountDetails"));
+            message.setTextFormat(Qt::PlainText);
+            message.setInformativeText(missingContentDetails_);
+            message.exec();
+        });
         footer->addWidget(previewButton_);
         footer->addWidget(addButton_);
         footer->addWidget(inspectButton_);
@@ -591,8 +607,9 @@ public:
         } else {
             QElapsedTimer discovery;
             discovery.start();
+            const auto mountIssues = validateCookedAssetMounts(projectRoot_, descriptor_);
             auto cooked = discoverCookedAssets(projectRoot_, descriptor_, sourceConfig_);
-            publishCatalog(std::move(cooked), discovery.nsecsElapsed() / 1'000'000.0, false);
+            publishCatalog(std::move(cooked), mountIssues, discovery.nsecsElapsed() / 1'000'000.0, false);
         }
     }
 
@@ -633,6 +650,7 @@ public:
         refresh_->setText(QStringLiteral("Refreshing…"));
         struct ScanResult {
             std::vector<WorkspaceAsset> assets;
+            std::vector<CookedAssetIssue> mountIssues;
             QString error;
             double discoveryMs = 0.0;
         };
@@ -641,6 +659,7 @@ public:
             QElapsedTimer discovery;
             discovery.start();
             try {
+                result->mountIssues = validateCookedAssetMounts(root, descriptor);
                 result->assets = discoverCookedAssets(root, descriptor, sources);
                 result->discoveryMs = discovery.nsecsElapsed() / 1'000'000.0;
             } catch (const std::exception& error) {
@@ -654,7 +673,7 @@ public:
             refresh_->setEnabled(true);
             const bool scanAgain = std::exchange(rescanRequested_, false);
             if (result->error.isEmpty()) {
-                publishCatalog(std::move(result->assets), result->discoveryMs, true);
+                publishCatalog(std::move(result->assets), result->mountIssues, result->discoveryMs, true);
                 if (!assetToReveal_.empty() && reveal(assetToReveal_)) assetToReveal_.clear();
                 if (!scanAgain && !assetToReveal_.empty()) {
                     window_.statusBar()->showMessage(QStringLiteral("The source asset is unavailable in this project."), 3500);
@@ -749,7 +768,17 @@ private:
         return QWidget::eventFilter(watched, event);
     }
 
-    void publishCatalog(std::vector<WorkspaceAsset> cookedAssets, double discoveryMs, bool background) {
+    void publishCatalog(std::vector<WorkspaceAsset> cookedAssets, std::span<const CookedAssetIssue> mountIssues,
+                        double discoveryMs, bool background) {
+        QStringList unavailable;
+        for (const auto& issue : mountIssues) {
+            const auto path = (projectRoot_ / issue.path).lexically_normal();
+            unavailable.append(QStringLiteral("%1\n%2").arg(QString::fromStdString(issue.diagnostic),
+                QDir::toNativeSeparators(QString::fromStdU16String(path.generic_u16string()))));
+        }
+        missingContentDetails_ = unavailable.join(QStringLiteral("\n\n"));
+        missingContent_->setAccessibleDescription(missingContentDetails_);
+        missingContent_->setVisible(!unavailable.isEmpty());
         const auto cookedCount = cookedAssets.size();
         QElapsedTimer update;
         update.start();
@@ -1719,6 +1748,8 @@ private:
     QPushButton* previewButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QLabel* matches_ = nullptr;
+    QPushButton* missingContent_ = nullptr;
+    QString missingContentDetails_;
     QPushButton* favorite_ = nullptr;
     QStringList favorites_;
     std::uint64_t catalogRevision_ = 0;

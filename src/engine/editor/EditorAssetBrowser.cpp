@@ -841,15 +841,23 @@ nlohmann::json inspectWorkspaceAsset(const std::filesystem::path& projectRoot, c
     return result;
 }
 
+std::vector<CookedAssetIssue> validateCookedAssetMounts(const std::filesystem::path& projectRoot,
+    const ProjectDescriptor& descriptor) {
+    std::vector<CookedAssetIssue> issues;
+    for (const auto& mount : descriptor.contentMounts) {
+        if (!mount.required) continue;
+        std::error_code error;
+        if (!std::filesystem::is_directory(projectRoot / mount.root, error)) {
+            issues.push_back({{}, mount.root.generic_string(), {}, "Required content mount '" + mount.id + "' is unavailable."});
+        }
+    }
+    return issues;
+}
+
 CookedAssetValidation validateCookedAssets(const std::filesystem::path& projectRoot,
     const ProjectDescriptor& descriptor, const AssetBrowserSources& sources) {
     CookedAssetValidation validation;
-    for (const auto& mount : descriptor.contentMounts) {
-        std::error_code error;
-        if (mount.required && !std::filesystem::is_directory(projectRoot / mount.root, error)) {
-            validation.issues.push_back({{}, mount.root.generic_string(), {}, "Required content mount is unavailable."});
-        }
-    }
+    validation.issues = validateCookedAssetMounts(projectRoot, descriptor);
     using assets::phlosion::CookedArchiveKind;
     std::map<std::pair<std::filesystem::path, std::uint64_t>, std::string> textureErrors;
     for (const auto& asset : discoverCookedAssets(projectRoot, descriptor, sources)) {
