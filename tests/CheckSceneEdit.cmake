@@ -85,6 +85,16 @@ if (NOT asset_id STREQUAL marker_asset_id OR NOT runtime_asset)
     message(FATAL_ERROR "The tool did not inspect the requested project asset. See ${root}")
 endif()
 run_tool(missing_asset "No asset with ID or path" --asset=fixture/missing)
+run_tool(actor_details "" --actor-details=marker)
+string(JSON actor_id GET "${report}" actor_details object_id)
+string(JSON enabled GET "${report}" actor_details fields 0 value)
+string(JSON scale GET "${report}" actor_details fields 1 value)
+string(JSON scale_step GET "${report}" actor_details fields 1 step)
+if (NOT actor_id STREQUAL "marker" OR NOT enabled OR NOT scale EQUAL 1 OR NOT scale_step GREATER 0)
+    message(FATAL_ERROR "The terminal Inspector omitted the marker's saved fields. See ${root}")
+endif()
+run_tool(missing_actor "Unknown scene object" --actor-details=fixture/missing)
+run_tool(actor_cooked_conflict "cannot be combined" --validate-cooked-assets --actor-details=marker)
 
 execute_process(COMMAND "${COOKER}" "${project}" "${root}/content"
     WORKING_DIRECTORY "${root}/cwd" TIMEOUT 15

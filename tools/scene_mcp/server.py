@@ -176,7 +176,7 @@ GameKeys = Annotated[list[GameKey], Field(max_length=4096)]
 
 
 def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[str, ...], label: str,
-               environment: dict[str, str] | None = None) -> str:
+               environment: dict[str, str] | None = None, *, accepted_statuses: tuple[int, ...] = (0,)) -> str:
     try:
         completed = subprocess.run(command, cwd=cwd, env=environment, capture_output=True,
                                    encoding="utf-8", errors="replace", timeout=timeout, check=False)
@@ -184,7 +184,7 @@ def run_native(command: list[str], cwd: Path, timeout: float, prefixes: tuple[st
         raise ToolError(f"{label} exceeded {timeout:g} seconds.") from error
     except (OSError, ValueError) as error:
         raise ToolError(f"Could not launch {label}. {error}") from error
-    if completed.returncode:
+    if completed.returncode not in accepted_statuses:
         errors = [line[len(prefix):] for line in completed.stderr.splitlines()
                   for prefix in prefixes if line.startswith(prefix)]
         reason = errors[-1] if errors else f"{label} exited with status {completed.returncode}."
@@ -227,16 +227,25 @@ class SceneCommand:
     environment: dict[str, str]
 
     def run(self, *arguments: str) -> dict[str, Any]:
-        command = [str(self.executable), f"--project={self.project}", f"--scene={self.scene_id}", *arguments]
-        output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command", self.environment)
-        reports = [line[len(REPORT_PREFIX):] for line in output.splitlines()
-                   if line.startswith(REPORT_PREFIX)]
-        if len(reports) != 1:
-            raise ToolError("The scene command produced an unexpected report.")
-        report = json.loads(reports[0])
-        if (report.get("schema") != "phlosion-scene-edit-report-v1"
-                or report.get("project_id") != self.project_id or report.get("scene_id") != self.scene_id):
-            raise ToolError("The scene command returned a different project or scene.")
+        report = self._report("phlosion-scene-edit-report-v1", f"--scene={self.scene_id}", *arguments)
+        if report.get("scene_id") != self.scene_id:
+            raise ToolError("The scene command returned a different scene.")
+        return report
+
+    def validate_assets(self) -> dict[str, Any]:
+        return self._report("phlosion-cooked-asset-validation-v1", "--validate-cooked-assets", accepted_statuses=(0, 2))
+
+    def _report(self, schema: str, *arguments: str, accepted_statuses: tuple[int, ...] = (0,)) -> dict[str, Any]:
+        command = [str(self.executable), f"--project={self.project}", *arguments]
+        output = run_native(command, self.working_directory, self.timeout, (REPORT_PREFIX,), "Scene command",
+                            self.environment, accepted_statuses=accepted_statuses)
+        reports = [line[len(REPORT_PREFIX):] for line in output.splitlines() if line.startswith(REPORT_PREFIX)]
+        try:
+            report = json.loads(reports[0]) if len(reports) == 1 else None
+        except ValueError as error:
+            raise ToolError("The scene command produced an invalid JSON report.") from error
+        if not isinstance(report, dict) or report.get("schema") != schema or report.get("project_id") != self.project_id:
+            raise ToolError("The scene command returned an unexpected report for the project.")
         return report
 
     def check_plan(self, plan: TransformPlan) -> None:
@@ -467,6 +476,11 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
         return report
 
     @server.tool(annotations=read_only)
+    def inspect_actor_details(object_id: ObjectId) -> dict[str, Any]:
+        """Read project-specific Inspector values and the selected actor's camera pose when available."""
+        return scene.run(f"--actor-details={object_id}")["actor_details"]
+
+    @server.tool(annotations=read_only)
     def list_assets(offset: Annotated[int, Field(ge=0)] = 0,
                     limit: Annotated[int, Field(ge=1, le=200)] = 50,
                     query: AssetSearch = "", category: AssetSearch = "",
@@ -488,6 +502,15 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
     def inspect_asset(asset_id: ObjectId) -> dict[str, Any]:
         """Verify a catalog asset and read its available cooked metadata."""
         return scene.run(f"--asset={asset_id}")["asset"]
+
+    @server.tool(annotations=read_only)
+    def validate_cooked_assets(offset: Annotated[int, Field(ge=0)] = 0,
+                               limit: Annotated[int, Field(ge=1, le=200)] = 50) -> dict[str, Any]:
+        """Check cooked assets in the project's mounted content and return a page of diagnostics."""
+        report = scene.validate_assets()
+        issues = report["issues"]
+        return report | {"valid": not issues, "offset": offset, "total_issues": len(issues),
+                         "issues": issues[offset:offset + limit]}
 
     @server.tool(annotations=read_only)
     def prepare_asset_placement(asset_id: ObjectId) -> dict[str, Any]:

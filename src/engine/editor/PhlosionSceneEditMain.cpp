@@ -28,7 +28,7 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--game-previews] [--project-commands] "
+                        "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] "
                         "[--script=<path> | --plan=<path> | --placement-plan=<path>] [--write]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --validate-cooked-assets";
@@ -39,6 +39,7 @@ struct Options {
     std::filesystem::path plan;
     std::filesystem::path placementPlan;
     std::string scene;
+    std::string actorDetails;
     std::string asset;
     std::string assetQuery;
     std::string assetCategory;
@@ -91,6 +92,8 @@ Options parseOptions(int argc, char** argv) {
             options.placementPlan = value;
         } else if (name == "--scene" && options.scene.empty()) {
             options.scene = value;
+        } else if (name == "--actor-details" && options.actorDetails.empty()) {
+            options.actorDetails = value;
         } else if (name == "--asset" && options.asset.empty()) {
             options.asset = value;
         } else if (name == "--cooked-asset") {
@@ -118,6 +121,9 @@ Options parseOptions(int argc, char** argv) {
         (!options.placementPlan.empty() && (!options.script.empty() || !options.plan.empty()))) {
         throw std::runtime_error(kUsage);
     }
+    if (options.write && !options.actorDetails.empty()) {
+        throw std::runtime_error("Actor detail inspection cannot be combined with scene writes.");
+    }
     if (!options.assets && (!options.assetQuery.empty() || !options.assetCategory.empty() ||
         options.assetFilters.source != AssetBrowserSource::All || options.assetFilters.use != AssetBrowserUse::All)) {
         throw std::runtime_error("Asset catalog filters require --assets.");
@@ -128,7 +134,7 @@ Options parseOptions(int argc, char** argv) {
     if ((options.validateCookedAssets || !options.cookedAssets.empty()) &&
         (!options.scene.empty() || options.write || options.assets ||
         !options.asset.empty() || !options.script.empty() || !options.plan.empty() ||
-        !options.placementPlan.empty() || options.gamePreviews || options.projectCommands)) {
+        !options.placementPlan.empty() || options.gamePreviews || options.projectCommands || !options.actorDetails.empty())) {
         throw std::runtime_error("Cooked asset inspection cannot be combined with scene operations.");
     }
     return options;
@@ -184,28 +190,54 @@ json gamePreviews(const IEditorProjectRuntime& runtime, std::string_view sceneId
     return scenarios;
 }
 
+json describeCommandField(const ProjectCommandField& field, const char* valueKey) {
+    json value{{"id", field.id}, {"display_name", field.name}, {"description", field.description}};
+    if (field.kind == EditorProjectCommandFieldKind::Boolean) {
+        value["type"] = "boolean";
+        value[valueKey] = field.defaultBoolean;
+    } else {
+        value["type"] = "number";
+        value[valueKey] = field.defaultFloat;
+        value["minimum"] = field.minimum;
+        value["maximum"] = field.maximum;
+        value["step"] = field.step;
+    }
+    return value;
+}
+
 json describeProjectCommands(const IEditorProjectRuntime& runtime) {
     auto result = json::array();
     for (const auto& command : projectCommandCatalog(runtime)) {
         auto fields = json::array();
         for (const auto& field : command.fields) {
-            json value{{"id", field.id}, {"display_name", field.name}, {"description", field.description}};
-            if (field.kind == EditorProjectCommandFieldKind::Boolean) {
-                value["type"] = "boolean";
-                value["default"] = field.defaultBoolean;
-            } else {
-                value["type"] = "number";
-                value["default"] = field.defaultFloat;
-                value["minimum"] = field.minimum;
-                value["maximum"] = field.maximum;
-                value["step"] = field.step;
-            }
-            fields.push_back(std::move(value));
+            fields.push_back(describeCommandField(field, "default"));
         }
         result.push_back({{"id", command.id}, {"display_name", command.name}, {"category", command.category},
             {"description", command.description}, {"button_label", command.button},
             {"confirmation_required", command.confirmationRequired}, {"confirmation_text", command.confirmation},
             {"fields", std::move(fields)}});
+    }
+    return result;
+}
+
+json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
+    const std::string& actorId, const json& objects) {
+    if (std::ranges::none_of(objects, [&](const auto& object) { return object.at("id") == actorId; })) {
+        throw std::runtime_error("Unknown scene object " + actorId + ".");
+    }
+    const auto provider = module.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol);
+    const auto* tools = provider ? provider() : nullptr;
+    const auto fields = readActorFields(runtime, tools, actorId.c_str());
+    if (!fields) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
+    auto details = json::array();
+    for (const auto& field : *fields) {
+        details.push_back(describeCommandField(field, "value"));
+    }
+    json result{{"object_id", actorId}, {"fields", std::move(details)}};
+    EditorSceneCameraPose pose;
+    if (tools && tools->cameraPose && tools->cameraPose(&runtime, actorId.c_str(), &pose)) {
+        result["camera"] = {{"position", pose.position}, {"target", pose.target},
+            {"vertical_fov_degrees", pose.verticalFovDegrees}, {"near_plane", pose.nearPlane}, {"far_plane", pose.farPlane}};
     }
     return result;
 }
@@ -350,6 +382,9 @@ int editScene(const Options& options) {
     }
     if (options.projectCommands) {
         report["project_commands"] = describeProjectCommands(*runtime);
+    }
+    if (!options.actorDetails.empty()) {
+        report["actor_details"] = describeActorDetails(*runtime, module, options.actorDetails, report.at("layout_objects"));
     }
     if (placement) {
         report["scene_asset_placement"] = std::move(placementReport);

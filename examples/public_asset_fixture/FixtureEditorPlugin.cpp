@@ -533,6 +533,14 @@ public:
         return layout;
     }
 
+    EditorProjectCommand actorDetails(const char* id) const {
+        const auto* marker = placement_.editable() && id ? placement_.find(id) : nullptr;
+        if (!marker) return {};
+        actorFields_[0].defaultBoolean = marker->enabled;
+        actorFields_[1].defaultFloat = marker->transform.scale[0];
+        return {.fields = actorFields_.data(), .fieldCount = actorFields_.size()};
+    }
+
     bool previewLayoutObjectOverride(const EditorProjectLayoutEdit& edit, std::string* error) override {
         return placement_.preview(edit.stableId ? edit.stableId : "",
             {edit.translation, edit.rotationDegrees, edit.scale}, !edit.suppressed, error);
@@ -704,6 +712,11 @@ private:
     std::string activeSceneId_;
     std::string sceneArchivePath_;
     std::string previewMeshId_;
+    mutable std::array<EditorProjectCommandField, 2> actorFields_{{
+        {.id = "marker-enabled", .displayName = "Marker Enabled", .kind = EditorProjectCommandFieldKind::Boolean},
+        {.id = "marker-scale-x", .displayName = "Marker Scale X", .kind = EditorProjectCommandFieldKind::Float,
+            .minimumFloat = 0.01f, .maximumFloat = 1'000.0f, .stepFloat = 0.1f},
+    }};
     FixtureMarkerPlacement gameMarkerPlacement_;
     std::vector<FixtureObject> gameMarkerCopies_;
     std::uint64_t gameTick_ = 0;
@@ -768,6 +781,14 @@ phlosionEditorProjectPluginContract() {
 PHLOSION_EDITOR_PROJECT_EXPORT const engine::editor::EditorSceneViewExtension*
 phlosionEditorSceneView() {
     return &kSceneView;
+}
+
+PHLOSION_EDITOR_PROJECT_EXPORT const EditorSceneActorTools* phlosionEditorSceneActorToolsV1() {
+    static const EditorSceneActorTools tools{
+        [](const IEditorProjectRuntime* runtime, const char* id) {
+            return static_cast<const FixtureEditorRuntime*>(runtime)->actorDetails(id);
+        }, nullptr, nullptr, nullptr};
+    return &tools;
 }
 
 PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionDropEditorSceneAssetV1(

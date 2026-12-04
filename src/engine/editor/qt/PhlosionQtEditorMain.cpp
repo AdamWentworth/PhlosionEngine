@@ -2,6 +2,7 @@
 #include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorBuildProfile.h"
 #include "engine/editor/EditorDynamicLibrary.h"
+#include "engine/editor/EditorProjectCommands.h"
 #include "engine/editor/EditorGamePreviewRouting.h"
 #include "engine/editor/EditorGameplayReload.h"
 #include "engine/editor/EditorProjectPluginContract.h"
@@ -586,16 +587,21 @@ public:
     QPushButton* cameraViewButton() const { return cameraView_; }
     std::function<void(const QByteArray&, EditorProjectCommandValue)> actorFieldChanged;
 
-    void showActorDetails(const QByteArray& actor, std::span<const EditorProjectCommandField> fields,
-                          bool camera, bool viewing) {
+    void showActorDetails(const QByteArray& actor, std::span<const ProjectCommandField> fields,
+                          bool editable, bool camera, bool viewing) {
         cameraView_->setText(viewing ? QStringLiteral("Stop Viewing Camera") : QStringLiteral("View Through Camera"));
         form_->setRowVisible(cameraView_, camera || viewing);
-        if (actor != detailActor_ || fields.size() != detailWidgets_.size()) {
+        const auto sameField = [](const ProjectCommandField& old, const ProjectCommandField& current) {
+            return old.id == current.id && old.name == current.name && old.description == current.description &&
+                old.kind == current.kind;
+        };
+        if (actor != detailActor_ || !std::ranges::equal(detailFields_, fields, sameField)) {
             detailActor_ = actor;
+            detailFields_.assign(fields.begin(), fields.end());
             detailWidgets_.clear();
             while (actorDetails_->rowCount()) actorDetails_->removeRow(0);
             for (const auto& field : fields) {
-                const QByteArray id(field.id);
+                const auto id = QByteArray::fromStdString(field.id);
                 QWidget* input = nullptr;
                 if (field.kind == EditorProjectCommandFieldKind::Boolean) {
                     auto* check = new QCheckBox(this);
@@ -605,25 +611,30 @@ public:
                     input = check;
                 } else {
                     auto* spin = new QDoubleSpinBox(this);
-                    spin->setRange(field.minimumFloat, field.maximumFloat);
-                    spin->setSingleStep(field.stepFloat);
                     spin->setKeyboardTracking(false);
                     connect(spin, &QDoubleSpinBox::valueChanged, this, [this, actor, id](double value) {
                         if (actorFieldChanged) actorFieldChanged(actor, {.id = id.constData(), .floatValue = static_cast<float>(value)});
                     });
                     input = spin;
                 }
-                const auto label = QString::fromUtf8(field.displayName);
+                const auto label = QString::fromStdString(field.name);
                 input->setAccessibleName(label);
-                if (field.description) input->setToolTip(QString::fromUtf8(field.description));
+                input->setToolTip(QString::fromStdString(field.description));
                 actorDetails_->addRow(label, input);
                 detailWidgets_.push_back(input);
             }
         }
         for (std::size_t i = 0; i < fields.size(); ++i) {
-            const QSignalBlocker block(detailWidgets_[i]);
-            if (auto* check = qobject_cast<QCheckBox*>(detailWidgets_[i])) check->setChecked(fields[i].defaultBoolean);
-            if (auto* spin = qobject_cast<QDoubleSpinBox*>(detailWidgets_[i])) spin->setValue(fields[i].defaultFloat);
+            auto* input = detailWidgets_[i];
+            const auto& field = fields[i];
+            const QSignalBlocker block(input);
+            input->setEnabled(editable);
+            if (auto* check = qobject_cast<QCheckBox*>(input)) check->setChecked(field.defaultBoolean);
+            if (auto* spin = qobject_cast<QDoubleSpinBox*>(input)) {
+                spin->setRange(field.minimum, field.maximum);
+                spin->setSingleStep(field.step);
+                spin->setValue(field.defaultFloat);
+            }
         }
     }
 
@@ -680,6 +691,7 @@ private:
     QPushButton* cameraView_ = nullptr;
     QFormLayout* actorDetails_ = nullptr;
     QByteArray detailActor_;
+    std::vector<ProjectCommandField> detailFields_;
     std::vector<QWidget*> detailWidgets_;
     QLabel* readOnlyReason_ = nullptr;
     std::array<QLabel*, kTransformChannels.size()> headings_{};
@@ -2733,13 +2745,12 @@ private:
     void refreshActorDetails() {
         if (!inspector_) return;
         const auto actor = editingScene() && selectedIds_.size() == 1 ? selectedIds_.front() : QByteArray{};
-        const auto details = !actor.isEmpty() && project_.actorTools && project_.actorTools->details
-            ? project_.actorTools->details(&runtime_, actor.constData()) : EditorProjectCommand{};
+        const auto details = !actor.isEmpty() ? readActorFields(runtime_, project_.actorTools, actor.constData()) : std::nullopt;
         EditorSceneCameraPose pose;
         const bool camera = findActorCamera(actor, pose);
-        const auto fields = details.fields && details.fieldCount <= 32
-            ? std::span(details.fields, details.fieldCount) : std::span<const EditorProjectCommandField>{};
-        inspector_->showActorDetails(actor, fields, camera, !viewedCamera_.isEmpty());
+        const auto fields = details ? std::span<const ProjectCommandField>(*details) : std::span<const ProjectCommandField>{};
+        inspector_->showActorDetails(actor, fields, project_.actorTools && project_.actorTools->setDetail,
+                                     camera, !viewedCamera_.isEmpty());
     }
 
     void stopViewingCamera() {

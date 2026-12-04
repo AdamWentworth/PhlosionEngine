@@ -1,6 +1,8 @@
 #pragma once
 
-#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneView.h"
+
+#include <optional>
 
 #include <string>
 #include <vector>
@@ -33,5 +35,10 @@ struct ProjectCommandDefinition {
 // Copy the declarations published for the active scene. Invalid declarations
 // and repeated command IDs are omitted from the tools that consume this list.
 std::vector<ProjectCommandDefinition> projectCommandCatalog(const IEditorProjectRuntime& runtime);
+
+// Actor callbacks reuse the command field ABI. The defaults carry current actor
+// values. Copy them before any other call into the plugin.
+std::optional<std::vector<ProjectCommandField>> readActorFields(const IEditorProjectRuntime& runtime,
+    const EditorSceneActorTools* tools, const char* actorId);
 
 } // namespace engine::editor

@@ -41,6 +41,9 @@ project, plugin, and environment file you trust to run locally.
 
 - `inspect_scene` lists stable object IDs, transform values, coordinate systems,
   and editable fields. Pass `object_ids` to focus on particular objects.
+- `inspect_actor_details` returns the saved Inspector fields for one actor.
+  Projects can supply typed values and a camera pose through the same plugin
+  contract used by Qt. An actor without custom settings has an empty field list.
 - `list_assets` pages through the scene's catalog. Combine `query`, `category`,
   `source`, and `use` to narrow the results before paging. `source` accepts
   `cooked` or `project`. `use` accepts `previewable` or `placeable`. `total`
@@ -48,6 +51,10 @@ project, plugin, and environment file you trust to run locally.
   its cooked dependencies where supported. A cooked model's material references
   include a hash-check status, with the project path and size on success or a
   file diagnostic on failure.
+- `validate_cooked_assets` reads mounted cooked assets and reports broken
+  packages and dependencies. `checked_assets` and `external_archive_dependencies`
+  describe the scan. `valid` and `total_issues` cover the whole project, and
+  `offset` and `limit` page through the issue list.
 - `prepare_transforms` reads current values and returns a plan with the
   destination values and the expected transform of each object. Each edit
   contains an `object_id` and an `update` with any of `translation`,

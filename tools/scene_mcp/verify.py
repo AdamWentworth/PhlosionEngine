@@ -101,8 +101,9 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
                                    encoding="utf-8")
     arguments = ["-B", str(Path(__file__).with_name("server.py")), "--tool", str(tool),
                  "--project", str(descriptor), "--scene", "fixture/scene", "--environment-file", str(project_environment)]
-    read_tools = {"inspect_scene", "list_assets", "inspect_asset", "list_game_previews", "list_project_commands",
-                  "prepare_transforms", "prepare_arrangement", "prepare_asset_placement"}
+    read_tools = {"inspect_scene", "inspect_actor_details", "list_assets", "inspect_asset", "validate_cooked_assets",
+                  "list_game_previews", "list_project_commands", "prepare_transforms", "prepare_arrangement",
+                  "prepare_asset_placement"}
     environment = {"PHLOSION_FIXTURE_CASE": "not-an-authored-case", "PHLOSION_FIXTURE_LOGICAL_FRAME": "invalid"}
     if qt_editor is not None:
         for name in ("PublicAssetFixtureCook", "PublicAssetFixtureRuntime"):
@@ -141,6 +142,35 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
         report = await call(client, "inspect_scene", {"object_ids": ids})
         assert [item["id"] for item in report["layout_objects"]] == ids
         assert all(item["coordinate_system"] and item["editable"]["translation"] for item in report["layout_objects"])
+        marker = await call(client, "inspect_actor_details", {"object_id": "marker"})
+        assert marker["object_id"] == "marker"
+        fields = {field["id"]: field for field in marker["fields"]}
+        layout_marker = next(item for item in report["layout_objects"] if item["id"] == "marker")
+        assert fields["marker-enabled"]["type"] == "boolean"
+        assert fields["marker-enabled"]["value"] is (not layout_marker["suppressed"])
+        assert fields["marker-scale-x"]["type"] == "number"
+        assert fields["marker-scale-x"]["value"] == layout_marker["scale"][0]
+        await rejects(client, "inspect_actor_details", {"object_id": "fixture/missing"}, "Unknown scene object")
+
+        valid = await call(client, "validate_cooked_assets")
+        assert valid["valid"] and valid["total_issues"] == 0
+        content = root / "content"
+        content.mkdir(exist_ok=True)
+        bad_assets = [content / "broken-a.phlo", content / "broken-b.phlo"]
+        try:
+            for bad in bad_assets:
+                bad.write_text("invalid package", encoding="utf-8")
+            for offset, bad in enumerate(bad_assets):
+                invalid = await call(client, "validate_cooked_assets", {"limit": 1, "offset": offset})
+                assert not invalid["valid"] and invalid["total_issues"] == 2 and invalid["offset"] == offset
+                issue, = invalid["issues"]
+                assert issue["path"] == f"content/{bad.name}" and issue["diagnostic"]
+            beyond = await call(client, "validate_cooked_assets", {"offset": 2})
+            assert not beyond["valid"] and beyond["issues"] == [] and beyond["total_issues"] == 2
+        finally:
+            for bad in bad_assets:
+                bad.unlink(missing_ok=True)
+
         page = await call(client, "list_assets", {"limit": 1})
         assert page["total"] > 0 and len(page["assets"]) == 1
         asset_id = page["assets"][0]["id"]
@@ -368,7 +398,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None) -> None:
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == read_tools - {"capture_cooked_scene"}
 
-    print("Verified stdio discovery, scene and asset inspection, guarded save, stale rejection and reverse save.")
+    print("Verified stdio discovery, scene and actor inspection, cooked asset validation, guarded save, stale rejection and reverse save.")
     if qt_editor:
         print(f"Verified guarded unsaved Qt previews match the saved scene on {', '.join(baseline)}.")
         print("Verified bounded Game scenario captures and fixed tick counts through the save and reverse workflow.")
