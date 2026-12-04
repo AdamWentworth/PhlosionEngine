@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "project_id": "phlosion-beacon-relay",
+  "display_name": "Beacon Relay",
+  "rendering": { "windows": ["d3d12", "vulkan"], "linux": ["vulkan"] },
+  "content_mounts": [{ "id": "relay", "root": "content" }],
+  "startup_scene": {"scene_id": "relay/arena"},
+  "environments": [{
+    "asset_id": "relay/field", "display_name": "Relay Array", "kind": "cooked",
+    "mount": "relay", "path": "relay.phscene"
+  }],
+  "scenes": [{
+    "scene_id": "relay/arena", "display_name": "Relay Array", "category": "Arena",
+    "environment_asset_id": "relay/field", "authored_scene_path": "scenes/relay.scene.json", "status": "implemented"
+  }],
+  "editor_plugin": { "library": "BeaconRelayEditor", "directory": "." },
+  "cook_and_play": {
+    "cooker": "$<TARGET_FILE_NAME:BeaconRelayCook>", "runtime": "$<TARGET_FILE_NAME:BeaconRelay>",
+    "supports_scene_selection": true, "supports_capture": true
+  }
+}

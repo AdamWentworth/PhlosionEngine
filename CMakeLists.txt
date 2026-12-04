@@ -54,6 +54,7 @@ option(PHLOSION_BUILD_MATERIAL_FIXTURE
 option(PHLOSION_BUILD_SCENE_FIXTURE
     "Build the glTF scene fixture hosts, guard and editor plugin"
     ${_phlosion_tests_default})
+option(PHLOSION_BUILD_BEACON_RELAY "Build the original Beacon Relay sample game" OFF)
 option(PHLOSION_OPTIMIZE_RENDER_HOTPATHS_IN_DEBUG
     "Compile selected renderer hot paths with optimization in Debug"
     ON)
@@ -2952,3 +2953,7 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vulkan/world_wind_sample.g
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vulkan/world_foliage_geometry.glsl")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vulkan/world_foliage_geometry.glsl" PHLOSION_FOLIAGE_GEOMETRY_SOURCE)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/WorldWindSource.h.in" "${CMAKE_CURRENT_BINARY_DIR}/generated/WorldWindSource.h" @ONLY)
+
+if (PHLOSION_BUILD_BEACON_RELAY)
+    add_subdirectory(examples/beacon_relay)
+endif()

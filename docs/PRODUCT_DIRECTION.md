@@ -401,6 +401,16 @@ Percentages are illustrative milestones, not estimates of time or effort. Priori
 8. Complete a small playable project's import, edit, cook, package and release path.
 9. Expand manual authoring and large-scale runtime capabilities in response to real games.
 
+### Original game workflow checkpoint
+
+[Beacon Relay](../examples/beacon_relay/README.md) completes a bounded Stage 2
+workflow for one original project. Its source glTF imports to a Phlosion
+prefab, a Qt scene edit reaches the deterministic cook, and the resulting
+Windows package plays on D3D12 and Vulkan after relocation. The checkpoint
+covers static beacon geometry and one playable arena. Broader importer
+coverage, navigation, player save/load and more platforms remain independent
+Stage 2 work.
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.

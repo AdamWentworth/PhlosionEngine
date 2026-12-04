@@ -5,8 +5,8 @@ Last updated: 2026-09-19
 
 This document combines the implemented host with longer-term milestones.
 The current maintenance scope is presentation and independent verification;
-M2-M6 below are future plans, not delivered features or a new implementation
-commitment. See [extraction status](EXTRACTION_STATUS.md) and
+M2-M6 describe broader milestones. The Beacon Relay checkpoint records the first
+completed workflow under M6. See [extraction status](EXTRACTION_STATUS.md) and
 [verification](VERIFICATION.md) for the current repository checkpoint.
 
 ## Decision
@@ -266,8 +266,16 @@ seed, input, license, and output provenance before Forge accepts them.
 ### M6: Generic-engine proof
 
 Open a second small original project and complete the same import, edit, cook,
-package, and play loop without adding a game-specific runtime format or
-forking the editor.
+package, and play loop through the public editor and resource contracts.
+
+[Beacon Relay](../examples/beacon_relay/README.md) qualifies one original 3D
+game on ADAM-GPU's Windows build with D3D12 and Vulkan. The verifier imports
+the same glTF asset twice, edits the arena through Qt, and checks cancel, undo,
+and redo. It exports and validates the cook, compares an independent cook
+byte for byte, and runs the edited route in Qt Game and standalone playback.
+The standalone package runs from a relocated directory using app-local runtime
+libraries. It rejects a damaged scene archive. This check covers the worker's
+existing Windows installation and drivers.
 
 M0 is complete with an Engine-owned project browser, recent-project workflow,
 dynamic game-project adapter, an embedded persistent Game runtime surface, and

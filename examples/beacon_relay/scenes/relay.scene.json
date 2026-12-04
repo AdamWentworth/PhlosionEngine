@@ -1,0 +1,239 @@
+{
+  "schema_version": 8,
+  "kind": "phlosion_authored_scene",
+  "scene_id": "relay/arena",
+  "base_environment_asset_id": "relay/field",
+  "coordinate_system": "right-handed-y-up",
+  "nodes": [
+    {
+      "id": "relay/spawn",
+      "display_name": "Pilot Start",
+      "sibling_order": 0,
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            0,
+            4
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "imported_source_binding": {
+          "target_kind": "relay_arena_object",
+          "logical_name": "relay/spawn",
+          "record_index": 0,
+          "expected_source_transform": {
+            "translation": [
+              0,
+              0,
+              4
+            ],
+            "rotation_degrees": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "relay/beacon-one",
+      "display_name": "01 Cyan Beacon",
+      "sibling_order": 1,
+      "components": {
+        "transform": {
+          "translation": [
+            2.1,
+            0,
+            2.6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "imported_source_binding": {
+          "target_kind": "relay_arena_object",
+          "logical_name": "relay/beacon-one",
+          "record_index": 1,
+          "expected_source_transform": {
+            "translation": [
+              2.1,
+              0,
+              2.6
+            ],
+            "rotation_degrees": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "relay/beacon-two",
+      "display_name": "02 Amber Beacon",
+      "sibling_order": 2,
+      "components": {
+        "transform": {
+          "translation": [
+            2.1,
+            0,
+            -1.6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "imported_source_binding": {
+          "target_kind": "relay_arena_object",
+          "logical_name": "relay/beacon-two",
+          "record_index": 2,
+          "expected_source_transform": {
+            "translation": [
+              2.1,
+              0,
+              -1.6
+            ],
+            "rotation_degrees": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "relay/beacon-three",
+      "display_name": "03 Violet Beacon",
+      "sibling_order": 3,
+      "components": {
+        "transform": {
+          "translation": [
+            -2.1,
+            0,
+            -1.6
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "imported_source_binding": {
+          "target_kind": "relay_arena_object",
+          "logical_name": "relay/beacon-three",
+          "record_index": 3,
+          "expected_source_transform": {
+            "translation": [
+              -2.1,
+              0,
+              -1.6
+            ],
+            "rotation_degrees": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "relay/gate",
+      "display_name": "Extraction Gate",
+      "sibling_order": 4,
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            0,
+            -4.4
+          ],
+          "rotation_degrees": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "imported_source_binding": {
+          "target_kind": "relay_arena_object",
+          "logical_name": "relay/gate",
+          "record_index": 4,
+          "expected_source_transform": {
+            "translation": [
+              0,
+              0,
+              -4.4
+            ],
+            "rotation_degrees": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
