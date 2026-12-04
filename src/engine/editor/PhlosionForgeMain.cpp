@@ -3,19 +3,23 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
 
 namespace {
 
-constexpr auto kUsage = "PhlosionForge import-static --project=<descriptor> --mount=<id> "
-                        "--source=<model.gltf-or-glb> [--asset-id=<id>]\n"
+constexpr auto kUsage = "PhlosionForge inspect-static --source=<model.gltf-or-glb>\n"
+                        "PhlosionForge import-static --project=<descriptor> --mount=<id> "
+                        "--source=<model.gltf-or-glb> [--asset-id=<id>] [--expected-source-hash=<hex>]\n"
                         "PhlosionForge reimport-static --project=<descriptor> --mount=<id> "
-                        "--source=<model.gltf-or-glb> --asset-id=<id> --expected-content-hash=<hex>";
+                        "--source=<model.gltf-or-glb> --asset-id=<id> --expected-content-hash=<hex> "
+                        "[--expected-source-hash=<hex>]";
 
 struct Options {
     std::filesystem::path project;
+    bool inspect = false;
     engine::editor::StaticModelImportRequest request;
 };
 
@@ -23,8 +27,9 @@ Options parse(int count, char** args) {
     if (count < 2) throw std::runtime_error(kUsage);
     const std::string_view command(args[1]);
     const bool reimport = command == "reimport-static";
-    if (!reimport && command != "import-static") throw std::runtime_error(kUsage);
-    Options result;
+    const bool inspect = command == "inspect-static";
+    if (!reimport && !inspect && command != "import-static") throw std::runtime_error(kUsage);
+    Options result{.project = {}, .inspect = inspect, .request = {}};
     auto& request = result.request;
     for (int i = 2; i < count; ++i) {
         const auto arg = std::string_view(args[i]);
@@ -34,20 +39,39 @@ Options parse(int count, char** args) {
         }
         const auto option = arg.substr(0, equals);
         const auto value = arg.substr(equals + 1);
+        if (option == "--source" && request.source.empty()) {
+            request.source = value;
+            continue;
+        }
+        if (inspect) throw std::runtime_error(kUsage);
         if (option == "--project" && result.project.empty()) result.project = value;
         else if (option == "--mount" && request.mountId.empty()) request.mountId = value;
-        else if (option == "--source" && request.source.empty()) request.source = value;
         else if (option == "--asset-id" && request.assetId.empty()) request.assetId = value;
         else if (option == "--expected-content-hash" && reimport && !request.expectedCookedHash) {
-            request.expectedCookedHash = engine::editor::parseStaticModelCookedHash(value);
+            request.expectedCookedHash = engine::editor::parseStaticModelHash(value);
             if (!request.expectedCookedHash) throw std::runtime_error("Enter a hexadecimal cooked content hash.");
-        }
-        else throw std::runtime_error("Unknown or repeated option " + std::string(option));
+        } else if (option == "--expected-source-hash" && !request.expectedSourceHash) {
+            request.expectedSourceHash = engine::editor::parseStaticModelHash(value);
+            if (!request.expectedSourceHash) throw std::runtime_error("Enter a hexadecimal source content hash.");
+        } else throw std::runtime_error("Unknown or repeated option " + std::string(option));
     }
-    if (result.project.empty() || request.source.empty() || request.mountId.empty() ||
+    if (request.source.empty()) throw std::runtime_error(kUsage);
+    if (inspect) return result;
+    if (result.project.empty() || request.mountId.empty() ||
         (reimport && (request.assetId.empty() || !request.expectedCookedHash))) throw std::runtime_error(kUsage);
     if (request.assetId.empty()) request.assetId = engine::editor::suggestStaticModelImportId(request.source.stem().string());
     return result;
+}
+
+nlohmann::json describeCandidate(const engine::editor::StaticModelCandidate& candidate) {
+    auto sources = nlohmann::json::array();
+    for (const auto& file : candidate.sources) {
+        sources.push_back({{"path", file.path}, {"bytes", file.bytes}, {"content_hash", std::format("{:016x}", file.contentHash)}});
+    }
+    return {{"schema", "phlosion-static-model-candidate-v1"}, {"suggested_asset_id", candidate.suggestedAssetId},
+        {"vertices", candidate.vertices}, {"triangles", candidate.triangles}, {"material_slots", candidate.materialSlots},
+        {"texture_bindings", candidate.textureBindings}, {"bounds_min", candidate.boundsMin}, {"bounds_max", candidate.boundsMax},
+        {"source_hash", std::format("{:016x}", candidate.sourceHash)}, {"sources", std::move(sources)}};
 }
 
 } // namespace
@@ -59,6 +83,13 @@ int main(int argc, char** argv) {
     }
     try {
         const auto options = parse(argc, argv);
+        if (options.inspect) {
+            engine::editor::StaticModelCandidate candidate;
+            std::string error;
+            if (!engine::editor::inspectStaticModel(options.request.source, candidate, &error)) throw std::runtime_error(error);
+            std::cout << "[PhlosionForge] " << describeCandidate(candidate).dump() << '\n';
+            return 0;
+        }
         const auto descriptor = std::filesystem::absolute(options.project);
         engine::editor::ProjectDescriptor project;
         engine::editor::AssetBrowserSources sources;

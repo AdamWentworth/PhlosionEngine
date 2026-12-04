@@ -1,10 +1,11 @@
 #include "StaticModelImport.h"
 
 #include "engine/assets/ResourceBank.h"
+#include "engine/assets/phlosion/PhlosionBinaryCodec.h"
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
+#include "engine/render/gltf/GltfSceneAsset.h"
 
 #include <nlohmann/json.hpp>
-#include "engine/render/gltf/GltfSceneAsset.h"
 
 #include <algorithm>
 #include <array>
@@ -195,6 +196,52 @@ models::MeshData bakeStaticModel(const gltf::GltfSceneAsset& scene) {
     return mesh;
 }
 
+std::uint64_t sourceHash(std::span<const models::ModelCookSource> sources) {
+    assets::phrc::BinaryWriter manifest;
+    for (const auto& source : sources) {
+        manifest.string(source.path);
+        manifest.u64(source.bytes);
+        manifest.u64(source.contentHash);
+    }
+    return assets::phrc::contentHash64(manifest.take());
+}
+
+bool prepareStaticModel(const fs::path& sourcePath, models::MeshData& mesh, StaticModelCandidate& candidate,
+    std::string* error) {
+    auto extension = sourcePath.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+    });
+    if (extension != ".gltf" && extension != ".glb") return fail(error, "Choose a .gltf or .glb source.");
+    const auto source = fs::canonical(sourcePath);
+    assets::ResourceLoadContext context;
+    assets::ResourceFileStore store(context, source.parent_path());
+    std::shared_ptr<const gltf::GltfSceneAsset> asset;
+    const gltf::GltfSceneLoadOptions limits{.maxNodes = 2'048, .maxPrimitives = 4'096,
+        .maxVertices = 1'048'576, .maxIndices = 3'145'728, .maxTextureBytes = 128ull << 20};
+    if (!gltf::loadGltfSceneAsset(store, source.filename().generic_string(), asset, error, limits)) return false;
+    mesh = bakeStaticModel(*asset);
+
+    candidate.suggestedAssetId = suggestStaticModelImportId(sourcePath.stem().string());
+    candidate.vertices = static_cast<std::uint32_t>(mesh.vertices.size());
+    candidate.triangles = static_cast<std::uint32_t>(mesh.indices.size() / 3);
+    candidate.materialSlots = static_cast<std::uint32_t>(mesh.submeshIndexCount.size());
+    candidate.boundsMin = {mesh.boundsMin.x, mesh.boundsMin.y, mesh.boundsMin.z};
+    candidate.boundsMax = {mesh.boundsMax.x, mesh.boundsMax.y, mesh.boundsMax.z};
+    for (const auto* textures : {&mesh.submeshBaseTextures, &mesh.submeshNormalTextures,
+             &mesh.submeshMetallicRoughnessTextures, &mesh.submeshOcclusionTextures, &mesh.submeshEmissiveTextures}) {
+        candidate.textureBindings += static_cast<std::uint32_t>(std::ranges::count_if(*textures, &models::CachedTextureRgba::hasPixels));
+    }
+    for (const auto& dependency : context.dependencies()) {
+        if (!dependency.current()) return fail(error, "Source files changed during inspection. Try again once they are saved.");
+        candidate.sources.push_back({dependency.path.lexically_relative(source.parent_path()).generic_string(),
+                                     dependency.bytes, dependency.hash});
+    }
+    std::ranges::sort(candidate.sources, {}, &models::ModelCookSource::path);
+    candidate.sourceHash = sourceHash(candidate.sources);
+    return true;
+}
+
 } // namespace
 
 std::string suggestStaticModelImportId(std::string_view name) {
@@ -213,7 +260,7 @@ std::string suggestStaticModelImportId(std::string_view name) {
     return id;
 }
 
-std::optional<std::uint64_t> parseStaticModelCookedHash(std::string_view value) {
+std::optional<std::uint64_t> parseStaticModelHash(std::string_view value) {
     if (value.empty() || value.size() > 16) return std::nullopt;
     std::uint64_t hash = 0;
     const auto converted = std::from_chars(value.data(), value.data() + value.size(), hash, 16);
@@ -229,16 +276,24 @@ std::vector<std::string> staticModelImportMounts(const ProjectDescriptor& projec
     return result;
 }
 
+bool inspectStaticModel(const fs::path& source, StaticModelCandidate& result, std::string* error) {
+    try {
+        models::MeshData mesh;
+        StaticModelCandidate candidate;
+        if (!prepareStaticModel(source, mesh, candidate, error)) return false;
+        result = std::move(candidate);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& failure) {
+        return fail(error, failure.what());
+    }
+}
+
 bool importStaticModel(const fs::path& projectRoot, const ProjectDescriptor& project,
     const AssetBrowserSources& sources, const StaticModelImportRequest& request,
     StaticModelImportResult& result, std::string* error) {
     try {
         if (!validAssetId(request.assetId)) return fail(error, "Use a portable asset ID with lowercase letters, digits and hyphens.");
-        auto extension = request.source.extension().string();
-        std::ranges::transform(extension, extension.begin(), [](char c) {
-            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
-        });
-        if (extension != ".gltf" && extension != ".glb") return fail(error, "Choose a .gltf or .glb source.");
         const auto root = fs::canonical(projectRoot);
         const auto output = projectImportDirectory(root, project, sources, request.mountId);
         const std::string identity = "forge/static/" + request.assetId + ".gltf";
@@ -250,25 +305,15 @@ bool importStaticModel(const fs::path& projectRoot, const ProjectDescriptor& pro
             return fail(error, "An imported model with that asset ID already exists on this mount.");
         }
 
-        const auto source = fs::canonical(request.source);
-        assets::ResourceLoadContext context;
-        assets::ResourceFileStore store(context, source.parent_path());
-        std::shared_ptr<const gltf::GltfSceneAsset> asset;
-        const gltf::GltfSceneLoadOptions limits{.maxNodes = 2'048, .maxPrimitives = 4'096,
-            .maxVertices = 1'048'576, .maxIndices = 3'145'728, .maxTextureBytes = 128ull << 20};
-        if (!gltf::loadGltfSceneAsset(store, source.filename().generic_string(), asset, error, limits)) return false;
-        auto mesh = bakeStaticModel(*asset);
-        std::vector<models::ModelCookSource> inputFiles;
-        for (const auto& dependency : context.dependencies()) {
-            if (!dependency.current()) return fail(error, "Source files changed during import. Try again once they are saved.");
-            inputFiles.push_back({dependency.path.lexically_relative(source.parent_path()).generic_string(),
-                                  dependency.bytes, dependency.hash});
+        models::MeshData mesh;
+        StaticModelCandidate candidate;
+        if (!prepareStaticModel(request.source, mesh, candidate, error)) return false;
+        if (request.expectedSourceHash && *request.expectedSourceHash != candidate.sourceHash) {
+            return fail(error, "Source files changed since inspection. Review the current model before importing.");
         }
-        std::ranges::sort(inputFiles, {}, &models::ModelCookSource::path);
         StaticModelImportResult ready{.assetPath = destination.lexically_relative(root).generic_string(),
-            .vertices = static_cast<std::uint32_t>(mesh.vertices.size()),
-            .triangles = static_cast<std::uint32_t>(mesh.indices.size() / 3), .bytes = {}};
-        models::ModelCookOptions options{.sources = inputFiles, .replaceExisting = false};
+            .vertices = candidate.vertices, .triangles = candidate.triangles, .bytes = {}};
+        models::ModelCookOptions options{.sources = candidate.sources, .replaceExisting = false};
         if (priorRoot) options.expectedRoot = *priorRoot;
         if (!models::cookModelObject(identity, mesh, output.generic_string(), "Static Mesh", options, ready.bytes, error)) return false;
         result = std::move(ready);

@@ -841,8 +841,20 @@ bool importModel() {
 
     bool choseSource = false;
     bool choseTarget = false;
+    bool choseReimport = false;
     QTimer driveDialogs;
     QObject::connect(&driveDialogs, &QTimer::timeout, &window, [&] {
+        if (!choseReimport) {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                for (auto* action : menu->actions()) {
+                    if (!action->text().startsWith(QStringLiteral("Reimport Model"))) continue;
+                    choseReimport = true;
+                    menu->setActiveAction(action);
+                    QCoreApplication::postEvent(menu, new QKeyEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier));
+                    return;
+                }
+            }
+        }
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (auto* sourceDialog = qobject_cast<QFileDialog*>(dialog)) {
             if (choseSource) return;
@@ -851,15 +863,20 @@ bool importModel() {
             choseSource = QMetaObject::invokeMethod(sourceDialog, "accept");
         } else if (dialog && !choseTarget) {
             const auto* id = dialog->findChild<QLineEdit*>(QStringLiteral("StaticModelImportId"));
-            if (!id || id->text() != QStringLiteral("preview-prop")) return;
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            const auto* summary = dialog->findChild<QLabel*>(QStringLiteral("StaticModelCandidateSummary"));
+            auto* confirm = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+            if (!id || id->text() != QStringLiteral("preview-prop") || !summary ||
+                !summary->text().contains(QStringLiteral("Vertices 3")) || !confirm || !confirm->isEnabled()) return;
             choseTarget = true;
-            dialog->accept();
+            confirm->click();
         }
     });
     QTimer timeout;
     timeout.setSingleShot(true);
     QObject::connect(&timeout, &QTimer::timeout, &window, [] {
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+        if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) menu->close();
     });
     driveDialogs.start(10);
     timeout.start(5000);
@@ -876,11 +893,60 @@ bool importModel() {
     QTimer::singleShot(8000, &wait, &QEventLoop::quit);
     poll.start(10);
     wait.exec();
-    return import->isEnabled() && catalog->currentItem() &&
-        catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive) &&
-        std::ranges::any_of(qt::assetBrowserAssets(*dock), [](const WorkspaceAsset& asset) {
-            return asset.typeName == "Static Mesh" && asset.path.starts_with("content/Imported/objects/");
-        });
+    poll.stop();
+    const auto assets = qt::assetBrowserAssets(*dock);
+    const auto imported = std::ranges::find_if(assets, [](const WorkspaceAsset& asset) {
+        return asset.typeName == "Static Mesh" && asset.path.starts_with("content/Imported/objects/");
+    });
+    if (!import->isEnabled() || !catalog->currentItem() || imported == assets.end() ||
+        !catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive)) return false;
+    const auto importedId = imported->id;
+    const auto contentHash = [&] {
+        const auto current = qt::assetBrowserAssets(*dock);
+        const auto asset = std::ranges::find(current, importedId, &WorkspaceAsset::id);
+        if (asset == current.end()) return std::string{};
+        const auto hash = std::ranges::find(asset->properties, "Declared content hash", &WorkspaceProperty::name);
+        return hash == asset->properties.end() ? std::string{} : hash->value;
+    };
+    const auto originalHash = contentHash();
+    auto revision = document;
+    revision.replace(R"("POSITION":0}})", R"("POSITION":0},"material":0})");
+    revision.replace(R"("buffers":[)",
+        R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.1,0.8,0.2,1]}}],"buffers":[)");
+    if (originalHash.empty() || revision == document || !model.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        model.write(revision) != revision.size()) return false;
+    model.close();
+
+    auto* displayList = dock->findChild<QAction*>(QStringLiteral("AssetDisplay1"));
+    if (!displayList) return false;
+    displayList->trigger();
+    window.resize(1000, 700);
+    window.show();
+    dock->show();
+    QCoreApplication::processEvents();
+    const auto assetRect = catalog->visualItemRect(catalog->currentItem());
+    if (!assetRect.isValid()) return false;
+    choseSource = false;
+    choseTarget = false;
+    driveDialogs.start(10);
+    timeout.start(5000);
+    const bool menuOpened = QMetaObject::invokeMethod(catalog, "customContextMenuRequested", Qt::DirectConnection,
+        Q_ARG(QPoint, assetRect.center()));
+    driveDialogs.stop();
+    timeout.stop();
+    if (!menuOpened || !choseReimport || !choseSource || !choseTarget) return false;
+
+    QEventLoop waitRevision;
+    QTimer trackRevision;
+    QObject::connect(&trackRevision, &QTimer::timeout, &waitRevision, [&] {
+        if (contentHash() != originalHash && import->isEnabled()) waitRevision.quit();
+    });
+    QTimer::singleShot(8000, &waitRevision, &QEventLoop::quit);
+    trackRevision.start(10);
+    waitRevision.exec();
+    const auto revised = contentHash();
+    return !revised.empty() && revised != originalHash && catalog->currentItem() &&
+        catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive);
 }
 
 bool commands() {
@@ -1925,7 +1991,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     if (app.arguments().size() == 2 && app.arguments().at(1) == QStringLiteral("--check-static-model-import")) {
         if (importModel()) return 0;
-        std::cerr << "Qt static model import did not select the published asset.\n";
+        std::cerr << "Qt static model review and reimport did not select the published revision.\n";
         return 1;
     }
     if (!commands()) {

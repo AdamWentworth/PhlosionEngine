@@ -88,7 +88,22 @@ void verify() {
     StaticModelImportResult result;
     std::string error;
     const auto inputs = fixture.file("triangle.gltf");
-    StaticModelImportRequest request{.mountId = "project", .assetId = "inspection-prop", .source = inputs, .expectedCookedHash = {}};
+    StaticModelCandidate candidate;
+    require(inspectStaticModel(inputs, candidate, &error), error);
+    require(candidate.suggestedAssetId == "triangle" && candidate.vertices == 6 && candidate.triangles == 2 &&
+            candidate.materialSlots == 2 && candidate.textureBindings == 2 && candidate.sources.size() == 3 &&
+            candidate.boundsMin == std::array{1.f, 2.f, 1.f} && candidate.boundsMax == std::array{6.f, 3.f, 1.f} &&
+            fs::is_empty(project), "Candidate review did not describe the proposed cooked model without writing.");
+    StaticModelImportRequest request{.mountId = "project", .assetId = "inspection-prop", .source = inputs,
+        .expectedCookedHash = {}, .expectedSourceHash = candidate.sourceHash};
+    const auto buffer = read(fixture.file("triangle.bin"));
+    const std::vector<std::uint8_t> originalBuffer(buffer.begin(), buffer.end());
+    auto revisedBuffer = originalBuffer;
+    revisedBuffer.back() ^= 1;
+    require(fixture.writeBytes("triangle.bin", revisedBuffer), "Could not revise the binary source dependency.");
+    require(!importStaticModel(project, descriptor, sources, request, result, &error) && fs::is_empty(project) &&
+            error.find("changed since inspection") != std::string::npos, "The import accepted an unreviewed source revision.");
+    require(fixture.writeBytes("triangle.bin", originalBuffer), "Could not restore the reviewed source dependency.");
     require(importStaticModel(project, descriptor, sources, request, result, &error), error);
     require(result.assetPath.starts_with("content/Imported/objects/") && result.vertices == 6 &&
             result.triangles == 2 && result.bytes.textureCount == 1, "Incorrect static import report.");
@@ -121,6 +136,7 @@ void verify() {
     require(importStaticModel(repeat, descriptor, sources, request, second, &error), error);
     require(second.assetPath == result.assetPath && read(repeat / second.assetPath) == accepted,
         "A second project path changed the cook bytes.");
+    request.expectedSourceHash.reset();
     second.assetPath = "unchanged";
     require(!importStaticModel(project, descriptor, sources, request, second, &error) &&
             second.assetPath == "unchanged" && error.find("already exists") != std::string::npos &&
@@ -139,7 +155,7 @@ void verify() {
     };
     const auto beforeSlots = slots(catalog);
     require(beforeSlots.size() == 2, "The model needs two stable material slot IDs.");
-    request.expectedCookedHash = parseStaticModelCookedHash(model.at("content_hash").get<std::string>());
+    request.expectedCookedHash = parseStaticModelHash(model.at("content_hash").get<std::string>());
     require(request.expectedCookedHash.has_value(), "The inspected model has no usable guard.");
     auto changed = sceneDocument();
     changed["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = {1.f, 0.25f, 0.5f, 1.f};
@@ -166,7 +182,7 @@ void verify() {
     const auto reimported = std::ranges::find(catalog, result.assetPath, &WorkspaceAsset::id);
     require(reimported != catalog.end(), "Reimported model disappeared from the catalog.");
     const auto after = inspectWorkspaceAsset(project, *reimported).at("cooked_model");
-    request.expectedCookedHash = parseStaticModelCookedHash(after.at("content_hash").get<std::string>());
+    request.expectedCookedHash = parseStaticModelHash(after.at("content_hash").get<std::string>());
     require(request.expectedCookedHash.has_value(), "The revised root has no usable guard.");
 
     changed["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = {0.25f, 1.f, 0.5f, 1.f};

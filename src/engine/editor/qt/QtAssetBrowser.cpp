@@ -737,38 +737,77 @@ private:
         const auto source = QFileDialog::getOpenFileName(this, QStringLiteral("Import Static Model"), {},
             QStringLiteral("glTF models (*.gltf *.glb)"));
         if (source.isEmpty()) return;
+        reviewModelImport(mounts, {.mountId = {}, .assetId = {}, .source = QFileInfo(source).filesystemFilePath(),
+                                   .expectedCookedHash = {}});
+    }
 
+    void reviewModelImport(const std::vector<std::string>& mounts, StaticModelImportRequest request) {
+        const bool reimport = request.expectedCookedHash.has_value();
         QDialog dialog(this);
-        dialog.setWindowTitle(QStringLiteral("Import Static Model"));
+        dialog.setWindowTitle(reimport ? QStringLiteral("Review Model Reimport") : QStringLiteral("Review Model Import"));
         auto* form = new QFormLayout(&dialog);
-        auto* assetId = new QLineEdit(QString::fromStdString(
-            suggestStaticModelImportId(QFileInfo(source).completeBaseName().toStdString())), &dialog);
+        const QFileInfo source(request.source);
+        auto* modelFile = new QLabel(source.fileName(), &dialog);
+        modelFile->setTextFormat(Qt::PlainText);
+        auto* summary = new QLabel(QStringLiteral("Checking model source…"), &dialog);
+        summary->setObjectName(QStringLiteral("StaticModelCandidateSummary"));
+        summary->setTextFormat(Qt::PlainText);
+        summary->setWordWrap(true);
+        auto* assetId = new QLineEdit(QString::fromStdString(reimport ? request.assetId :
+            suggestStaticModelImportId(source.completeBaseName().toStdString())), &dialog);
+        assetId->setReadOnly(reimport);
         assetId->setObjectName(QStringLiteral("StaticModelImportId"));
         auto* destination = new QComboBox(&dialog);
         destination->setObjectName(QStringLiteral("StaticModelImportMount"));
         for (const auto& mount : mounts) destination->addItem(QString::fromStdString(mount));
+        destination->setEnabled(!reimport);
         const auto selected = assetFor(results_->currentItem());
-        if (selected && selected->origin == AssetOrigin::Project) {
+        if (!reimport && selected && selected->origin == AssetOrigin::Project) {
             const auto contentMount = std::ranges::find(selected->properties, "Content mount", &WorkspaceProperty::name);
             if (contentMount != selected->properties.end()) destination->setCurrentText(QString::fromStdString(contentMount->value));
         }
+        form->addRow(QStringLiteral("Source file"), modelFile);
+        form->addRow(summary);
         form->addRow(QStringLiteral("Asset ID"), assetId);
         form->addRow(QStringLiteral("Project content mount"), destination);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
         auto* confirm = buttons->button(QDialogButtonBox::Ok);
-        confirm->setText(QStringLiteral("Import"));
-        confirm->setEnabled(!assetId->text().trimmed().isEmpty());
-        connect(assetId, &QLineEdit::textChanged, confirm, [confirm](const QString& value) {
-            confirm->setEnabled(!value.trimmed().isEmpty());
+        confirm->setText(reimport ? QStringLiteral("Reimport") : QStringLiteral("Import"));
+        confirm->setEnabled(false);
+        std::optional<std::uint64_t> reviewedHash;
+        const auto updateConfirm = [&] { confirm->setEnabled(reviewedHash && !assetId->text().trimmed().isEmpty()); };
+        connect(assetId, &QLineEdit::textChanged, &dialog, updateConfirm);
+        auto candidate = std::make_shared<StaticModelCandidate>();
+        auto error = std::make_shared<std::string>();
+        auto* worker = QThread::create([source = request.source, candidate, error] {
+            if (!inspectStaticModel(source, *candidate, error.get()) && error->empty()) {
+                *error = "The model source could not be inspected.";
+            }
         });
+        connect(worker, &QThread::finished, &dialog, [&, candidate, error] {
+            if (!error->empty()) {
+                summary->setText(QString::fromStdString(*error));
+                return;
+            }
+            reviewedHash = candidate->sourceHash;
+            summary->setText(QStringLiteral(
+                "Vertices %1 · Triangles %2 · Material slots %3\nTexture bindings %4 · Source files %5")
+                .arg(candidate->vertices).arg(candidate->triangles).arg(candidate->materialSlots)
+                .arg(candidate->textureBindings).arg(candidate->sources.size()));
+            updateConfirm();
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
         connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         form->addRow(buttons);
         assetId->selectAll();
         assetId->setFocus();
-        if (dialog.exec() != QDialog::Accepted) return;
-        startModelImport({.mountId = destination->currentText().toStdString(), .assetId = assetId->text().trimmed().toStdString(),
-                          .source = QFileInfo(source).filesystemFilePath(), .expectedCookedHash = {}});
+        if (dialog.exec() != QDialog::Accepted || !reviewedHash) return;
+        request.mountId = destination->currentText().toStdString();
+        request.assetId = assetId->text().trimmed().toStdString();
+        request.expectedSourceHash = reviewedHash;
+        startModelImport(std::move(request));
     }
 
     std::optional<StaticModelImportRequest> reimportRequest(const WorkspaceAsset& asset) const {
@@ -780,7 +819,7 @@ private:
         const auto id = property("Import asset ID");
         const auto hash = property("Declared content hash");
         if (mount == asset.properties.end() || id == asset.properties.end() || hash == asset.properties.end()) return std::nullopt;
-        const auto expected = parseStaticModelCookedHash(hash->value);
+        const auto expected = parseStaticModelHash(hash->value);
         if (!expected) return std::nullopt;
         return StaticModelImportRequest{.mountId = mount->value, .assetId = id->value, .source = {}, .expectedCookedHash = expected};
     }
@@ -790,7 +829,8 @@ private:
             QStringLiteral("glTF models (*.gltf *.glb)"));
         if (source.isEmpty()) return;
         request.source = QFileInfo(source).filesystemFilePath();
-        startModelImport(std::move(request));
+        const std::vector<std::string> mounts{request.mountId};
+        reviewModelImport(mounts, std::move(request));
     }
 
     void startModelImport(StaticModelImportRequest request) {

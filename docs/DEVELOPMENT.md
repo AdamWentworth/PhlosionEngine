@@ -580,6 +580,15 @@ The same import is available in the terminal.
 
     PhlosionForge import-static --project=<descriptor> --mount=<mount-id> --source=<prop.gltf> --asset-id=<id>
 
+The import review reports the proposed geometry, material slots, texture
+bindings and source files. Forge checks the reviewed source again before it
+publishes. To inspect a Blender glTF or GLB export before staging it, run
+
+    PhlosionForge inspect-static --source=<model.gltf>
+
+Pass the returned `source_hash` as `--expected-source-hash` to either import
+command to require that exact set of source files.
+
 For a scripted reimport, get the prefab's cooked content hash from
 `PhlosionSceneEdit --cooked-asset` and pass it as the expected version.
 
