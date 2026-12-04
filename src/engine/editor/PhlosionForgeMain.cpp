@@ -1,4 +1,5 @@
 #include "StaticModelImport.h"
+#include "engine/core/Paths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -23,7 +25,7 @@ struct Options {
     engine::editor::StaticModelImportRequest request;
 };
 
-Options parse(int count, char** args) {
+Options parse(int count, const char* const* args) {
     if (count < 2) throw std::runtime_error(kUsage);
     const std::string_view command(args[1]);
     const bool reimport = command == "reimport-static";
@@ -40,11 +42,11 @@ Options parse(int count, char** args) {
         const auto option = arg.substr(0, equals);
         const auto value = arg.substr(equals + 1);
         if (option == "--source" && request.source.empty()) {
-            request.source = value;
+            request.source = engine::paths::fromUtf8(value);
             continue;
         }
         if (inspect) throw std::runtime_error(kUsage);
-        if (option == "--project" && result.project.empty()) result.project = value;
+        if (option == "--project" && result.project.empty()) result.project = engine::paths::fromUtf8(value);
         else if (option == "--mount" && request.mountId.empty()) request.mountId = value;
         else if (option == "--asset-id" && request.assetId.empty()) request.assetId = value;
         else if (option == "--expected-content-hash" && reimport && !request.expectedCookedHash) {
@@ -59,7 +61,7 @@ Options parse(int count, char** args) {
     if (inspect) return result;
     if (result.project.empty() || request.mountId.empty() ||
         (reimport && (request.assetId.empty() || !request.expectedCookedHash))) throw std::runtime_error(kUsage);
-    if (request.assetId.empty()) request.assetId = engine::editor::suggestStaticModelImportId(request.source.stem().string());
+    if (request.assetId.empty()) request.assetId = engine::editor::suggestStaticModelImportId(engine::paths::toUtf8(request.source.stem()));
     return result;
 }
 
@@ -74,9 +76,7 @@ nlohmann::json describeCandidate(const engine::editor::StaticModelCandidate& can
         {"source_hash", std::format("{:016x}", candidate.sourceHash)}, {"sources", std::move(sources)}};
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
+int runForge(int argc, const char* const* argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         std::cout << kUsage << '\n';
         return 0;
@@ -111,3 +111,23 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::u8string> arguments;
+    arguments.reserve(argc);
+    for (int index = 0; index < argc; ++index) {
+        arguments.push_back(std::filesystem::path(argv[index]).u8string());
+    }
+    std::vector<const char*> values;
+    values.reserve(argc);
+    for (const auto& argument : arguments) values.push_back(reinterpret_cast<const char*>(argument.c_str()));
+    return runForge(argc, values.data());
+}
+#else
+int main(int argc, char** argv) {
+    return runForge(argc, argv);
+}
+#endif

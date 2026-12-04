@@ -1,4 +1,5 @@
 #include "engine/assets/ResourceBank.h"
+#include "engine/core/Paths.h"
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -18,9 +19,13 @@ std::uint64_t hashBytes(const std::uint8_t* bytes,std::size_t size,std::uint64_t
     for(std::size_t i=0;i<size;++i){hash^=bytes[i];hash*=1099511628211ull;}return hash;
 }
 bool terminal(ResourceState s){return s!=ResourceState::Queued&&s!=ResourceState::Loading;}
+
+std::filesystem::path canonicalFilePath(const std::filesystem::path& path) {
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(path));
+}
 }
 std::string canonicalResourcePath(const std::filesystem::path& p) {
-    return std::filesystem::weakly_canonical(std::filesystem::absolute(p)).generic_string();
+    return canonicalFilePath(p).generic_string();
 }
 bool ResourceDependency::current() const {
     std::error_code error;
@@ -33,31 +38,31 @@ bool ResourceDependency::current() const {
 }
 std::vector<std::uint8_t> ResourceLoadContext::read(const std::filesystem::path& path,std::uint64_t limit) {
     if(cancelled())throw std::runtime_error("Resource load cancelled");
-    const auto canonical=canonicalResourcePath(path);
+    const auto canonical=canonicalFilePath(path);
     std::ifstream in(canonical,std::ios::binary|std::ios::ate);
-    if(!in)throw std::runtime_error("Cannot open resource: "+canonical);
+    if(!in)throw std::runtime_error("Cannot open resource: "+engine::paths::toUtf8(canonical));
     const auto n=in.tellg();
     if(n<0||std::uint64_t(n)>limit||std::uint64_t(n)>(1024ull<<20)-inputBytes_)
-        throw std::runtime_error("Resource input byte budget exceeded: "+canonical);
+        throw std::runtime_error("Resource input byte budget exceeded: "+engine::paths::toUtf8(canonical));
     inputBytes_+=std::uint64_t(n);std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));
     in.seekg(0);if(!in.read(reinterpret_cast<char*>(bytes.data()),n))
-        throw std::runtime_error("Short resource read: "+canonical);
+        throw std::runtime_error("Short resource read: "+engine::paths::toUtf8(canonical));
     ResourceDependency dependency{canonical,std::uint64_t(bytes.size()),hashBytes(bytes.data(),bytes.size())};
     const auto found=std::find_if(dependencies_.begin(),dependencies_.end(),[&](const auto& d){return d.path==dependency.path;});
     if(found==dependencies_.end())dependencies_.push_back(std::move(dependency));
     else if(found->hash!=dependency.hash||found->bytes!=dependency.bytes)
-        throw std::runtime_error("Resource changed during preparation: "+canonical);
+        throw std::runtime_error("Resource changed during preparation: "+engine::paths::toUtf8(canonical));
     return bytes;
 }
 void ResourceLoadContext::depend(const std::filesystem::path& path,std::uint64_t limit){(void)read(path,limit);}
 bool ResourceLoadContext::cancelled() const{return cancelled_&&cancelled_();}
-ResourceFileStore::ResourceFileStore(ResourceLoadContext& c,std::filesystem::path root)
-    :context_(c),root_(canonicalResourcePath(root)){}
+ResourceFileStore::ResourceFileStore(ResourceLoadContext& c, std::filesystem::path root, PathEncoding encoding)
+    : context_(c), root_(canonicalFilePath(root)), encoding_(encoding) {}
 std::filesystem::path ResourceFileStore::resolve(const std::string& name) const {
-    const std::filesystem::path p(name);
+    const auto p = encoding_ == PathEncoding::Utf8 ? engine::paths::fromUtf8(name) : std::filesystem::path(name);
     if(p.empty()||p.is_absolute()||p.has_root_name()||name.find(':')!=std::string::npos)
         throw std::runtime_error("Invalid virtual resource path");
-    const std::filesystem::path result(canonicalResourcePath(root_/p));
+    const auto result = canonicalFilePath(root_ / p);
     const auto relative=result.lexically_relative(root_);
     if(relative.empty()||*relative.begin()=="..")throw std::runtime_error("Resource path escapes root");
     return result;

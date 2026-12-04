@@ -3,6 +3,7 @@
 #include "QtProjectWindow.h"
 #include "QtWorkspaceIcons.h"
 
+#include "engine/core/Paths.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/StaticModelImport.h"
 
@@ -1651,7 +1652,7 @@ private:
             if (!import_->isEnabled()) return;
             std::error_code error;
             const auto workspace = std::filesystem::weakly_canonical(projectRoot_ / sourceConfig_.workspace, error);
-            const auto source = std::filesystem::canonical(projectRoot_ / asset->path, error);
+            const auto source = std::filesystem::canonical(projectRoot_ / paths::fromUtf8(asset->path), error);
             const auto relative = source.lexically_relative(workspace);
             if (error || workspace.empty() || relative.empty() || relative.has_root_path() || *relative.begin() == "..") {
                 window_.statusBar()->showMessage(QStringLiteral("The model source is unavailable in this project's Workspace."), 5000);

@@ -32,7 +32,9 @@ private:
 // inside root; prepared publication verification remains the game's boundary.
 class ResourceFileStore final : public engine::IAssetStore {
 public:
-    ResourceFileStore(ResourceLoadContext&,std::filesystem::path root);
+    enum class PathEncoding { Native, Utf8 };
+    ResourceFileStore(ResourceLoadContext&, std::filesystem::path root,
+                      PathEncoding = PathEncoding::Native);
     bool readBytes(const std::string&,std::vector<std::uint8_t>&,std::string*) const override;
     bool readText(const std::string&,std::string&,std::string*) const override;
     bool exists(const std::string&) const override;
@@ -40,6 +42,7 @@ private:
     std::filesystem::path resolve(const std::string&) const;
     ResourceLoadContext& context_;
     std::filesystem::path root_;
+    PathEncoding encoding_;
 };
 struct ResourceBankOptions {
     std::size_t workers=2,maxRequests=256;

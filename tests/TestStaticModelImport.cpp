@@ -1,3 +1,4 @@
+#include "engine/core/Paths.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/StaticModelImport.h"
 
@@ -94,6 +95,22 @@ void verify() {
             candidate.materialSlots == 2 && candidate.textureBindings == 2 && candidate.sources.size() == 3 &&
             candidate.boundsMin == std::array{1.f, 2.f, 1.f} && candidate.boundsMax == std::array{6.f, 3.f, 1.f} &&
             fs::is_empty(project), "Candidate review did not describe the proposed cooked model without writing.");
+    const auto sourceDirectory = fixture.path() / fs::path(u8"Authoring \u5834\u666f");
+    fs::create_directory(sourceDirectory);
+    const auto bufferName = fs::path(u8"mesh \u7db2\u683c.bin");
+    fs::copy_file(fixture.file("triangle.bin"), sourceDirectory / bufferName);
+    fs::copy_file(fixture.file("base.png"), sourceDirectory / "base.png");
+    const auto unicodeModel = sourceDirectory / fs::path(u8"\u71c3\u6599 Pump.gltf");
+    auto unicodeDocument = sceneDocument();
+    unicodeDocument["buffers"][0]["uri"] = engine::paths::toUtf8(bufferName);
+    std::ofstream(unicodeModel, std::ios::binary) << unicodeDocument.dump();
+    StaticModelCandidate unicodeCandidate;
+    require(inspectStaticModel(unicodeModel, unicodeCandidate, &error), error);
+    require(unicodeCandidate.vertices == candidate.vertices && unicodeCandidate.suggestedAssetId == "pump" &&
+            std::ranges::find(unicodeCandidate.sources, engine::paths::toUtf8(bufferName),
+                              &engine::models::ModelCookSource::path) != unicodeCandidate.sources.end(),
+            "Source file names and sidecar provenance must preserve Unicode.");
+
     StaticModelImportRequest request{.mountId = "project", .assetId = "inspection-prop", .source = inputs,
         .expectedCookedHash = {}, .expectedSourceHash = candidate.sourceHash};
     const auto buffer = read(fixture.file("triangle.bin"));

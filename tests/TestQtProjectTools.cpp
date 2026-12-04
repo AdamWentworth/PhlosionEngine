@@ -855,8 +855,9 @@ bool importModel() {
     QTemporaryDir sandbox;
     if (!sandbox.isValid()) return false;
     const QDir root(sandbox.path());
-    if (!root.mkpath(QStringLiteral("drafts")) || !root.mkpath(QStringLiteral("content"))) return false;
-    const auto source = root.filePath(QStringLiteral("drafts/preview-prop.gltf"));
+    const auto candidatePath = QStringLiteral("drafts/\u5834\u666f/preview-prop.gltf");
+    if (!root.mkpath(QStringLiteral("drafts/\u5834\u666f")) || !root.mkpath(QStringLiteral("content"))) return false;
+    const auto source = root.filePath(candidatePath);
     QFile model(source);
     if (!model.open(QIODevice::WriteOnly)) return false;
     const QByteArray positions = QByteArray::fromHex(
@@ -887,7 +888,7 @@ bool importModel() {
     auto* catalog = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
     if (!import || !catalog || !import->isEnabled()) return false;
     const auto draftAssets = qt::assetBrowserAssets(*dock);
-    const auto candidate = std::ranges::find(draftAssets, "drafts/preview-prop.gltf", &WorkspaceAsset::id);
+    const auto candidate = std::ranges::find(draftAssets, candidatePath.toStdString(), &WorkspaceAsset::id);
     if (candidate == draftAssets.end() || !candidate->modelSource || candidate->origin != AssetOrigin::Workspace ||
         candidate->previewable3d || candidate->sceneInstantiable ||
         std::ranges::find(draftAssets, "content/uncooked.glb", &WorkspaceAsset::id) != draftAssets.end() ||

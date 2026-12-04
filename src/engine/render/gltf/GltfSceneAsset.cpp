@@ -2285,12 +2285,14 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
         }catch(const std::exception& e){return fail(e.what());}
     }
     const auto started = std::chrono::steady_clock::now();
-    const std::filesystem::path requested(path);
+    const bool virtualPathOnly = store && origin.empty();
+    const std::filesystem::path requested = virtualPathOnly ? std::filesystem::path{} : std::filesystem::path(path);
     std::error_code pathError;
     const std::filesystem::path absolute = store ? requested :
         std::filesystem::absolute(requested, pathError);
     const std::filesystem::path usePath = !origin.empty() ? std::filesystem::path(origin) :
         store ? requested : (pathError ? requested : absolute);
+    const std::string displayPath = virtualPathOnly ? path : usePath.string();
 
     std::vector<std::uint8_t> fileBytes;
     if (store) {
@@ -2324,7 +2326,7 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
         return fail("could not read the glTF container (" +
                     std::string(engine::render::gltf::loader::errorName(
                         data.error())) +
-                    "): " + usePath.string());
+                    "): " + displayPath);
     }
 
     const fastgltf::Options parseOptions = store ? fastgltf::Options::None :
@@ -2337,7 +2339,7 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
         return fail("glTF parse failed (" +
                     std::string(engine::render::gltf::loader::errorName(
                         parsed.error())) +
-                    "): " + usePath.string());
+                    "): " + displayPath);
     }
 
     fastgltf::Asset& asset = parsed.get();
@@ -2354,7 +2356,7 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
     state.asset = &asset;
     state.adapter = &adapter;
     state.baseDir = usePath.parent_path();
-    state.sourcePath = usePath.string();
+    state.sourcePath = displayPath;
     state.sourceIdentity =
         hex64(fnv1a64(fileBytes.data(), fileBytes.size(),
                       1469598103934665603ull));

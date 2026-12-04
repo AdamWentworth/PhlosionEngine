@@ -4,6 +4,7 @@
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
 #include "engine/assets/phlosion/PhlosionCookedModelPackage.h"
 #include "engine/assets/phlosion/PhlosionSceneArchive.h"
+#include "engine/core/Paths.h"
 #include "engine/models/PhlosionTextureDependencyStore.h"
 #include "engine/models/PhlosionModelObject.h"
 #include "EditorProjectPlugin.h"
@@ -562,7 +563,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             recursive_directory_iterator end;
         while (!iteratorError && iterator != end) {
             const auto entry = *iterator;
-            const auto localName = entry.path().filename().string();
+            const auto localName = paths::toUtf8(entry.path().filename());
             const bool cookerTemporary = entry.path().parent_path().filename() == "objects" &&
                 (localName.find(".partial.") != std::string::npos || localName.find(".backup.") != std::string::npos);
             if (localName == ".phlosion" || cookerTemporary) {
@@ -576,9 +577,8 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 typeError) {
                 continue;
             }
-            const auto discoveredType =
-                cookedAssetType(
-                    entry.path().extension().string());
+            const auto extension = paths::toUtf8(entry.path().extension());
+            const auto discoveredType = cookedAssetType(extension);
             if (!discoveredType) {
                 continue;
             }
@@ -593,8 +593,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                     [](const auto& part) { return part == "dependencies" || part == "thumbnails"; })) {
                 continue;
             }
-            const std::string mountRelativePath =
-                relativeToMount.generic_string();
+            const std::string mountRelativePath = modelSource ? paths::toUtf8(relativeToMount) : relativeToMount.generic_string();
             if (relativeToMount.empty() ||
                 relativeToMount.is_absolute() ||
                 *relativeToMount.begin() == ".." ||
@@ -610,7 +609,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                 *relativeToProject.begin() == "..") {
                 continue;
             }
-            const std::string projectPath = relativeToProject.generic_string();
+            const std::string projectPath = modelSource ? paths::toUtf8(relativeToProject) : relativeToProject.generic_string();
             if (!listedPaths.insert(projectPath).second) {
                 continue;
             }
@@ -618,7 +617,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
             const auto metadata = prefab ? inspectCookedPrefab(entry.path()) : std::nullopt;
             const auto type = metadata && !metadata->kind.empty()
                 ? cookedPrefabAssetType(metadata->kind) : *discoveredType;
-            const auto name = cookedAssetDisplayName(entry.path(), type);
+            const auto name = modelSource ? localName : cookedAssetDisplayName(entry.path(), type);
             const auto folder = std::filesystem::path(mount.assetBrowserFolder) /
                 (metadata && !metadata->importId.empty() ? std::filesystem::path("Imported")
                     : metadata && !metadata->materialPath.empty() && !mount.assetBrowserFolder.empty()
@@ -637,10 +636,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                         .previewable3d = entry.path().extension() == ".phlo",
                         .properties = {
                             {"Asset type", type.typeName},
-                            {"Format",
-                             entry.path()
-                                 .extension()
-                                 .string()},
+                            {"Format", extension},
                             {"Content mount", mount.id},
                             {"Project path", projectPath},
                             {modelSource ? "Source size" : "Cooked size",
@@ -648,7 +644,7 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                                  ? "Unavailable"
                                  : byteCountLabel(bytes)},
                         },
-                        .contentFolder = folder.generic_string(),
+                        .contentFolder = modelSource ? paths::toUtf8(folder) : folder.generic_string(),
                         .origin = origin,
                         .modelSource = modelSource},
                 .sortOrder = type.sortOrder});

@@ -3,6 +3,7 @@
 #include "engine/assets/ResourceBank.h"
 #include "engine/assets/phlosion/PhlosionBinaryCodec.h"
 #include "engine/assets/phlosion/PhlosionResourceContainer.h"
+#include "engine/core/Paths.h"
 #include "engine/render/gltf/GltfSceneAsset.h"
 
 #include <nlohmann/json.hpp>
@@ -215,14 +216,14 @@ bool prepareStaticModel(const fs::path& sourcePath, models::MeshData& mesh, Stat
     if (extension != ".gltf" && extension != ".glb") return fail(error, "Choose a .gltf or .glb source.");
     const auto source = fs::canonical(sourcePath);
     assets::ResourceLoadContext context;
-    assets::ResourceFileStore store(context, source.parent_path());
+    assets::ResourceFileStore store(context, source.parent_path(), assets::ResourceFileStore::PathEncoding::Utf8);
     std::shared_ptr<const gltf::GltfSceneAsset> asset;
     const gltf::GltfSceneLoadOptions limits{.maxNodes = 2'048, .maxPrimitives = 4'096,
         .maxVertices = 1'048'576, .maxIndices = 3'145'728, .maxTextureBytes = 128ull << 20};
-    if (!gltf::loadGltfSceneAsset(store, source.filename().generic_string(), asset, error, limits)) return false;
+    if (!gltf::loadGltfSceneAsset(store, paths::toUtf8(source.filename()), asset, error, limits)) return false;
     mesh = bakeStaticModel(*asset);
 
-    candidate.suggestedAssetId = suggestStaticModelImportId(sourcePath.stem().string());
+    candidate.suggestedAssetId = suggestStaticModelImportId(paths::toUtf8(sourcePath.stem()));
     candidate.vertices = static_cast<std::uint32_t>(mesh.vertices.size());
     candidate.triangles = static_cast<std::uint32_t>(mesh.indices.size() / 3);
     candidate.materialSlots = static_cast<std::uint32_t>(mesh.submeshIndexCount.size());
@@ -234,7 +235,7 @@ bool prepareStaticModel(const fs::path& sourcePath, models::MeshData& mesh, Stat
     }
     for (const auto& dependency : context.dependencies()) {
         if (!dependency.current()) return fail(error, "Source files changed during inspection. Try again once they are saved.");
-        candidate.sources.push_back({dependency.path.lexically_relative(source.parent_path()).generic_string(),
+        candidate.sources.push_back({paths::toUtf8(dependency.path.lexically_relative(source.parent_path())),
                                      dependency.bytes, dependency.hash});
     }
     std::ranges::sort(candidate.sources, {}, &models::ModelCookSource::path);

@@ -9,6 +9,15 @@
 
 namespace engine::paths {
 
+inline std::string toUtf8(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+
+inline std::filesystem::path fromUtf8(std::string_view path) {
+    return std::filesystem::path(std::u8string(path.begin(), path.end()));
+}
+
 // ---------------- Assets ----------------
 //
 // Asset root can be overridden with env var PHLOSION_ASSET_ROOT.
