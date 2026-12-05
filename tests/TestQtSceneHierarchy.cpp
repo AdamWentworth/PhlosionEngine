@@ -3,9 +3,12 @@
 
 #include <QApplication>
 #include <QLineEdit>
+#include <QMenu>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
+#include <algorithm>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -93,7 +96,7 @@ bool groupingAndFilter() {
     lamp = objectRow(tree, QStringLiteral("prop-lamp"));
     torch = objectRow(tree, QStringLiteral("prop-torch"));
     if (!lamp || !torch || tree.currentItem() != lamp || lamp->parent()->isExpanded()
-        || lamp->parent()->child(0) != torch) {
+        || lamp->parent()->child(0) != lamp) {
         return false;
     }
     std::swap(runtime.objects[1], runtime.objects[2]);
@@ -121,6 +124,166 @@ bool groupingAndFilter() {
     hierarchy.setScene(QStringLiteral("Alternate scene"));
     return tree.topLevelItemCount() == 1 && !tree.currentItem()
         && tree.topLevelItem(0)->text(0) == QStringLiteral("Alternate scene");
+}
+
+bool actorIconsAndTypeFilter() {
+    SceneRuntime runtime;
+    runtime.objects = {
+        {.stableId = "start", .displayName = "Wes", .typeName = "Player Start", .categoryPath = "Gameplay/Starts"},
+        {.stableId = "character", .displayName = "Willie", .typeName = "Skeletal Mesh"},
+        {.stableId = "mesh", .displayName = "Stand", .typeName = "Static Mesh"},
+        {.stableId = "sun", .displayName = "Sun", .typeName = "Directional Light"},
+        {.stableId = "point", .displayName = "Bulb", .typeName = "Point Light"},
+        {.stableId = "spot", .displayName = "Spot", .typeName = "Spot Light"},
+        {.stableId = "area", .displayName = "Player Start Light", .typeName = "Area Light"},
+        {.stableId = "sky", .displayName = "Fill", .typeName = "Sky Light"},
+        {.stableId = "camera", .displayName = "View", .typeName = "Camera"},
+        {.stableId = "zone", .displayName = "Interior View", .typeName = "Camera Zone"},
+        {.stableId = "volume", .displayName = "Grade", .typeName = "Post Process Volume"},
+        {.stableId = "trigger", .displayName = "Entry", .typeName = "Box Trigger"},
+        {.stableId = "weather", .displayName = "Outdoor Rain", .typeName = "World Environment"},
+        {.stableId = "audio", .displayName = "Ambience", .typeName = "Ambient Sound"},
+        {.stableId = "effect", .displayName = "Smoke", .typeName = "VFX"},
+        {.stableId = "door", .displayName = "Entrance", .typeName = "Hinged Door"},
+        {.stableId = "plant", .displayName = "Scrub", .typeName = "Vegetation"},
+        {.stableId = "unknown", .displayName = "Custom", .typeName = "Game Script"},
+        {.stableId = "wes", .displayName = "Wes", .typeName = "Character", .targetKind = "player-character"},
+        {.stableId = "willie", .displayName = "Willie", .typeName = "Character"},
+        {.stableId = "willie-start", .displayName = "Willie Start", .typeName = "Character Start"},
+        {.stableId = "approach", .displayName = "Field approach", .typeName = "Overworld spawns"},
+        {.stableId = "battlefield", .displayName = "Battle arena", .typeName = "Battle area"},
+        {.stableId = "anchor", .displayName = "Player Trainer", .typeName = "Battle Marker"},
+        {.stableId = "cast", .displayName = "Umbreon", .typeName = "Battle Character"},
+        {.stableId = "manager", .displayName = "Battle Manager", .typeName = "Battle Controller"},
+        {.stableId = "exit", .displayName = "East Road North", .typeName = "Boundary point"},
+        {.stableId = "marker", .displayName = "Station Marker Post", .typeName = "Marker post"},
+        {.stableId = "puddle", .displayName = "Puddle Basin 2", .typeName = "Surface Volume"},
+        {.stableId = "collision", .displayName = "Stand Collision", .typeName = "Collision Volume"},
+        {.stableId = "exposure", .displayName = "Exposure", .typeName = "Exposure Settings"},
+        {.stableId = "rain", .displayName = "Rain", .typeName = "Weather Controller"},
+        {.stableId = "moon", .displayName = "Moon", .typeName = "Sky", .targetKind = "moon"},
+        {.stableId = "moonlight", .displayName = "Moonlight", .typeName = "Directional Light", .targetKind = "moonlight"},
+        {.stableId = "atmosphere", .displayName = "Sky", .typeName = "Sky Atmosphere"},
+        {.stableId = "clock", .displayName = "Day and Night", .typeName = "Day/Night Controller"},
+        {.stableId = "rock", .displayName = "Terrain Rock 2", .typeName = "Static Mesh", .targetKind = "rock"},
+        {.stableId = "ground", .displayName = "Forecourt Ground", .typeName = "Static Mesh", .targetKind = "terrain"},
+        {.stableId = "road", .displayName = "Worn Asphalt Road", .typeName = "Static Mesh", .targetKind = "road"},
+        {.stableId = "building", .displayName = "Outskirt Stand", .typeName = "Static Mesh", .targetKind = "building"},
+        {.stableId = "pump", .displayName = "Fuel Pump 2", .typeName = "Static Mesh", .targetKind = "fuel-pump"},
+        {.stableId = "sign", .displayName = "Open Sign", .typeName = "Static Mesh", .targetKind = "sign"},
+        {.stableId = "window", .displayName = "Sealed Window 2", .typeName = "Static Mesh", .targetKind = "window"},
+        {.stableId = "fixture", .displayName = "Porch Fixture", .typeName = "Static Mesh", .targetKind = "light-fixture"}
+    };
+    qt::SceneHierarchy hierarchy(runtime);
+    hierarchy.setParentLookup([](const char* id) { return QByteArrayView(id) == "character" ? QByteArray("start") : QByteArray{}; });
+    hierarchy.setScene(QStringLiteral("Outskirt actor roles"));
+    auto& tree = hierarchy.tree();
+    QList<QImage> glyphs;
+    for (const auto& actor : runtime.objects) {
+        auto* row = objectRow(tree, QString::fromUtf8(actor.stableId));
+        if (!row || row->icon(0).isNull()) return false;
+        const auto image = row->icon(0).pixmap(18, 18).toImage();
+        if (glyphs.contains(image)) {
+            std::cerr << "Actor type has a duplicate glyph: " << actor.typeName << '\n';
+            return false;
+        }
+        glyphs.append(image);
+    }
+    auto* pump = objectRow(tree, QStringLiteral("pump"));
+    if (!pump) return false;
+    const auto pumpGlyph = pump->icon(0).pixmap(18, 18).toImage();
+    auto& pumpObject = *std::ranges::find_if(runtime.objects, [](const auto& row) {
+        return QByteArrayView(row.stableId) == "pump";
+    });
+    pumpObject.displayName = "Reclaimed Dispenser";
+    hierarchy.refresh({"pump"});
+    if (pump->icon(0).pixmap(18, 18).toImage() != pumpGlyph || pump->text(1) != QStringLiteral("Static Mesh")) return false;
+    pumpObject.suppressed = true;
+    hierarchy.refresh({"pump"});
+    if (pump->icon(0).pixmap(18, 18).toImage() == pumpGlyph) return false;
+    auto* start = objectRow(tree, QStringLiteral("start"));
+    auto* child = objectRow(tree, QStringLiteral("character"));
+    auto* area = objectRow(tree, QStringLiteral("area"));
+    auto* filter = hierarchy.findChild<QLineEdit*>();
+    if (!start || !child || !area || !filter || child->parent() != start) return false;
+    filter->setText(QStringLiteral("TYPE: Player Start"));
+    if (start->isHidden() || !start->parent()->isExpanded() || !child->isHidden() || !area->isHidden()) return false;
+    hierarchy.selectObject("character");
+    if (!filter->text().isEmpty() || child->isHidden() || !child->isSelected()) return false;
+    auto* folder = start->parent();
+    folder->setExpanded(false);
+    const auto closedGlyph = folder->icon(0).pixmap(18, 18).toImage();
+    folder->setExpanded(true);
+    if (folder->icon(0).pixmap(18, 18).toImage() == closedGlyph) return false;
+    Q_EMIT tree.itemDoubleClicked(folder, 0);
+    return !folder->isExpanded() && folder->icon(0).pixmap(18, 18).toImage() == closedGlyph;
+}
+
+bool naturalBranchOrdering() {
+    SceneRuntime runtime;
+    runtime.objects = {
+        {.stableId = "pump-10", .displayName = "Pump 10", .typeName = "Mesh", .categoryPath = "Fuel Station"},
+        {.stableId = "group-10", .displayName = "Panel", .typeName = "Mesh", .categoryPath = "Fuel Station/Set 10"},
+        {.stableId = "pump-2b", .displayName = "pump 2", .typeName = "Mesh", .categoryPath = "Fuel Station"},
+        {.stableId = "group-2", .displayName = "Panel", .typeName = "Mesh", .categoryPath = "Fuel Station/Set 2"},
+        {.stableId = "pump-2a", .displayName = "PUMP 02", .typeName = "Mesh", .categoryPath = "Fuel Station"},
+        {.stableId = "part-10", .displayName = "Valve 10", .typeName = "Mesh"},
+        {.stableId = "part-2", .displayName = "valve 2", .typeName = "Mesh"},
+        {.stableId = "part-large", .displayName = "Valve 100000000000000000000", .typeName = "Mesh"}
+    };
+    qt::SceneHierarchy hierarchy(runtime);
+    hierarchy.setParentLookup([](const char* id) { return QByteArrayView(id).startsWith("part-") ? QByteArray("pump-10") : QByteArray{}; });
+    hierarchy.setScene(QStringLiteral("Ordering"));
+    auto& tree = hierarchy.tree();
+    auto* pump = objectRow(tree, QStringLiteral("pump-10"));
+    auto* branch = pump ? pump->parent() : nullptr;
+    if (!branch || branch->childCount() != 5 || pump->childCount() != 3 ||
+        branch->child(0)->text(0) != QStringLiteral("Set 2") ||
+        branch->child(1)->text(0) != QStringLiteral("Set 10") ||
+        branch->child(2)->data(0, Qt::UserRole).toByteArray() != "pump-2a" ||
+        branch->child(3)->data(0, Qt::UserRole).toByteArray() != "pump-2b" ||
+        branch->child(4) != pump ||
+        pump->child(0)->data(0, Qt::UserRole).toByteArray() != "part-2" ||
+        pump->child(1)->data(0, Qt::UserRole).toByteArray() != "part-10" ||
+        pump->child(2)->data(0, Qt::UserRole).toByteArray() != "part-large") return false;
+    hierarchy.selectObject("pump-10");
+    runtime.objects.front().displayName = "Pump 1";
+    hierarchy.refresh({"pump-10"});
+    if (branch->child(2) != pump || tree.currentItem() != pump || !pump->isSelected()) return false;
+    runtime.objects.front().suppressed = true;
+    hierarchy.refresh({"pump-10"});
+    return branch->child(2) == pump && hierarchy.selectedObjectIds() == QList<QByteArray>{"pump-10"};
+}
+
+bool collapsedSceneOverview() {
+    SceneRuntime runtime;
+    runtime.objects = {
+        {.stableId = "wes", .displayName = "Wes", .typeName = "Character"},
+        {.stableId = "trigger", .displayName = "Trigger", .typeName = "Trigger", .categoryPath = "Weather"},
+        {.stableId = "court", .displayName = "Forecourt Ground", .typeName = "Static Mesh"},
+        {.stableId = "willie", .displayName = "Willie", .typeName = "Character", .categoryPath = "Characters"},
+        {.stableId = "start", .displayName = "Player Start", .typeName = "Player Start"}
+    };
+    qt::SceneHierarchy hierarchy(runtime);
+    hierarchy.setScene(QStringLiteral("Outskirt Stand"));
+    auto* root = hierarchy.tree().topLevelItem(0);
+    auto* actions = hierarchy.findChild<QToolButton*>();
+    if (!actions || !actions->menu() || root->childCount() != 5 || root->text(1) != QStringLiteral("World")) return false;
+    const QStringList expected{QStringLiteral("Characters"), QStringLiteral("Weather"),
+        QStringLiteral("Forecourt Ground"), QStringLiteral("Player Start"), QStringLiteral("Wes")};
+    for (int i = 0; i < expected.size(); ++i) {
+        if (root->child(i)->text(0) != expected[i]) return false;
+    }
+    if (!root->isExpanded() || root->child(0)->isExpanded() || root->child(1)->isExpanded()) return false;
+    actions->menu()->actions().first()->trigger();
+    if (!root->child(0)->isExpanded() || !root->child(1)->isExpanded()) return false;
+    actions->menu()->actions().last()->trigger();
+    if (!root->isExpanded() || root->child(0)->isExpanded() || root->child(1)->isExpanded()
+        || root->child(0)->text(1) != QStringLiteral("Folder")) return false;
+    hierarchy.selectObject("willie");
+    if (!root->child(0)->isExpanded() || root->child(1)->isExpanded()) return false;
+    actions->menu()->actions().first()->trigger();
+    return root->child(1)->isExpanded() && hierarchy.selectedObjectIds() == QList<QByteArray>{"willie"};
 }
 
 bool multiSelection() {
@@ -228,6 +391,18 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     if (!groupingAndFilter()) {
         std::cerr << "Qt scene hierarchy grouping, filtering, expansion, or selection failed.\n";
+        return 1;
+    }
+    if (!actorIconsAndTypeFilter()) {
+        std::cerr << "Qt Outliner actor icon, type filter or folder activation failed.\n";
+        return 1;
+    }
+    if (!naturalBranchOrdering()) {
+        std::cerr << "Qt Outliner failed to order nested folders, actors or attached children.\n";
+        return 1;
+    }
+    if (!collapsedSceneOverview()) {
+        std::cerr << "Qt Outliner overview lost its root actors, folder order or branch actions.\n";
         return 1;
     }
     if (!multiSelection()) {

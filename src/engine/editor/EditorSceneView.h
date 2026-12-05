@@ -46,6 +46,23 @@ struct EditorSceneActorTools {
 inline constexpr char kEditorSceneActorToolsSymbol[] = "phlosionEditorSceneActorToolsV1";
 using EditorSceneActorToolsFn = const EditorSceneActorTools* (*)();
 
+// Optional richer Inspector. An empty result keeps the actor tools' default
+// section. The runtime owns returned strings and fields until its next call.
+struct EditorSceneInspectorField {
+    const char* section;
+    EditorProjectCommandField field;
+    const char* textValue = nullptr;
+    bool readOnly = false;
+};
+
+struct EditorSceneInspectorFields {
+    const EditorSceneInspectorField* data = nullptr;
+    std::size_t size = 0;
+};
+
+inline constexpr char kEditorSceneInspectorSymbol[] = "phlosionEditorSceneInspectorV1";
+using EditorSceneInspectorFn = EditorSceneInspectorFields (*)(const IEditorProjectRuntime*, const char*);
+
 inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
     auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
     hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);

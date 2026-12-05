@@ -175,6 +175,8 @@ json layoutObjects(const IEditorProjectRuntime& runtime) {
         entry["type"] = object.typeName ? object.typeName : "";
         entry["category"] = object.categoryPath ? object.categoryPath : "";
         entry["coordinate_system"] = object.coordinateSystem ? object.coordinateSystem : "";
+        if (object.targetKind && *object.targetKind) entry["target_kind"] = object.targetKind;
+        if (object.capabilities & EditorProjectLayoutReadOnlyDetails) entry["read_only_details"] = true;
         if (object.prefabAssetId && *object.prefabAssetId) entry["prefab_asset_id"] = object.prefabAssetId;
         const std::array translationAxes{
             editorProjectLayoutCanTranslateAxis(object.capabilities, 0),
@@ -207,7 +209,7 @@ json gamePreviews(const IEditorProjectRuntime& runtime, std::string_view sceneId
     return scenarios;
 }
 
-json describeCommandField(const ProjectCommandField& field, const char* valueKey) {
+json describeCommandField(const ProjectCommandField& field, const char* valueKey, bool editable = true) {
     json value{{"id", field.id}, {"display_name", field.name}, {"description", field.description}};
     if (field.kind == EditorProjectCommandFieldKind::Boolean) {
         value["type"] = "boolean";
@@ -215,9 +217,11 @@ json describeCommandField(const ProjectCommandField& field, const char* valueKey
     } else {
         value["type"] = "number";
         value[valueKey] = field.defaultFloat;
-        value["minimum"] = field.minimum;
-        value["maximum"] = field.maximum;
-        value["step"] = field.step;
+        if (editable) {
+            value["minimum"] = field.minimum;
+            value["maximum"] = field.maximum;
+            value["step"] = field.step;
+        }
     }
     return value;
 }
@@ -237,10 +241,10 @@ json describeProjectCommands(const IEditorProjectRuntime& runtime) {
     return result;
 }
 
-void requireSceneObject(const json& objects, const std::string& actorId) {
-    if (std::ranges::none_of(objects, [&](const auto& object) { return object.at("id") == actorId; })) {
-        throw std::runtime_error("Unknown scene object " + actorId + ".");
-    }
+const json& requireSceneObject(const json& objects, const std::string& actorId) {
+    const auto match = std::ranges::find_if(objects, [&](const auto& object) { return object.at("id") == actorId; });
+    if (match == objects.end()) throw std::runtime_error("Unknown scene object " + actorId + ".");
+    return *match;
 }
 
 const EditorSceneActorTools* actorTools(const DynamicLibrary& module) {
@@ -250,15 +254,27 @@ const EditorSceneActorTools* actorTools(const DynamicLibrary& module) {
 
 json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
     const std::string& actorId, const json& objects) {
-    requireSceneObject(objects, actorId);
+    const auto& object = requireSceneObject(objects, actorId);
     const auto* tools = actorTools(module);
-    const auto fields = readActorFields(runtime, tools, actorId.c_str());
-    if (!fields) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
-    auto details = json::array();
-    for (const auto& field : *fields) {
-        details.push_back(describeCommandField(field, "value"));
+    const auto inspector = module.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
+    const auto details = readActorDetails(runtime, tools, inspector, actorId.c_str());
+    if (!details) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
+    const bool editable = tools && tools->setDetail && !object.value("read_only_details", false);
+    auto fields = json::array();
+    for (const auto& field : details->fields) {
+        auto entry = describeCommandField(field, "value", editable && !field.readOnly);
+        if (!field.section.empty()) {
+            entry["section"] = field.section;
+            entry["editable"] = editable && !field.readOnly;
+        }
+        if (field.textValue) {
+            entry["type"] = "string";
+            entry["value"] = *field.textValue;
+        }
+        fields.push_back(std::move(entry));
     }
-    json result{{"object_id", actorId}, {"fields", std::move(details)}, {"editable", tools && tools->setDetail}};
+    json result{{"object_id", actorId}, {"fields", std::move(fields)}, {"editable", editable}};
+    if (!details->category.empty()) result["category"] = details->category;
     EditorSceneCameraPose pose;
     if (tools && tools->cameraPose && tools->cameraPose(&runtime, actorId.c_str(), &pose)) {
         result["camera"] = {{"position", pose.position}, {"target", pose.target},
@@ -296,8 +312,12 @@ json applyActorFieldPlan(const Options& options, const ProjectDescriptor& descri
     if (actorId.find('\0') != std::string::npos || fieldId.find('\0') != std::string::npos) {
         throw std::runtime_error("Inspector IDs cannot contain null bytes.");
     }
-    requireSceneObject(layoutObjects(runtime), actorId);
-    const auto edit = editActorField(runtime, actorTools(module), actorId, fieldId,
+    const auto objects = layoutObjects(runtime);
+    if (requireSceneObject(objects, actorId).value("read_only_details", false)) {
+        throw std::runtime_error("The Inspector fields for " + actorId + " are read-only.");
+    }
+    const auto inspector = module.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
+    const auto edit = editActorField(runtime, actorTools(module), inspector, actorId, fieldId,
         actorFieldValue(plan.at("expected")), actorFieldValue(plan.at("value")), options.write);
     const auto describeValue = [](const auto value) { return json(value); };
     return {{"object_id", actorId}, {"field_id", fieldId}, {"saved", options.write},

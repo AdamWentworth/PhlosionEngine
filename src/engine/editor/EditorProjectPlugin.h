@@ -177,6 +177,8 @@ enum EditorProjectLayoutCapability : std::uint32_t {
     EditorProjectLayoutLockTranslationX = 1u << 10u,
     EditorProjectLayoutLockTranslationY = 1u << 11u,
     EditorProjectLayoutLockTranslationZ = 1u << 12u,
+    // Actor detail fields are values to inspect. The project owns their source.
+    EditorProjectLayoutReadOnlyDetails = 1u << 13u,
 };
 
 inline constexpr bool editorProjectLayoutCanTranslateAxis(std::uint32_t capabilities,
@@ -216,6 +218,7 @@ struct EditorProjectLayoutObject {
     const char* typeName = nullptr;
     const char* coordinateSystem = nullptr;
     const char* reason = nullptr;
+    // Optional scene role, such as "rock" for a static mesh. The Outliner can show a more specific icon.
     const char* targetKind = nullptr;
     const char* categoryPath = nullptr;
     const char* prefabAssetId = nullptr;

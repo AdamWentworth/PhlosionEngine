@@ -33,9 +33,10 @@ private:
     void rebuildObjects();
     QTreeWidgetItem* folder(const QString& path);
     void applyFilter();
-    bool filterBranch(QTreeWidgetItem& item, const QString& query, bool ancestorMatches);
+    bool filterBranch(QTreeWidgetItem& item, const QString& query, bool ancestorMatches, bool typeOnly);
     void revealItem(QTreeWidgetItem& item);
     void rememberExpansion(QTreeWidgetItem& item, bool expanded);
+    void setBranchesExpanded(bool expanded);
 
     const IEditorProjectRuntime& runtime_;
     QLineEdit* filter_ = nullptr;

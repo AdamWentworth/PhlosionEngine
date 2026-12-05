@@ -104,6 +104,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -301,6 +302,7 @@ public:
         }
         if (const auto getActorTools = library_.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol))
             actorTools = getActorTools();
+        actorInspector = library_.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
         descriptorPath_ = path.generic_string();
         projectRoot_ = path.parent_path().generic_string();
         scenePath_ = scenePath.generic_string();
@@ -458,6 +460,7 @@ public:
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
+    EditorSceneInspectorFn actorInspector = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -525,59 +528,105 @@ QString objectDisplayName(const EditorProjectLayoutObject& object) {
 }
 
 class SceneObjectInspector final : public QWidget {
+    struct Section {
+        QWidget* container;
+        QToolButton* heading;
+        QFormLayout* form;
+    };
+
 public:
     explicit SceneObjectInspector(QWidget* parent) : QWidget(parent) {
-        form_ = new QFormLayout(this);
-        form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        object_ = new QLabel(this);
-        object_->setTextFormat(Qt::PlainText);
-        object_->setWordWrap(true);
-        form_->addRow(object_);
-        browseAsset_ = new QPushButton(QStringLiteral("Browse Source Asset"), this);
-        form_->addRow(browseAsset_);
-        readOnlyReason_ = new QLabel(this);
-        readOnlyReason_->setTextFormat(Qt::PlainText);
-        readOnlyReason_->setWordWrap(true);
-        form_->addRow(readOnlyReason_);
-        cameraView_ = new QPushButton(this);
-        form_->addRow(cameraView_);
-        actorDetails_ = new QFormLayout;
-        form_->addRow(actorDetails_);
+        auto* layout = new QVBoxLayout(this);
+        object_ = textLabel(this);
+        auto font = object_->font();
+        font.setBold(true);
+        object_->setFont(font);
+        layout->addWidget(object_);
+        type_ = textLabel(this);
+        layout->addWidget(type_);
+        summary_ = textLabel(this);
+        layout->addWidget(summary_);
+
+        actor_ = addSection(*layout, QStringLiteral("Actor"));
         name_ = new QLineEdit(this);
         name_->setAccessibleName(QStringLiteral("Object name"));
         name_->setToolTip(QStringLiteral("Press Enter to save the object name."));
-        form_->addRow(QStringLiteral("Name"), name_);
+        actor_.form->addRow(QStringLiteral("Name"), name_);
         folder_ = new QLineEdit(this);
         folder_->setAccessibleName(QStringLiteral("Hierarchy folder"));
         folder_->setPlaceholderText(QStringLiteral("Scene root"));
         folder_->setToolTip(QStringLiteral("Separate folder names with / and press Enter to move the object."));
-        form_->addRow(QStringLiteral("Folder"), folder_);
+        actor_.form->addRow(QStringLiteral("Folder"), folder_);
         enabled_ = new QCheckBox(QStringLiteral("Enabled in Scene"), this);
-        form_->addRow(enabled_);
-        reset_ = new QPushButton(this);
-        form_->addRow(reset_);
+        actor_.form->addRow(enabled_);
+
+        detailPanel_ = new QWidget(this);
+        detailLayout_ = new QVBoxLayout(detailPanel_);
+        detailLayout_->setContentsMargins(0, 0, 0, 0);
+        cameraView_ = new QPushButton(this);
+        detailLayout_->addWidget(cameraView_);
+        componentPicker_ = new QComboBox(detailPanel_);
+        componentPicker_->setAccessibleName(QStringLiteral("Inspector component"));
+        componentPicker_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        componentPicker_->setMinimumContentsLength(18);
+        connect(componentPicker_, &QComboBox::currentIndexChanged, this, [this](int index) {
+            if (index > 0 && static_cast<std::size_t>(index) <= detailSections_.size())
+                detailSections_[index - 1].heading->setChecked(true);
+            filterDetails();
+        });
+        detailLayout_->addWidget(componentPicker_);
+        detailSearch_ = new QLineEdit(detailPanel_);
+        detailSearch_->setAccessibleName(QStringLiteral("Filter Inspector properties"));
+        detailSearch_->setPlaceholderText(QStringLiteral("Filter properties"));
+        detailSearch_->setClearButtonEnabled(true);
+        detailSearch_->hide();
+        connect(detailSearch_, &QLineEdit::textChanged, this, [this] { filterDetails(); });
+        detailLayout_->addWidget(detailSearch_);
+        noDetailMatches_ = new QLabel(QStringLiteral("No matching properties"), detailPanel_);
+        noDetailMatches_->hide();
+        detailLayout_->addWidget(noDetailMatches_);
+        layout->addWidget(detailPanel_);
+
+        transform_ = addSection(*layout, QStringLiteral("Transform"));
         const std::array axes{QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z")};
         for (std::size_t channel = 0; channel < kTransformChannels.size(); ++channel) {
             const auto& definition = kTransformChannels[channel];
             const auto name = QString::fromLatin1(definition.label);
             const auto title = definition.capability == EditorProjectLayoutRotate
                 ? name + QStringLiteral(" (degrees)") : name;
-            headings_[channel] = new QLabel(title, this);
-            form_->addRow(headings_[channel]);
+            transform_.form->addRow(new QLabel(title, this));
+            auto* vector = new QHBoxLayout;
+            vector->setSpacing(4);
             for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+                vector->addWidget(new QLabel(axes[axis], this));
                 auto* field = new QDoubleSpinBox(this);
                 field->setDecimals(6);
                 field->setRange(definition.minimum, kTransformLimit);
                 field->setSingleStep(definition.step);
                 field->setKeyboardTracking(false);
                 field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-                field->setMinimumWidth(95);
                 field->setAccessibleName(QStringLiteral("%1 %2").arg(name, axes[axis]));
-                form_->addRow(axes[axis], field);
+                vector->addWidget(field, 1);
                 fields_[channel][axis] = field;
             }
+            transform_.form->addRow(vector);
         }
+        reset_ = new QPushButton(this);
+        transform_.form->addRow(reset_);
+
+        source_ = addSection(*layout, QStringLiteral("Source"));
+        sourceFolder_ = textLabel(this);
+        source_.form->addRow(QStringLiteral("Folder"), sourceFolder_);
+        sourceAsset_ = textLabel(this);
+        sourceAsset_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        source_.form->addRow(QStringLiteral("Asset"), sourceAsset_);
+        browseAsset_ = new QPushButton(QStringLiteral("Browse Source Asset"), this);
+        source_.form->addRow(browseAsset_);
+        sourceReason_ = textLabel(this);
+        source_.form->addRow(sourceReason_);
+        layout->addStretch();
         showObject({.capabilities = 0u});
+        showActorDetails({}, {}, false, false, false);
     }
 
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
@@ -589,23 +638,52 @@ public:
     QPushButton* cameraViewButton() const { return cameraView_; }
     std::function<void(const QByteArray&, EditorProjectCommandValue)> actorFieldChanged;
 
-    void showActorDetails(const QByteArray& actor, std::span<const ProjectCommandField> fields,
+    void showActorDetails(const QByteArray& actor, const ActorDetails& details,
                           bool editable, bool camera, bool viewing) {
+        const auto& fields = details.fields;
+        const bool showCamera = camera || viewing;
         cameraView_->setText(viewing ? QStringLiteral("Stop Viewing Camera") : QStringLiteral("View Through Camera"));
-        form_->setRowVisible(cameraView_, camera || viewing);
-        const auto sameField = [](const ProjectCommandField& old, const ProjectCommandField& current) {
+        cameraView_->setVisible(showCamera);
+        const auto title = !details.category.empty() ? QString::fromStdString(details.category) :
+            showCamera ? QStringLiteral("Camera") : QStringLiteral("Properties");
+        detailPanel_->setVisible(showCamera || !fields.empty());
+        const auto sameField = [](const ActorInspectorField& old, const ActorInspectorField& current) {
             return old.id == current.id && old.name == current.name && old.description == current.description &&
-                old.kind == current.kind;
+                old.kind == current.kind && old.section == current.section && old.readOnly == current.readOnly;
         };
-        if (actor != detailActor_ || !std::ranges::equal(detailFields_, fields, sameField)) {
+        if (actor != detailActor_ || title != detailTitle_ || editable != detailEditable_ ||
+            !std::ranges::equal(detailFields_, fields, sameField)) {
+            if (detailActor_ != actor) {
+                const QSignalBlocker blockSearch(detailSearch_);
+                detailSearch_->clear();
+            }
             detailActor_ = actor;
-            detailFields_.assign(fields.begin(), fields.end());
+            detailTitle_ = title;
+            detailEditable_ = editable;
+            detailFields_ = fields;
             detailWidgets_.clear();
-            while (actorDetails_->rowCount()) actorDetails_->removeRow(0);
+            for (auto& group : detailSections_) delete group.container;
+            detailSections_.clear();
+            const QSignalBlocker blockPicker(componentPicker_);
+            componentPicker_->clear();
+            componentPicker_->addItem(QStringLiteral("All components"));
+            std::map<QString, std::size_t> forms;
             for (const auto& field : fields) {
+                const auto section = field.section.empty() ? title : QString::fromStdString(field.section);
+                const auto [group, created] = forms.try_emplace(section, detailSections_.size());
+                if (created) {
+                    auto controls = addSection(*detailLayout_, section);
+                    controls.form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+                    detailSections_.push_back(controls);
+                    componentPicker_->addItem(section);
+                }
                 const auto id = QByteArray::fromStdString(field.id);
                 QWidget* input = nullptr;
-                if (field.kind == EditorProjectCommandFieldKind::Boolean) {
+                if (!editable || field.readOnly) {
+                    auto* value = textLabel(this);
+                    value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+                    input = value;
+                } else if (field.kind == EditorProjectCommandFieldKind::Boolean) {
                     auto* check = new QCheckBox(this);
                     connect(check, &QCheckBox::toggled, this, [this, actor, id](bool value) {
                         if (actorFieldChanged) actorFieldChanged(actor, {.id = id.constData(), .booleanValue = value});
@@ -613,6 +691,7 @@ public:
                     input = check;
                 } else {
                     auto* spin = new QDoubleSpinBox(this);
+                    spin->setDecimals(4);
                     spin->setKeyboardTracking(false);
                     connect(spin, &QDoubleSpinBox::valueChanged, this, [this, actor, id](double value) {
                         if (actorFieldChanged) actorFieldChanged(actor, {.id = id.constData(), .floatValue = static_cast<float>(value)});
@@ -622,17 +701,29 @@ public:
                 const auto label = QString::fromStdString(field.name);
                 input->setAccessibleName(label);
                 input->setToolTip(QString::fromStdString(field.description));
-                actorDetails_->addRow(label, input);
-                detailWidgets_.push_back(input);
+                detailSections_[group->second].form->addRow(label, input);
+                detailWidgets_.push_back({input, group->second,
+                    label + QStringLiteral(" ") + section + QStringLiteral(" ") +
+                    QString::fromStdString(field.id + " " + field.description)});
             }
+            componentPicker_->setVisible(detailSections_.size() > 1);
+            detailSearch_->setVisible(detailSections_.size() > 1 && fields.size() > 20);
+            filterDetails();
         }
         for (std::size_t i = 0; i < fields.size(); ++i) {
-            auto* input = detailWidgets_[i];
+            auto* input = detailWidgets_[i].widget;
             const auto& field = fields[i];
             const QSignalBlocker block(input);
-            input->setEnabled(editable);
-            if (auto* check = qobject_cast<QCheckBox*>(input)) check->setChecked(field.defaultBoolean);
-            if (auto* spin = qobject_cast<QDoubleSpinBox*>(input)) {
+            if (auto* value = qobject_cast<QLabel*>(input)) {
+                const auto setting = field.textValue ? QString::fromStdString(*field.textValue) :
+                    field.kind == EditorProjectCommandFieldKind::Boolean
+                        ? (field.defaultBoolean ? QStringLiteral("Yes") : QStringLiteral("No"))
+                        : QString::number(field.defaultFloat, 'g', 6);
+                value->setText(setting);
+                value->setToolTip(setting);
+            } else if (auto* check = qobject_cast<QCheckBox*>(input)) {
+                check->setChecked(field.defaultBoolean);
+            } else if (auto* spin = qobject_cast<QDoubleSpinBox*>(input)) {
                 spin->setRange(field.minimum, field.maximum);
                 spin->setSingleStep(field.step);
                 spin->setValue(field.defaultFloat);
@@ -643,60 +734,154 @@ public:
     void showObject(const EditorProjectLayoutObject& object, qsizetype selectedCount = 0,
                     std::optional<Qt::CheckState> groupEnabled = std::nullopt) {
         const bool multiple = selectedCount > 1;
+        const bool single = !multiple && object.stableId;
         const auto label = multiple ? QStringLiteral("%1 objects selected").arg(selectedCount)
-            : object.stableId ? objectDisplayName(object) : QStringLiteral("Select an object");
-        const bool canRename = (object.capabilities & EditorProjectLayoutRename) != 0;
-        object_->setVisible(!canRename);
+            : single ? objectDisplayName(object) : QStringLiteral("Select an object");
         object_->setText(label);
-        form_->setRowVisible(browseAsset_, !multiple && object.prefabAssetId && *object.prefabAssetId);
-        const bool showReason = !multiple && object.stableId && !object.capabilities && object.reason && *object.reason;
-        form_->setRowVisible(readOnlyReason_, showReason);
-        readOnlyReason_->setText(showReason ? QString::fromUtf8(object.reason) : QString{});
-        form_->setRowVisible(name_, canRename);
+        type_->setText(single ? QString::fromUtf8(object.typeName) : QString{});
+        type_->setVisible(!type_->text().isEmpty());
+        summary_->setText(single ? QString::fromUtf8(object.inspectorSummary) : QString{});
+        summary_->setVisible(!summary_->text().isEmpty());
+
+        const bool canRename = (object.capabilities & EditorProjectLayoutRename) != 0;
+        actor_.form->setRowVisible(name_, canRename);
         name_->setText(canRename ? label : QString{});
         const bool canReparent = (object.capabilities & EditorProjectLayoutReparent) != 0;
-        form_->setRowVisible(folder_, canReparent);
+        actor_.form->setRowVisible(folder_, canReparent);
         folder_->setText(canReparent ? QString::fromUtf8(object.categoryPath) : QString{});
-        const bool canSuppress = (object.capabilities & EditorProjectLayoutSuppress) != 0;
+        const bool showEnabled = multiple ? groupEnabled.has_value() : (object.capabilities & EditorProjectLayoutSuppress) != 0;
+        actor_.form->setRowVisible(enabled_, showEnabled);
         const auto enabledState = groupEnabled.value_or(object.suppressed ? Qt::Unchecked : Qt::Checked);
-        enabled_->setVisible(multiple ? groupEnabled.has_value() : canSuppress);
-        enabled_->setTristate(enabledState == Qt::PartiallyChecked);
-        enabled_->setCheckState(enabledState);
+        {
+            const QSignalBlocker block(enabled_);
+            enabled_->setTristate(enabledState == Qt::PartiallyChecked);
+            enabled_->setCheckState(enabledState);
+        }
+        actor_.container->setVisible(canRename || canReparent || showEnabled);
+
+        const bool showTransform = single &&
+            (object.viewportMask != EditorProjectLayoutViewportNone || object.coordinateSystem ||
+             (object.capabilities & (EditorProjectLayoutTranslate | EditorProjectLayoutRotate | EditorProjectLayoutScale)));
+        transform_.container->setVisible(showTransform);
+        transform_.heading->setToolTip(QString::fromUtf8(object.coordinateSystem));
         reset_->setText(QString::fromUtf8(object.resetLabel ? object.resetLabel : "Reset Transform"));
-        reset_->setVisible((object.capabilities & EditorProjectLayoutReset) != 0);
+        transform_.form->setRowVisible(reset_, (object.capabilities & EditorProjectLayoutReset) != 0);
         reset_->setEnabled(object.hasOverride);
         for (std::size_t channel = 0; channel < fields_.size(); ++channel) {
-            form_->setRowVisible(headings_[channel], !multiple);
             const auto& definition = kTransformChannels[channel];
             const auto& values = object.*definition.value;
             for (std::size_t axis = 0; axis < values.size(); ++axis) {
                 auto* field = fields_[channel][axis];
-                form_->setRowVisible(field, !multiple);
                 const QSignalBlocker block(field);
                 field->setValue(values[axis]);
                 const bool editable = definition.capability == EditorProjectLayoutTranslate
                     ? editorProjectLayoutCanTranslateAxis(object.capabilities, axis)
                     : (object.capabilities & definition.capability) != 0;
-                field->setEnabled(editable);
+                field->setToolTip(field->text());
+                field->setReadOnly(!editable);
+                field->setButtonSymbols(editable ? QAbstractSpinBox::UpDownArrows : QAbstractSpinBox::NoButtons);
             }
         }
+
+        const auto folder = QString::fromUtf8(object.categoryPath);
+        const auto asset = QString::fromUtf8(object.prefabAssetId);
+        const auto reason = QString::fromUtf8(object.reason);
+        const bool showFolder = single && !canReparent && !folder.isEmpty();
+        const bool showAsset = single && !asset.isEmpty();
+        const bool showReason = single && !reason.isEmpty() && reason != summary_->text();
+        sourceFolder_->setText(folder);
+        sourceAsset_->setText(asset);
+        sourceReason_->setText(reason);
+        source_.form->setRowVisible(sourceFolder_, showFolder);
+        source_.form->setRowVisible(sourceAsset_, showAsset);
+        source_.form->setRowVisible(browseAsset_, showAsset);
+        source_.form->setRowVisible(sourceReason_, showReason);
+        source_.container->setVisible(showFolder || showAsset || showReason);
     }
 
 private:
-    QFormLayout* form_ = nullptr;
+    static QLabel* textLabel(QWidget* parent) {
+        auto* label = new QLabel(parent);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        return label;
+    }
+
+    Section addSection(QVBoxLayout& layout, const QString& title) {
+        auto* container = new QWidget(this);
+        auto* box = new QVBoxLayout(container);
+        box->setContentsMargins(0, 0, 0, 0);
+        auto* heading = new QToolButton(container);
+        heading->setText(title);
+        heading->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        heading->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        heading->setCheckable(true);
+        heading->setChecked(true);
+        heading->setArrowType(Qt::DownArrow);
+        box->addWidget(heading);
+        auto* content = new QWidget(container);
+        auto* form = new QFormLayout(content);
+        form->setContentsMargins(4, 0, 4, 4);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        box->addWidget(content);
+        connect(heading, &QToolButton::toggled, content, [heading, content](bool expanded) {
+            heading->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+            content->setVisible(expanded);
+        });
+        layout.addWidget(container);
+        return {container, heading, form};
+    }
+
+    void filterDetails() {
+        const auto query = detailSearch_->text().trimmed();
+        const int component = componentPicker_->currentIndex() - 1;
+        std::vector<bool> hasMatches(detailSections_.size());
+        for (const auto& item : detailWidgets_) {
+            const bool match = (component < 0 || item.section == static_cast<std::size_t>(component)) &&
+                (query.isEmpty() || item.searchText.contains(query, Qt::CaseInsensitive));
+            const auto& section = detailSections_[item.section];
+            section.form->setRowVisible(item.widget, match);
+            if (match) hasMatches[item.section] = true;
+        }
+        for (std::size_t i = 0; i < detailSections_.size(); ++i) {
+            auto& section = detailSections_[i];
+            section.container->setVisible(hasMatches[i]);
+            if (hasMatches[i] && !query.isEmpty()) section.heading->setChecked(true);
+        }
+        noDetailMatches_->setVisible(!query.isEmpty() && std::ranges::none_of(hasMatches, [](bool match) { return match; }));
+    }
+
+    struct DetailWidget {
+        QWidget* widget;
+        std::size_t section;
+        QString searchText;
+    };
+
+    Section actor_{}, transform_{}, source_{};
+    QWidget* detailPanel_ = nullptr;
+    QVBoxLayout* detailLayout_ = nullptr;
+    QComboBox* componentPicker_ = nullptr;
+    QLineEdit* detailSearch_ = nullptr;
+    QLabel* noDetailMatches_ = nullptr;
+    std::vector<Section> detailSections_;
     QLabel* object_ = nullptr;
+    QLabel* type_ = nullptr;
+    QLabel* summary_ = nullptr;
     QLineEdit* name_ = nullptr;
     QLineEdit* folder_ = nullptr;
     QCheckBox* enabled_ = nullptr;
     QPushButton* reset_ = nullptr;
     QPushButton* browseAsset_ = nullptr;
     QPushButton* cameraView_ = nullptr;
-    QFormLayout* actorDetails_ = nullptr;
+    QLabel* sourceFolder_ = nullptr;
+    QLabel* sourceAsset_ = nullptr;
+    QLabel* sourceReason_ = nullptr;
     QByteArray detailActor_;
-    std::vector<ProjectCommandField> detailFields_;
-    std::vector<QWidget*> detailWidgets_;
-    QLabel* readOnlyReason_ = nullptr;
-    std::array<QLabel*, kTransformChannels.size()> headings_{};
+    QString detailTitle_;
+    bool detailEditable_ = false;
+    std::vector<ActorInspectorField> detailFields_;
+    std::vector<DetailWidget> detailWidgets_;
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
 };
 
@@ -1009,6 +1194,13 @@ public:
             if (hierarchy_) {
                 selectObjects(hierarchy_->selectedObjectIds());
             }
+        });
+        connect(&tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* row) {
+            const auto id = row->data(0, Qt::UserRole).toByteArray();
+            if (id.isEmpty()) return;
+            selectObjects({id});
+            showScene();
+            frameSelection();
         });
         auto* deleteKey = new QShortcut(QKeySequence(Qt::Key_Delete), &tree);
         deleteKey->setContext(Qt::WidgetShortcut);
@@ -2759,12 +2951,12 @@ private:
     void refreshActorDetails() {
         if (!inspector_) return;
         const auto actor = editingScene() && selectedIds_.size() == 1 ? selectedIds_.front() : QByteArray{};
-        const auto details = !actor.isEmpty() ? readActorFields(runtime_, project_.actorTools, actor.constData()) : std::nullopt;
+        const auto details = !actor.isEmpty() ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, actor.constData()) : std::nullopt;
         EditorSceneCameraPose pose;
         const bool camera = findActorCamera(actor, pose);
-        const auto fields = details ? std::span<const ProjectCommandField>(*details) : std::span<const ProjectCommandField>{};
-        inspector_->showActorDetails(actor, fields, project_.actorTools && project_.actorTools->setDetail,
-                                     camera, !viewedCamera_.isEmpty());
+        const bool editable = project_.actorTools && project_.actorTools->setDetail &&
+            !(selectedObject().capabilities & EditorProjectLayoutReadOnlyDetails);
+        inspector_->showActorDetails(actor, details.value_or(ActorDetails{}), editable, camera, !viewedCamera_.isEmpty());
     }
 
     void stopViewingCamera() {

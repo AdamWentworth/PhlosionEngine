@@ -250,7 +250,14 @@ and saved copies appear in Game Preview and Cook & Play.
 The Outliner shows placed actors with distinct icons for meshes, lights,
 cameras, and other object types. Projects can supply both organizational
 folders and actor attachments. Expanding an actor reveals its attached children.
-Widen the Outliner to show the **Type** column.
+Widen the Outliner to show the **Type** column. Search by actor type with
+`type:point light` or `type:player start`. Double-click an actor to frame it in
+the Scene viewport. Double-click a folder to expand or collapse it. The
+Outliner lists folders first and sorts names at every level. Numbers sort by
+value, so **Pump 2** comes before **Pump 10**. The **Tree** menu can collapse all
+branches below the world so its top-level
+folders and actors stay in view. Global scene systems can expose read-only
+Inspector details without showing a spatial transform.
 Use **Filter scene objects** to find an object by name, stable ID, type, or
 folder. Drag an editable marker or instance onto an existing folder or the
 scene root to move it there. To create a folder, enter a path such as

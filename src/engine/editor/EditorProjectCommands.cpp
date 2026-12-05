@@ -22,6 +22,14 @@ bool validField(const EditorProjectCommandField& field) {
          std::isfinite(field.stepFloat) && field.stepFloat > 0);
 }
 
+ProjectCommandField copyField(const EditorProjectCommandField& field, bool clampDefault = false) {
+    const auto value = field.kind == EditorProjectCommandFieldKind::Float
+        ? (clampDefault ? std::clamp(field.defaultFloat, field.minimumFloat, field.maximumFloat) : field.defaultFloat)
+        : 0.0f;
+    return {field.id, field.displayName, text(field.description), field.kind, field.defaultBoolean,
+        value, field.minimumFloat, field.maximumFloat, field.stepFloat};
+}
+
 std::optional<std::vector<ProjectCommandField>> copyFields(const EditorProjectCommand& input, bool clampDefaults) {
     if (input.fieldCount && !input.fields) return std::nullopt;
     std::vector<ProjectCommandField> fields;
@@ -29,11 +37,7 @@ std::optional<std::vector<ProjectCommandField>> copyFields(const EditorProjectCo
     for (std::size_t index = 0; index < input.fieldCount; ++index) {
         const auto& field = input.fields[index];
         if (!validField(field) || !ids.insert(field.id).second) return std::nullopt;
-        const auto value = field.kind == EditorProjectCommandFieldKind::Float
-            ? (clampDefaults ? std::clamp(field.defaultFloat, field.minimumFloat, field.maximumFloat) : field.defaultFloat)
-            : 0.0f;
-        fields.push_back({field.id, field.displayName, text(field.description), field.kind, field.defaultBoolean,
-            value, field.minimumFloat, field.maximumFloat, field.stepFloat});
+        fields.push_back(copyField(field, clampDefaults));
     }
     return fields;
 }
@@ -56,25 +60,49 @@ std::vector<ProjectCommandDefinition> projectCommandCatalog(const IEditorProject
     return commands;
 }
 
-std::optional<std::vector<ProjectCommandField>> readActorFields(const IEditorProjectRuntime& runtime,
-    const EditorSceneActorTools* tools, const char* actorId) {
-    if (!tools || !tools->details) return std::vector<ProjectCommandField>{};
+std::optional<ActorDetails> readActorDetails(const IEditorProjectRuntime& runtime,
+    const EditorSceneActorTools* tools, EditorSceneInspectorFn inspector, const char* actorId) {
+    ActorDetails result;
+    if (inspector) {
+        const auto declared = inspector(&runtime, actorId);
+        if (declared.size > 4096 || (declared.size && !declared.data)) return std::nullopt;
+        if (declared.size) {
+            std::unordered_set<std::string_view> ids;
+            result.fields.reserve(declared.size);
+            for (std::size_t i = 0; i < declared.size; ++i) {
+                const auto& item = declared.data[i];
+                if (!*text(item.section) || !validField(item.field) || !ids.insert(item.field.id).second)
+                    return std::nullopt;
+                result.fields.push_back({copyField(item.field), item.section,
+                    item.textValue ? std::optional<std::string>(item.textValue) : std::nullopt,
+                    item.readOnly || item.textValue != nullptr});
+            }
+            return result;
+        }
+    }
+    if (!tools || !tools->details) return result;
     const auto declaration = tools->details(&runtime, actorId);
     if (declaration.fieldCount > 32) return std::nullopt;
-    return copyFields(declaration, false);
+    auto fields = copyFields(declaration, false);
+    if (!fields) return std::nullopt;
+    result.category = text(declaration.category);
+    for (auto& field : *fields) result.fields.push_back({std::move(field), {}, std::nullopt, false});
+    return result;
 }
 
 ActorFieldEditResult editActorField(IEditorProjectRuntime& runtime, const EditorSceneActorTools* tools,
-    const std::string& actorId, const std::string& fieldId, ActorFieldValue expected, ActorFieldValue value, bool apply) {
+    EditorSceneInspectorFn inspector, const std::string& actorId, const std::string& fieldId,
+    ActorFieldValue expected, ActorFieldValue value, bool apply) {
     if (!tools || !tools->setDetail) throw std::runtime_error("This project does not support saving Inspector fields.");
     const auto currentValue = [](const ProjectCommandField& field) -> ActorFieldValue {
         if (field.kind == EditorProjectCommandFieldKind::Boolean) return field.defaultBoolean;
         return field.defaultFloat;
     };
-    const auto fields = readActorFields(runtime, tools, actorId.c_str());
-    if (!fields) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
-    const auto field = std::ranges::find(*fields, fieldId, &ProjectCommandField::id);
-    if (field == fields->end()) throw std::runtime_error("Unknown Inspector field " + fieldId + " on " + actorId + ".");
+    const auto details = readActorDetails(runtime, tools, inspector, actorId.c_str());
+    if (!details) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
+    const auto field = std::ranges::find(details->fields, fieldId, &ProjectCommandField::id);
+    if (field == details->fields.end()) throw std::runtime_error("Unknown Inspector field " + fieldId + " on " + actorId + ".");
+    if (field->readOnly) throw std::runtime_error("This Inspector field is read-only.");
     const auto before = currentValue(*field);
     if (before.index() != expected.index() || before.index() != value.index()) {
         throw std::runtime_error("The expected and new values must match the Inspector field type.");
@@ -95,10 +123,10 @@ ActorFieldEditResult editActorField(IEditorProjectRuntime& runtime, const Editor
     if (!tools->setDetail(&runtime, actorId.c_str(), input, &error)) {
         throw std::runtime_error(error.empty() ? "The project rejected the Inspector field edit." : error);
     }
-    const auto updated = readActorFields(runtime, tools, actorId.c_str());
+    const auto updated = readActorDetails(runtime, tools, inspector, actorId.c_str());
     if (updated) {
-        const auto match = std::ranges::find(*updated, fieldId, &ProjectCommandField::id);
-        if (match != updated->end() && match->kind == field->kind) return {before, currentValue(*match)};
+        const auto match = std::ranges::find(updated->fields, fieldId, &ProjectCommandField::id);
+        if (match != updated->fields.end() && match->kind == field->kind) return {before, currentValue(*match)};
     }
     return {before, std::nullopt};
 }
