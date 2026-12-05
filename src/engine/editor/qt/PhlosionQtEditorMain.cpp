@@ -14,6 +14,7 @@
 #include "engine/render/FrameCapture.h"
 #include "engine/render/PreparationProgress.h"
 #include "engine/render/RendererPolicy.h"
+#include "engine/render/ShaderCacheStorage.h"
 #include "engine/render/VulkanRenderBackend.h"
 #include "engine/render/WorldMaterialProfile.h"
 #include "QtAssetBrowser.h"
@@ -3874,6 +3875,7 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
     const bool interactive = launch.interactive();
     const bool verifyRebuild = launch.rebuildGameplay && !interactive;
     const auto path = QFileInfo(descriptorPath).filesystemFilePath();
+    const engine::render::shader_cache::ProjectPackageScope shaderPackage(path.parent_path());
     EditorGameplayReload reload;
     if (interactive || launch.rebuildGameplay) {
         reload.configure(path, PHLOSION_EDITOR_BUILD_CONFIGURATION, interactive);

@@ -10,6 +10,8 @@
 #include <iomanip>
 #include <span>
 #include <sstream>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace engine::render::shader_cache {
@@ -40,8 +42,38 @@ inline std::filesystem::path writableRoot() {
 #endif
     return std::filesystem::path(engine::paths::data("cache/shaders"));
 }
+// The editor owns one project at a time. Preparation workers consult the same
+// project directory while the workspace and its renderers are alive.
+class ProjectPackageScope {
+public:
+    explicit ProjectPackageScope(const std::filesystem::path& projectDirectory) {
+        auto package = projectDirectory / ".phlosion" / "shaders";
+        std::lock_guard lock(mutex_);
+        previous_ = std::exchange(active_, std::move(package));
+    }
+
+    ~ProjectPackageScope() {
+        std::lock_guard lock(mutex_);
+        active_ = std::move(previous_);
+    }
+
+    ProjectPackageScope(const ProjectPackageScope&) = delete;
+    ProjectPackageScope& operator=(const ProjectPackageScope&) = delete;
+
+    static std::filesystem::path current() {
+        std::lock_guard lock(mutex_);
+        return active_;
+    }
+
+private:
+    inline static std::mutex mutex_;
+    inline static std::filesystem::path active_;
+    std::filesystem::path previous_;
+};
+
 inline std::filesystem::path preparedRoot() {
-    if (auto root=engine::env::get("PHLOSION_PREPARED_SHADER_DIR");root&&!root->empty()) return *root;
+    if (auto root = engine::env::get("PHLOSION_PREPARED_SHADER_DIR")) return *root;
+    if (auto project = ProjectPackageScope::current(); !project.empty()) return project;
     return std::filesystem::path(engine::paths::data(".phlosion/shaders"));
 }
 using engine::files::atomicWrite;

@@ -135,6 +135,34 @@ int main() try {
         catch(const std::runtime_error&){missingPackage=true;}
         check(missingPackage,"Writable cache concealed missing release package");
 
+        const auto firstProject = root / "first project";
+        const auto release = firstProject / ".phlosion" / "shaders";
+        check(write(release / "d3d12" / (name(key) + ".shader"), 1, key, saved),
+            "Could not create the test shader package");
+        {
+            ProjectPackageScope project(firstProject);
+            check(preparedRoot() == root / "no-package", "An explicit shader directory lost priority");
+            Environment automatic("PHLOSION_PREPARED_SHADER_DIR", "");
+            check(preparedRoot() == release, "The active project shader package was ignored");
+            PreparationBatch releaseConsumers;
+            releaseConsumers.add([&] {
+                Microsoft::WRL::ComPtr<ID3DBlob> preparedCode, diagnostics;
+                check(compileHlslWithCache(source.data(), source.size(), "main", "vs_5_0", 0, 0,
+                    preparedCode, diagnostics), "A worker failed to read the active project's release");
+                check(preparedCode->GetBufferSize() == saved.size() &&
+                    std::memcmp(saved.data(), preparedCode->GetBufferPointer(), saved.size()) == 0,
+                    "Prepared release changed shader bytes");
+            });
+            releaseConsumers.run();
+            {
+                const auto other = root / "second project";
+                ProjectPackageScope next(other);
+                check(preparedRoot() == other / ".phlosion" / "shaders", "Shader package leaked across projects");
+            }
+            check(preparedRoot() == release, "The previous shader package was not restored");
+        }
+        check(ProjectPackageScope::current().empty(), "A closed project left its shader package active");
+
     }
 #endif
     std::cout<<"PASS cache identity, corruption, truncation, stale keys, atomic replacement, concurrent writers, unavailable storage and joined preparation failure\n";
