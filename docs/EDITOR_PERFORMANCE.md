@@ -151,6 +151,13 @@ The extended 89-program pack reproduced the D3D12 opening capture pixel
 for pixel in strict mode with an empty writable shader cache and zero HLSL
 compiles during the replay.
 
+The Low and Ultra startup captures added two Ultra shader recipes. The expanded
+91-program pack passed separate strict launches for both presets with zero
+source compiles and pixel-identical captures. In two Low launches with empty
+writable caches and identical shader bytecode, the first Game frame took
+43.26 and 16.12 seconds, while Scene prewarm took
+27.74 and 1.40 seconds, respectively. The driver cache stayed in place.
+
 ## Legacy live viewport statistics
 
 Enable **Stats** next to Play in the viewport toolbar, or launch with `--stats`.
