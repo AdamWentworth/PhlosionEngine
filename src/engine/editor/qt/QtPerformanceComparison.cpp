@@ -234,8 +234,34 @@ void comparePerformanceRecordings(QWidget& parent, const QString& folder, const 
             launchTimings.push_back(line);
         };
         compareLaunchTiming(QStringLiteral("First viewport frame"), &PerformanceReport::firstPresentMs);
+        compareLaunchTiming(QStringLiteral("Renderer initialization"), &PerformanceReport::rendererInitMs);
+        compareLaunchTiming(QStringLiteral("Scene prewarm"), &PerformanceReport::scenePrewarmMs);
         compareLaunchTiming(QStringLiteral("Content discovery"), &PerformanceReport::catalogDiscoveryMs);
         compareLaunchTiming(QStringLiteral("Catalog publish"), &PerformanceReport::catalogPublishMs);
+        const auto game = [&](std::size_t index) -> const RecordedGamePreparation* {
+            return recordings[index] && recordings[index]->report.gamePreparation
+                ? &*recordings[index]->report.gamePreparation : nullptr;
+        };
+        const auto* before = game(0);
+        const auto* after = game(1);
+        if (before || after) {
+            const auto display = [](const RecordedGamePreparation* value) {
+                if (!value) return QStringLiteral("—");
+                const auto source = value->initializationMs
+                    ? QStringLiteral("%1 ms initialization").arg(*value->initializationMs, 0, 'f', 2)
+                    : QStringLiteral("reused preview");
+                return QStringLiteral("%1 ms (%2, %3 / %4)").arg(value->durationMs, 0, 'f', 2)
+                    .arg(source, QString::fromStdString(value->scene), QString::fromStdString(value->scenario));
+            };
+            auto line = QStringLiteral("Game preparation · %1 → %2").arg(display(before), display(after));
+            if (before && after && before->scene == after->scene && before->scenario == after->scenario &&
+                before->initializationMs.has_value() == after->initializationMs.has_value() &&
+                recordings[0]->report.context.value("project", nlohmann::json{}) ==
+                recordings[1]->report.context.value("project", nlohmann::json{})) {
+                line += QStringLiteral(" · %1").arg(timingChange(before->durationMs, after->durationMs));
+            }
+            launchTimings.push_back(line);
+        }
         launch->setText(launchTimings.join(u'\n'));
         launch->setVisible(!launchTimings.isEmpty());
         swap->setEnabled(recordings[0].has_value() && recordings[1].has_value());

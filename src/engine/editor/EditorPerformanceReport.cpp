@@ -20,15 +20,35 @@ double frameTiming(const nlohmann::json& frame, const char* name) {
     return milliseconds;
 }
 
-std::optional<double> startupTiming(const nlohmann::json& document, std::string_view table, std::string_view field) {
-    const auto startup = document.find("startup");
-    if (startup == document.end() || !startup->is_object()) return std::nullopt;
-    const auto group = startup->find(table);
-    if (group == startup->end() || !group->is_object()) return std::nullopt;
+const nlohmann::json* objectMember(const nlohmann::json* group, std::string_view member) {
+    if (!group) return nullptr;
+    const auto value = group->find(member);
+    return value != group->end() && value->is_object() ? &*value : nullptr;
+}
+
+std::optional<double> optionalTiming(const nlohmann::json* group, std::string_view field) {
+    if (!group) return std::nullopt;
     const auto value = group->find(field);
     if (value == group->end() || !value->is_number()) return std::nullopt;
     const double milliseconds = value->get<double>();
     return std::isfinite(milliseconds) && milliseconds >= 0 ? std::optional{milliseconds} : std::nullopt;
+}
+
+std::optional<RecordedGamePreparation> readGamePreparation(const nlohmann::json* group) {
+    const auto duration = optionalTiming(group, "prepare_ms");
+    if (!duration) return std::nullopt;
+    const auto initialized = group->find("initialize_ms");
+    const auto initialization = optionalTiming(group, "initialize_ms");
+    const auto scene = group->find("scene");
+    const auto scenario = group->find("scenario");
+    if (initialized == group->end() || (!initialized->is_null() && !initialization) || initialization > duration ||
+        scene == group->end() || !scene->is_string() || scenario == group->end() || !scenario->is_string()) {
+        return std::nullopt;
+    }
+    const auto& sceneId = scene->get_ref<const std::string&>();
+    const auto& scenarioId = scenario->get_ref<const std::string&>();
+    if (sceneId.empty() || scenarioId.empty()) return std::nullopt;
+    return RecordedGamePreparation{sceneId, scenarioId, *duration, initialization};
 }
 
 } // namespace
@@ -75,9 +95,14 @@ PerformanceReport readPerformanceReport(const std::filesystem::path& path) {
     PerformanceReport report;
     report.context = context;
     report.startingSetup = document.value("starting_setup", nlohmann::json::object());
-    report.firstPresentMs = startupTiming(document, "first_present", "elapsed_ms");
-    report.catalogDiscoveryMs = startupTiming(document, "content_catalog", "discovery_ms");
-    report.catalogPublishMs = startupTiming(document, "content_catalog", "publish_ms");
+    const auto* startup = objectMember(&document, "startup");
+    const auto* catalog = objectMember(startup, "content_catalog");
+    report.firstPresentMs = optionalTiming(objectMember(startup, "first_present"), "elapsed_ms");
+    report.rendererInitMs = optionalTiming(startup, "renderer_init_ms");
+    report.scenePrewarmMs = optionalTiming(startup, "scene_prewarm_ms");
+    report.catalogDiscoveryMs = optionalTiming(catalog, "discovery_ms");
+    report.catalogPublishMs = optionalTiming(catalog, "publish_ms");
+    report.gamePreparation = readGamePreparation(objectMember(&document, "last_game_preparation"));
     report.frames.reserve(frames.size());
     for (const auto& frame : frames) {
         EditorPerformanceSample sample;

@@ -89,19 +89,40 @@ bool test_editor_performance_contract(std::string& error) {
             captured.summaries[static_cast<std::size_t>(PerformanceChannel::Frame)].p95Ms != 45 ||
             captured.summaries[static_cast<std::size_t>(PerformanceChannel::Gpu)].samples != 1 ||
             performanceTiming(captured.frames[0], PerformanceChannel::Gpu) || captured.firstPresentMs ||
-            captured.catalogDiscoveryMs || captured.catalogPublishMs) {
+            captured.catalogDiscoveryMs || captured.catalogPublishMs || captured.rendererInitMs ||
+            captured.scenePrewarmMs || captured.gamePreparation) {
             error = "Recording comparison must derive timings from frame data and preserve unavailable GPU samples.";
             return false;
         }
-        report["startup"] = {{"first_present", {{"elapsed_ms", 1250}}},
-            {"content_catalog", {{"discovery_ms", 225.5}, {"publish_ms", 4}}}};
+        report["startup"] = {{"first_present", {{"elapsed_ms", 1250}}}, {"renderer_init_ms", 655},
+            {"scene_prewarm_ms", 97}, {"content_catalog", {{"discovery_ms", 225.5}, {"publish_ms", 4}}}};
+        report["last_game_preparation"] = {{"scene", "fixture/scene"}, {"scenario", "exploration"},
+            {"prepare_ms", 251}, {"initialize_ms", 250}};
         if (!write()) {
             error = "Could not write the startup recording fixture.";
             return false;
         }
         const auto startup = readPerformanceReport(path);
-        if (startup.firstPresentMs != 1250 || startup.catalogDiscoveryMs != 225.5 || startup.catalogPublishMs != 4) {
-            error = "Recording comparison must preserve first-present and catalog timing.";
+        if (startup.firstPresentMs != 1250 || startup.catalogDiscoveryMs != 225.5 || startup.catalogPublishMs != 4 ||
+            startup.rendererInitMs != 655 || startup.scenePrewarmMs != 97 || !startup.gamePreparation ||
+            startup.gamePreparation->scene != "fixture/scene" || startup.gamePreparation->scenario != "exploration" ||
+            startup.gamePreparation->durationMs != 251 || startup.gamePreparation->initializationMs != 250) {
+            error = "Recording comparison must preserve startup timing and Game preparation context.";
+            return false;
+        }
+        report["last_game_preparation"]["initialize_ms"] = nullptr;
+        if (!write()) {
+            error = "Could not write the reused Game preparation fixture.";
+            return false;
+        }
+        const auto reused = readPerformanceReport(path);
+        if (!reused.gamePreparation || reused.gamePreparation->initializationMs) {
+            error = "Reusing Game preparation must preserve absent initialization timing.";
+            return false;
+        }
+        report["last_game_preparation"]["initialize_ms"] = 999;
+        if (!write() || readPerformanceReport(path).gamePreparation) {
+            error = "Comparison accepted Game initialization longer than preparation.";
             return false;
         }
     } catch (const std::exception& exception) {
