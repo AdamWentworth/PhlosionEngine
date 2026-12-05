@@ -80,6 +80,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScreen>
+#include <QSet>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -154,6 +155,7 @@ struct LaunchOptions {
     std::optional<std::array<float, 3>> sceneCameraTarget;
     QList<QByteArray> sceneSelection;
     bool frameSceneSelection = false;
+    bool scenePlanView = false;
     QString gamePreview;
     bool playGamePreview = false;
     QSize gameAspect;
@@ -316,6 +318,9 @@ public:
             if (!validEditorSceneView(sceneView_)) {
                 throw std::runtime_error("The editor plugin's optional scene view contract is incompatible.");
             }
+        }
+        if (const auto getProjection = library_.function<EditorSceneProjectionToolsFn>(kEditorSceneProjectionToolsSymbol)) {
+            projectionTools = getProjection();
         }
         if (const auto getActorTools = library_.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol))
             actorTools = getActorTools();
@@ -480,6 +485,7 @@ public:
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     const EditorLandscapeTools* landscapeTools = nullptr;
+    const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
@@ -1117,6 +1123,9 @@ public:
             setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
         }
         beginSceneView();
+        if (launch.scenePlanView && !setProjection(EditorSceneProjection::Plan)) {
+            throw std::runtime_error("The active scene does not offer Plan view.");
+        }
         if (launch.sceneCameraPosition || launch.sceneCameraTarget) {
             auto pose = camera_.home();
             pose.position = launch.sceneCameraPosition.value_or(pose.position);
@@ -1538,6 +1547,28 @@ public:
         auto* layout = new QHBoxLayout(transformControls_);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
+        projectionChoice_ = new QComboBox(transformControls_);
+        projectionChoice_->setAccessibleName(QStringLiteral("Viewport projection"));
+        projectionChoice_->addItem(QStringLiteral("Perspective"));
+        projectionChoice_->addItem(QStringLiteral("Plan"));
+        projectionChoice_->setToolTip(QStringLiteral("Perspective for free navigation. Plan for overhead layout editing."));
+        layout->addWidget(projectionChoice_);
+        connect(projectionChoice_, &QComboBox::activated, this, [this](int index) {
+            setProjection(index == 0 ? EditorSceneProjection::Perspective : EditorSceneProjection::Plan);
+            refreshProjectionChoice();
+            requestActivate();
+        });
+        auto* speed = new QDoubleSpinBox(transformControls_);
+        speed->setAccessibleName(QStringLiteral("Camera speed"));
+        speed->setPrefix(QStringLiteral("Speed "));
+        speed->setSuffix(QStringLiteral(" m/s"));
+        speed->setRange(0.25, 128.0);
+        speed->setDecimals(2);
+        speed->setValue(6.0);
+        speed->setKeyboardTracking(false);
+        speed->setToolTip(QStringLiteral("Flight speed. Hold right mouse + scroll to adjust while navigating."));
+        cameraSpeed_ = speed;
+        layout->addWidget(speed);
         selectionControls_ = new QWidget(transformControls_);
         auto* selectionLayout = new QHBoxLayout(selectionControls_);
         selectionLayout->setContentsMargins(0, 0, 0, 0);
@@ -1911,7 +1942,9 @@ private:
     struct CameraDrag {
         Qt::MouseButton button;
         QPointF last;
-        bool pan;
+        qt::SceneCameraGesture gesture;
+        QSet<int> heldKeys;
+        bool boost = false;
     };
 
     struct PlacementDrag {
@@ -2140,6 +2173,14 @@ private:
                 return true;
             }
         }
+        if (event->type() == QEvent::ShortcutOverride && flyingCamera()) {
+            const auto* key = static_cast<const QKeyEvent*>(event);
+            if (flightModifiers(*key) &&
+                (key->key() == Qt::Key_Shift || flightAxis(key->key()) != glm::vec3(0))) {
+                event->accept();
+                return true;
+            }
+        }
         if (event->type() == QEvent::PlatformSurface
             && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
                 == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
@@ -2217,6 +2258,10 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseDown, devicePixelRatio());
             return;
         }
+        if (beginCameraDrag(*event)) {
+            event->accept();
+            return;
+        }
         if (event->button() == Qt::LeftButton && !previewRuntime_ && !cameraDrag_) {
             if (const auto brush = activeBrush(event->modifiers())) {
                 std::string error;
@@ -2233,14 +2278,6 @@ private:
             if (toggle || !beginDrag(event->position())) {
                 selectInScene(event->position(), toggle);
             }
-        } else if ((event->button() == Qt::RightButton || event->button() == Qt::MiddleButton) &&
-                   !brushStroke_ && !drag_ && !cameraDrag_
-                   && setMouseGrabEnabled(true)) {
-            const bool pan = event->button() == Qt::MiddleButton || event->modifiers().testFlag(Qt::ShiftModifier);
-            cameraDrag_ = CameraDrag{event->button(), event->position(), pan};
-            hoveredHandle_.reset();
-            setCursor(pan ? Qt::SizeAllCursor : Qt::ClosedHandCursor);
-            updateStatus();
         }
     }
 
@@ -2259,7 +2296,8 @@ private:
             }
         } else if (cameraDrag_) {
             if (event->buttons().testFlag(cameraDrag_->button)) {
-                moveCamera(event->position());
+                moveCamera(event->position(), event->buttons());
+                wrapFlightPointer(event->globalPosition().toPoint());
             } else {
                 releasePointer();
             }
@@ -2294,7 +2332,8 @@ private:
         } else if (event->button() == Qt::LeftButton && drag_) {
             finishDrag(event->position(), event->modifiers());
         } else if (cameraDrag_ && event->button() == cameraDrag_->button) {
-            moveCamera(event->position());
+            moveCamera(event->position(), event->buttons());
+            advanceCameraFlight();
             releasePointer();
         }
     }
@@ -2308,7 +2347,9 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_Escape && brushStroke_) {
+        if (cameraFlightKey(*event, true)) {
+            event->accept();
+        } else if (event->key() == Qt::Key_Escape && brushStroke_) {
             cancelBrushStroke();
             event->accept();
         } else if (workspace_ && workspace_->triggerWorkspaceShortcut(*event)) {
@@ -2359,7 +2400,7 @@ private:
     }
 
     void keyReleaseEvent(QKeyEvent* event) override {
-        if (game_.key(*event, false)) {
+        if (cameraFlightKey(*event, false) || game_.key(*event, false)) {
             event->accept();
         } else {
             QWindow::keyReleaseEvent(event);
@@ -2369,13 +2410,23 @@ private:
     void wheelEvent(QWheelEvent* event) override {
         if (game_.active()) {
             game_.wheel(*event, devicePixelRatio());
-        } else if (!drag_) {
-            const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->pixelDelta().y();
-            if (delta != 0) {
-                hoveredHandle_.reset();
-                navigationCamera().zoom(static_cast<float>(delta) / 120.0f);
-                event->accept();
+        } else if (!drag_ && !brushStroke_) {
+            const auto steps = event->angleDelta().y() != 0
+                ? static_cast<float>(event->angleDelta().y()) / 120.0f
+                : static_cast<float>(event->pixelDelta().y()) / 40.0f;
+            if (steps == 0.0f) return;
+            hoveredHandle_.reset();
+            if (flyingCamera() && cameraSpeed_) {
+                advanceCameraFlight();
+                cameraSpeed_->setValue(cameraSpeed_->value() * std::pow(1.25, steps));
+                showMessage(QStringLiteral("Camera speed %1 m/s").arg(cameraSpeed_->value(), 0, 'f', 2), 1800);
+            } else if (previewRuntime_ || projection() == EditorSceneProjection::Plan) {
+                navigationCamera().zoom(steps);
+            } else if (!cameraDrag_) {
+                stopViewingCamera();
+                camera_.fly({0, 0, 1}, steps * flightSpeed() * 0.22f);
             }
+            event->accept();
         } else {
             QWindow::wheelEvent(event);
         }
@@ -3461,6 +3512,7 @@ private:
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
+            refreshProjectionChoice();
             selectionControls_->setVisible(!brushModeActive());
             const auto supports = [&](const TransformToolControl& control) {
                 return selectedIds_.size() <= 1 && (!object.stableId || (object.capabilities & qt::transformCapability(control.tool)));
@@ -3486,17 +3538,130 @@ private:
 
     qt::SceneCamera& navigationCamera() { return previewRuntime_ ? previewCamera_ : camera_; }
 
-    void moveCamera(QPointF position) {
+    EditorSceneProjection projection() const {
+        const auto* tools = project_.projectionTools;
+        return tools && tools->current ? tools->current(&runtime_) : EditorSceneProjection::Unsupported;
+    }
+
+    bool setProjection(EditorSceneProjection view) {
+        const auto* tools = project_.projectionTools;
+        if (!editingScene() || !tools || !tools->set) return false;
+        cancelDrag();
+        releasePointer();
+        stopViewingCamera();
+        return tools->set(&runtime_, view);
+    }
+
+    void refreshProjectionChoice() {
+        if (!projectionChoice_) return;
+        const auto current = projection();
+        projectionChoice_->setVisible(current != EditorSceneProjection::Unsupported);
+        const QSignalBlocker blocker(projectionChoice_);
+        projectionChoice_->setCurrentIndex(current == EditorSceneProjection::Plan ? 1 : 0);
+    }
+
+    bool beginCameraDrag(const QMouseEvent& event) {
+        using Button = qt::SceneCameraButton;
+        using Gesture = qt::SceneCameraGesture;
+        if (brushStroke_ || drag_ || cameraDrag_) return false;
+        auto button = Button::Other;
+        switch (event.button()) {
+        case Qt::LeftButton: button = Button::Left; break;
+        case Qt::MiddleButton: button = Button::Middle; break;
+        case Qt::RightButton: button = Button::Right; break;
+        default: break;
+        }
+        const auto action = qt::sceneCameraGesture(button, event.modifiers().testFlag(Qt::AltModifier),
+            !previewRuntime_ && projection() == EditorSceneProjection::Plan, previewRuntime_ != nullptr);
+        if (!action) return false;
+        if (!setMouseGrabEnabled(true)) return true;
+        stopViewingCamera();
+        cameraDrag_ = CameraDrag{event.button(), event.position(), *action, {},
+                                 event.modifiers().testFlag(Qt::ShiftModifier)};
+        flightClock_.start();
+        clearBrushCursor();
+        hoveredHandle_.reset();
+        setCursor(*action == Gesture::Pan ? Qt::SizeAllCursor : Qt::ClosedHandCursor);
+        updateStatus();
+        return true;
+    }
+
+    void moveCamera(QPointF position, Qt::MouseButtons buttons) {
+        using Gesture = qt::SceneCameraGesture;
         auto& drag = *cameraDrag_;
         const auto delta = position - drag.last;
         drag.last = position;
-        if (delta.isNull()) {
-            return;
+        if (delta.isNull()) return;
+        const auto dx = static_cast<float>(delta.x()), dy = static_cast<float>(delta.y());
+        auto& camera = navigationCamera();
+        const auto gesture = drag.gesture == Gesture::Look && buttons.testFlag(Qt::LeftButton)
+            ? Gesture::Pan : drag.gesture;
+        switch (gesture) {
+        case Gesture::Look: camera.look(dx, dy); break;
+        case Gesture::Orbit: camera.orbit(dx, dy); break;
+        case Gesture::Pan:
+            camera.pan(dx, dy, static_cast<float>(height()), !previewRuntime_ && projection() == EditorSceneProjection::Plan);
+            break;
+        case Gesture::Dolly: camera.zoom((dx - dy) / 24.0f); break;
         }
-        if (drag.pan) {
-            navigationCamera().pan(static_cast<float>(delta.x()), static_cast<float>(delta.y()), static_cast<float>(height()));
-        } else {
-            navigationCamera().orbit(static_cast<float>(delta.x()), static_cast<float>(delta.y()));
+    }
+
+    void wrapFlightPointer(QPoint global) {
+        if (!flyingCamera()) return;
+        const auto* screen = QGuiApplication::screenAt(global);
+        if (!screen || screen->geometry().adjusted(2, 2, -2, -2).contains(global)) return;
+        const QPoint center = mapToGlobal(QPoint(width() / 2, height() / 2));
+        const QPoint anchor = screen->geometry().contains(center) ? center : screen->geometry().center();
+        QCursor::setPos(anchor);
+        if (QCursor::pos() == anchor) cameraDrag_->last = mapFromGlobal(anchor);
+    }
+
+    static glm::vec3 flightAxis(int key) {
+        switch (key) {
+        case Qt::Key_W: case Qt::Key_Up: return {0, 0, 1};
+        case Qt::Key_S: case Qt::Key_Down: return {0, 0, -1};
+        case Qt::Key_A: case Qt::Key_Left: return {-1, 0, 0};
+        case Qt::Key_D: case Qt::Key_Right: return {1, 0, 0};
+        case Qt::Key_E: case Qt::Key_PageUp: return {0, 1, 0};
+        case Qt::Key_Q: case Qt::Key_PageDown: return {0, -1, 0};
+        default: return {};
+        }
+    }
+
+    static bool flightModifiers(const QKeyEvent& event) {
+        return !(event.modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier));
+    }
+
+    bool flyingCamera() const {
+        return cameraDrag_ && cameraDrag_->gesture == qt::SceneCameraGesture::Look;
+    }
+
+    float flightSpeed() const {
+        return cameraSpeed_ ? static_cast<float>(cameraSpeed_->value()) : 6.0f;
+    }
+
+    bool cameraFlightKey(const QKeyEvent& event, bool down) {
+        if (!flyingCamera() || (down && !flightModifiers(event))) return false;
+        const int key = event.key();
+        if (key != Qt::Key_Shift && flightAxis(key) == glm::vec3(0)) return false;
+        if (!event.isAutoRepeat()) {
+            advanceCameraFlight();
+            if (key == Qt::Key_Shift) cameraDrag_->boost = down;
+            else if (down) cameraDrag_->heldKeys.insert(key);
+            else cameraDrag_->heldKeys.remove(key);
+        }
+        return true;
+    }
+
+    void advanceCameraFlight() {
+        if (!flyingCamera()) return;
+        const auto elapsed = std::clamp(static_cast<double>(flightClock_.nsecsElapsed()) * 1e-9, 0.0, 0.06);
+        flightClock_.restart();
+        glm::vec3 input(0);
+        for (const int key : cameraDrag_->heldKeys) input += flightAxis(key);
+        if (input != glm::vec3(0)) {
+            input = glm::clamp(input, glm::vec3(-1), glm::vec3(1));
+            camera_.fly(input, static_cast<float>(elapsed) * flightSpeed() * (cameraDrag_->boost ? 3.0f : 1.0f));
         }
     }
 
@@ -3546,7 +3711,15 @@ private:
         const auto input = game_.replayReviewFrames()
             ? QStringLiteral("Replay frame %1 of %2").arg(game_.replayReviewFrame()).arg(game_.replayReviewFrames())
             : game_.active() ? (game_.playing() ? QStringLiteral("Game playing") : QStringLiteral("Game paused"))
-            : cameraDrag_ ? (cameraDrag_->pan ? QStringLiteral("Panning") : QStringLiteral("Orbiting"))
+            : cameraDrag_ ? [this] {
+                switch (cameraDrag_->gesture) {
+                case qt::SceneCameraGesture::Look: return QStringLiteral("Fly camera");
+                case qt::SceneCameraGesture::Pan: return QStringLiteral("Panning");
+                case qt::SceneCameraGesture::Orbit: return QStringLiteral("Orbiting");
+                case qt::SceneCameraGesture::Dolly: return QStringLiteral("Dollying");
+                }
+                return QString{};
+            }()
             : previewRuntime_ ? QStringLiteral("Asset preview")
             : focused_ ? QStringLiteral("Scene focused") : QStringLiteral("Scene unfocused");
         status_->setText(QStringLiteral("%1   ·   %2 × %3 px   ·   %4%   ·   %5")
@@ -3828,6 +4001,7 @@ private:
             if (sceneTransformScript_) {
                 sceneTransformScript_->runFrame(framesRendered_, sceneTransforms_);
             }
+            advanceCameraFlight();
             Camera3D activeCamera = camera_.view();
             if (!viewedCamera_.isEmpty()) {
                 EditorSceneCameraPose pose;
@@ -4107,6 +4281,8 @@ private:
     bool landscapeVisible_ = false, foliageVisible_ = false, modelingVisible_ = false;
     QPointer<QToolButton> snap_;
     QPointer<QToolButton> frameSelection_;
+    QPointer<QComboBox> projectionChoice_;
+    QPointer<QDoubleSpinBox> cameraSpeed_;
     QPointer<QComboBox> scenario_;
     QPointer<QPushButton> gameToggle_;
     QPointer<QPushButton> gameStep_;
@@ -4138,6 +4314,7 @@ private:
     std::size_t nextSceneOpen_ = 0;
     QTimer timer_;
     QElapsedTimer previewClock_;
+    QElapsedTimer flightClock_;
     qt::SceneCamera camera_;
     qt::SceneCamera previewCamera_;
     qt::SceneCamera actorCamera_;
@@ -4948,6 +5125,7 @@ int main(int argc, char** argv) {
         QStringLiteral("Load the starting Scene camera position and target from JSON"), QStringLiteral("path"));
     const QCommandLineOption selectObjectOption(QStringLiteral("select-object"), QStringLiteral("Select a Scene object by stable ID. Repeat for a group."), QStringLiteral("id"));
     const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
+    const QCommandLineOption planViewOption(QStringLiteral("scene-plan-view"), QStringLiteral("Start in the project's optional overhead Plan view"));
     const QCommandLineOption sceneTransformScriptOption(QStringLiteral("scene-transform-script"),
         QStringLiteral("Run scene transform commands during a hidden launch"), QStringLiteral("path"));
     const QCommandLineOption placementPlanOption(QStringLiteral("apply-asset-placement"),
@@ -5009,7 +5187,7 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
-                       selectObjectOption, frameSelectionOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
+                       selectObjectOption, frameSelectionOption, planViewOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        viewportCaptureOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
@@ -5062,6 +5240,7 @@ int main(int argc, char** argv) {
             launch.sceneSelection.append(id);
         }
         launch.frameSceneSelection = parser.isSet(frameSelectionOption);
+        launch.scenePlanView = parser.isSet(planViewOption);
         if (launch.frameSceneSelection && (launch.sceneSelection.isEmpty() || launch.sceneCameraPosition ||
                                            launch.sceneCameraTarget)) {
             throw std::runtime_error("Use --frame-selection with --select-object to choose the starting Scene camera.");

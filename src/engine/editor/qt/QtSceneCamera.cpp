@@ -21,6 +21,19 @@ bool validView(const glm::vec3& position, const glm::vec3& target) {
 
 } // namespace
 
+std::optional<SceneCameraGesture> sceneCameraGesture(SceneCameraButton button, bool alt,
+                                                      bool planView, bool assetPreview) {
+    using Button = SceneCameraButton;
+    using Gesture = SceneCameraGesture;
+    if (button == Button::Middle) return Gesture::Pan;
+    if (button == Button::Left && alt) return planView ? Gesture::Pan : Gesture::Orbit;
+    if (button != Button::Right) return std::nullopt;
+    if (alt) return Gesture::Dolly;
+    if (planView) return Gesture::Pan;
+    if (assetPreview) return Gesture::Orbit;
+    return Gesture::Look;
+}
+
 nlohmann::json sceneCameraJson(const EditorSceneCameraPose& pose) {
     return {{"position", pose.position}, {"target", pose.target}};
 }
@@ -128,11 +141,34 @@ void SceneCamera::orbit(float dx, float dy) {
     camera_.orbit(-dx * radiansPerPixel, dy * radiansPerPixel);
 }
 
-void SceneCamera::pan(float dx, float dy, float viewportHeight) {
+void SceneCamera::look(float dx, float dy) {
+    constexpr float radiansPerPixel = 0.005f;
+    constexpr float maximumPitch = glm::radians(89.0f);
+    const auto eye = camera_.getPosition();
+    const auto direction = camera_.getDirection();
+    const float distance = glm::distance(eye, camera_.getTarget());
+    const float yaw = std::atan2(direction.x, -direction.z) + dx * radiansPerPixel;
+    const float pitch = std::clamp(std::asin(std::clamp(direction.y, -1.0f, 1.0f)) - dy * radiansPerPixel,
+                                   -maximumPitch, maximumPitch);
+    const float horizontal = std::cos(pitch);
+    const glm::vec3 forward(std::sin(yaw) * horizontal, std::sin(pitch), -std::cos(yaw) * horizontal);
+    camera_.lookAt(eye + forward * distance);
+}
+
+void SceneCamera::fly(glm::vec3 input, float metres) {
+    constexpr glm::vec3 worldUp(0, 1, 0);
+    const auto forward = camera_.getDirection();
+    const auto right = glm::normalize(glm::cross(forward, worldUp));
+    const auto direction = right * input.x + worldUp * input.y + forward * input.z;
+    camera_.move(direction * (metres / std::max(1.0f, glm::length(direction))));
+}
+
+void SceneCamera::pan(float dx, float dy, float viewportHeight, bool groundPlane) {
     const auto distance = glm::distance(camera_.getPosition(), camera_.getTarget());
     const auto projection = camera_.getProjectionMatrix();
     const float unitsPerPixel = 2.0f * distance / (projection[1][1] * std::max(1.0f, viewportHeight));
-    camera_.panViewPlane(dx, dy, unitsPerPixel);
+    if (groundPlane) camera_.panPlanar(dx, dy, unitsPerPixel);
+    else camera_.panViewPlane(dx, dy, unitsPerPixel);
 }
 
 void SceneCamera::zoom(float steps) {

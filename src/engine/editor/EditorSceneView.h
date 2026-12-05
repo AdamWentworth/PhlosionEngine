@@ -31,6 +31,15 @@ struct EditorSceneViewExtension {
 inline constexpr char kEditorSceneViewSymbol[] = "phlosionEditorSceneView";
 using EditorSceneViewFn = const EditorSceneViewExtension* (*)();
 
+// Optional project-authored plan projection. Perspective uses the host camera.
+enum class EditorSceneProjection { Unsupported, Perspective, Plan };
+struct EditorSceneProjectionTools {
+    EditorSceneProjection (*current)(const IEditorProjectRuntime*);
+    bool (*set)(IEditorProjectRuntime*, EditorSceneProjection);
+};
+inline constexpr char kEditorSceneProjectionToolsSymbol[] = "phlosionEditorSceneProjectionToolsV1";
+using EditorSceneProjectionToolsFn = const EditorSceneProjectionTools* (*)();
+
 // Returns the stable ID of the object's current scene parent, or null for a
 // root object. The host copies the ID before making another runtime call.
 inline constexpr char kEditorSceneParentSymbol[] = "phlosionEditorSceneParentV1";

@@ -26,6 +26,12 @@ constexpr std::size_t maxSceneCameraJsonBytes = 4096;
 nlohmann::json sceneCameraJson(const EditorSceneCameraPose& pose);
 std::optional<EditorSceneCameraPose> readSceneCameraJson(std::string_view document);
 
+enum class SceneCameraButton { Left, Middle, Right, Other };
+enum class SceneCameraGesture { Look, Orbit, Pan, Dolly };
+
+std::optional<SceneCameraGesture> sceneCameraGesture(SceneCameraButton button, bool alt,
+                                                      bool planView, bool assetPreview);
+
 class SceneCamera {
 public:
     bool setHome(const EditorSceneCameraPose& pose);
@@ -34,7 +40,9 @@ public:
     void reset();
     void setAspectRatio(float aspect);
     void orbit(float dx, float dy);
-    void pan(float dx, float dy, float viewportHeight);
+    void pan(float dx, float dy, float viewportHeight, bool groundPlane = false);
+    void look(float dx, float dy);
+    void fly(glm::vec3 input, float metres);
     void zoom(float steps);
     bool frame(const EditorSceneWorldBounds& bounds);
 

@@ -60,6 +60,50 @@ bool testNavigate() {
         && camera.view().getProjectionMatrix() == originalProjection;
 }
 
+bool testPerspectiveNavigation() {
+    using engine::editor::qt::SceneCameraButton;
+    using engine::editor::qt::SceneCameraGesture;
+    using engine::editor::qt::sceneCameraGesture;
+    using Button = SceneCameraButton;
+    using Gesture = SceneCameraGesture;
+    if (sceneCameraGesture(Button::Left, false, false, false) ||
+        sceneCameraGesture(Button::Right, false, false, false) != Gesture::Look ||
+        sceneCameraGesture(Button::Left, true, false, false) != Gesture::Orbit ||
+        sceneCameraGesture(Button::Right, true, false, false) != Gesture::Dolly ||
+        sceneCameraGesture(Button::Middle, true, false, false) != Gesture::Pan ||
+        sceneCameraGesture(Button::Right, false, true, false) != Gesture::Pan ||
+        sceneCameraGesture(Button::Right, false, false, true) != Gesture::Orbit) {
+        return false;
+    }
+    const glm::vec3 homePosition(0, 1, 6);
+    SceneCamera camera;
+    if (!camera.setHome({.position = {0, 1, 6}, .target = {0, 1, 0}})) return false;
+    camera.look(60, 25);
+    const auto forward = camera.view().getDirection();
+    if (!near(camera.view().getPosition(), homePosition) || forward.x <= 0 || forward.y >= 0 ||
+        std::abs(glm::distance(camera.view().getTarget(), homePosition) - 6) > 1.0e-5f) {
+        return false;
+    }
+    const auto originalTarget = camera.view().getTarget();
+    camera.fly({0, 0, 1}, 2);
+    if (!near(camera.view().getPosition(), homePosition + forward * 2.0f) ||
+        !near(camera.view().getTarget(), originalTarget + forward * 2.0f)) {
+        return false;
+    }
+    const auto beforeRise = camera.view().getPosition();
+    camera.fly({0, 1, 0}, 1.5f);
+    if (!near(camera.view().getPosition(), beforeRise + glm::vec3(0, 1.5f, 0))) return false;
+    const auto beforeDiagonal = camera.view().getPosition();
+    camera.fly({1, 0, 1}, 2);
+    if (std::abs(glm::distance(beforeDiagonal, camera.view().getPosition()) - 2) > 1.0e-5f) return false;
+    const auto beforePan = camera.view().getPosition();
+    camera.pan(50, -50, 480, true);
+    if (camera.view().getPosition().y != beforePan.y || near(camera.view().getPosition(), beforePan)) return false;
+    const auto beforePitch = camera.view().getPosition();
+    camera.look(0, 10000);
+    return near(camera.view().getPosition(), beforePitch) && camera.view().getDirection().y > -1.0f;
+}
+
 bool testFrame() {
     SceneCamera camera;
     if (!camera.setHome(EditorSceneCameraPose{})) {
@@ -160,6 +204,10 @@ bool testAssetFraming() {
 int main() {
     if (!testNavigate()) {
         std::cerr << "Orbit, pan, zoom, and reset must preserve their camera targets and aspect.\n";
+        return 1;
+    }
+    if (!testPerspectiveNavigation()) {
+        std::cerr << "Perspective controls must distinguish fly, orbit, dolly and pan and keep the eye fixed while looking.\n";
         return 1;
     }
     if (!testFrame()) {

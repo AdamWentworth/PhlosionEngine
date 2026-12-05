@@ -195,6 +195,14 @@ context. Scripts can check the open project and scene IDs and verify an object's
 current transform before saving changes. The project adapter owns persistence
 and undo history in both hosts.
 
+In Perspective, hold the right mouse button to look around and use W, A, S,
+D to fly, with Q and E for world height. Scroll while holding the right button
+to change flight speed. Scroll without it to move along the view. F frames
+the selection. Alt with the left, middle or right button orbits, pans or
+dollies. Where a project supplies a Plan view, choose it from the viewport
+toolbar to pan along the ground and zoom. Asset inspection retains its orbit
+camera. Game preview owns its own input.
+
 The public fixture compares its saved scene bytes under a file lock before
 replacing the document. Editor instances opening the same file share a lock
 under the adjacent `.phlosion/write-locks` directory. A completed save
