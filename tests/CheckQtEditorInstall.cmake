@@ -45,6 +45,11 @@ if (CMAKE_HOST_WIN32)
     endif()
     set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
     set(ENV{QT_QPA_PLATFORM} "windows")
+    execute_process(COMMAND "${bin}/PhlosionShaderCook.exe" --help WORKING_DIRECTORY "${cwd}"
+        TIMEOUT 15 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "0" OR NOT output MATCHES "--verify")
+        message(FATAL_ERROR "The relocated shader cooker could not start (${result}).\n${output}\n${errors}")
+    endif()
 else()
     if (NOT EXISTS "${bin}/qt.conf" OR NOT EXISTS "${prefix}/plugins/platforms/libqxcb.so" OR
         NOT EXISTS "${prefix}/plugins/platforms/libqoffscreen.so")
@@ -140,7 +145,13 @@ if (NOT result STREQUAL "0")
 endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "")
+unset(ENV{PHLOSION_PREPARED_SHADER_DIR})
+unset(ENV{PHLOSION_REQUIRE_PREPARED_SHADERS})
+set(shader_recipes "${prefix}/shader recipes")
 foreach(api IN LISTS apis)
+    if (api STREQUAL "d3d12")
+        set(ENV{PHLOSION_SHADER_RECIPE_DIR} "${shader_recipes}")
+    endif()
     set(metrics "${prefix}/${api}-metrics.json")
     set(screenshot "${prefix}/${api}.png")
     set(ENV{PHLOSION_BACKEND_SCREENSHOT_PATH} "${screenshot}")
@@ -151,6 +162,7 @@ foreach(api IN LISTS apis)
             --frames=5 "--state-directory=${prefix}/profile" "--metrics-output=${metrics}"
         WORKING_DIRECTORY "${cwd}"
         TIMEOUT ${render_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    unset(ENV{PHLOSION_SHADER_RECIPE_DIR})
     file(WRITE "${prefix}/${api}.log" "${output}\n${errors}")
     if (NOT result STREQUAL "0" OR NOT EXISTS "${metrics}" OR NOT EXISTS "${screenshot}")
         message(FATAL_ERROR "The relocated editor failed on ${api} (${result}). See ${prefix}/${api}.log")
@@ -206,6 +218,39 @@ execute_process(
 if (NOT result STREQUAL "0" OR NOT output MATCHES [["matches":true]] OR
     NOT output MATCHES [["scene_id":"fixture/alternate"]])
     message(FATAL_ERROR "Headless verification from the relocated editor failed (${result}).\n${output}\n${errors}")
+endif()
+
+if (CMAKE_HOST_WIN32)
+    set(prepared "${bin}/.phlosion/shaders")
+    set(ENV{PHLOSION_SHADER_CACHE_DIR} "${prefix}/shader-cook-cache")
+    execute_process(COMMAND "${bin}/PhlosionShaderCook.exe" "${shader_recipes}" "${prepared}"
+        WORKING_DIRECTORY "${cwd}" TIMEOUT 70 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "0")
+        message(FATAL_ERROR "The relocated shader cooker could not prepare the sample (${result}).\n${output}\n${errors}")
+    endif()
+    execute_process(COMMAND "${bin}/PhlosionShaderCook.exe" --verify "${shader_recipes}" "${prepared}"
+        WORKING_DIRECTORY "${cwd}" TIMEOUT 20 RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result STREQUAL "0" OR NOT output MATCHES "phlosion-prepared-hlsl-check-v1")
+        message(FATAL_ERROR "The sample shader package did not verify (${result}).\n${output}\n${errors}")
+    endif()
+
+    set(ENV{PHLOSION_SHADER_CACHE_DIR} "${prefix}/strict-launch-cache")
+    set(ENV{PHLOSION_REQUIRE_PREPARED_SHADERS} "1")
+    set(prepared_metrics "${prefix}/prepared-d3d12.json")
+    execute_process(COMMAND "${editor}" "--project=${project}" --renderer=d3d12 --hidden --viewport-size=640x360
+        --frames=5 "--state-directory=${prefix}/strict-profile" "--metrics-output=${prepared_metrics}"
+        WORKING_DIRECTORY "${cwd}" TIMEOUT ${render_timeout}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    unset(ENV{PHLOSION_REQUIRE_PREPARED_SHADERS})
+    if (NOT result STREQUAL "0" OR NOT EXISTS "${prepared_metrics}")
+        message(FATAL_ERROR "The relocated editor did not use the sample shader package (${result}).\n${output}\n${errors}")
+    endif()
+    file(READ "${prepared_metrics}" data)
+    string(JSON prepared_hits GET "${data}" startup d3d12_shaders prepared_hits)
+    string(JSON compiler_attempts GET "${data}" startup d3d12_shaders source_compile_attempts)
+    if (prepared_hits LESS 1 OR NOT compiler_attempts EQUAL 0)
+        message(FATAL_ERROR "The relocated editor compiled shaders instead of using the project package.")
+    endif()
 endif()
 
 set(ENV{PHLOSION_VULKAN_SHADER_DIR} "${prefix}/explicit-missing-shaders")
