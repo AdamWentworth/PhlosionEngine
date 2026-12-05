@@ -567,6 +567,7 @@ add_library(engine_render STATIC
     src/engine/render/gltf/ModelFastGltfTextures.cpp
     src/engine/render/gltf/GltfSceneAsset.cpp
     src/engine/render/gltf/PrimitiveSceneAssets.cpp
+    src/engine/render/gltf/GltfSurfacePaint.cpp
     src/engine/render/gltf/LandscapeSceneAsset.cpp
     src/engine/render/gltf/GltfSceneSession.cpp
     src/engine/render/vulkan/VulkanRenderBackendResourceScopes.cpp
@@ -812,6 +813,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtEditorModes.cpp
         src/engine/editor/qt/QtFoliage.cpp
         src/engine/editor/qt/QtModeling.cpp
+        src/engine/editor/qt/QtMeshPaint.cpp
         src/engine/editor/qt/QtCookManifest.cpp
         src/engine/editor/qt/QtPerformanceComparison.cpp
         src/engine/editor/qt/QtViewportImageComparison.cpp
@@ -2148,7 +2150,8 @@ if (PHLOSION_BUILD_TESTS)
             tests/TestQtEditorModes.cpp
             src/engine/editor/qt/QtEditorModes.cpp
             src/engine/editor/qt/QtFoliage.cpp
-            src/engine/editor/qt/QtModeling.cpp)
+            src/engine/editor/qt/QtModeling.cpp
+            src/engine/editor/qt/QtMeshPaint.cpp)
         target_link_libraries(PhlosionQtEditorModesTests PRIVATE Qt6::Widgets engine_editor_core)
         phlosion_apply_settings(PhlosionQtEditorModesTests)
         add_test(NAME PhlosionQtEditorModesContracts COMMAND PhlosionQtEditorModesTests)

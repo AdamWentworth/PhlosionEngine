@@ -14,7 +14,8 @@
 namespace engine::editor::qt {
 
 EditorModes::EditorModes(QMainWindow& window, QToolBar& toolbar, QMenu& modesMenu,
-                         QDockWidget* placeActors, QDockWidget* landscape, QDockWidget* foliage, QDockWidget* modeling)
+                         QDockWidget* placeActors, QDockWidget* landscape, QDockWidget* foliage,
+                         QDockWidget* modeling, QDockWidget* meshPaint)
     : QObject(&window), window_(window), placeActors_(placeActors) {
     auto* group = new QActionGroup(this);
     const auto addMode = [&](EditorMode mode, QDockWidget* dock, WorkspaceIcon icon,
@@ -39,6 +40,8 @@ EditorModes::EditorModes(QMainWindow& window, QToolBar& toolbar, QMenu& modesMen
             "FoliageModeAction", "Paint and erase foliage instances");
     addMode(EditorMode::Modeling, modeling, WorkspaceIcon::Shapes, "Modeling Mode",
             "ModelingModeAction", "Draw playable blockout geometry on a grid");
+    addMode(EditorMode::MeshPaint, meshPaint, WorkspaceIcon::Material, "Mesh Paint Mode",
+            "MeshPaintModeAction", "Paint color and wear on meshes");
 
     modeButton_ = new QToolButton(&toolbar);
     modeButton_->setObjectName(QStringLiteral("EditorModeSelector"));

@@ -34,6 +34,7 @@
 #include "QtEditorModes.h"
 #include "QtFoliage.h"
 #include "QtModeling.h"
+#include "QtMeshPaint.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
@@ -294,6 +295,9 @@ public:
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
+        if (const auto meshPaint = library_.function<EditorMeshPaintToolsFn>(kEditorMeshPaintToolsSymbol)) {
+            meshPaintTools = meshPaint();
+        }
         if (const auto modeling = library_.function<EditorModelingToolsFn>(kEditorModelingToolsSymbol)) {
             modelingTools = modeling();
         }
@@ -488,6 +492,7 @@ public:
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
+    const EditorMeshPaintTools* meshPaintTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
@@ -1081,7 +1086,7 @@ private:
     QSize aspect_;
 };
 
-using ViewportBrush = std::variant<engine::scene::LandscapeBrush, EditorFoliageBrush, EditorModelingBrush>;
+using ViewportBrush = std::variant<engine::scene::LandscapeBrush, EditorFoliageBrush, EditorModelingBrush, EditorMeshPaintBrush>;
 
 struct WorkspaceSnapshot {
     std::string sceneId;
@@ -1523,6 +1528,17 @@ public:
         panel.onBrushChanged = [this] { cancelBrushStroke(); };
         connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
             modelingVisible_ = visible;
+            if (!visible) cancelBrushStroke();
+            refreshBrushPanels();
+        });
+        refreshBrushPanels();
+    }
+
+    void bindMeshPaint(qt::MeshPaintPanel& panel, QDockWidget& dock) {
+        meshPaintPanel_ = &panel;
+        panel.onBrushChanged = [this] { cancelBrushStroke(); };
+        connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+            meshPaintVisible_ = visible;
             if (!visible) cancelBrushStroke();
             refreshBrushPanels();
         });
@@ -3385,6 +3401,11 @@ private:
             if (editorModes_) editorModes_->setAvailable(qt::EditorMode::Modeling, available);
             modelingPanel_->setEnabled(available && editing && currentMode() == qt::EditorMode::Modeling);
         }
+        if (meshPaintPanel_) {
+            const auto available = project_.meshPaintTools->available(&runtime_);
+            if (editorModes_) editorModes_->setAvailable(qt::EditorMode::MeshPaint, available);
+            meshPaintPanel_->setEnabled(available && editing && currentMode() == qt::EditorMode::MeshPaint);
+        }
     }
 
     qt::EditorMode currentMode() const {
@@ -3395,6 +3416,8 @@ private:
 
     std::optional<ViewportBrush> activeBrush(Qt::KeyboardModifiers modifiers) const {
         if (!editingScene()) return {};
+        if (currentMode() == qt::EditorMode::MeshPaint && meshPaintVisible_ && meshPaintPanel_ && meshPaintPanel_->isEnabled())
+            return meshPaintPanel_->brush(modifiers.testFlag(Qt::ShiftModifier));
         if (currentMode() == qt::EditorMode::Modeling && modelingVisible_ && modelingPanel_ && modelingPanel_->isEnabled())
             return modelingPanel_->brush();
         if (currentMode() == qt::EditorMode::Foliage && foliageVisible_ && foliagePanel_) {
@@ -3411,6 +3434,11 @@ private:
         const auto physical = position * devicePixelRatio();
         const EditorSceneAssetDrop pixel{static_cast<float>(physical.x()),static_cast<float>(physical.y()),
                                          pixelSize_.width(),pixelSize_.height()};
+        if (const auto* paint = std::get_if<EditorMeshPaintBrush>(&brush)) {
+            if (!meshPaintPanel_) return false;
+            const EditorMeshPaintStroke request{phase,pixel,*paint};
+            return project_.meshPaintTools->stroke(&runtime_, &request, error);
+        }
         if (const auto* modeling = std::get_if<EditorModelingBrush>(&brush)) {
             if (!modelingPanel_) return false;
             const EditorModelingStroke request{phase,pixel,*modeling};
@@ -3430,6 +3458,7 @@ private:
         if (landscapePanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, engine::scene::LandscapeBrush{});
         if (foliagePanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, EditorFoliageBrush{});
         if (modelingPanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, EditorModelingBrush{});
+        if (meshPaintPanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, EditorMeshPaintBrush{});
     }
 
     void cancelBrushStroke() {
@@ -4277,8 +4306,9 @@ private:
     QPointer<QToolBar> workspaceToolbar_;
     QPointer<qt::FoliagePanel> foliagePanel_;
     QPointer<qt::ModelingPanel> modelingPanel_;
+    QPointer<qt::MeshPaintPanel> meshPaintPanel_;
     std::optional<ViewportBrush> brushStroke_;
-    bool landscapeVisible_ = false, foliageVisible_ = false, modelingVisible_ = false;
+    bool landscapeVisible_ = false, foliageVisible_ = false, modelingVisible_ = false, meshPaintVisible_ = false;
     QPointer<QToolButton> snap_;
     QPointer<QToolButton> frameSelection_;
     QPointer<QComboBox> projectionChoice_;
@@ -4535,6 +4565,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     QDockWidget* landscapeDock = nullptr;
     QDockWidget* foliageDock = nullptr;
     QDockWidget* modelingDock = nullptr;
+    QDockWidget* meshPaintDock = nullptr;
     if (project.landscapeTools && project.landscapeTools->describe && project.landscapeTools->create &&
         project.landscapeTools->remove && project.landscapeTools->stroke) {
         auto* dock = new QDockWidget(QStringLiteral("Landscape"), &window);
@@ -4566,10 +4597,20 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         modelingDock = dock;
         sceneWindow->bindModeling(*panel, *dock);
     }
-    if (landscapeDock || foliageDock || modelingDock) {
+    if (project.meshPaintTools && project.meshPaintTools->available && project.meshPaintTools->stroke) {
+        auto* dock = new QDockWidget(QStringLiteral("Mesh Paint"), &window);
+        dock->setObjectName(QStringLiteral("MeshPaintDock"));
+        auto* panel = new qt::MeshPaintPanel(dock);
+        dock->setWidget(panel);
+        window.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        dock->hide();
+        meshPaintDock = dock;
+        sceneWindow->bindMeshPaint(*panel, *dock);
+    }
+    if (landscapeDock || foliageDock || modelingDock || meshPaintDock) {
         auto* modesMenu = view->addMenu(QStringLiteral("Editor &Mode"));
         auto* modes = new qt::EditorModes(window, *workspaceTools, *modesMenu,
-            placeActorsDock, landscapeDock, foliageDock, modelingDock);
+            placeActorsDock, landscapeDock, foliageDock, modelingDock, meshPaintDock);
         sceneWindow->bindEditorModes(*modes);
     }
     sceneWindow->addTransformControls(*headingRow, *central);

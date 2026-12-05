@@ -1,6 +1,7 @@
 #include "../src/engine/editor/qt/QtEditorModes.h"
 #include "../src/engine/editor/qt/QtFoliage.h"
 #include "../src/engine/editor/qt/QtModeling.h"
+#include "../src/engine/editor/qt/QtMeshPaint.h"
 #include <QCheckBox>
 
 #include <QAction>
@@ -44,7 +45,11 @@ int main(int argc, char** argv) try {
     modeling->setWidget(modelingPanel);
     window.addDockWidget(Qt::RightDockWidgetArea, modeling);
     auto* modesMenu = window.menuBar()->addMenu(QStringLiteral("Editor Mode"));
-    EditorModes modes(window, *toolbar, *modesMenu, placement, landscape, foliage, modeling);
+    auto* paintDock = new QDockWidget(QStringLiteral("Mesh Paint"), &window);
+    auto* paintPanel = new engine::editor::qt::MeshPaintPanel(paintDock);
+    paintDock->setWidget(paintPanel);
+    window.addDockWidget(Qt::RightDockWidgetArea, paintDock);
+    EditorModes modes(window, *toolbar, *modesMenu, placement, landscape, foliage, modeling, paintDock);
     int changed = 0;
     modes.onModeChanged = [&] { ++changed; };
     modes.restoreLayout();
@@ -135,7 +140,27 @@ int main(int argc, char** argv) try {
     modeling->close();
     CHECK(modes.activeMode() == EditorMode::Selection && modeling->isHidden());
 
-    std::cout << "Editor mode toolbar, left tabs, Landscape, Foliage and Modeling grid contracts passed\n";
+    auto* paint = modes.findChild<QAction*>(QStringLiteral("MeshPaintModeAction"));
+    CHECK(paint && paintDock->isHidden());
+    paint->trigger();
+    QApplication::processEvents();
+    CHECK(modes.activeMode() == EditorMode::MeshPaint && paintPanel->isVisible());
+    CHECK(window.dockWidgetArea(paintDock) == Qt::LeftDockWidgetArea);
+    CHECK(window.tabifiedDockWidgets(placement).contains(paintDock));
+    auto* pigment = paintPanel->findChild<QComboBox*>(QStringLiteral("MeshPaintPigment"));
+    auto* strength = paintPanel->findChild<QDoubleSpinBox*>(QStringLiteral("MeshPaintStrength"));
+    auto* paintTool = paintPanel->findChild<QComboBox*>(QStringLiteral("MeshPaintTool"));
+    CHECK(pigment && strength && paintTool && pigment->count() == 3);
+    pigment->setCurrentIndex(2);
+    strength->setValue(83);
+    CHECK(paintPanel->brush().pigment == engine::scene::MeshPaintPigment::Wear);
+    CHECK(paintPanel->brush().opacity == .83f && paintPanel->brush(true).erase);
+    paintTool->setCurrentIndex(1);
+    CHECK(!pigment->isEnabled() && !strength->isEnabled() && paintPanel->brush().erase);
+    modes.setAvailable(EditorMode::MeshPaint,false);
+    CHECK(modes.activeMode() == EditorMode::Selection && paintDock->isHidden());
+
+    std::cout << "Editor modes, Modeling grid and Mesh Paint brush contracts passed\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
