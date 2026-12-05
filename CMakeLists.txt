@@ -809,6 +809,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtAutomationMetrics.cpp
         src/engine/editor/qt/QtPlaceActors.cpp
         src/engine/editor/qt/QtLandscape.cpp
+        src/engine/editor/qt/QtEditorModes.cpp
         src/engine/editor/qt/QtCookManifest.cpp
         src/engine/editor/qt/QtPerformanceComparison.cpp
         src/engine/editor/qt/QtViewportImageComparison.cpp
@@ -2137,6 +2138,17 @@ if (PHLOSION_BUILD_TESTS)
         phlosion_apply_settings(PhlosionQtSceneHierarchyTests)
         add_test(NAME PhlosionQtSceneHierarchyContracts COMMAND PhlosionQtSceneHierarchyTests)
         set_tests_properties(PhlosionQtSceneHierarchyContracts PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_hierarchy_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
+
+        add_executable(PhlosionQtEditorModesTests
+            tests/TestQtEditorModes.cpp
+            src/engine/editor/qt/QtEditorModes.cpp)
+        target_link_libraries(PhlosionQtEditorModesTests PRIVATE Qt6::Widgets)
+        phlosion_apply_settings(PhlosionQtEditorModesTests)
+        add_test(NAME PhlosionQtEditorModesContracts COMMAND PhlosionQtEditorModesTests)
+        set_tests_properties(PhlosionQtEditorModesContracts PROPERTIES
             TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_hierarchy_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")

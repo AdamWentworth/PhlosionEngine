@@ -31,6 +31,7 @@
 #include "QtProjectWindow.h"
 #include "QtPlaceActors.h"
 #include "QtLandscape.h"
+#include "QtEditorModes.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
@@ -84,6 +85,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -1069,6 +1071,7 @@ struct WorkspaceSnapshot {
     QString gamePreview;
     QByteArray geometry;
     QByteArray dockState;
+    qt::EditorMode editorMode = qt::EditorMode::Selection;
     int framesRendered = 0;
     std::size_t nextSceneOpen = 0;
     bool activeWindow = false;
@@ -1159,14 +1162,16 @@ public:
 
     WorkspaceSnapshot snapshot() const {
         return {sceneId_, camera_, selectedIds_, scenario_->currentData().toString(),
-                workspace_->saveGeometry(), workspace_->saveState(1), framesRendered_, nextSceneOpen_,
-                workspace_->isActiveWindow()};
+                workspace_->saveGeometry(), workspace_->saveState(1),
+                editorModes_ ? editorModes_->activeMode() : qt::EditorMode::Selection, framesRendered_,
+                nextSceneOpen_, workspace_->isActiveWindow()};
     }
 
     void restoreSnapshot(const WorkspaceSnapshot& state) {
         workspace_->restoreGeometry(state.geometry);
         workspace_->restoreState(state.dockState, 1);
         camera_ = state.camera;
+        if (editorModes_) editorModes_->select(state.editorMode);
         refreshHierarchy(state.selection, false);
         const auto scenario = scenario_->findData(state.gamePreview);
         if (scenario >= 0) {
@@ -1174,6 +1179,10 @@ public:
         }
         framesRendered_ = state.framesRendered;
         nextSceneOpen_ = state.nextSceneOpen;
+    }
+
+    void restoreEditorTools() {
+        if (editorModes_) editorModes_->restoreLayout();
     }
 
     void setStandaloneBusy(std::function<bool()> busy) { standaloneBusy_ = std::move(busy); }
@@ -1433,9 +1442,8 @@ public:
         commands_ = &dock;
     }
 
-    void bindPlaceActors(qt::PlaceActors& panel, QDockWidget& dock) {
+    void bindPlaceActors(qt::PlaceActors& panel) {
         placeActorPanel_ = &panel;
-        placeActorDock_ = &dock;
         panel.onPlace = [viewport = QPointer<SceneViewport>(this)](const QString& id) {
             if (viewport) viewport->placeActor(id);
         };
@@ -1444,7 +1452,6 @@ public:
 
     void bindLandscape(qt::LandscapePanel& panel, QDockWidget& dock) {
         landscapePanel_ = &panel;
-        landscapeDock_ = &dock;
         panel.onCreate = [this](const EditorLandscapeCreate& request) {
             if (!editingScene()) return;
             cancelDrag();
@@ -1478,6 +1485,17 @@ public:
         refreshLandscape();
     }
 
+    void bindEditorModes(qt::EditorModes& modes) {
+        editorModes_ = &modes;
+        modes.onModeChanged = [viewport = QPointer<SceneViewport>(this)] {
+            if (viewport) {
+                viewport->cancelDrag();
+                viewport->refreshPlacementControls();
+            }
+        };
+        refreshLandscape();
+    }
+
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
         transformControls_ = new QWidget(&parent);
         transformControls_->setStyleSheet(QStringLiteral(
@@ -1485,46 +1503,29 @@ public:
         auto* layout = new QHBoxLayout(transformControls_);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
-        if (placeActorDock_) {
-            auto* button = new QToolButton(transformControls_);
-            button->setObjectName(QStringLiteral("PlaceActorsButton"));
-            button->setText(QStringLiteral("Place Actors"));
-            button->setToolTip(QStringLiteral("Open the Place Actors panel"));
-            connect(button, &QToolButton::clicked, placeActorDock_, [dock = placeActorDock_] {
-                dock->show();
-                dock->raise();
-            });
-            layout->addWidget(button);
-        }
-        if (landscapeDock_) {
-            auto* button = new QToolButton(transformControls_);
-            button->setObjectName(QStringLiteral("LandscapeButton"));
-            button->setText(QStringLiteral("Landscape"));
-            button->setToolTip(QStringLiteral("Create, sculpt, and paint terrain"));
-            connect(button, &QToolButton::clicked, landscapeDock_, [dock = landscapeDock_] {
-                dock->show();
-                dock->raise();
-            });
-            layout->addWidget(button);
-        }
-        auto* tools = new QButtonGroup(transformControls_);
+        selectionControls_ = new QWidget(transformControls_);
+        auto* selectionLayout = new QHBoxLayout(selectionControls_);
+        selectionLayout->setContentsMargins(0, 0, 0, 0);
+        selectionLayout->setSpacing(4);
+        auto* tools = new QButtonGroup(selectionControls_);
         for (std::size_t index = 0; index < kTransformTools.size(); ++index) {
             const auto& definition = kTransformTools[index];
-            auto* button = new QToolButton(transformControls_);
+            auto* button = new QToolButton(selectionControls_);
             button->setText(QString::fromLatin1(definition.label));
             button->setToolTip(QStringLiteral("%1 (%2)\n%3").arg(button->text(), QKeySequence(definition.key).toString(),
                                                                  QString::fromLatin1(definition.hint)));
             button->setCheckable(true);
             tools->addButton(button);
-            layout->addWidget(button);
+            selectionLayout->addWidget(button);
             toolButtons_[index] = button;
             connect(button, &QToolButton::clicked, this, [this, index] { selectTransformTool(kTransformTools[index]); });
         }
-        snap_ = new QToolButton(transformControls_);
+        snap_ = new QToolButton(selectionControls_);
         snap_->setText(QStringLiteral("Snap"));
         snap_->setToolTip(QStringLiteral("Snap viewport drags. Hold Ctrl to snap temporarily."));
         snap_->setCheckable(true);
-        layout->addWidget(snap_);
+        selectionLayout->addWidget(snap_);
+        layout->addWidget(selectionControls_);
         frameSelection_ = new QToolButton(transformControls_);
         frameSelection_->setText(QStringLiteral("Frame"));
         frameSelection_->setToolTip(QStringLiteral("Frame the selection (F)"));
@@ -1584,7 +1585,14 @@ public:
         sourceMonitor_->sceneLoaded(project_.loadedSceneSource);
     }
 
-    void addGameControls(QHBoxLayout& row, QWidget& parent, ViewportFrame& frame, const QString& previewId) {
+    void addGameControls(QToolBar& toolbar, ViewportFrame& frame, const QString& previewId) {
+        workspaceToolbar_ = &toolbar;
+        auto& parent = *new QWidget(&toolbar);
+        parent.setObjectName(QStringLiteral("WorkspacePlayControls"));
+        auto& row = *new QHBoxLayout(&parent);
+        row.setContentsMargins(editorModes_ ? 6 : 0, 0, 0, 0);
+        row.setSpacing(4);
+        toolbar.addWidget(&parent);
         viewportFrame_ = &frame;
         scenario_ = new QComboBox(&parent);
         scenario_->setAccessibleName(QStringLiteral("Game scenario"));
@@ -2029,6 +2037,7 @@ private:
         viewportFrame_->setAspect(active || startOnFirstFrame_ ? gameAspect_ : QSize());
         const bool hasScenario = scenario_->count() > 0;
         const bool canStart = hasScenario && renderer_ && !startOnFirstFrame_;
+        workspaceToolbar_->setVisible(editorModes_ || hasScenario);
         scenario_->setVisible(scenario_->count() > 1);
         scenario_->setEnabled(!active && !startOnFirstFrame_);
         gameToggle_->setVisible(hasScenario);
@@ -2547,7 +2556,7 @@ private:
 
     void selectTransformTool(const TransformToolControl& control) {
         const auto object = selectedObject();
-        if (!editingScene() || selectedIds_.size() > 1
+        if (!editingScene() || landscapeModeActive() || selectedIds_.size() > 1
             || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
             return;
         }
@@ -2559,6 +2568,7 @@ private:
     }
 
     std::optional<qt::TransformGizmo> transformGizmo(const EditorProjectLayoutObject& object) const {
+        if (landscapeModeActive()) return std::nullopt;
         return qt::TransformGizmo::project(object, transformTool_, pixelSize_, pixelRatio_);
     }
 
@@ -3272,11 +3282,19 @@ private:
     }
 
     void refreshLandscape() {
-        if (landscapePanel_) landscapePanel_->refresh(project_.landscapeTools->describe(&runtime_), editingScene());
+        if (!landscapePanel_) return;
+        const auto info = project_.landscapeTools->describe(&runtime_);
+        if (editorModes_) editorModes_->setLandscapeAvailable(info.available);
+        landscapePanel_->refresh(info, editingScene() && landscapeModeActive());
+    }
+
+    bool landscapeModeActive() const {
+        return editorModes_ && editorModes_->activeMode() == qt::EditorMode::Landscape;
     }
 
     std::optional<engine::scene::LandscapeBrush> landscapeBrush() const {
-        return editingScene() && landscapeVisible_ && landscapePanel_ ? landscapePanel_->brush() : std::nullopt;
+        return editingScene() && landscapeModeActive() && landscapeVisible_ && landscapePanel_
+            ? landscapePanel_->brush() : std::nullopt;
     }
 
     bool dispatchLandscape(EditorLandscapeStrokePhase phase, const QPointF& position,
@@ -3367,6 +3385,7 @@ private:
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
+            selectionControls_->setVisible(!landscapeModeActive());
             const auto supports = [&](const TransformToolControl& control) {
                 return selectedIds_.size() <= 1 && (!object.stableId || (object.capabilities & qt::transformCapability(control.tool)));
             };
@@ -4000,11 +4019,12 @@ private:
     QPointer<QPushButton> resetPreview_;
     QPointer<QPushButton> previewParts_;
     QPointer<QWidget> transformControls_;
+    QPointer<QWidget> selectionControls_;
     std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
     QPointer<qt::PlaceActors> placeActorPanel_;
-    QPointer<QDockWidget> placeActorDock_;
     QPointer<qt::LandscapePanel> landscapePanel_;
-    QPointer<QDockWidget> landscapeDock_;
+    QPointer<qt::EditorModes> editorModes_;
+    QPointer<QToolBar> workspaceToolbar_;
     std::optional<engine::scene::LandscapeBrush> landscapeStroke_;
     bool landscapeVisible_ = false;
     QPointer<QToolButton> snap_;
@@ -4186,7 +4206,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto* headingRow = new QHBoxLayout;
-    headingRow->setContentsMargins(12, 5, 12, 5);
+    headingRow->setContentsMargins(8, 3, 8, 3);
     auto* heading = new QLabel(QStringLiteral("Scene"), central);
     heading->setMinimumHeight(22);
     heading->setTextFormat(Qt::PlainText);
@@ -4236,8 +4256,18 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);
+    auto* workspaceTools = new QToolBar(QStringLiteral("Workspace"), &window);
+    workspaceTools->setObjectName(QStringLiteral("EditorWorkspaceToolbar"));
+    workspaceTools->setAllowedAreas(Qt::TopToolBarArea);
+    workspaceTools->setMovable(false);
+    workspaceTools->setFloatable(false);
+    workspaceTools->setIconSize(QSize(16, 16));
+    window.addToolBar(Qt::TopToolBarArea, workspaceTools);
+
+    QDockWidget* placeActorsDock = nullptr;
     if (project.placeActorCatalog) {
         auto* dock = new QDockWidget(QStringLiteral("Place Actors"), &window);
+        placeActorsDock = dock;
         dock->setObjectName(QStringLiteral("PlaceActorsDock"));
         auto* panel = new qt::PlaceActors(window.placeActorHistory(), viewportPlacement, dock);
         panel->onHistoryChanged = [&window](const qt::PlaceActorHistory& history) { window.savePlaceActorHistory(history); };
@@ -4245,7 +4275,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         window.addDockWidget(Qt::LeftDockWidgetArea, dock);
         window.resizeDocks({dock}, {320}, Qt::Horizontal);
         panels->addAction(dock->toggleViewAction());
-        sceneWindow->bindPlaceActors(*panel, *dock);
+        sceneWindow->bindPlaceActors(*panel);
     }
     if (project.landscapeTools && project.landscapeTools->describe && project.landscapeTools->create &&
         project.landscapeTools->remove && project.landscapeTools->stroke) {
@@ -4254,14 +4284,15 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         auto* panel = new qt::LandscapePanel(dock);
         dock->setWidget(panel);
         window.addDockWidget(Qt::LeftDockWidgetArea, dock);
-        if (auto* placement = window.findChild<QDockWidget*>(QStringLiteral("PlaceActorsDock")))
-            window.tabifyDockWidget(placement, dock);
+        if (placeActorsDock) window.tabifyDockWidget(placeActorsDock, dock);
         dock->hide();
-        panels->addAction(dock->toggleViewAction());
         sceneWindow->bindLandscape(*panel, *dock);
+        auto* modesMenu = view->addMenu(QStringLiteral("Editor &Mode"));
+        auto* modes = new qt::EditorModes(window, *workspaceTools, *modesMenu, placeActorsDock, *dock);
+        sceneWindow->bindEditorModes(*modes);
     }
     sceneWindow->addTransformControls(*headingRow, *central);
-    sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
+    sceneWindow->addGameControls(*workspaceTools, *viewport, launch.gamePreview);
     if (!launch.sceneSelection.isEmpty()) {
         sceneWindow->selectStartupObjects(launch.sceneSelection);
     }
@@ -4519,12 +4550,14 @@ int runProject(QApplication& application, const QString& descriptorPath, const q
             } else if (!reload.status().empty()) {
                 window.statusBar()->showMessage(QString::fromStdString(reload.status()), 8000);
             }
-            window.addResetDockLayoutAction(view);
+            auto& resetDockLayout = window.addResetDockLayoutAction(view);
+            QObject::connect(&resetDockLayout, &QAction::triggered, &viewport, &SceneViewport::restoreEditorTools);
             if (workspace) {
                 viewport.restoreSnapshot(*workspace);
             } else {
                 window.restoreWorkspace();
             }
+            viewport.restoreEditorTools();
             if (launch.showPerformance) {
                 window.findChild<QDockWidget*>(QStringLiteral("PerformanceDock"))->show();
             }
