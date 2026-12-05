@@ -1239,55 +1239,32 @@ float3 applyCharacterInking(PSIn i, float3 linearColor, float3 n, float3 cameraP
     unlitPointSource.replace(shadowMacroOffset, shadowMacro.size(),
         "#define WORLD_SHADOW_PARAMS float4(0.0f, 0.0f, 0.0f, 0.0f)");
     Microsoft::WRL::ComPtr<ID3DBlob> shadowPsBlob;
-    errBlob.Reset();
-    const std::string shadowMaterialSource="#define PHLOSION_LAYERED_DISABLED 1\n"+unlitPointSource;
-    if (!compileHlslWithCache(shadowMaterialSource.data(), shadowMaterialSource.size(),
-        "mainShadow", "ps_5_0", d3dCompileFlags(), 0, shadowPsBlob, errBlob, HlslCompiler::Legacy) || !shadowPsBlob)
-        throw std::runtime_error("D3DCompile failed for world shadow PS: " + d3dCompileErrorMessage(errBlob.Get()));
-    errBlob.Reset();
-    if (!compileHlslWithCache(unlitPointSource.c_str(),
-                              unlitPointSource.size(),
-                              "main",
-                              "ps_5_0",
-                              d3dCompileFlags(),
-                              0,
-                              psBlob,
-                              errBlob) ||
-        !psBlob) {
-        const std::string details = d3dCompileErrorMessage(errBlob.Get());
-        if (!details.empty()) {
-            throw std::runtime_error(std::string("D3DCompile failed for world PS: ") + details);
-        }
-        throw std::runtime_error("D3DCompile failed for world PS.");
-    }
-    errBlob.Reset();
-    if (!compileHlslWithCache(unlitPointSource.c_str(),
-                              unlitPointSource.size(),
-                              "mainDualSource",
-                              "ps_5_0",
-                              d3dCompileFlags(),
-                              0,
-                              dualSourcePsBlob,
-                              errBlob) ||
-        !dualSourcePsBlob) {
-        const std::string details = d3dCompileErrorMessage(errBlob.Get());
-        if (!details.empty()) {
-            throw std::runtime_error(
-                std::string("D3DCompile failed for world dual-source PS: ") + details);
-        }
-        throw std::runtime_error("D3DCompile failed for world dual-source PS.");
-    }
-    errBlob.Reset();
-    if (!compileHlslWithCache(worldPsSource.c_str(), worldPsSource.size(),
-                              "mainSky", "ps_5_0", d3dCompileFlags(), 0, skyPsBlob, errBlob) || !skyPsBlob) {
-        throw std::runtime_error("D3DCompile failed for world sky PS: " + d3dCompileErrorMessage(errBlob.Get()));
+    Microsoft::WRL::ComPtr<ID3DBlob> contactFilterPsBlob;
+    const std::string shadowMaterialSource = "#define PHLOSION_LAYERED_DISABLED 1\n" + unlitPointSource;
+    {
+        engine::render::ShaderPreparationScope trace("startup", "world-pixel-programs");
+        engine::render::PreparationBatch preparation;
+        const auto queue = [&](std::string_view source, const char* entry, const char* label,
+                               Microsoft::WRL::ComPtr<ID3DBlob>& output,
+                               HlslCompiler compiler = HlslCompiler::Modern) {
+            preparation.add([source, entry, label, &output, compiler] {
+                Microsoft::WRL::ComPtr<ID3DBlob> error;
+                if (!compileHlslWithCache(source.data(), source.size(), entry, "ps_5_0",
+                        d3dCompileFlags(), 0, output, error, compiler) || !output) {
+                    throw std::runtime_error(std::string("D3DCompile failed for ") + label + ": " +
+                        d3dCompileErrorMessage(error.Get()));
+                }
+            });
+        };
+        queue(unlitPointSource, "main", "world PS", psBlob);
+        queue(unlitPointSource, "mainDualSource", "world dual-source PS", dualSourcePsBlob);
+        queue(shadowMaterialSource, "mainShadow", "world shadow PS", shadowPsBlob, HlslCompiler::Legacy);
+        queue(worldPsSource, "mainSky", "world sky PS", skyPsBlob);
+        queue(worldPsSource, "mainContactFilter", "contact filter", contactFilterPsBlob);
+        preparation.run();
     }
 
     D3D12_DESCRIPTOR_RANGE materialSrvRange{};
-    Microsoft::WRL::ComPtr<ID3DBlob> contactFilterPsBlob;
-    errBlob.Reset();
-    if(!compileHlslWithCache(worldPsSource.c_str(),worldPsSource.size(),"mainContactFilter","ps_5_0",d3dCompileFlags(),0,contactFilterPsBlob,errBlob))
-        throw std::runtime_error("D3DCompile failed for contact filter: "+d3dCompileErrorMessage(errBlob.Get()));
     materialSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     materialSrvRange.NumDescriptors = 10;
     materialSrvRange.BaseShaderRegister = 0;
