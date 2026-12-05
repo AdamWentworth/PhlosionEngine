@@ -1,6 +1,7 @@
 #include "PrimitiveSceneAssets.h"
 #include "GltfSceneAsset.h"
 #include "GltfSceneDrawPlan.h"
+#include "engine/scene/PrimitiveRamp.h"
 
 #include <stdexcept>
 
@@ -84,6 +85,14 @@ std::shared_ptr<const GltfSceneAsset> makeAsset(std::string_view id) {
             quad(mesh, center + sign*y, x, z, sign*2.f*y);
             quad(mesh, center + sign*z, x, y, sign*2.f*z);
         }
+    } else if (id == "primitive/ramp") {
+        for (const auto& face : engine::scene::kRampFaces) {
+            const auto a = engine::scene::kRampVertices[face[0]];
+            const auto b = engine::scene::kRampVertices[face[1]];
+            const auto c = engine::scene::kRampVertices[face[2]];
+            const auto normal = glm::normalize(glm::cross(b-a,c-a));
+            triangle(mesh, {a, normal, {0,0}}, {b, normal, {1,0}}, {c, normal, {1,1}});
+        }
     } else {
         constexpr int sides = 24, latitude = 12;
         const bool sphere = id == "primitive/sphere";
@@ -136,8 +145,8 @@ std::shared_ptr<const GltfSceneAsset> makeAsset(std::string_view id) {
 } // namespace
 
 std::shared_ptr<const GltfSceneAsset> primitiveSceneAsset(std::string_view id) {
-    static constexpr std::array<std::string_view, 5> ids{
-        "primitive/cube", "primitive/sphere", "primitive/cylinder", "primitive/cone", "primitive/plane"
+    static constexpr std::array<std::string_view, 6> ids{
+        "primitive/cube", "primitive/sphere", "primitive/cylinder", "primitive/cone", "primitive/plane", "primitive/ramp"
     };
     const auto found = std::ranges::find(ids, id);
     if (found == ids.end()) return {};

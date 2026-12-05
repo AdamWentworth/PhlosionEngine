@@ -14,12 +14,13 @@ class QToolButton;
 
 namespace engine::editor::qt {
 
-enum class EditorMode { Selection, Landscape, Foliage };
+enum class EditorMode { Selection, Landscape, Foliage, Modeling };
 
 class EditorModes final : public QObject {
 public:
     EditorModes(QMainWindow& window, QToolBar& toolbar, QMenu& modesMenu,
-                QDockWidget* placeActors, QDockWidget* landscape, QDockWidget* foliage = nullptr);
+                QDockWidget* placeActors, QDockWidget* landscape, QDockWidget* foliage = nullptr,
+                QDockWidget* modeling = nullptr);
 
     EditorMode activeMode() const { return activeMode_; }
     bool select(EditorMode mode);
@@ -43,7 +44,7 @@ private:
     QMainWindow& window_;
     QDockWidget* placeActors_;
     QToolButton* modeButton_ = nullptr;
-    std::array<ModeEntry,3> entries_{};
+    std::array<ModeEntry,4> entries_{};
     EditorMode activeMode_ = EditorMode::Selection;
 };
 

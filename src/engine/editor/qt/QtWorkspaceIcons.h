@@ -17,7 +17,7 @@ enum class WorkspaceIcon {
     SpawnGroup, BattleArea, BattleController, BattleCharacter, BattleMarker, Boundary, MarkerPost,
     Collision, WaterBasin, PostProcess, Exposure, AmbientSound, EnvironmentController,
     Moon, Moonlight, Terrain, Road, Rock, Building, FuelPump, Sign, Window, LightFixture, TriggerSphere,
-    Favorite, Recent, ClassCatalog, Media, Shapes, Cube, Sphere, Cylinder, Cone, Plane
+    Favorite, Recent, ClassCatalog, Media, Shapes, Cube, Sphere, Cylinder, Cone, Plane, Ramp
 };
 
 inline WorkspaceIcon primitiveIconKind(QStringView id, WorkspaceIcon fallback) {
@@ -26,6 +26,7 @@ inline WorkspaceIcon primitiveIconKind(QStringView id, WorkspaceIcon fallback) {
     if (id == u"primitive/cylinder") return WorkspaceIcon::Cylinder;
     if (id == u"primitive/cone") return WorkspaceIcon::Cone;
     if (id == u"primitive/plane") return WorkspaceIcon::Plane;
+    if (id == u"primitive/ramp") return WorkspaceIcon::Ramp;
     return fallback;
 }
 
@@ -365,6 +366,12 @@ inline QIcon workspaceIcon(WorkspaceIcon kind, bool muted = false) {
         painter.drawArc(QRectF(2.7, 9.65, 10.6, 4.4), 18 * 16, 144 * 16);
         break;
     }
+    case WorkspaceIcon::Ramp:
+        pen(QColor(173, 196, 249));
+        fill(QColor(173, 196, 249), 70);
+        painter.drawPolygon(QPolygonF{{1.5, 11.5}, {8.2, 5}, {13.9, 5}, {13.9, 12.1}, {7.4, 14}, {1.5, 11.5}});
+        painter.drawPolyline(QPolygonF{{7.4, 14}, {7.4, 8}, {13.9, 5}});
+        break;
     case WorkspaceIcon::Plane:
         pen(QColor(121, 209, 212));
         fill(QColor(121, 209, 212), 54);

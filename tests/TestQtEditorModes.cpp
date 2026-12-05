@@ -1,5 +1,7 @@
 #include "../src/engine/editor/qt/QtEditorModes.h"
 #include "../src/engine/editor/qt/QtFoliage.h"
+#include "../src/engine/editor/qt/QtModeling.h"
+#include <QCheckBox>
 
 #include <QAction>
 #include <QApplication>
@@ -37,8 +39,12 @@ int main(int argc, char** argv) try {
     auto* panel = new engine::editor::qt::FoliagePanel(foliage);
     foliage->setWidget(panel);
     window.addDockWidget(Qt::BottomDockWidgetArea, foliage);
+    auto* modeling = new QDockWidget(QStringLiteral("Modeling"), &window);
+    auto* modelingPanel = new engine::editor::qt::ModelingPanel(modeling);
+    modeling->setWidget(modelingPanel);
+    window.addDockWidget(Qt::RightDockWidgetArea, modeling);
     auto* modesMenu = window.menuBar()->addMenu(QStringLiteral("Editor Mode"));
-    EditorModes modes(window, *toolbar, *modesMenu, placement, landscape, foliage);
+    EditorModes modes(window, *toolbar, *modesMenu, placement, landscape, foliage, modeling);
     int changed = 0;
     modes.onModeChanged = [&] { ++changed; };
     modes.restoreLayout();
@@ -103,7 +109,33 @@ int main(int argc, char** argv) try {
     modes.setAvailable(EditorMode::Foliage, false);
     CHECK(modes.activeMode() == EditorMode::Selection && !foliageAction->isEnabled());
 
-    std::cout << "Editor mode toolbar, left tabs, independent placement, Landscape and Foliage brush contracts passed\n";
+    using engine::editor::EditorModelingShape;
+    auto* modelingAction = modes.findChild<QAction*>(QStringLiteral("ModelingModeAction"));
+    CHECK(modelingAction && modeling->isHidden());
+    modelingAction->trigger();
+    QApplication::processEvents();
+    CHECK(modes.activeMode() == EditorMode::Modeling && modelingAction->isChecked());
+    CHECK(window.dockWidgetArea(modeling) == Qt::LeftDockWidgetArea);
+    CHECK(window.tabifiedDockWidgets(placement).contains(modeling));
+    auto* shape = modelingPanel->findChild<QComboBox*>(QStringLiteral("ModelingShape"));
+    auto* grid = modelingPanel->findChild<QComboBox*>(QStringLiteral("ModelingGrid"));
+    auto* solid = modelingPanel->findChild<QCheckBox*>(QStringLiteral("ModelingSolid"));
+    CHECK(shape && shape->count() == 5 && grid && solid && modelingPanel->brush().solid);
+    shape->setCurrentIndex(3);
+    grid->setCurrentIndex(2);
+    const auto wall = engine::editor::modelingFootprint({-2.9f,-1.3f},{3.1f,1.4f},modelingPanel->brush());
+    CHECK(wall && wall->dimensions == glm::vec3(7.f,2.5f,1.f));
+    CHECK(wall->minimum == glm::vec2(-3,-2) && wall->maximum == glm::vec2(4,-1));
+    shape->setCurrentIndex(4);
+    solid->setChecked(false);
+    const auto ramp = engine::editor::modelingFootprint({4.2f,0.3f},{.1f,1.3f},modelingPanel->brush());
+    CHECK(ramp && ramp->dimensions == glm::vec3(2,1.2f,5) && ramp->yaw == -90);
+    CHECK(modelingPanel->brush().shape == EditorModelingShape::Ramp && !modelingPanel->brush().solid);
+    CHECK(!engine::editor::modelingFootprint({0,0},{61,0},modelingPanel->brush()));
+    modeling->close();
+    CHECK(modes.activeMode() == EditorMode::Selection && modeling->isHidden());
+
+    std::cout << "Editor mode toolbar, left tabs, Landscape, Foliage and Modeling grid contracts passed\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
