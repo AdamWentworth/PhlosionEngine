@@ -3326,6 +3326,11 @@ private:
                 startup.firstViewport = size;
                 startup.firstScene = sceneId_;
                 startup.firstView = viewName();
+#ifdef _WIN32
+                if (project_.renderer == "d3d12") {
+                    startup.d3d12Shaders = engine::render::d3d12ShaderPreparationCounts().since(startupShaderBaseline_);
+                }
+#endif
             }
             if (sampleTimings) {
                 const auto presentedAt = PerformanceClock::now();
@@ -3437,6 +3442,10 @@ private:
 
     Project& project_;
     IEditorProjectRuntime& runtime_;
+#ifdef _WIN32
+    const engine::render::D3D12ShaderPreparationCounts startupShaderBaseline_ =
+        engine::render::d3d12ShaderPreparationCounts();
+#endif
     EditorSceneTransforms sceneTransforms_;
     std::optional<EditorSceneTransformScript> sceneTransformScript_;
     qt::GamePreview game_;

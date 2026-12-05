@@ -4,6 +4,9 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include "engine/render/ShaderPreparation.h"
+#include "engine/render/ShaderPreparationCounts.h"
+
+#include <atomic>
 #include "engine/render/d3d12/D3D12RenderBackendPipelineCompile.h"
 
 #include <cstdint>
@@ -66,6 +69,10 @@ std::uint64_t legacyCompilerIdentity() {
     }();
     return identity;
 }
+
+std::atomic_uint64_t preparedHits{0};
+std::atomic_uint64_t writableHits{0};
+std::atomic_uint64_t sourceCompileAttempts{0};
 
 using engine::render::d3d12_pipeline_compile::HlslCompiler;
 std::uint64_t compilerIdentity(HlslCompiler compiler) {
@@ -150,6 +157,15 @@ void recordRecipe(std::uint64_t key,const void* source,std::size_t size,const ch
 }
 } // namespace
 
+namespace engine::render {
+
+D3D12ShaderPreparationCounts d3d12ShaderPreparationCounts() {
+    return {preparedHits.load(std::memory_order_relaxed), writableHits.load(std::memory_order_relaxed),
+            sourceCompileAttempts.load(std::memory_order_relaxed)};
+}
+
+} // namespace engine::render
+
 namespace engine::render::d3d12_pipeline_compile {
 
 std::string d3dCompileErrorMessage(ID3DBlob* errBlob) {
@@ -202,17 +218,20 @@ bool compileHlslWithCache(const void* sourceData,
     const auto leaf=name(key.value)+".shader";
     // Prepared bytecode is portable across GPUs; device/driver binaries are separate.
     if(loadBlob(preparedRoot()/"d3d12"/leaf,key.value,outBlob)) {
+        preparedHits.fetch_add(1, std::memory_order_relaxed);
         trace.cacheHit(true);return true;
     }
     if(engine::env::flagEnabled("PHLOSION_REQUIRE_PREPARED_SHADERS"))
         throw std::runtime_error("Prepared HLSL shader missing: "+leaf);
     if(loadBlob(writableRoot()/"d3d12"/name(compilerIdentity(compiler))/leaf,key.value,outBlob)) {
+        writableHits.fetch_add(1, std::memory_order_relaxed);
         trace.cacheHit(true);return true;
     }
     std::osyncstream(std::clog)<<"[ShaderPreparation] compiling "<<target<<':'<<entryPoint<<" key="<<name(key.value)<<'\n';
 
     const auto compileResult=engine::render::prepareWithProgress(
         std::string("Preparing shader ")+target+":"+entryPoint,[&] {
+            sourceCompileAttempts.fetch_add(1, std::memory_order_relaxed);
             engine::render::ShaderPreparationScope compileTrace(compiler==HlslCompiler::Legacy?"fxc-compile":"dxc-compile",name(key.value));
             if(compiler==HlslCompiler::Legacy)
                 return D3DCompile(sourceData,sourceSize,nullptr,nullptr,nullptr,entryPoint,target,flags1,flags2,

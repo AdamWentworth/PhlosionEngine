@@ -5,6 +5,7 @@
 #include "engine/editor/EditorPerformance.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorSceneTransformScript.h"
+#include "engine/render/ShaderPreparationCounts.h"
 
 #include <QSize>
 #include <QString>
@@ -33,6 +34,7 @@ struct StartupTimings {
     std::optional<double> assetRuntimeOpenMs;
     double workspaceSetupMs = 0.0;
     double rendererInitMs = 0.0;
+    std::optional<render::D3D12ShaderPreparationCounts> d3d12Shaders;
     double scenePrewarmMs = 0.0;
     std::optional<double> gamePreviewStartMs;
     double firstPresentMs = 0.0;

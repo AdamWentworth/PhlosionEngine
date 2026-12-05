@@ -36,6 +36,17 @@ QString startupDuration(double value) {
     return value < 1000.0 ? milliseconds(value) : QString::number(value / 1000.0, 'f', 2) + QStringLiteral(" s");
 }
 
+QJsonObject shaderPreparationCounts(const render::D3D12ShaderPreparationCounts& counts) {
+    return {{QStringLiteral("prepared_hits"), static_cast<qint64>(counts.preparedHits)},
+            {QStringLiteral("writable_hits"), static_cast<qint64>(counts.writableHits)},
+            {QStringLiteral("source_compile_attempts"), static_cast<qint64>(counts.sourceCompileAttempts)}};
+}
+
+QString shaderPreparationSummary(const render::D3D12ShaderPreparationCounts& counts) {
+    return QStringLiteral("\nD3D12 shaders: %1 prepared, %2 cached, %3 source compile attempts")
+        .arg(counts.preparedHits).arg(counts.writableHits).arg(counts.sourceCompileAttempts);
+}
+
 QJsonObject timingSummary(const PerformanceMetric& metric) {
     return {{QStringLiteral("samples"), static_cast<qint64>(metric.samples)},
             {QStringLiteral("mean_ms"), metric.meanMs}, {QStringLiteral("p50_ms"), metric.p50Ms},
@@ -131,9 +142,13 @@ void PerformancePanel::setStartupTimings(const StartupTimings& timings) {
         }}
     };
     startup_->setText(QStringLiteral("First %1 frame %2").arg(view, startupDuration(timings.firstPresentMs)));
-    const auto stages = QStringLiteral("Project open %1\nWorkspace %2\nRenderer initialization %3\nScene prewarm %4")
+    auto stages = QStringLiteral("Project open %1\nWorkspace %2\nRenderer initialization %3\nScene prewarm %4")
         .arg(startupDuration(timings.projectOpenMs), startupDuration(timings.workspaceSetupMs),
              startupDuration(timings.rendererInitMs), startupDuration(timings.scenePrewarmMs));
+    if (timings.d3d12Shaders) {
+        startupReport_.insert(QStringLiteral("d3d12_shaders"), shaderPreparationCounts(*timings.d3d12Shaders));
+        stages += shaderPreparationSummary(*timings.d3d12Shaders);
+    }
     startup_->setToolTip(stages);
     startup_->setAccessibleDescription(stages);
     startup_->show();
@@ -165,8 +180,12 @@ void PerformancePanel::setGamePreparation(QString scene, QString scenario, const
     const auto initialization = timings.initializeMs
         ? QStringLiteral("Initialize %1").arg(startupDuration(*timings.initializeMs))
         : QStringLiteral("Reused the prepared Game preview");
-    const auto detail = QStringLiteral("%1 / %2\n%3\nSelect scenario %4")
+    auto detail = QStringLiteral("%1 / %2\n%3\nSelect scenario %4")
         .arg(scene, scenario, initialization, startupDuration(timings.selectMs));
+    if (timings.d3d12Shaders) {
+        gamePreparationReport_.insert(QStringLiteral("d3d12_shaders"), shaderPreparationCounts(*timings.d3d12Shaders));
+        detail += shaderPreparationSummary(*timings.d3d12Shaders);
+    }
     gamePreparation_->setToolTip(detail);
     gamePreparation_->setAccessibleDescription(detail);
     gamePreparation_->show();

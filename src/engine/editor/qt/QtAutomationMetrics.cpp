@@ -150,6 +150,11 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         }},
         {"renderer", std::move(rendering)}, {"project", describeProject(context)}
     };
+    if (context.startup.d3d12Shaders) {
+        const auto& counts = *context.startup.d3d12Shaders;
+        document["startup"]["d3d12_shaders"] = {{"prepared_hits", counts.preparedHits},
+            {"writable_hits", counts.writableHits}, {"source_compile_attempts", counts.sourceCompileAttempts}};
+    }
     if (context.assetCatalog) {
         const auto& catalog = *context.assetCatalog;
         document["startup"]["content_catalog"] = {

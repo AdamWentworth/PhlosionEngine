@@ -89,6 +89,9 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     };
     GamePreparationTimings preparation;
+#ifdef _WIN32
+    const auto shaderBaseline = render::d3d12ShaderPreparationCounts();
+#endif
     if (!initialized_ || !runtime_.gamePreviewReady()) {
         const auto started = Clock::now();
         camera_.setPosition({0.0f, 2.0f, 6.0f});
@@ -106,6 +109,11 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
         return false;
     }
     preparation.selectMs = elapsedMs(selecting);
+#ifdef _WIN32
+    if (std::string_view(renderer.backendId()) == "d3d12") {
+        preparation.d3d12Shaders = render::d3d12ShaderPreparationCounts().since(shaderBaseline);
+    }
+#endif
     lastPreparation_ = preparation;
     if (review) {
         sdlInput_->setReplay(std::move(review->input));

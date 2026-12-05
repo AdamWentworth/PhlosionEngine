@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/render/ShaderPreparationCounts.h"
+
 #include "engine/editor/EditorGamePreviewClock.h"
 #include "QtSdlGameInput.h"
 #include "engine/input/InputEvent.h"
@@ -31,6 +33,7 @@ struct GameReplayReview {
 struct GamePreparationTimings {
     std::optional<double> initializeMs;
     double selectMs = 0.0;
+    std::optional<render::D3D12ShaderPreparationCounts> d3d12Shaders;
 };
 
 class GamePreview {
