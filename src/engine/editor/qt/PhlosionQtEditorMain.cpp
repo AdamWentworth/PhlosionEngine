@@ -32,6 +32,7 @@
 #include "QtPlaceActors.h"
 #include "QtLandscape.h"
 #include "QtEditorModes.h"
+#include "QtFoliage.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
@@ -114,6 +115,7 @@
 #include <sstream>
 #include <span>
 #include <stdexcept>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -289,6 +291,9 @@ public:
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
+        if (const auto foliage = library_.function<EditorFoliageToolsFn>(kEditorFoliageToolsSymbol)) {
+            foliageTools = foliage();
+        }
         if (const auto landscape = library_.function<EditorLandscapeToolsFn>(kEditorLandscapeToolsSymbol)) {
             landscapeTools = landscape();
         }
@@ -471,6 +476,7 @@ public:
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     const EditorLandscapeTools* landscapeTools = nullptr;
+    const EditorFoliageTools* foliageTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
@@ -1064,6 +1070,8 @@ private:
     QSize aspect_;
 };
 
+using ViewportBrush = std::variant<engine::scene::LandscapeBrush, EditorFoliageBrush>;
+
 struct WorkspaceSnapshot {
     std::string sceneId;
     qt::SceneCamera camera;
@@ -1220,7 +1228,7 @@ public:
         if (!presented_ || closed_ || (standaloneBusy_ && standaloneBusy_())) {
             return false;
         }
-        return !hiddenViewport_.isEmpty() || (isExposed() && !drag_ && !cameraDrag_ && !landscapeStroke_ && !QApplication::activeModalWidget() &&
+        return !hiddenViewport_.isEmpty() || (isExposed() && !drag_ && !cameraDrag_ && !brushStroke_ && !QApplication::activeModalWidget() &&
             QApplication::mouseButtons() == Qt::NoButton && !qobject_cast<QLineEdit*>(QApplication::focusWidget()) &&
             !qobject_cast<QDoubleSpinBox*>(QApplication::focusWidget()));
     }
@@ -1463,7 +1471,7 @@ public:
                 frameLandscape();
                 showMessage(QStringLiteral("Landscape saved."), 5000);
             } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
-            refreshLandscape();
+            refreshBrushPanels();
         };
         panel.onRemove = [this] {
             if (!editingScene()) return;
@@ -1473,16 +1481,27 @@ public:
                 refreshHierarchy();
                 showMessage(QStringLiteral("Landscape removed. Undo restores it."), 5000);
             } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
-            refreshLandscape();
+            refreshBrushPanels();
         };
         panel.onFrame = [this] { frameLandscape(); };
-        panel.onModeChanged = [this] { cancelLandscapeStroke(); };
+        panel.onModeChanged = [this] { cancelBrushStroke(); };
         connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
             landscapeVisible_ = visible;
-            if (!visible) cancelLandscapeStroke();
-            refreshLandscape();
+            if (!visible) cancelBrushStroke();
+            refreshBrushPanels();
         });
-        refreshLandscape();
+        refreshBrushPanels();
+    }
+
+    void bindFoliage(qt::FoliagePanel& panel, QDockWidget& dock) {
+        foliagePanel_ = &panel;
+        panel.onBrushChanged = [this] { cancelBrushStroke(); };
+        connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+            foliageVisible_ = visible;
+            if (!visible) cancelBrushStroke();
+            refreshBrushPanels();
+        });
+        refreshBrushPanels();
     }
 
     void bindEditorModes(qt::EditorModes& modes) {
@@ -1493,7 +1512,7 @@ public:
                 viewport->refreshPlacementControls();
             }
         };
-        refreshLandscape();
+        refreshBrushPanels();
     }
 
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
@@ -2121,7 +2140,7 @@ private:
             cancelDrag();
             releasePointer();
         } else if (event->type() == QEvent::Leave) {
-            if (landscapeBrush()) dispatchLandscape(EditorLandscapeStrokePhase::Leave, {}, {});
+            clearBrushCursor();
             hoveredHandle_.reset();
         }
         return QWindow::event(event);
@@ -2183,11 +2202,11 @@ private:
             return;
         }
         if (event->button() == Qt::LeftButton && !previewRuntime_ && !cameraDrag_) {
-            if (const auto brush = landscapeBrush()) {
+            if (const auto brush = activeBrush(event->modifiers())) {
                 std::string error;
                 if (setMouseGrabEnabled(true)) {
-                    if (dispatchLandscape(EditorLandscapeStrokePhase::Begin, event->position(), *brush, &error))
-                        landscapeStroke_ = *brush;
+                    if (dispatchBrush(EditorLandscapeStrokePhase::Begin, event->position(), *brush, &error))
+                        brushStroke_ = *brush;
                     else setMouseGrabEnabled(false);
                 }
                 if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
@@ -2198,7 +2217,8 @@ private:
             if (toggle || !beginDrag(event->position())) {
                 selectInScene(event->position(), toggle);
             }
-        } else if ((event->button() == Qt::RightButton || event->button() == Qt::MiddleButton) && !drag_ && !cameraDrag_
+        } else if ((event->button() == Qt::RightButton || event->button() == Qt::MiddleButton) &&
+                   !brushStroke_ && !drag_ && !cameraDrag_
                    && setMouseGrabEnabled(true)) {
             const bool pan = event->button() == Qt::MiddleButton || event->modifiers().testFlag(Qt::ShiftModifier);
             cameraDrag_ = CameraDrag{event->button(), event->position(), pan};
@@ -2213,10 +2233,10 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseMove, devicePixelRatio());
             return;
         }
-        if (landscapeStroke_) {
+        if (brushStroke_) {
             if (event->buttons() & Qt::LeftButton)
-                dispatchLandscape(EditorLandscapeStrokePhase::Move, event->position(), *landscapeStroke_);
-            else cancelLandscapeStroke();
+                dispatchBrush(EditorLandscapeStrokePhase::Move, event->position(), *brushStroke_);
+            else cancelBrushStroke();
         } else if (drag_) {
             if (event->buttons() & Qt::LeftButton) {
                 previewDrag(event->position(), event->modifiers());
@@ -2227,9 +2247,9 @@ private:
             } else {
                 releasePointer();
             }
-        } else if (const auto brush = landscapeBrush()) {
+        } else if (const auto brush = activeBrush(event->modifiers())) {
             hoveredHandle_.reset();
-            const bool hit = dispatchLandscape(EditorLandscapeStrokePhase::Hover, event->position(), *brush);
+            const bool hit = dispatchBrush(EditorLandscapeStrokePhase::Hover, event->position(), *brush);
             setCursor(hit ? Qt::CrossCursor : Qt::ArrowCursor);
         } else if (!previewRuntime_) {
             const auto gizmo = transformGizmo(selectedObject());
@@ -2245,13 +2265,13 @@ private:
     void mouseReleaseEvent(QMouseEvent* event) override {
         if (game_.active()) {
             game_.pointer(*event, InputEvent::Type::MouseUp, devicePixelRatio());
-        } else if (event->button() == Qt::LeftButton && landscapeStroke_) {
-            const auto brush = *landscapeStroke_;
-            landscapeStroke_.reset();
+        } else if (event->button() == Qt::LeftButton && brushStroke_) {
+            const auto brush = *brushStroke_;
+            brushStroke_.reset();
             setMouseGrabEnabled(false);
-            dispatchLandscape(EditorLandscapeStrokePhase::Move, event->position(), brush);
+            dispatchBrush(EditorLandscapeStrokePhase::Move, event->position(), brush);
             std::string error;
-            if (sceneSaved(dispatchLandscape(EditorLandscapeStrokePhase::End, event->position(), brush, &error)))
+            if (sceneSaved(dispatchBrush(EditorLandscapeStrokePhase::End, event->position(), brush, &error)))
                 refreshHierarchy(selectedIds_, true);
             else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
             refreshPlacementControls();
@@ -2272,8 +2292,8 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_Escape && landscapeStroke_) {
-            cancelLandscapeStroke();
+        if (event->key() == Qt::Key_Escape && brushStroke_) {
+            cancelBrushStroke();
             event->accept();
         } else if (workspace_ && workspace_->triggerWorkspaceShortcut(*event)) {
             event->accept();
@@ -2556,7 +2576,7 @@ private:
 
     void selectTransformTool(const TransformToolControl& control) {
         const auto object = selectedObject();
-        if (!editingScene() || landscapeModeActive() || selectedIds_.size() > 1
+        if (!editingScene() || brushModeActive() || selectedIds_.size() > 1
             || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
             return;
         }
@@ -2568,7 +2588,7 @@ private:
     }
 
     std::optional<qt::TransformGizmo> transformGizmo(const EditorProjectLayoutObject& object) const {
-        if (landscapeModeActive()) return std::nullopt;
+        if (brushModeActive()) return std::nullopt;
         return qt::TransformGizmo::project(object, transformTool_, pixelSize_, pixelRatio_);
     }
 
@@ -2626,7 +2646,7 @@ private:
     }
 
     void cancelDrag() {
-        cancelLandscapeStroke();
+        cancelBrushStroke();
         if (drag_) {
             sceneTransforms_.cancel();
             releaseDrag();
@@ -3281,41 +3301,68 @@ private:
         return true;
     }
 
-    void refreshLandscape() {
-        if (!landscapePanel_) return;
-        const auto info = project_.landscapeTools->describe(&runtime_);
-        if (editorModes_) editorModes_->setLandscapeAvailable(info.available);
-        landscapePanel_->refresh(info, editingScene() && landscapeModeActive());
+    void refreshBrushPanels() {
+        const bool editing = editingScene();
+        if (landscapePanel_) {
+            const auto info = project_.landscapeTools->describe(&runtime_);
+            if (editorModes_) editorModes_->setAvailable(qt::EditorMode::Landscape, info.available);
+            landscapePanel_->refresh(info, editing && currentMode() == qt::EditorMode::Landscape);
+        }
+        if (foliagePanel_) {
+            const auto info = project_.foliageTools->describe(&runtime_);
+            if (editorModes_) editorModes_->setAvailable(qt::EditorMode::Foliage, info.available);
+            foliagePanel_->refresh(info, editing && currentMode() == qt::EditorMode::Foliage);
+        }
     }
 
-    bool landscapeModeActive() const {
-        return editorModes_ && editorModes_->activeMode() == qt::EditorMode::Landscape;
+    qt::EditorMode currentMode() const {
+        return editorModes_ ? editorModes_->activeMode() : qt::EditorMode::Selection;
     }
 
-    std::optional<engine::scene::LandscapeBrush> landscapeBrush() const {
-        return editingScene() && landscapeModeActive() && landscapeVisible_ && landscapePanel_
-            ? landscapePanel_->brush() : std::nullopt;
+    bool brushModeActive() const { return currentMode() != qt::EditorMode::Selection; }
+
+    std::optional<ViewportBrush> activeBrush(Qt::KeyboardModifiers modifiers) const {
+        if (!editingScene()) return {};
+        if (currentMode() == qt::EditorMode::Foliage && foliageVisible_ && foliagePanel_) {
+            if (auto brush = foliagePanel_->brush(modifiers.testFlag(Qt::ShiftModifier))) return std::move(*brush);
+        }
+        if (currentMode() == qt::EditorMode::Landscape && landscapeVisible_ && landscapePanel_) {
+            if (const auto brush = landscapePanel_->brush()) return *brush;
+        }
+        return {};
     }
 
-    bool dispatchLandscape(EditorLandscapeStrokePhase phase, const QPointF& position,
-                           const engine::scene::LandscapeBrush& brush, std::string* error = nullptr) {
-        if (!project_.landscapeTools || !project_.landscapeTools->stroke) return false;
+    bool dispatchBrush(EditorLandscapeStrokePhase phase, const QPointF& position,
+                       const ViewportBrush& brush, std::string* error = nullptr) {
         const auto physical = position * devicePixelRatio();
-        const EditorLandscapeStroke request{.phase=phase,
-            .pixel={static_cast<float>(physical.x()),static_cast<float>(physical.y()),pixelSize_.width(),pixelSize_.height()},
-            .brush=brush};
+        const EditorSceneAssetDrop pixel{static_cast<float>(physical.x()),static_cast<float>(physical.y()),
+                                         pixelSize_.width(),pixelSize_.height()};
+        if (const auto* foliage = std::get_if<EditorFoliageBrush>(&brush)) {
+            if (!foliagePanel_) return false;
+            const EditorFoliageStroke request{phase,pixel,*foliage};
+            return project_.foliageTools->stroke(&runtime_, &request, error);
+        }
+        if (!landscapePanel_) return false;
+        const EditorLandscapeStroke request{phase,pixel,std::get<engine::scene::LandscapeBrush>(brush)};
         return project_.landscapeTools->stroke(&runtime_, &request, error);
     }
 
-    void cancelLandscapeStroke() {
-        if (!landscapePanel_) return;
-        const bool wasPainting = landscapeStroke_.has_value();
-        if (wasPainting) {
-            landscapeStroke_.reset();
+    void clearBrushCursor() {
+        if (landscapePanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, engine::scene::LandscapeBrush{});
+        if (foliagePanel_) dispatchBrush(EditorLandscapeStrokePhase::Leave, {}, EditorFoliageBrush{});
+    }
+
+    void cancelBrushStroke() {
+        if (brushStroke_) {
+            const auto brush = std::move(*brushStroke_);
+            brushStroke_.reset();
             setMouseGrabEnabled(false);
+            dispatchBrush(EditorLandscapeStrokePhase::Cancel, {}, brush);
+            unsetCursor();
+        } else {
+            clearBrushCursor();
+            if (!cameraDrag_ && brushModeActive()) unsetCursor();
         }
-        dispatchLandscape(wasPainting ? EditorLandscapeStrokePhase::Cancel : EditorLandscapeStrokePhase::Leave, {}, {});
-        if (wasPainting || !cameraDrag_) unsetCursor();
     }
 
     void frameLandscape() {
@@ -3332,7 +3379,7 @@ private:
 
     void refreshPlacementControls() {
         const bool editing = editingScene();
-        refreshLandscape();
+        refreshBrushPanels();
         if (placeActorPanel_) {
             placeActorPanel_->setSceneEditing(editing);
             placeActorPanel_->setCatalog(project_.placeActorCatalog(&runtime_));
@@ -3385,7 +3432,7 @@ private:
         }
         if (transformControls_) {
             transformControls_->setVisible(editing);
-            selectionControls_->setVisible(!landscapeModeActive());
+            selectionControls_->setVisible(!brushModeActive());
             const auto supports = [&](const TransformToolControl& control) {
                 return selectedIds_.size() <= 1 && (!object.stableId || (object.capabilities & qt::transformCapability(control.tool)));
             };
@@ -4025,8 +4072,9 @@ private:
     QPointer<qt::LandscapePanel> landscapePanel_;
     QPointer<qt::EditorModes> editorModes_;
     QPointer<QToolBar> workspaceToolbar_;
-    std::optional<engine::scene::LandscapeBrush> landscapeStroke_;
-    bool landscapeVisible_ = false;
+    QPointer<qt::FoliagePanel> foliagePanel_;
+    std::optional<ViewportBrush> brushStroke_;
+    bool landscapeVisible_ = false, foliageVisible_ = false;
     QPointer<QToolButton> snap_;
     QPointer<QToolButton> frameSelection_;
     QPointer<QComboBox> scenario_;
@@ -4277,6 +4325,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         panels->addAction(dock->toggleViewAction());
         sceneWindow->bindPlaceActors(*panel);
     }
+    QDockWidget* landscapeDock = nullptr;
+    QDockWidget* foliageDock = nullptr;
     if (project.landscapeTools && project.landscapeTools->describe && project.landscapeTools->create &&
         project.landscapeTools->remove && project.landscapeTools->stroke) {
         auto* dock = new QDockWidget(QStringLiteral("Landscape"), &window);
@@ -4284,11 +4334,23 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         auto* panel = new qt::LandscapePanel(dock);
         dock->setWidget(panel);
         window.addDockWidget(Qt::LeftDockWidgetArea, dock);
-        if (placeActorsDock) window.tabifyDockWidget(placeActorsDock, dock);
         dock->hide();
+        landscapeDock = dock;
         sceneWindow->bindLandscape(*panel, *dock);
+    }
+    if (project.foliageTools && project.foliageTools->describe && project.foliageTools->stroke) {
+        auto* dock = new QDockWidget(QStringLiteral("Foliage"), &window);
+        dock->setObjectName(QStringLiteral("FoliageDock"));
+        auto* panel = new qt::FoliagePanel(dock);
+        dock->setWidget(panel);
+        window.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        dock->hide();
+        foliageDock = dock;
+        sceneWindow->bindFoliage(*panel, *dock);
+    }
+    if (landscapeDock || foliageDock) {
         auto* modesMenu = view->addMenu(QStringLiteral("Editor &Mode"));
-        auto* modes = new qt::EditorModes(window, *workspaceTools, *modesMenu, placeActorsDock, *dock);
+        auto* modes = new qt::EditorModes(window, *workspaceTools, *modesMenu, placeActorsDock, landscapeDock, foliageDock);
         sceneWindow->bindEditorModes(*modes);
     }
     sceneWindow->addTransformControls(*headingRow, *central);

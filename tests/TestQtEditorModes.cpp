@@ -1,9 +1,13 @@
 #include "../src/engine/editor/qt/QtEditorModes.h"
+#include "../src/engine/editor/qt/QtFoliage.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QDockWidget>
 #include <QMainWindow>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QToolBar>
@@ -29,8 +33,12 @@ int main(int argc, char** argv) try {
     auto* landscape = new QDockWidget(QStringLiteral("Landscape"), &window);
     window.addDockWidget(Qt::RightDockWidgetArea, placement);
     window.addDockWidget(Qt::RightDockWidgetArea, landscape);
+    auto* foliage = new QDockWidget(QStringLiteral("Foliage"), &window);
+    auto* panel = new engine::editor::qt::FoliagePanel(foliage);
+    foliage->setWidget(panel);
+    window.addDockWidget(Qt::BottomDockWidgetArea, foliage);
     auto* modesMenu = window.menuBar()->addMenu(QStringLiteral("Editor Mode"));
-    EditorModes modes(window, *toolbar, *modesMenu, placement, *landscape);
+    EditorModes modes(window, *toolbar, *modesMenu, placement, landscape, foliage);
     int changed = 0;
     modes.onModeChanged = [&] { ++changed; };
     modes.restoreLayout();
@@ -60,15 +68,42 @@ int main(int argc, char** argv) try {
     CHECK(!placement->isHidden() && landscape->isHidden());
 
     CHECK(modes.select(EditorMode::Landscape));
-    modes.setLandscapeAvailable(false);
+    modes.setAvailable(EditorMode::Landscape, false);
     CHECK(modes.activeMode() == EditorMode::Selection && changed == 4);
     CHECK(!landscapeAction->isEnabled() && !modes.select(EditorMode::Landscape));
-    modes.setLandscapeAvailable(true);
+    modes.setAvailable(EditorMode::Landscape, true);
     CHECK(modes.select(EditorMode::Landscape) && changed == 5);
     selectionAction->trigger();
     CHECK(modes.activeMode() == EditorMode::Selection && selector->text() == QStringLiteral("Selection Mode"));
 
-    std::cout << "Editor mode toolbar, left tabs, independent placement and Landscape mode transitions passed\n";
+    auto* foliageAction = modes.findChild<QAction*>(QStringLiteral("FoliageModeAction"));
+    CHECK(foliageAction && window.dockWidgetArea(foliage) == Qt::LeftDockWidgetArea);
+    foliageAction->trigger();
+    QApplication::processEvents();
+    CHECK(modes.activeMode() == EditorMode::Foliage && foliageAction->isChecked());
+    CHECK(!foliage->isHidden() && landscape->isHidden() && window.tabifiedDockWidgets(placement).contains(foliage));
+    const engine::editor::EditorFoliageType entries[]{{"test/scrub","Scrub",3},{"test/stone","Stone",7}};
+    panel->refresh({entries,true},true);
+    CHECK(panel->brush() && panel->brush()->assets.size() == 2);
+    auto* palette = panel->findChild<QListWidget*>(QStringLiteral("FoliagePalette"));
+    CHECK(palette && palette->item(1)->text().endsWith(QStringLiteral("(7)")));
+    palette->item(1)->setCheckState(Qt::Unchecked);
+    CHECK(panel->brush()->assets == std::vector<std::string>{"test/scrub"});
+    CHECK(panel->brush(true)->tool == engine::editor::EditorFoliageTool::Erase);
+    auto* tool = panel->findChild<QComboBox*>(QStringLiteral("FoliageTool"));
+    auto* radius = panel->findChild<QDoubleSpinBox*>(QStringLiteral("FoliageRadius"));
+    CHECK(tool && radius && radius->isEnabled());
+    tool->setCurrentIndex(2);
+    CHECK(!radius->isEnabled() && panel->brush()->tool == engine::editor::EditorFoliageTool::Single);
+    palette->item(0)->setCheckState(Qt::Unchecked);
+    CHECK(!panel->brush());
+    landscapeAction->trigger();
+    CHECK(modes.activeMode() == EditorMode::Landscape && foliage->isHidden());
+    foliageAction->trigger();
+    modes.setAvailable(EditorMode::Foliage, false);
+    CHECK(modes.activeMode() == EditorMode::Selection && !foliageAction->isEnabled());
+
+    std::cout << "Editor mode toolbar, left tabs, independent placement, Landscape and Foliage brush contracts passed\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

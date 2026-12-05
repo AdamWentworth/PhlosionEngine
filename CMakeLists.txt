@@ -810,6 +810,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtPlaceActors.cpp
         src/engine/editor/qt/QtLandscape.cpp
         src/engine/editor/qt/QtEditorModes.cpp
+        src/engine/editor/qt/QtFoliage.cpp
         src/engine/editor/qt/QtCookManifest.cpp
         src/engine/editor/qt/QtPerformanceComparison.cpp
         src/engine/editor/qt/QtViewportImageComparison.cpp
@@ -2144,8 +2145,9 @@ if (PHLOSION_BUILD_TESTS)
 
         add_executable(PhlosionQtEditorModesTests
             tests/TestQtEditorModes.cpp
-            src/engine/editor/qt/QtEditorModes.cpp)
-        target_link_libraries(PhlosionQtEditorModesTests PRIVATE Qt6::Widgets)
+            src/engine/editor/qt/QtEditorModes.cpp
+            src/engine/editor/qt/QtFoliage.cpp)
+        target_link_libraries(PhlosionQtEditorModesTests PRIVATE Qt6::Widgets engine_editor_core)
         phlosion_apply_settings(PhlosionQtEditorModesTests)
         add_test(NAME PhlosionQtEditorModesContracts COMMAND PhlosionQtEditorModesTests)
         set_tests_properties(PhlosionQtEditorModesContracts PROPERTIES
