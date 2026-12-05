@@ -103,6 +103,11 @@ A separate recording with the new timing field measured Game initialization
 at 9.46 seconds on D3D12 and 9.11 seconds on Vulkan. Scenario selection
 took under 0.01 ms in both runs.
 
+A separate D3D12 launch started with an empty engine shader cache and left
+the driver cache in place. World pipeline creation alone took 43.87 seconds.
+The first Game present was at 62.25 seconds, then 15.49 seconds on
+the repeat with that same cache. Each cache state was measured once.
+
 ## Legacy live viewport statistics
 
 Enable **Stats** next to Play in the viewport toolbar, or launch with `--stats`.

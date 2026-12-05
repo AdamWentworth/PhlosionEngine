@@ -479,6 +479,10 @@ it after an existing object moved and accepted a refreshed plan. The guard
 compares the saved transforms and visibility as well as the existing IDs.
 [Outskirt Stand on ADAM-GPU](EDITOR_PERFORMANCE.md#outskirt-stand-on-adam-gpu)
 
+The Windows worker passed 56 selected regression checks. The relocated Qt
+editor and MCP bridge also verified scene and Game capture, guarded edits
+and reversal, and cooked review inventory on both Windows renderers.
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.
