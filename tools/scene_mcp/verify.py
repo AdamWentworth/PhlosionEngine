@@ -302,9 +302,30 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
                     startup = perf["startup"]
                     assert startup["first_present"]["scene"] == "fixture/scene" and startup["first_present"]["elapsed_ms"] > 0
                     assert startup["content_catalog"]["total_assets"] > 0 and not startup["content_catalog"]["background"]
+                    shaders = startup.get("d3d12_shaders")
+                    if renderer == "d3d12":
+                        assert isinstance(shaders, dict) and shaders.keys() == {
+                            "prepared_hits", "writable_hits", "source_compile_attempts"
+                        }, shaders
+                        assert all(type(count) is int and count >= 0 for count in shaders.values())
+                        assert sum(shaders.values()) > 0
+                    else:
+                        assert shaders is None
                     if view == "Scene":
                         assert perf["starting_setup"]["camera_position"] == camera["position"]
                         assert perf["starting_setup"]["camera_target"] == camera["target"]
+                        assert "last_game_preparation" not in perf
+                    else:
+                        prepared = perf["last_game_preparation"]
+                        assert prepared["scene"] == perf["context"]["scene"]
+                        assert prepared["scenario"] == scenario["id"]
+                        assert startup["game_preview_start_ms"] >= prepared["prepare_ms"] >= prepared["initialize_ms"] >= 0
+                        assert prepared["select_ms"] >= 0
+                        if renderer == "d3d12":
+                            assert prepared["d3d12_shaders"].keys() == shaders.keys()
+                            assert all(0 <= count <= shaders[key] for key, count in prepared["d3d12_shaders"].items())
+                        else:
+                            assert "d3d12_shaders" not in prepared
                     frame = perf["frame"]
                     assert frame["samples"] > 0 and 0 < frame["p50_ms"] <= frame["p95_ms"] <= frame["p99_ms"] <= frame["max_ms"]
                     slowest = perf["slowest_frames"]
@@ -374,6 +395,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
             assert summary["schema"] == "phlosion-performance-summary-v1" and "frames" not in summary
             report = json.loads(saved_recording.read_bytes())
             assert report["schema"] == "phlosion-performance-recording-v1" and report["context"] == summary["context"]
+            assert report["startup"] == summary["startup"]
             assert len(report["frames"]) == summary["frame"]["samples"] > 0
             assert report["frames"][summary["slowest_frames"][0]["sample_index"]]["frame_ms"] == summary["frame"]["max_ms"]
             assert report["starting_setup"]["camera_position"] == camera["position"]

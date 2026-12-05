@@ -149,7 +149,10 @@ p95, and p99 timings. `slowest_frames` includes up to five samples with their
 CPU and GPU timings, zero-based sample indices, and elapsed recording time in
 milliseconds. It uses the same recorder as the Performance dock. The
 `startup` object gives the time to the first viewport frame and completed
-Content Browser scan. `last_scene_open` reports the most recent scene
+Content Browser scan. `last_game_preparation` identifies the scene and Game
+scenario and reports initialization and scenario selection. D3D12 reports
+also include `d3d12_shaders` counts for prepared package hits, writable cache
+hits, and source compile attempts. `last_scene_open` reports the most recent scene
 transition when the editor made one during this launch.
 Use the same scene, camera, renderer, and hardware when comparing runs.
 
