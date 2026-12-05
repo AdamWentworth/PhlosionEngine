@@ -252,16 +252,15 @@ const EditorSceneActorTools* actorTools(const DynamicLibrary& module) {
     return provider ? provider() : nullptr;
 }
 
-json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
-    const std::string& actorId, const json& objects) {
-    const auto& object = requireSceneObject(objects, actorId);
-    const auto* tools = actorTools(module);
-    const auto inspector = module.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
-    const auto details = readActorDetails(runtime, tools, inspector, actorId.c_str());
-    if (!details) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
-    const bool editable = tools && tools->setDetail && !object.value("read_only_details", false);
+EditorSceneActorPrefab actorPrefab(const DynamicLibrary& module, const IEditorProjectRuntime& runtime,
+    const std::string& actorId) {
+    const auto provider = module.function<EditorSceneActorPrefabFn>(kEditorSceneActorPrefabSymbol);
+    return provider ? provider(&runtime, actorId.c_str()) : EditorSceneActorPrefab{};
+}
+
+json describeActorFields(const ActorDetails& details, bool editable) {
     auto fields = json::array();
-    for (const auto& field : details->fields) {
+    for (const auto& field : details.fields) {
         auto entry = describeCommandField(field, "value", editable && !field.readOnly);
         if (!field.section.empty()) {
             entry["section"] = field.section;
@@ -273,7 +272,28 @@ json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLib
         }
         fields.push_back(std::move(entry));
     }
-    json result{{"object_id", actorId}, {"fields", std::move(fields)}, {"editable", editable}};
+    return fields;
+}
+
+json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLibrary& module,
+    const std::string& actorId, const json& objects) {
+    const auto& object = requireSceneObject(objects, actorId);
+    const auto* tools = actorTools(module);
+    const auto inspector = module.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
+    const auto details = readActorDetails(runtime, tools, inspector, actorId.c_str());
+    if (!details) throw std::runtime_error("The project returned invalid Inspector fields for " + actorId + ".");
+    const bool editable = tools && tools->setDetail && !object.value("read_only_details", false);
+    json result{{"object_id", actorId}, {"fields", describeActorFields(*details, editable)}, {"editable", editable}};
+    const auto prefab = actorPrefab(module, runtime, actorId);
+    if (prefab.targetId && *prefab.targetId) {
+        const std::string target(prefab.targetId);
+        const std::string name(prefab.displayName ? prefab.displayName : "");
+        const auto defaults = readActorDetails(runtime, tools, inspector, target.c_str());
+        if (defaults) {
+            result["prefab"] = {{"name", name}, {"has_overrides", prefab.hasOverrides},
+                {"fields", describeActorFields(*defaults, editable)}};
+        }
+    }
     if (!details->category.empty()) result["category"] = details->category;
     EditorSceneCameraPose pose;
     if (tools && tools->cameraPose && tools->cameraPose(&runtime, actorId.c_str(), &pose)) {
@@ -301,7 +321,8 @@ json applyActorFieldPlan(const Options& options, const ProjectDescriptor& descri
     }
     std::ifstream source(options.actorFieldPlan, std::ios::binary);
     const auto plan = json::parse(source);
-    if (!plan.is_object() || plan.size() != 7 || plan.value("schema", "") != "phlosion-actor-field-edit-v1") {
+    if (!plan.is_object() || plan.size() != 7 + std::size_t(plan.contains("scope")) ||
+        plan.value("schema", "") != "phlosion-actor-field-edit-v1") {
         throw std::runtime_error("Use the phlosion-actor-field-edit-v1 schema.");
     }
     if (plan.at("project_id") != descriptor.projectId || plan.at("scene_id") != descriptor.startupSceneId) {
@@ -316,8 +337,17 @@ json applyActorFieldPlan(const Options& options, const ProjectDescriptor& descri
     if (requireSceneObject(objects, actorId).value("read_only_details", false)) {
         throw std::runtime_error("The Inspector fields for " + actorId + " are read-only.");
     }
+    auto target = actorId;
+    const auto scope = plan.value("scope", "instance");
+    if (scope == "prefab") {
+        const auto prefab = actorPrefab(module, runtime, actorId);
+        if (!prefab.targetId || !*prefab.targetId) throw std::runtime_error("The actor has no editable prefab.");
+        target = prefab.targetId;
+    } else if (scope != "instance") {
+        throw std::runtime_error("Choose an Inspector scope of instance or prefab.");
+    }
     const auto inspector = module.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
-    const auto edit = editActorField(runtime, actorTools(module), inspector, actorId, fieldId,
+    const auto edit = editActorField(runtime, actorTools(module), inspector, target, fieldId,
         actorFieldValue(plan.at("expected")), actorFieldValue(plan.at("value")), options.write);
     const auto describeValue = [](const auto value) { return json(value); };
     return {{"object_id", actorId}, {"field_id", fieldId}, {"saved", options.write},

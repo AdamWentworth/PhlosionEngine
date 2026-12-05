@@ -303,6 +303,7 @@ public:
         if (const auto getActorTools = library_.function<EditorSceneActorToolsFn>(kEditorSceneActorToolsSymbol))
             actorTools = getActorTools();
         actorInspector = library_.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
+        actorPrefab = library_.function<EditorSceneActorPrefabFn>(kEditorSceneActorPrefabSymbol);
         descriptorPath_ = path.generic_string();
         projectRoot_ = path.parent_path().generic_string();
         scenePath_ = scenePath.generic_string();
@@ -461,6 +462,7 @@ public:
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
+    EditorSceneActorPrefabFn actorPrefab = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -565,6 +567,13 @@ public:
         detailLayout_->setContentsMargins(0, 0, 0, 0);
         cameraView_ = new QPushButton(this);
         detailLayout_->addWidget(cameraView_);
+        prefabDefaults_ = new QPushButton(detailPanel_);
+        detailLayout_->addWidget(prefabDefaults_);
+        resetOverrides_ = new QPushButton(QStringLiteral("Reset Instance Overrides"), detailPanel_);
+        resetOverrides_->setToolTip(QStringLiteral("Restore all overridden fields to their prefab defaults. Undo restores the overrides."));
+        detailLayout_->addWidget(resetOverrides_);
+        prefabDefaults_->hide();
+        resetOverrides_->hide();
         componentPicker_ = new QComboBox(detailPanel_);
         componentPicker_->setAccessibleName(QStringLiteral("Inspector component"));
         componentPicker_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -636,6 +645,21 @@ public:
     QLineEdit* folderField() const { return folder_; }
     QCheckBox* enabledField() const { return enabled_; }
     QPushButton* cameraViewButton() const { return cameraView_; }
+    QPushButton* prefabDefaultsButton() const { return prefabDefaults_; }
+    QPushButton* resetOverridesButton() const { return resetOverrides_; }
+
+    void showPrefab(const QByteArray& target, const QString& name, bool defaults, bool hasOverrides) {
+        prefabDefaults_->setText(defaults
+            ? QStringLiteral("Back to Placed Actor")
+            : QStringLiteral("Open %1 Prefab Defaults").arg(name));
+        prefabDefaults_->setVisible(!target.isEmpty());
+        resetOverrides_->setVisible(!target.isEmpty() && !defaults && hasOverrides);
+        if (defaults) {
+            actor_.container->hide();
+            transform_.container->hide();
+            source_.container->hide();
+        }
+    }
     std::function<void(const QByteArray&, EditorProjectCommandValue)> actorFieldChanged;
 
     void showActorDetails(const QByteArray& actor, const ActorDetails& details,
@@ -874,6 +898,8 @@ private:
     QPushButton* reset_ = nullptr;
     QPushButton* browseAsset_ = nullptr;
     QPushButton* cameraView_ = nullptr;
+    QPushButton* prefabDefaults_ = nullptr;
+    QPushButton* resetOverrides_ = nullptr;
     QLabel* sourceFolder_ = nullptr;
     QLabel* sourceAsset_ = nullptr;
     QLabel* sourceReason_ = nullptr;
@@ -1241,9 +1267,19 @@ public:
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         connect(inspector.cameraViewButton(), &QPushButton::clicked, this, &SceneViewport::toggleActorCamera);
+        connect(inspector.prefabDefaultsButton(), &QPushButton::clicked, this, [this] {
+            editingPrefabDefaults_ = !editingPrefabDefaults_;
+            refreshInspector();
+        });
+        connect(inspector.resetOverridesButton(), &QPushButton::clicked, this, [this] {
+            if (inspector_ && selectedIds_.size() == 1 && inspector_->actorFieldChanged) {
+                inspector_->actorFieldChanged(selectedIds_.front(), {.id = kEditorSceneResetActorOverrides});
+            }
+        });
         inspector.actorFieldChanged = [this](const QByteArray& actor, const EditorProjectCommandValue& value) {
             if (!editingScene() || !project_.actorTools || !project_.actorTools->setDetail ||
-                selectedIds_.size() != 1 || selectedIds_.front() != actor) return;
+                selectedIds_.size() != 1 || selectedIds_.front() != inspectorActor_ ||
+                (selectedIds_.front() != actor && inspectorTarget_ != actor)) return;
             cancelDrag();
             std::string error;
             const bool saved = sceneSaved(project_.actorTools->setDetail(&runtime_, actor.constData(), value, &error));
@@ -2951,12 +2987,26 @@ private:
     void refreshActorDetails() {
         if (!inspector_) return;
         const auto actor = editingScene() && selectedIds_.size() == 1 ? selectedIds_.front() : QByteArray{};
-        const auto details = !actor.isEmpty() ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, actor.constData()) : std::nullopt;
+        if (actor != inspectorActor_) {
+            inspectorActor_ = actor;
+            editingPrefabDefaults_ = false;
+        }
+        const auto prefab = !actor.isEmpty() && project_.actorPrefab
+            ? project_.actorPrefab(&runtime_, actor.constData()) : EditorSceneActorPrefab{};
+        const QByteArray prefabTarget(prefab.targetId);
+        const auto prefabName = QString::fromUtf8(prefab.displayName);
+        if (prefabTarget.isEmpty()) editingPrefabDefaults_ = false;
+        inspectorTarget_ = editingPrefabDefaults_ ? prefabTarget : actor;
+        inspector_->showPrefab(prefabTarget, prefabName, editingPrefabDefaults_, prefab.hasOverrides);
+        const auto details = !inspectorTarget_.isEmpty()
+            ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, inspectorTarget_.constData())
+            : std::nullopt;
         EditorSceneCameraPose pose;
         const bool camera = findActorCamera(actor, pose);
         const bool editable = project_.actorTools && project_.actorTools->setDetail &&
             !(selectedObject().capabilities & EditorProjectLayoutReadOnlyDetails);
-        inspector_->showActorDetails(actor, details.value_or(ActorDetails{}), editable, camera, !viewedCamera_.isEmpty());
+        inspector_->showActorDetails(inspectorTarget_, details.value_or(ActorDetails{}), editable,
+            camera && !editingPrefabDefaults_, !viewedCamera_.isEmpty());
     }
 
     void stopViewingCamera() {
@@ -3661,6 +3711,8 @@ private:
     QPointer<QDockWidget> commands_;
     QPointer<qt::SceneHierarchy> hierarchy_;
     QPointer<SceneObjectInspector> inspector_;
+    QByteArray inspectorActor_, inspectorTarget_;
+    bool editingPrefabDefaults_ = false;
     QPointer<QStackedWidget> inspectorStack_;
     QPointer<qt::AssetPreview> assetPreviewPanel_;
     QPointer<qt::PerformancePanel> performance_;

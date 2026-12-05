@@ -63,6 +63,17 @@ struct EditorSceneInspectorFields {
 inline constexpr char kEditorSceneInspectorSymbol[] = "phlosionEditorSceneInspectorV1";
 using EditorSceneInspectorFn = EditorSceneInspectorFields (*)(const IEditorProjectRuntime*, const char*);
 
+// The prefab target uses the existing Inspector read/write callbacks. Returning
+// an empty target leaves the ordinary actor Inspector available.
+struct EditorSceneActorPrefab {
+    const char* targetId = nullptr;
+    const char* displayName = nullptr;
+    bool hasOverrides = false;
+};
+inline constexpr char kEditorSceneActorPrefabSymbol[] = "phlosionEditorSceneActorPrefabV1";
+inline constexpr char kEditorSceneResetActorOverrides[] = "prefab/reset-instance-overrides";
+using EditorSceneActorPrefabFn = EditorSceneActorPrefab (*)(const IEditorProjectRuntime*, const char*);
+
 inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
     auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
     hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);
