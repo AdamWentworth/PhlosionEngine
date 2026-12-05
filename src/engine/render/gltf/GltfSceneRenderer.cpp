@@ -76,11 +76,23 @@ bool validateInstance(const GltfSceneAsset& asset,const GltfScenePose& pose,std:
     }
     return true;
 }
+std::size_t boundMaterial(const GltfSceneAsset& asset,const GltfScenePrimitive& primitive,
+    const GltfSceneDrawOptions& options) {
+    const auto authored=static_cast<std::size_t>(primitive.materialIndex);
+    return options.opaqueMaterialOverride>=0&&asset.materials[authored].alphaMode==0u
+        ?static_cast<std::size_t>(options.opaqueMaterialOverride):authored;
+}
+
 bool validateView(const GltfSceneAsset& asset,const GltfSceneDrawOptions& options,std::string* error) {
     const auto fail=[&](std::string message){if(error)*error=std::move(message);return false;};
     if (options.surfaceWidth <= 0 || options.surfaceHeight <= 0) {
         return fail("glTF scene draw needs positive surface dimensions");
     }
+    if(options.opaqueMaterialOverride < -1 ||
+        (options.opaqueMaterialOverride>=0 &&
+         (static_cast<std::size_t>(options.opaqueMaterialOverride)>=asset.materials.size() ||
+          asset.materials[options.opaqueMaterialOverride].alphaMode!=0u)))
+        return fail("Opaque glTF material override is unavailable");
     for (const int node : options.excludedNodes) {
         if (node < 0 || static_cast<std::size_t>(node) >= asset.nodes.size())
             return fail("glTF excluded node is out of range");
@@ -119,7 +131,7 @@ std::shared_ptr<const PreparedMaterialView> prepareMaterialView(const GltfSceneA
     auto result=std::make_shared<PreparedMaterialView>();
     result->indices.resize(asset.materials.size(),std::numeric_limits<std::size_t>::max());
     for(const auto& draw:selection.draws) {
-        const auto material=asset.primitives[draw.primitive].materialIndex;
+        const auto material=boundMaterial(asset,asset.primitives[draw.primitive],options);
         auto& slot=result->indices[material];
         if(slot!=std::numeric_limits<std::size_t>::max())continue;
         slot=result->values.size();
@@ -189,7 +201,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
     const auto prepareResources=[&](std::size_t index,const WorldTextureData& texture) {
         const auto& primitive=asset.primitives[index];
         auto& geometry=native->geometry[index];
-        auto& material=native->materials[primitive.materialIndex];
+        auto& material=native->materials[boundMaterial(asset,primitive,options)];
         if(!resources->worldPreparedGeometryValid(geometry))
             geometry=resources->prepareWorldGeometry(primitive.geometryKey.c_str(),
                 primitive.vertices.data(),primitive.vertices.size(),primitive.indices.data(),primitive.indices.size());
@@ -204,8 +216,9 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         const auto& selected=selection->draws[selectedIndex];
         const auto index=selected.primitive;
         const GltfScenePrimitive& primitive=asset.primitives[index];
-        const bool transparent=options.translucent || asset.materials[primitive.materialIndex].alphaMode==2u;
-        const auto composedSlot=composedLighting?prepareMaterial(primitive.materialIndex):missing;
+        const auto materialIndex=boundMaterial(asset,primitive,options);
+        const bool transparent=options.translucent || asset.materials[materialIndex].alphaMode==2u;
+        const auto composedSlot=composedLighting?prepareMaterial(materialIndex):missing;
         if (composedSlot!=missing && composedMaterials[composedSlot]) {
             ++collected.composedDraws;
             collected.composedTriangles += primitive.indices.size() / 3u;
@@ -217,11 +230,11 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         if(selected.culled) {
             ++collected.culledDraws;collected.culledTriangles+=primitive.indices.size()/3u;continue;
         }
-        const auto materialSlot=prepareMaterial(primitive.materialIndex);
+        const auto materialSlot=prepareMaterial(materialIndex);
         WorldTextureData texture=materialStates[materialSlot];
         texture.modelMatrix=modelMatrix;
         if (!options.prewarmOnly) {
-            auto& view = preparedViews[primitive.materialIndex];
+            auto& view = preparedViews[materialIndex];
             if (!view) view = renderer.prepareWorldViewData(texture);
             texture.preparedView = view;
         }
@@ -273,7 +286,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             bool submitted=false;
             if(native) {
                 auto& geometry=native->geometry[index];
-                auto& material=native->materials[primitive.materialIndex];
+                auto& material=native->materials[boundMaterial(asset,primitive,options)];
                 if(geometry && material)
                     submitted=resources->drawWorldPreparedIndexed(geometry,material,texture,
                         options.viewProjectionMatrix.data(),options.surfaceWidth,options.surfaceHeight);
@@ -464,6 +477,7 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
         const auto& x=a.options;const auto& y=b.options;
         return a.object.plan==b.object.plan && a.materials==b.materials && a.selection==b.selection &&
             x.materialMode==y.materialMode && x.translucent==y.translucent &&
+            x.opaqueMaterialOverride==y.opaqueMaterialOverride &&
             x.cameraPosition==y.cameraPosition && x.cameraForward==y.cameraForward && x.cameraTarget==y.cameraTarget &&
             std::memcmp(&x.environment,&y.environment,sizeof(x.environment))==0;
     };

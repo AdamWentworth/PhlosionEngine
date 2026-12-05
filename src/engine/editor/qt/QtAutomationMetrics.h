@@ -68,6 +68,7 @@ struct AutomationMetricsContext {
     std::optional<float> fixedDelta;
     std::span<const WorkspaceAsset> assets;
     std::optional<AssetCatalogTimings> assetCatalog;
+    std::optional<qsizetype> placeActorClasses;
     std::string_view requestedAsset;
     const WorkspaceAsset* previewAsset = nullptr;
     const Camera3D* previewCamera = nullptr;

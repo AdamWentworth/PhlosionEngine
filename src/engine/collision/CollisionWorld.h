@@ -65,6 +65,9 @@ public:
     CollisionWorld(CollisionWorld&&) = delete;
     CollisionWorld& operator=(CollisionWorld&&) = delete;
 
+    bool addSphere(const StaticColliderDesc& desc, float radius, ColliderId& out, std::string* error = nullptr);
+    bool addCapsule(const StaticColliderDesc& desc, float radius, float halfHeight,
+                    ColliderId& out, std::string* error = nullptr);
     bool addBox(const StaticColliderDesc& desc, const glm::vec3& halfExtents,
                 ColliderId& out, std::string* error = nullptr);
     bool addTriangleMesh(const StaticColliderDesc& desc,

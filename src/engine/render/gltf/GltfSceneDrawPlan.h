@@ -94,5 +94,6 @@ struct GltfSceneDrawPlanAccess {
 // Called before publishing a const snapshot. Mutating a published asset is not
 // supported. Mutable/manual copies use a freshly validated plan on each call.
 bool publishGltfSceneDrawPlan(GltfSceneAsset&, std::string* error);
+std::uint64_t nextGltfSceneAssetGeneration() noexcept;
 std::shared_ptr<GltfSceneDrawPlan> acquireGltfSceneDrawPlan(const GltfSceneAsset&, std::string* error);
 }

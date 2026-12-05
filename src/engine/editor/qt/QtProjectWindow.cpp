@@ -1,4 +1,5 @@
 #include "QtProjectWindow.h"
+#include "QtPlaceActors.h"
 
 #include "engine/editor/ProjectDescriptor.h"
 
@@ -626,6 +627,22 @@ bool ProjectWindow::removeSceneSelectionSet(const QString& scene, const QString&
     settings.remove(key);
     settings.sync();
     return settings.status() == QSettings::NoError;
+}
+
+PlaceActorHistory ProjectWindow::placeActorHistory() const {
+    if (!rememberWorkspace_) return {};
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_ + QStringLiteral("/placeActors"));
+    return {settings.value(QStringLiteral("favorites")).toStringList(),
+            settings.value(QStringLiteral("recent")).toStringList()};
+}
+
+void ProjectWindow::savePlaceActorHistory(const PlaceActorHistory& history) {
+    if (!rememberWorkspace_) return;
+    QSettings settings(settingsPath_, QSettings::IniFormat);
+    settings.beginGroup(projectKey_ + QStringLiteral("/placeActors"));
+    settings.setValue(QStringLiteral("favorites"), history.favorites);
+    settings.setValue(QStringLiteral("recent"), history.recent);
 }
 
 QStringList ProjectWindow::favoriteAssets() const {

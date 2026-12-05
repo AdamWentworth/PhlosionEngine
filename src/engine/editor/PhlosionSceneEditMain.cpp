@@ -131,7 +131,7 @@ Options parseOptions(int argc, char** argv) {
     const auto editCount = std::ranges::count(std::array{
         options.script.empty(), options.plan.empty(), options.placementPlan.empty(), options.actorFieldPlan.empty()}, false);
     if (options.project.empty() || editCount > 1 ||
-        (options.write && (editCount == 0 || !options.placementPlan.empty()))) {
+        (options.write && editCount == 0)) {
         throw std::runtime_error(kUsage);
     }
     if ((options.write && !options.actorDetails.empty()) ||
@@ -295,6 +295,12 @@ json describeActorDetails(const IEditorProjectRuntime& runtime, const DynamicLib
         }
     }
     if (!details->category.empty()) result["category"] = details->category;
+    if(const auto provider=module.function<EditorSceneActorAuthoringFn>(kEditorSceneActorAuthoringSymbol)) {
+        const auto* authoring=provider();
+        std::string records;
+        if(authoring&&authoring->describeLinks&&authoring->describeLinks(&runtime,actorId.c_str(),&records))
+            result["links"]=json::parse(records);
+    }
     EditorSceneCameraPose pose;
     if (tools && tools->cameraPose && tools->cameraPose(&runtime, actorId.c_str(), &pose)) {
         result["camera"] = {{"position", pose.position}, {"target", pose.target},
@@ -339,6 +345,25 @@ json applyActorFieldPlan(const Options& options, const ProjectDescriptor& descri
     }
     auto target = actorId;
     const auto scope = plan.value("scope", "instance");
+    if(scope=="link") {
+        const auto provider=module.function<EditorSceneActorAuthoringFn>(kEditorSceneActorAuthoringSymbol);
+        const auto* tools=provider?provider():nullptr;
+        std::string records;
+        if(!tools||!tools->describeLinks||!tools->setLink||!tools->describeLinks(&runtime,actorId.c_str(),&records))
+            throw std::runtime_error("The actor has no authorable links.");
+        const auto links=json::parse(records);
+        const auto link=std::ranges::find_if(links,[&](const auto& x){return x.at("id")==fieldId;});
+        const auto expected=plan.at("expected").get<std::string>();
+        const auto value=plan.at("value").get<std::string>();
+        if(link==links.end()||link->at("value")!=expected)
+            throw std::runtime_error("The actor link changed or no longer exists.");
+        if(std::ranges::none_of(link->at("options"),[&](const auto& x){return x.at("id")==value;}))
+            throw std::runtime_error("Select a compatible actor link target.");
+        std::string error;
+        if(options.write&&value!=expected&&!tools->setLink(&runtime,actorId.c_str(),fieldId.c_str(),value.c_str(),&error))
+            throw std::runtime_error(error.empty()?"The project rejected the actor link.":error);
+        return {{"object_id",actorId},{"field_id",fieldId},{"saved",options.write},{"before",expected},{"after",value}};
+    }
     if (scope == "prefab") {
         const auto prefab = actorPrefab(module, runtime, actorId);
         if (!prefab.targetId || !*prefab.targetId) throw std::runtime_error("The actor has no editable prefab.");
@@ -447,7 +472,16 @@ int editScene(const Options& options) {
         appendProjectAssets(*runtime, assets);
         updateWorkspaceAssetContext(*runtime, module.function<DescribeEditorAssetBrowserFn>(kDescribeEditorAssetBrowserSymbol), assets);
         if (placement) {
-            placementReport = describeWorkspaceAsset(placement->resolve(descriptor.projectId, descriptor.startupSceneId, assets, *runtime));
+            const auto& asset=placement->resolve(descriptor.projectId,descriptor.startupSceneId,assets,*runtime);
+            placementReport=describeWorkspaceAsset(asset);
+            if (options.write) {
+                if(!placement->hasLayoutRevision())
+                    throw std::runtime_error("A saved placement requires an expected layout revision.");
+                std::string created;
+                if(!runtime->instantiateAsset(asset.id.c_str(),&created,&error))
+                    throw std::runtime_error(error.empty()?"The project declined to place this asset.":error);
+                placementReport["created_object_id"]=created;
+            }
         }
         if (!options.asset.empty()) {
             assetReport = inspectWorkspaceAsset(path.parent_path(), findAsset(assets, options.asset));
@@ -487,6 +521,17 @@ int editScene(const Options& options) {
     if (options.assets) {
         report["assets"] = std::move(catalog);
         report["layout_revision"] = scenePlacementLayoutRevision(*runtime);
+        if (const auto provider = module.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol)) {
+            const auto catalog = provider(runtime.get());
+            auto entries = json::array();
+            for (std::size_t i = 0; catalog.data && i < catalog.size; ++i) {
+                const auto& item = catalog.data[i];
+                if (item.id && item.name && item.category) {
+                    entries.push_back({{"id", item.id}, {"display_name", item.name}, {"category", item.category}});
+                }
+            }
+            report["place_actor_templates"] = std::move(entries);
+        }
     }
     if (!assetReport.is_null()) {
         report["asset"] = std::move(assetReport);

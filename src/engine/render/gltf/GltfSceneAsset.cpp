@@ -31,6 +31,12 @@
 #include <vector>
 
 namespace engine::render::gltf::scene {
+
+std::uint64_t detail::nextGltfSceneAssetGeneration() noexcept {
+    static std::atomic<std::uint64_t> generation{0};
+    return generation.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 namespace {
 
 using engine::render::gltf::model::BaseColorDecodePolicy;
@@ -2350,7 +2356,6 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
             return fail(resolutionError);
     }
     fastgltf::DefaultBufferDataAdapter adapter{};
-    static std::atomic<std::uint64_t> generationCounter{0u};
 
     LoadState state;
     state.asset = &asset;
@@ -2360,7 +2365,7 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
     state.sourceIdentity =
         hex64(fnv1a64(fileBytes.data(), fileBytes.size(),
                       1469598103934665603ull));
-    state.generation = generationCounter.fetch_add(1u) + 1u;
+    state.generation = detail::nextGltfSceneAssetGeneration();
     state.options = &options;
 
     auto built = std::make_shared<GltfSceneAsset>();

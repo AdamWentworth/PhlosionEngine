@@ -29,6 +29,7 @@
 #include "QtProjectCommands.h"
 #include "QtProjectPlay.h"
 #include "QtProjectWindow.h"
+#include "QtPlaceActors.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
@@ -284,6 +285,7 @@ public:
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
+        placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
         sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
@@ -304,6 +306,8 @@ public:
             actorTools = getActorTools();
         actorInspector = library_.function<EditorSceneInspectorFn>(kEditorSceneInspectorSymbol);
         actorPrefab = library_.function<EditorSceneActorPrefabFn>(kEditorSceneActorPrefabSymbol);
+        if (const auto getAuthoring = library_.function<EditorSceneActorAuthoringFn>(kEditorSceneActorAuthoringSymbol))
+            actorAuthoring = getAuthoring();
         descriptorPath_ = path.generic_string();
         projectRoot_ = path.parent_path().generic_string();
         scenePath_ = scenePath.generic_string();
@@ -459,10 +463,12 @@ public:
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
+    EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
     EditorSceneActorPrefabFn actorPrefab = nullptr;
+    const EditorSceneActorAuthoring* actorAuthoring = nullptr;
 
 private:
     static const std::filesystem::path& modulePath(const std::filesystem::path& original,
@@ -574,6 +580,11 @@ public:
         detailLayout_->addWidget(resetOverrides_);
         prefabDefaults_->hide();
         resetOverrides_->hide();
+        actorLinks_ = new QPushButton(QStringLiteral("Edit Actor Links…"), detailPanel_);
+        saveActorPrefab_ = new QPushButton(QStringLiteral("Save Actor as Prefab…"), detailPanel_);
+        detailLayout_->addWidget(actorLinks_);
+        detailLayout_->addWidget(saveActorPrefab_);
+        showActorAuthoring(false);
         componentPicker_ = new QComboBox(detailPanel_);
         componentPicker_->setAccessibleName(QStringLiteral("Inspector component"));
         componentPicker_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -647,6 +658,13 @@ public:
     QPushButton* cameraViewButton() const { return cameraView_; }
     QPushButton* prefabDefaultsButton() const { return prefabDefaults_; }
     QPushButton* resetOverridesButton() const { return resetOverrides_; }
+    QPushButton* actorLinksButton() const { return actorLinks_; }
+    QPushButton* saveActorPrefabButton() const { return saveActorPrefab_; }
+    void showActorAuthoring(bool links,bool prefab=false) {
+        actorLinks_->setVisible(links);
+        saveActorPrefab_->setVisible(prefab);
+        actorAuthoringVisible_=links||prefab;
+    }
 
     void showPrefab(const QByteArray& target, const QString& name, bool defaults, bool hasOverrides) {
         prefabDefaults_->setText(defaults
@@ -670,7 +688,7 @@ public:
         cameraView_->setVisible(showCamera);
         const auto title = !details.category.empty() ? QString::fromStdString(details.category) :
             showCamera ? QStringLiteral("Camera") : QStringLiteral("Properties");
-        detailPanel_->setVisible(showCamera || !fields.empty());
+        detailPanel_->setVisible(showCamera || !fields.empty() || actorAuthoringVisible_);
         const auto sameField = [](const ActorInspectorField& old, const ActorInspectorField& current) {
             return old.id == current.id && old.name == current.name && old.description == current.description &&
                 old.kind == current.kind && old.section == current.section && old.readOnly == current.readOnly;
@@ -900,12 +918,15 @@ private:
     QPushButton* cameraView_ = nullptr;
     QPushButton* prefabDefaults_ = nullptr;
     QPushButton* resetOverrides_ = nullptr;
+    QPushButton* actorLinks_ = nullptr;
+    QPushButton* saveActorPrefab_ = nullptr;
     QLabel* sourceFolder_ = nullptr;
     QLabel* sourceAsset_ = nullptr;
     QLabel* sourceReason_ = nullptr;
     QByteArray detailActor_;
     QString detailTitle_;
     bool detailEditable_ = false;
+    bool actorAuthoringVisible_ = false;
     std::vector<ActorInspectorField> detailFields_;
     std::vector<DetailWidget> detailWidgets_;
     std::array<std::array<QDoubleSpinBox*, 3>, kTransformChannels.size()> fields_{};
@@ -1267,6 +1288,8 @@ public:
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         connect(inspector.cameraViewButton(), &QPushButton::clicked, this, &SceneViewport::toggleActorCamera);
+        connect(inspector.actorLinksButton(), &QPushButton::clicked, this, &SceneViewport::editActorLinks);
+        connect(inspector.saveActorPrefabButton(), &QPushButton::clicked, this, &SceneViewport::saveActorPrefab);
         connect(inspector.prefabDefaultsButton(), &QPushButton::clicked, this, [this] {
             editingPrefabDefaults_ = !editingPrefabDefaults_;
             refreshInspector();
@@ -1399,6 +1422,15 @@ public:
         commands_ = &dock;
     }
 
+    void bindPlaceActors(qt::PlaceActors& panel, QDockWidget& dock) {
+        placeActorPanel_ = &panel;
+        placeActorDock_ = &dock;
+        panel.onPlace = [viewport = QPointer<SceneViewport>(this)](const QString& id) {
+            if (viewport) viewport->placeActor(id);
+        };
+        refreshPlacementControls();
+    }
+
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
         transformControls_ = new QWidget(&parent);
         transformControls_->setStyleSheet(QStringLiteral(
@@ -1406,6 +1438,17 @@ public:
         auto* layout = new QHBoxLayout(transformControls_);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
+        if (placeActorDock_) {
+            auto* button = new QToolButton(transformControls_);
+            button->setObjectName(QStringLiteral("PlaceActorsButton"));
+            button->setText(QStringLiteral("Place Actors"));
+            button->setToolTip(QStringLiteral("Open the Place Actors panel"));
+            connect(button, &QToolButton::clicked, placeActorDock_, [dock = placeActorDock_] {
+                dock->show();
+                dock->raise();
+            });
+            layout->addWidget(button);
+        }
         auto* tools = new QButtonGroup(transformControls_);
         for (std::size_t index = 0; index < kTransformTools.size(); ++index) {
             const auto& definition = kTransformTools[index];
@@ -1684,13 +1727,18 @@ public:
             if (diagnostic) *diagnostic = "The active scene cannot place this asset.";
             return false;
         }
+        return placeSceneObject(asset.id, asset.displayName, position, diagnostic);
+    }
+
+    bool placeSceneObject(const std::string& id, const std::string& displayName,
+                          const EditorSceneAssetDrop* position = nullptr, std::string* diagnostic = nullptr) {
         cancelDrag();
         releasePointer();
         std::string createdId;
         std::string error;
         const bool saved = position
-            ? project_.dropSceneAsset(&runtime_, asset.id.c_str(), position, &createdId, &error)
-            : runtime_.instantiateAsset(asset.id.c_str(), &createdId, &error);
+            ? project_.dropSceneAsset(&runtime_, id.c_str(), position, &createdId, &error)
+            : runtime_.instantiateAsset(id.c_str(), &createdId, &error);
         if (!sceneSaved(saved)) {
             if (error.empty()) error = "Could not add the asset to the scene.";
             if (diagnostic) *diagnostic = error;
@@ -1704,7 +1752,7 @@ public:
             refreshHierarchy({QByteArray::fromStdString(createdId)}, true);
         }
         refreshPlacementControls();
-        showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(asset.displayName)), 5000);
+        showMessage(QStringLiteral("Added %1 to the scene.").arg(QString::fromStdString(displayName)), 5000);
         return true;
     }
 
@@ -2013,29 +2061,34 @@ private:
 
     bool handleAssetDrop(QDropEvent& event) {
         const auto* source = qobject_cast<QWidget*>(event.source());
-        if (!project_.dropSceneAsset || !editingScene() || !renderer_ || !assets_ || !source ||
-            !assets_->widget()->isAncestorOf(source) || !event.possibleActions().testFlag(Qt::CopyAction)) {
+        if (!project_.dropSceneAsset || !editingScene() || !renderer_ || !source ||
+            !event.possibleActions().testFlag(Qt::CopyAction)) {
             event.ignore();
             return true;
         }
-        const auto id = event.mimeData()->data(QString::fromLatin1(qt::kSceneAssetDragMime)).toStdString();
-        const auto catalog = qt::assetBrowserAssets(*assets_);
-        const auto asset = std::ranges::find(catalog, id, &WorkspaceAsset::id);
-        if (asset == catalog.end() || !asset->sceneInstantiable || asset->id.empty()) {
+
+        const bool dropping = event.type() == QEvent::Drop;
+        const auto pixel = event.position() * devicePixelRatio();
+        const EditorSceneAssetDrop position{static_cast<float>(pixel.x()), static_cast<float>(pixel.y()),
+                                            pixelSize_.width(), pixelSize_.height()};
+        const auto actorMime = QString::fromLatin1(qt::kPlaceActorDragMime);
+        bool accepted = false;
+        if (placeActorPanel_ && placeActorPanel_->isAncestorOf(source) && event.mimeData()->hasFormat(actorMime)) {
+            const auto id = QString::fromUtf8(event.mimeData()->data(actorMime));
+            accepted = dropping ? placeActor(id, &position) : placeActorName(id).has_value();
+        } else if (assets_ && assets_->widget()->isAncestorOf(source)) {
+            const auto id = event.mimeData()->data(QString::fromLatin1(qt::kSceneAssetDragMime)).toStdString();
+            const auto catalog = qt::assetBrowserAssets(*assets_);
+            const auto asset = std::ranges::find(catalog, id, &WorkspaceAsset::id);
+            accepted = asset != catalog.end() && asset->sceneInstantiable && !asset->id.empty() &&
+                (!dropping || placeAsset(*asset, &position));
+        }
+        if (accepted) {
+            event.setDropAction(Qt::CopyAction);
+            event.accept();
+        } else {
             event.ignore();
-            return true;
         }
-        if (event.type() == QEvent::Drop) {
-            const auto pixel = event.position() * devicePixelRatio();
-            const EditorSceneAssetDrop position{static_cast<float>(pixel.x()), static_cast<float>(pixel.y()),
-                                                pixelSize_.width(), pixelSize_.height()};
-            if (!placeAsset(*asset, &position)) {
-                event.ignore();
-                return true;
-            }
-        }
-        event.setDropAction(Qt::CopyAction);
-        event.accept();
         return true;
     }
 
@@ -2984,6 +3037,68 @@ private:
             project_.actorTools->cameraPose(&runtime_, id.constData(), &pose);
     }
 
+    void editActorLinks() {
+        const auto* tools = project_.actorAuthoring;
+        if (!editingScene() || selectedIds_.size() != 1 || !tools || !tools->describeLinks || !tools->setLink) return;
+        const auto actor = selectedIds_.front();
+        std::string records;
+        if (!tools->describeLinks(&runtime_, actor.constData(), &records)) return;
+        const auto links = nlohmann::json::parse(records, nullptr, false);
+        if (!links.is_array() || links.empty()) {
+            showMessage(QStringLiteral("This actor has no asset or gameplay links."), 4500);
+            return;
+        }
+        QStringList labels;
+        for (const auto& link : links) labels.append(QString::fromStdString(link.at("label").get<std::string>()));
+        bool accepted=false;
+        const auto property=QInputDialog::getItem(workspace_,QStringLiteral("Actor Links"),
+            QStringLiteral("Property"),labels,0,false,&accepted);
+        if (!accepted) return;
+        const auto& link=links[static_cast<std::size_t>(labels.indexOf(property))];
+        const auto key=link.at("id").get<std::string>();
+        const auto current=link.at("value").get<std::string>();
+        const auto& options=link.at("options");
+        QStringList choices;
+        int index=0;
+        for (const auto& option : options) {
+            const auto id=option.at("id").get<std::string>();
+            if (id==current) index=choices.size();
+            const auto name=QString::fromStdString(option.at("label").get<std::string>());
+            choices.append(id.empty()?name:QStringLiteral("%1 (%2)").arg(name,QString::fromStdString(id)));
+        }
+        if (choices.isEmpty()) return;
+        const auto choice=QInputDialog::getItem(workspace_,QStringLiteral("Actor Links"),property,choices,index,false,&accepted);
+        if (!accepted || selectedIds_.size()!=1 || selectedIds_.front()!=actor) return;
+        const auto value=options[static_cast<std::size_t>(choices.indexOf(choice))].at("id").get<std::string>();
+        cancelDrag();
+        std::string error;
+        const auto saved=sceneSaved(tools->setLink(&runtime_,actor.constData(),key.c_str(),value.c_str(),&error));
+        refreshPlacementControls();
+        if (!saved) showMessage(QString::fromStdString(error),6000);
+    }
+
+    void saveActorPrefab() {
+        const auto* tools=project_.actorAuthoring;
+        if (!editingScene() || selectedIds_.isEmpty() || !tools || !tools->savePrefab) return;
+        const auto actors=selectedIds_;
+        bool accepted=false;
+        const auto initial=actors.size()==1?objectDisplayName(selectedObject()):QStringLiteral("Actor Group");
+        const auto name=QInputDialog::getText(workspace_,QStringLiteral("Save Selection as Prefab"),QStringLiteral("Prefab name"),
+            QLineEdit::Normal,initial,&accepted).trimmed().toUtf8();
+        if (!accepted || name.isEmpty() || selectedIds_!=actors) return;
+        cancelDrag();
+        std::vector<const char*> ids;
+        for (const auto& actor:actors) ids.push_back(actor.constData());
+        std::string error;
+        if (!tools->savePrefab(&runtime_,ids.data(),ids.size(),name.constData(),&error)) {
+            showMessage(QString::fromStdString(error),6000);
+            return;
+        }
+        if (assets_) qt::reloadAssetBrowser(*assets_,true);
+        refreshPlacementControls();
+        showMessage(QStringLiteral("Saved prefab to Content Browser and Place Actors."),4500);
+    }
+
     void refreshActorDetails() {
         if (!inspector_) return;
         const auto actor = editingScene() && selectedIds_.size() == 1 ? selectedIds_.front() : QByteArray{};
@@ -2998,6 +3113,10 @@ private:
         if (prefabTarget.isEmpty()) editingPrefabDefaults_ = false;
         inspectorTarget_ = editingPrefabDefaults_ ? prefabTarget : actor;
         inspector_->showPrefab(prefabTarget, prefabName, editingPrefabDefaults_, prefab.hasOverrides);
+        const auto* actorTools=project_.actorAuthoring;
+        const bool canSave=editingScene()&&actorTools&&actorTools->supports&&!selectedIds_.isEmpty()&&
+            std::ranges::all_of(selectedIds_,[&](const auto& id){return actorTools->supports(&runtime_,id.constData());});
+        inspector_->showActorAuthoring(canSave&&!actor.isEmpty(),canSave);
         const auto details = !inspectorTarget_.isEmpty()
             ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, inspectorTarget_.constData())
             : std::nullopt;
@@ -3043,8 +3162,29 @@ private:
         }
     }
 
+    std::optional<std::string> placeActorName(const QString& id) const {
+        if (id.isEmpty() || !editingScene() || !project_.placeActorCatalog) return std::nullopt;
+        const auto catalog = project_.placeActorCatalog(&runtime_);
+        for (std::size_t i = 0; catalog.data && i < catalog.size; ++i) {
+            const auto& item = catalog.data[i];
+            if (item.id && item.name && id == QString::fromUtf8(item.id)) return std::string(item.name);
+        }
+        return std::nullopt;
+    }
+
+    bool placeActor(const QString& id, const EditorSceneAssetDrop* position = nullptr) {
+        const auto name = placeActorName(id);
+        if (!name || !placeSceneObject(id.toStdString(), *name, position)) return false;
+        if (placeActorPanel_) placeActorPanel_->recordPlacement(id);
+        return true;
+    }
+
     void refreshPlacementControls() {
         const bool editing = editingScene();
+        if (placeActorPanel_) {
+            placeActorPanel_->setSceneEditing(editing);
+            placeActorPanel_->setCatalog(project_.placeActorCatalog(&runtime_));
+        }
         if (assets_) {
             qt::setAssetPlacementEnabled(*assets_, !game_.active());
         }
@@ -3056,7 +3196,10 @@ private:
             redo_->setEnabled(editing && runtime_.canRedoSceneEdit());
         }
         const auto object = selectedObject();
-        const bool canBrowse = editing && assets_ && object.prefabAssetId && *object.prefabAssetId;
+        const bool canBrowse = editing && assets_ && object.prefabAssetId && *object.prefabAssetId &&
+            std::ranges::any_of(qt::assetBrowserAssets(*assets_), [&](const WorkspaceAsset& asset) {
+                return asset.id == object.prefabAssetId;
+            });
         if (browseSource_) browseSource_->setEnabled(canBrowse);
         if (duplicate_ && remove_) {
             duplicate_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDuplicate));
@@ -3657,6 +3800,7 @@ private:
                             ? std::optional{captureFrame_} : std::nullopt,
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .assetCatalog = qt::assetBrowserStartupTimings(*assets_),
+                        .placeActorClasses = placeActorPanel_ ? std::optional{placeActorPanel_->classCount()} : std::nullopt,
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
                         .previewInfo = previewInfo,
@@ -3723,6 +3867,8 @@ private:
     QPointer<QPushButton> previewParts_;
     QPointer<QWidget> transformControls_;
     std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
+    QPointer<qt::PlaceActors> placeActorPanel_;
+    QPointer<QDockWidget> placeActorDock_;
     QPointer<QToolButton> snap_;
     QPointer<QToolButton> frameSelection_;
     QPointer<QComboBox> scenario_;
@@ -3952,6 +4098,17 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);
+    if (project.placeActorCatalog) {
+        auto* dock = new QDockWidget(QStringLiteral("Place Actors"), &window);
+        dock->setObjectName(QStringLiteral("PlaceActorsDock"));
+        auto* panel = new qt::PlaceActors(window.placeActorHistory(), viewportPlacement, dock);
+        panel->onHistoryChanged = [&window](const qt::PlaceActorHistory& history) { window.savePlaceActorHistory(history); };
+        dock->setWidget(panel);
+        window.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        window.resizeDocks({dock}, {320}, Qt::Horizontal);
+        panels->addAction(dock->toggleViewAction());
+        sceneWindow->bindPlaceActors(*panel, *dock);
+    }
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
     if (!launch.sceneSelection.isEmpty()) {

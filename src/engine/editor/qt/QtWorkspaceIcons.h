@@ -16,8 +16,18 @@ enum class WorkspaceIcon {
     World, TreeFolder, TreeFolderOpen, PlayerCharacter, CharacterStart, SkeletalMesh, AnimatedActor,
     SpawnGroup, BattleArea, BattleController, BattleCharacter, BattleMarker, Boundary, MarkerPost,
     Collision, WaterBasin, PostProcess, Exposure, AmbientSound, EnvironmentController,
-    Moon, Moonlight, Terrain, Road, Rock, Building, FuelPump, Sign, Window, LightFixture
+    Moon, Moonlight, Terrain, Road, Rock, Building, FuelPump, Sign, Window, LightFixture, TriggerSphere,
+    Favorite, Recent, ClassCatalog, Media, Shapes, Cube, Sphere, Cylinder, Cone, Plane
 };
+
+inline WorkspaceIcon primitiveIconKind(QStringView id, WorkspaceIcon fallback) {
+    if (id == u"primitive/cube") return WorkspaceIcon::Cube;
+    if (id == u"primitive/sphere") return WorkspaceIcon::Sphere;
+    if (id == u"primitive/cylinder") return WorkspaceIcon::Cylinder;
+    if (id == u"primitive/cone") return WorkspaceIcon::Cone;
+    if (id == u"primitive/plane") return WorkspaceIcon::Plane;
+    return fallback;
+}
 
 inline WorkspaceIcon workspaceIconKind(const QString& type) {
     const auto name = type.toLower();
@@ -77,6 +87,8 @@ inline WorkspaceIcon outlinerIconKind(const QString& type, QStringView role = {}
     if (name.contains(u"weather") || name.contains(u"wind") || name.contains(u"fog")) return WorkspaceIcon::Weather;
     if (name.contains(u"ambient") && (name.contains(u"sound") || name.contains(u"audio"))) return WorkspaceIcon::AmbientSound;
     if (name.contains(u"camera") && (name.contains(u"zone") || name.contains(u"volume"))) return WorkspaceIcon::CameraZone;
+    if (name == u"trigger sphere") return WorkspaceIcon::TriggerSphere;
+    if (name == u"npc start") return WorkspaceIcon::CharacterStart;
     if (name.contains(u"trigger")) return WorkspaceIcon::Trigger;
     if (name.contains(u"post process") || name.contains(u"postprocess")) return WorkspaceIcon::PostProcess;
     if (name == u"surface volume" || name == u"water volume") return WorkspaceIcon::WaterBasin;
@@ -278,6 +290,93 @@ inline QIcon workspaceIcon(WorkspaceIcon kind, bool muted = false) {
         painter.drawPolyline(QPolygonF{{2, 5}, {6, 1.5}, {14, 1.5}, {14, 10}, {10, 14.5}});
         painter.drawRect(QRectF(2, 5, 8, 9.5));
         painter.drawLine(QPointF(10, 5), QPointF(14, 1.5));
+        break;
+    case WorkspaceIcon::Favorite:
+        pen(QColor(245, 194, 99));
+        fill(QColor(245, 194, 99), 65);
+        painter.drawPolygon(QPolygonF{{8, 1.25}, {10, 5.5}, {14.75, 6.25}, {11.4, 9.5}, {12.2, 14.25},
+            {8, 12}, {3.8, 14.25}, {4.6, 9.5}, {1.25, 6.25}, {6, 5.5}});
+        break;
+    case WorkspaceIcon::Recent:
+        pen(QColor(165, 199, 237));
+        painter.drawArc(QRectF(2.4, 2.2, 11.4, 11.4), 120 * 16, -310 * 16);
+        painter.drawPolyline(QPolygonF{{1.8, 2}, {1.8, 6.3}, {5.6, 6.3}});
+        painter.drawPolyline(QPolygonF{{8.1, 4.6}, {8.1, 8}, {10.5, 9.5}});
+        break;
+    case WorkspaceIcon::ClassCatalog:
+        pen(QColor(165, 199, 237));
+        for (int row = 0; row < 3; ++row) {
+            const auto y = 3.75 + row * 4.25;
+            painter.drawEllipse(QPointF(3, y), 0.65, 0.65);
+            painter.drawLine(QPointF(6.25, y), QPointF(13.5, y));
+        }
+        break;
+    case WorkspaceIcon::Media:
+        pen(QColor(159, 194, 245));
+        painter.drawRoundedRect(QRectF(1.75, 3, 12.5, 10), 1, 1);
+        painter.drawPolygon(QPolygonF{{6.25, 5.35}, {10.55, 8}, {6.25, 10.65}});
+        break;
+    case WorkspaceIcon::Shapes:
+        pen(QColor(121, 209, 212));
+        painter.drawPolygon(QPolygonF{{8, 1.6}, {14, 5}, {14, 11}, {8, 14.5}, {2, 11}, {2, 5}});
+        painter.drawPolyline(QPolygonF{{2, 5}, {8, 8.5}, {14, 5}});
+        painter.drawLine(QPointF(8, 8.5), QPointF(8, 14.5));
+        break;
+    case WorkspaceIcon::Cube:
+        pen(QColor(121, 209, 212));
+        fill(QColor(121, 209, 212), 78);
+        painter.drawPolygon(QPolygonF{{8, 1.6}, {14, 4.9}, {8, 8.2}, {2, 4.9}});
+        fill(QColor(121, 209, 212), 26);
+        painter.drawPolygon(QPolygonF{{2, 4.9}, {8, 8.2}, {8, 14.5}, {2, 11.2}});
+        fill(QColor(121, 209, 212), 48);
+        painter.drawPolygon(QPolygonF{{8, 8.2}, {14, 4.9}, {14, 11.2}, {8, 14.5}});
+        break;
+    case WorkspaceIcon::Sphere:
+        pen(QColor(121, 209, 212));
+        fill(QColor(121, 209, 212), 42);
+        painter.drawEllipse(QRectF(2, 2, 12, 12));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(QRectF(5.15, 2, 5.7, 12));
+        painter.drawArc(QRectF(2, 5.1, 12, 5.8), 180 * 16, 180 * 16);
+        break;
+    case WorkspaceIcon::Cylinder: {
+        pen(QColor(121, 209, 212));
+        QPainterPath shell;
+        shell.moveTo(3, 4.3);
+        shell.lineTo(3, 11.8);
+        shell.cubicTo(3, 15, 13, 15, 13, 11.8);
+        shell.lineTo(13, 4.3);
+        fill(QColor(121, 209, 212), 32);
+        painter.drawPath(shell);
+        fill(QColor(121, 209, 212), 72);
+        painter.drawEllipse(QRectF(3, 1.65, 10, 5.3));
+        break;
+    }
+    case WorkspaceIcon::Cone: {
+        pen(QColor(121, 209, 212));
+        QPainterPath shell;
+        shell.moveTo(8, 1.5);
+        shell.lineTo(2.7, 11.9);
+        shell.cubicTo(1.4, 15, 14.6, 15, 13.3, 11.9);
+        shell.closeSubpath();
+        fill(QColor(121, 209, 212), 43);
+        painter.drawPath(shell);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawArc(QRectF(2.7, 9.65, 10.6, 4.4), 18 * 16, 144 * 16);
+        break;
+    }
+    case WorkspaceIcon::Plane:
+        pen(QColor(121, 209, 212));
+        fill(QColor(121, 209, 212), 54);
+        painter.drawPolygon(QPolygonF{{5.2, 4.5}, {14.5, 4.5}, {10.8, 11.5}, {1.5, 11.5}});
+        painter.drawLine(QPointF(9.85, 4.5), QPointF(6.15, 11.5));
+        painter.drawLine(QPointF(3.35, 8), QPointF(12.65, 8));
+        break;
+    case WorkspaceIcon::TriggerSphere:
+        pen(QColor(221, 162, 247));
+        painter.drawEllipse(QRectF(2, 2, 12, 12));
+        painter.drawEllipse(QRectF(5, 2, 6, 12));
+        painter.drawLine(QPointF(2, 8), QPointF(14, 8));
         break;
     case WorkspaceIcon::Trigger:
         pen(QColor(221, 162, 247));

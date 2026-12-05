@@ -49,6 +49,9 @@ struct GltfSceneDrawOptions {
     // The shared world material path; 2 selects the composed PBR material.
     std::uint8_t materialMode = 2u;
     std::array<float, 4> tint{1.0f, 1.0f, 1.0f, 1.0f};
+    // Replacement for opaque primitives using a material from this asset.
+    // Masked and blended materials retain their authored textures and pass.
+    int opaqueMaterialOverride = -1;
     bool translucent = false;
     // Upload the same geometry/materials without submitting a visible draw.
     // May be called outside a frame on the renderer's owner thread.

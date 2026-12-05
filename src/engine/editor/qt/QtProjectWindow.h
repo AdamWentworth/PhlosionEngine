@@ -19,6 +19,8 @@ class QMenu;
 
 namespace engine::editor::qt {
 
+struct PlaceActorHistory;
+
 struct ProjectBrowserPaths {
     QString stateDirectory;
     QString projectsDirectory;
@@ -69,6 +71,8 @@ public:
     std::vector<SceneSelectionSet> sceneSelectionSets(const QString& scene) const;
     bool saveSceneSelectionSet(const QString& scene, const QString& name, QList<QByteArray> objectIds);
     bool removeSceneSelectionSet(const QString& scene, const QString& name);
+    PlaceActorHistory placeActorHistory() const;
+    void savePlaceActorHistory(const PlaceActorHistory& history);
     QStringList favoriteAssets() const;
     bool setAssetFavorite(const QString& id, bool favorite);
     ContentBrowserLayout contentBrowserLayout() const;

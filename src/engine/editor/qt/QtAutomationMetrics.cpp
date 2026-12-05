@@ -162,6 +162,9 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"cooked_assets", catalog.cookedCount}, {"total_assets", catalog.totalCount}, {"background", catalog.background}
         };
     }
+    if (context.placeActorClasses) {
+        document["project"]["editor_contents"]["place_actor_classes"] = *context.placeActorClasses;
+    }
     auto& selection = document["capture"]["selection"] = json::array();
     auto& sceneOpens = document["capture"]["scene_opens"] = json::array();
     for (const auto& [timings, frame] : sceneOpens_) {

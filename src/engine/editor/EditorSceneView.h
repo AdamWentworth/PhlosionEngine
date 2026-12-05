@@ -74,6 +74,17 @@ inline constexpr char kEditorSceneActorPrefabSymbol[] = "phlosionEditorSceneActo
 inline constexpr char kEditorSceneResetActorOverrides[] = "prefab/reset-instance-overrides";
 using EditorSceneActorPrefabFn = EditorSceneActorPrefab (*)(const IEditorProjectRuntime*, const char*);
 
+// Optional scene authoring operations. Links use stable IDs and copyable JSON
+// records so each project can supply its own assets and gameplay bindings.
+struct EditorSceneActorAuthoring {
+    bool (*supports)(const IEditorProjectRuntime*,const char*);
+    bool (*describeLinks)(const IEditorProjectRuntime*,const char*,std::string*);
+    bool (*setLink)(IEditorProjectRuntime*,const char*,const char*,const char*,std::string*);
+    bool (*savePrefab)(IEditorProjectRuntime*,const char* const*,std::size_t,const char*,std::string*);
+};
+inline constexpr char kEditorSceneActorAuthoringSymbol[]="phlosionEditorSceneActorAuthoringV1";
+using EditorSceneActorAuthoringFn=const EditorSceneActorAuthoring* (*)();
+
 inline constexpr std::uint64_t kEditorSceneViewFingerprint = [] {
     auto hash = detail::appendEditorProjectAbiType<EditorSceneViewExtension>(14695981039346656037ull);
     hash = detail::appendEditorProjectAbiType<EditorSceneCameraPose>(hash);

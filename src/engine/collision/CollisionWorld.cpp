@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
@@ -274,6 +275,28 @@ CollisionWorld::CollisionWorld(const CollisionWorldOptions& options) {
     impl_ = std::make_unique<Impl>(options);
 }
 CollisionWorld::~CollisionWorld() { clear(); }
+
+bool CollisionWorld::addSphere(const StaticColliderDesc& desc, float radius, ColliderId& out, std::string* error) {
+    impl_->checkOwner();
+    JPH::Quat rotation;
+    if (!validDesc(desc, rotation, error) || !impl_->capacity(error)) return false;
+    if (!dimension(radius)) return fail(error, "Sphere radius must be finite and in [0.0001, 1000000]");
+    const auto shape = JPH::SphereShapeSettings(radius).Create();
+    if (shape.HasError()) return fail(error, shape.GetError().c_str());
+    return impl_->insert(desc, rotation, shape.Get(), out, error);
+}
+
+bool CollisionWorld::addCapsule(const StaticColliderDesc& desc, float radius, float halfHeight,
+                                ColliderId& out, std::string* error) {
+    impl_->checkOwner();
+    JPH::Quat rotation;
+    if (!validDesc(desc, rotation, error) || !impl_->capacity(error)) return false;
+    if (!dimension(radius) || !dimension(halfHeight) || halfHeight < radius)
+        return fail(error, "Capsule half height must be at least its positive radius");
+    const auto shape = JPH::CapsuleShapeSettings(halfHeight - radius, radius).Create();
+    if (shape.HasError()) return fail(error, shape.GetError().c_str());
+    return impl_->insert(desc, rotation, shape.Get(), out, error);
+}
 
 bool CollisionWorld::addBox(const StaticColliderDesc& desc, const glm::vec3& halfExtents,
                             ColliderId& out, std::string* error) {
