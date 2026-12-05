@@ -30,6 +30,7 @@
 #include "QtProjectPlay.h"
 #include "QtProjectWindow.h"
 #include "QtPlaceActors.h"
+#include "QtLandscape.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
@@ -286,6 +287,9 @@ public:
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
+        if (const auto landscape = library_.function<EditorLandscapeToolsFn>(kEditorLandscapeToolsSymbol)) {
+            landscapeTools = landscape();
+        }
         sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
@@ -464,6 +468,7 @@ public:
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
+    const EditorLandscapeTools* landscapeTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
@@ -1206,7 +1211,7 @@ public:
         if (!presented_ || closed_ || (standaloneBusy_ && standaloneBusy_())) {
             return false;
         }
-        return !hiddenViewport_.isEmpty() || (isExposed() && !drag_ && !cameraDrag_ && !QApplication::activeModalWidget() &&
+        return !hiddenViewport_.isEmpty() || (isExposed() && !drag_ && !cameraDrag_ && !landscapeStroke_ && !QApplication::activeModalWidget() &&
             QApplication::mouseButtons() == Qt::NoButton && !qobject_cast<QLineEdit*>(QApplication::focusWidget()) &&
             !qobject_cast<QDoubleSpinBox*>(QApplication::focusWidget()));
     }
@@ -1219,6 +1224,12 @@ public:
         timer_.stop();
         cancelPerformanceRecording(QStringLiteral("Recording cancelled because the project closed."));
         cancelDrag();
+        if (landscapePanel_) {
+            landscapePanel_->onCreate = {};
+            landscapePanel_->onRemove = {};
+            landscapePanel_->onFrame = {};
+            landscapePanel_->onModeChanged = {};
+        }
         sceneTransforms_.cancel();
         sourceMonitor_.reset();
         releasePointer();
@@ -1431,6 +1442,42 @@ public:
         refreshPlacementControls();
     }
 
+    void bindLandscape(qt::LandscapePanel& panel, QDockWidget& dock) {
+        landscapePanel_ = &panel;
+        landscapeDock_ = &dock;
+        panel.onCreate = [this](const EditorLandscapeCreate& request) {
+            if (!editingScene()) return;
+            cancelDrag();
+            std::string error;
+            if (sceneSaved(project_.landscapeTools->create(&runtime_, &request, &error))) {
+                const auto info = project_.landscapeTools->describe(&runtime_);
+                if (info.objectId) refreshHierarchy({QByteArray(info.objectId)}, true);
+                else refreshHierarchy();
+                frameLandscape();
+                showMessage(QStringLiteral("Landscape saved."), 5000);
+            } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
+            refreshLandscape();
+        };
+        panel.onRemove = [this] {
+            if (!editingScene()) return;
+            cancelDrag();
+            std::string error;
+            if (sceneSaved(project_.landscapeTools->remove(&runtime_, &error))) {
+                refreshHierarchy();
+                showMessage(QStringLiteral("Landscape removed. Undo restores it."), 5000);
+            } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
+            refreshLandscape();
+        };
+        panel.onFrame = [this] { frameLandscape(); };
+        panel.onModeChanged = [this] { cancelLandscapeStroke(); };
+        connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+            landscapeVisible_ = visible;
+            if (!visible) cancelLandscapeStroke();
+            refreshLandscape();
+        });
+        refreshLandscape();
+    }
+
     void addTransformControls(QHBoxLayout& row, QWidget& parent) {
         transformControls_ = new QWidget(&parent);
         transformControls_->setStyleSheet(QStringLiteral(
@@ -1444,6 +1491,17 @@ public:
             button->setText(QStringLiteral("Place Actors"));
             button->setToolTip(QStringLiteral("Open the Place Actors panel"));
             connect(button, &QToolButton::clicked, placeActorDock_, [dock = placeActorDock_] {
+                dock->show();
+                dock->raise();
+            });
+            layout->addWidget(button);
+        }
+        if (landscapeDock_) {
+            auto* button = new QToolButton(transformControls_);
+            button->setObjectName(QStringLiteral("LandscapeButton"));
+            button->setText(QStringLiteral("Landscape"));
+            button->setToolTip(QStringLiteral("Create, sculpt, and paint terrain"));
+            connect(button, &QToolButton::clicked, landscapeDock_, [dock = landscapeDock_] {
                 dock->show();
                 dock->raise();
             });
@@ -2054,6 +2112,7 @@ private:
             cancelDrag();
             releasePointer();
         } else if (event->type() == QEvent::Leave) {
+            if (landscapeBrush()) dispatchLandscape(EditorLandscapeStrokePhase::Leave, {}, {});
             hoveredHandle_.reset();
         }
         return QWindow::event(event);
@@ -2115,6 +2174,17 @@ private:
             return;
         }
         if (event->button() == Qt::LeftButton && !previewRuntime_ && !cameraDrag_) {
+            if (const auto brush = landscapeBrush()) {
+                std::string error;
+                if (setMouseGrabEnabled(true)) {
+                    if (dispatchLandscape(EditorLandscapeStrokePhase::Begin, event->position(), *brush, &error))
+                        landscapeStroke_ = *brush;
+                    else setMouseGrabEnabled(false);
+                }
+                if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
+                event->accept();
+                return;
+            }
             const bool toggle = event->modifiers().testFlag(Qt::ControlModifier);
             if (toggle || !beginDrag(event->position())) {
                 selectInScene(event->position(), toggle);
@@ -2134,7 +2204,11 @@ private:
             game_.pointer(*event, InputEvent::Type::MouseMove, devicePixelRatio());
             return;
         }
-        if (drag_) {
+        if (landscapeStroke_) {
+            if (event->buttons() & Qt::LeftButton)
+                dispatchLandscape(EditorLandscapeStrokePhase::Move, event->position(), *landscapeStroke_);
+            else cancelLandscapeStroke();
+        } else if (drag_) {
             if (event->buttons() & Qt::LeftButton) {
                 previewDrag(event->position(), event->modifiers());
             }
@@ -2144,6 +2218,10 @@ private:
             } else {
                 releasePointer();
             }
+        } else if (const auto brush = landscapeBrush()) {
+            hoveredHandle_.reset();
+            const bool hit = dispatchLandscape(EditorLandscapeStrokePhase::Hover, event->position(), *brush);
+            setCursor(hit ? Qt::CrossCursor : Qt::ArrowCursor);
         } else if (!previewRuntime_) {
             const auto gizmo = transformGizmo(selectedObject());
             hoveredHandle_ = gizmo ? gizmo->hit(event->position()) : std::nullopt;
@@ -2158,6 +2236,16 @@ private:
     void mouseReleaseEvent(QMouseEvent* event) override {
         if (game_.active()) {
             game_.pointer(*event, InputEvent::Type::MouseUp, devicePixelRatio());
+        } else if (event->button() == Qt::LeftButton && landscapeStroke_) {
+            const auto brush = *landscapeStroke_;
+            landscapeStroke_.reset();
+            setMouseGrabEnabled(false);
+            dispatchLandscape(EditorLandscapeStrokePhase::Move, event->position(), brush);
+            std::string error;
+            if (sceneSaved(dispatchLandscape(EditorLandscapeStrokePhase::End, event->position(), brush, &error)))
+                refreshHierarchy(selectedIds_, true);
+            else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
+            refreshPlacementControls();
         } else if (event->button() == Qt::LeftButton && drag_) {
             finishDrag(event->position(), event->modifiers());
         } else if (cameraDrag_ && event->button() == cameraDrag_->button) {
@@ -2175,7 +2263,10 @@ private:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (workspace_ && workspace_->triggerWorkspaceShortcut(*event)) {
+        if (event->key() == Qt::Key_Escape && landscapeStroke_) {
+            cancelLandscapeStroke();
+            event->accept();
+        } else if (workspace_ && workspace_->triggerWorkspaceShortcut(*event)) {
             event->accept();
         } else if (workspace_ && event->matches(QKeySequence::Open)) {
             workspace_->openProjectDialog();
@@ -2525,6 +2616,7 @@ private:
     }
 
     void cancelDrag() {
+        cancelLandscapeStroke();
         if (drag_) {
             sceneTransforms_.cancel();
             releaseDrag();
@@ -3179,8 +3271,50 @@ private:
         return true;
     }
 
+    void refreshLandscape() {
+        if (landscapePanel_) landscapePanel_->refresh(project_.landscapeTools->describe(&runtime_), editingScene());
+    }
+
+    std::optional<engine::scene::LandscapeBrush> landscapeBrush() const {
+        return editingScene() && landscapeVisible_ && landscapePanel_ ? landscapePanel_->brush() : std::nullopt;
+    }
+
+    bool dispatchLandscape(EditorLandscapeStrokePhase phase, const QPointF& position,
+                           const engine::scene::LandscapeBrush& brush, std::string* error = nullptr) {
+        if (!project_.landscapeTools || !project_.landscapeTools->stroke) return false;
+        const auto physical = position * devicePixelRatio();
+        const EditorLandscapeStroke request{.phase=phase,
+            .pixel={static_cast<float>(physical.x()),static_cast<float>(physical.y()),pixelSize_.width(),pixelSize_.height()},
+            .brush=brush};
+        return project_.landscapeTools->stroke(&runtime_, &request, error);
+    }
+
+    void cancelLandscapeStroke() {
+        if (!landscapePanel_) return;
+        const bool wasPainting = landscapeStroke_.has_value();
+        if (wasPainting) {
+            landscapeStroke_.reset();
+            setMouseGrabEnabled(false);
+        }
+        dispatchLandscape(wasPainting ? EditorLandscapeStrokePhase::Cancel : EditorLandscapeStrokePhase::Leave, {}, {});
+        if (wasPainting || !cameraDrag_) unsetCursor();
+    }
+
+    void frameLandscape() {
+        if (!editingScene()) return;
+        const auto info = project_.landscapeTools->describe(&runtime_);
+        if (!info.exists) return;
+        cancelDrag();
+        releasePointer();
+        EditorSceneWorldBounds bounds;
+        std::copy_n(info.minimum, 3, bounds.minimum.begin());
+        std::copy_n(info.maximum, 3, bounds.maximum.begin());
+        camera_.frame(bounds);
+    }
+
     void refreshPlacementControls() {
         const bool editing = editingScene();
+        refreshLandscape();
         if (placeActorPanel_) {
             placeActorPanel_->setSceneEditing(editing);
             placeActorPanel_->setCatalog(project_.placeActorCatalog(&runtime_));
@@ -3869,6 +4003,10 @@ private:
     std::array<QPointer<QToolButton>, kTransformTools.size()> toolButtons_{};
     QPointer<qt::PlaceActors> placeActorPanel_;
     QPointer<QDockWidget> placeActorDock_;
+    QPointer<qt::LandscapePanel> landscapePanel_;
+    QPointer<QDockWidget> landscapeDock_;
+    std::optional<engine::scene::LandscapeBrush> landscapeStroke_;
+    bool landscapeVisible_ = false;
     QPointer<QToolButton> snap_;
     QPointer<QToolButton> frameSelection_;
     QPointer<QComboBox> scenario_;
@@ -4108,6 +4246,19 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         window.resizeDocks({dock}, {320}, Qt::Horizontal);
         panels->addAction(dock->toggleViewAction());
         sceneWindow->bindPlaceActors(*panel, *dock);
+    }
+    if (project.landscapeTools && project.landscapeTools->describe && project.landscapeTools->create &&
+        project.landscapeTools->remove && project.landscapeTools->stroke) {
+        auto* dock = new QDockWidget(QStringLiteral("Landscape"), &window);
+        dock->setObjectName(QStringLiteral("LandscapeDock"));
+        auto* panel = new qt::LandscapePanel(dock);
+        dock->setWidget(panel);
+        window.addDockWidget(Qt::LeftDockWidgetArea, dock);
+        if (auto* placement = window.findChild<QDockWidget*>(QStringLiteral("PlaceActorsDock")))
+            window.tabifyDockWidget(placement, dock);
+        dock->hide();
+        panels->addAction(dock->toggleViewAction());
+        sceneWindow->bindLandscape(*panel, *dock);
     }
     sceneWindow->addTransformControls(*headingRow, *central);
     sceneWindow->addGameControls(*headingRow, *central, *viewport, launch.gamePreview);
