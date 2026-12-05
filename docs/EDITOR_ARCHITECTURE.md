@@ -195,6 +195,22 @@ context. Scripts can check the open project and scene IDs and verify an object's
 current transform before saving changes. The project adapter owns persistence
 and undo history in both hosts.
 
+For projects that expose Landscape plans, `--landscape` reports the active
+patch's bounds, sample grid, origin and revision. `--landscape-plan=<file>`
+validates a `phlosion-landscape-plan-v1` JSON plan by default. Add `--write`
+to save the whole plan as one edit through the project adapter. The project,
+scene and expected terrain revision must match. Use the reported revision
+for a subsequent edit.
+
+A plan has `schema`, `project_id`, `scene_id`, `expected_revision` and
+`strokes`. An optional `create` object specifies `columns`, `rows`,
+`origin` (X, Y, Z in metres) and `spacing`. It creates a flat grid in a
+scene without a patch. Each stroke specifies `tool` (raise, lower, smooth,
+flatten, sand or gravel), `radius`, `strength` and an array of world
+X/Z `points`. Flatten samples the first point's height, just as the
+viewport does. A failed stroke rejects the entire plan. The resulting
+height and paint samples open in the usual Sculpt and Paint tools.
+
 In Perspective, hold the right mouse button to look around and use W, A, S,
 D to fly, with Q and E for world height. Scroll while holding the right button
 to change flight speed. Scroll without it to move along the view. F frames

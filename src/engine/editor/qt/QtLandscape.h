@@ -44,6 +44,7 @@ private:
     QWidget* newTerrain_ = nullptr;
     QWidget* brushSettings_ = nullptr;
     QPushButton *remove_ = nullptr, *frame_ = nullptr;
+    std::array<QPushButton*, 2> openManage_{};
     QSpinBox *columns_ = nullptr, *rows_ = nullptr;
     QDoubleSpinBox *spacing_ = nullptr, *relief_ = nullptr, *radius_ = nullptr, *strength_ = nullptr;
     std::array<QDoubleSpinBox*, 3> origin_{};

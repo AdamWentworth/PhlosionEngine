@@ -26,13 +26,18 @@ GltfSceneTexture paintMap(const engine::scene::LandscapeTerrain& terrain, const 
     map.wrapS = map.wrapT = 33071; // Clamp the blended texture at the landscape boundary.
     map.rgba.resize(edge * edge * 4);
     const auto max = terrain.upperCorner();
+    const auto rgb = [](const std::array<int, 3>& channels) {
+        return glm::vec3(float(channels[0]), float(channels[1]), float(channels[2]));
+    };
+    const auto sandBase = rgb(terrain.surface.sandRgb);
+    const auto gravelBase = rgb(terrain.surface.gravelRgb);
     for (int z = 0; z < edge; ++z) for (int x = 0; x < edge; ++x) {
         const glm::vec2 position{std::lerp(terrain.origin.x, max.x, (x + .5f) / edge),
                                  std::lerp(terrain.origin.z, max.z, (z + .5f) / edge)};
         const float grit = grain(x, z);
-        const auto sand = glm::vec3(161, 122, 83) + (13.f * grit);
-        const auto stone = glm::vec3(91, 95, 100) + (grit > .68f ? 35.f * grit : -13.f * grit);
-        const auto color = glm::mix(sand, stone, terrain.gravelAt(position));
+        const auto sand = sandBase + (13.f * grit);
+        const auto stone = gravelBase + (grit > .68f ? 35.f * grit : -13.f * grit);
+        const auto color = glm::clamp(glm::mix(sand, stone, terrain.gravelAt(position)), glm::vec3(0), glm::vec3(255));
         const auto offset = (z * edge + x) * 4;
         for (int channel = 0; channel < 3; ++channel) map.rgba[offset + channel] = static_cast<std::uint8_t>(color[channel]);
         map.rgba[offset + 3] = 255;
@@ -55,7 +60,7 @@ std::shared_ptr<const GltfSceneAsset> makeLandscapeSceneAsset(const engine::scen
     material.hasBaseColorMap = true;
     material.baseColor = paintMap(terrain, asset->sourceIdentity + "/color");
     material.metallicFactor = 0;
-    material.roughnessFactor = .91f;
+    material.roughnessFactor = terrain.surface.roughness;
 
     auto& node = asset->nodes.emplace_back();
     node.name = "Landscape";

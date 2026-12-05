@@ -1,5 +1,7 @@
 #include "QtLandscape.h"
 
+#include <algorithm>
+
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -43,6 +45,7 @@ LandscapePanel::LandscapePanel(QWidget* parent) : QWidget(parent) {
     tabs_->setObjectName(QStringLiteral("LandscapeTabs"));
     layout->addWidget(tabs_);
     status_ = new QLabel(this);
+    status_->setObjectName(QStringLiteral("LandscapeStatus"));
     status_->setWordWrap(true);
     layout->addWidget(status_);
 
@@ -90,6 +93,14 @@ LandscapePanel::LandscapePanel(QWidget* parent) : QWidget(parent) {
     manageLayout->addStretch();
     tabs_->addTab(manage, QStringLiteral("Manage"));
 
+    const auto manageButton = [this](QFormLayout& form, const char* name) {
+        auto* button = new QPushButton(QStringLiteral("Open Manage"), form.parentWidget());
+        button->setObjectName(QString::fromLatin1(name));
+        form.addRow(button);
+        connect(button, &QPushButton::clicked, this, [this] { tabs_->setCurrentIndex(0); });
+        return button;
+    };
+
     auto* sculpt = new QWidget(tabs_);
     auto* sculptForm = new QFormLayout(sculpt);
     sculpt_ = new QComboBox(sculpt);
@@ -99,6 +110,7 @@ LandscapePanel::LandscapePanel(QWidget* parent) : QWidget(parent) {
     addTool(*sculpt_, QStringLiteral("Smooth"), scene::LandscapeTool::Smooth);
     addTool(*sculpt_, QStringLiteral("Flatten"), scene::LandscapeTool::Flatten);
     sculptForm->addRow(QStringLiteral("Brush"), sculpt_);
+    openManage_[0] = manageButton(*sculptForm, "LandscapeSculptManage");
     tabs_->addTab(sculpt, QStringLiteral("Sculpt"));
 
     auto* paint = new QWidget(tabs_);
@@ -108,6 +120,7 @@ LandscapePanel::LandscapePanel(QWidget* parent) : QWidget(parent) {
     addTool(*paint_, QStringLiteral("Sand"), scene::LandscapeTool::Sand);
     addTool(*paint_, QStringLiteral("Gravel"), scene::LandscapeTool::Gravel);
     paintForm->addRow(QStringLiteral("Layer"), paint_);
+    openManage_[1] = manageButton(*paintForm, "LandscapePaintManage");
     tabs_->addTab(paint, QStringLiteral("Paint"));
 
     brushSettings_ = new QWidget(this);
@@ -184,7 +197,8 @@ void LandscapePanel::importHeightmap() {
 
 void LandscapePanel::refresh(const EditorLandscapeInfo& info, bool sceneEditing) {
     const bool changed = info_.available != info.available || info_.exists != info.exists ||
-        info_.columns != info.columns || info_.rows != info.rows || info_.spacing != info.spacing || editing_ != sceneEditing;
+        info_.columns != info.columns || info_.rows != info.rows || info_.spacing != info.spacing ||
+        !std::ranges::equal(info_.origin, info.origin) || editing_ != sceneEditing;
     info_ = info;
     editing_ = sceneEditing;
     if (!defaultsSet_ && info.available && !info.exists && info.columns >= 2 && info.rows >= 2) {
@@ -200,9 +214,9 @@ void LandscapePanel::refresh(const EditorLandscapeInfo& info, bool sceneEditing)
 void LandscapePanel::refreshControls() {
     const bool enabled = editing_ && info_.available;
     tabs_->setEnabled(enabled);
-    tabs_->setTabEnabled(1, info_.exists);
-    tabs_->setTabEnabled(2, info_.exists);
-    if (!info_.exists && tabs_->currentIndex() != 0) tabs_->setCurrentIndex(0);
+    sculpt_->setEnabled(info_.exists);
+    paint_->setEnabled(info_.exists);
+    for (auto* button : openManage_) button->setVisible(enabled && !info_.exists);
     newTerrain_->setVisible(!info_.exists);
     frame_->setVisible(info_.exists);
     remove_->setVisible(info_.exists);
@@ -210,9 +224,10 @@ void LandscapePanel::refreshControls() {
     brushSettings_->setVisible(tool.has_value());
     if (!editing_) status_->setText(QStringLiteral("Return to Scene to edit the landscape."));
     else if (!info_.available) status_->setText(QStringLiteral("This scene has no landscape workspace."));
-    else if (!info_.exists) status_->setText(QStringLiteral("Create a separate terrain patch or import a grayscale PNG."));
+    else if (!info_.exists) status_->setText(QStringLiteral("Create or import a Landscape in Manage to use Sculpt and Paint."));
     else if (!tool) status_->setText(QStringLiteral("%1 × %2 samples at %3 m spacing")
-        .arg(info_.columns).arg(info_.rows).arg(info_.spacing));
+        .arg(info_.columns).arg(info_.rows).arg(info_.spacing) + QStringLiteral("\nOrigin X %1, Y %2, Z %3 m")
+        .arg(info_.origin[0]).arg(info_.origin[1]).arg(info_.origin[2]));
     else if (tool->tool == scene::LandscapeTool::Flatten)
         status_->setText(QStringLiteral("Drag to flatten toward the height where the stroke starts."));
     else status_->setText(QStringLiteral("Drag on the landscape. Each stroke is one undo step."));

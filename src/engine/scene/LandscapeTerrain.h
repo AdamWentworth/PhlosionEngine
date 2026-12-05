@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -17,6 +18,13 @@ struct LandscapeBrush {
     float strength = .35f;
 };
 
+struct LandscapeSurface {
+    std::array<int, 3> sandRgb{161, 122, 83};
+    std::array<int, 3> gravelRgb{91, 95, 100};
+    float roughness = .91f;
+    bool operator==(const LandscapeSurface&) const = default;
+};
+
 struct LandscapeTerrain {
     static constexpr int maxSamples = 129;
     int columns = 0, rows = 0;
@@ -24,6 +32,7 @@ struct LandscapeTerrain {
     float spacing = 1;
     std::vector<float> heights;
     std::vector<std::uint8_t> gravel;
+    LandscapeSurface surface;
     bool operator==(const LandscapeTerrain&) const = default;
 
     static LandscapeTerrain make(int columns, int rows, glm::vec3 origin, float spacing,

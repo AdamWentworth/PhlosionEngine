@@ -62,7 +62,7 @@ LandscapeTerrain LandscapeTerrain::make(int columns, int rows, glm::vec3 origin,
         throw std::invalid_argument("The heightmap sample count must match the landscape grid.");
     }
     LandscapeTerrain result{columns, rows, origin, spacing, std::vector<float>(sampleCount),
-                            std::vector<std::uint8_t>(sampleCount)};
+                            std::vector<std::uint8_t>(sampleCount), {}};
     if (!elevations.empty()) std::ranges::copy(elevations, result.heights.begin());
     result.validate();
     return result;
@@ -74,6 +74,12 @@ void LandscapeTerrain::validate() const {
     if (heights.size() != sampleCount || gravel.size() != sampleCount ||
         !std::ranges::all_of(heights, [](float h) { return h >= minHeight && h <= maxHeight; })) {
         throw std::invalid_argument("Landscape samples are incomplete or outside the supported height range.");
+    }
+    const auto validChannel = [](int value) { return value >= 0 && value <= 255; };
+    if (!std::ranges::all_of(surface.sandRgb, validChannel) ||
+        !std::ranges::all_of(surface.gravelRgb, validChannel) ||
+        !(surface.roughness >= .05f && surface.roughness <= 1.0f)) {
+        throw std::invalid_argument("Landscape colors require RGB channels from 0 to 255 and roughness from .05 to 1.");
     }
 }
 
