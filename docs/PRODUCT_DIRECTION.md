@@ -483,6 +483,20 @@ The Windows worker passed 56 selected regression checks. The relocated Qt
 editor and MCP bridge also verified scene and Game capture, guarded edits
 and reversal, and cooked review inventory on both Windows renderers.
 
+The follow-up first-Play pass measured shader compilation and Game preparation
+separately. Qt loads prepared D3D12 shaders from the selected project when the
+working folder is elsewhere. The matching Outskirt package cut the measured
+wait for the first Game frame from about 68 seconds to 16–17 seconds. The
+installed shader cooker checks package coverage against captured recipes.
+Qt Performance reports identify shader sources, and recording comparison
+shows renderer startup and Game preparation timings.
+[First-Play qualification](EDITOR_PERFORMANCE.md#d3d12-shader-package-and-cold-launch)
+
+The follow-up passed 79 selected Windows checks across the editor, runtime,
+packaging, shader build, and renderer contracts. The relocated Scene bridge
+also verified that shader and Game preparation timings survive performance
+recording on both renderers.
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.

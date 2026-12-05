@@ -18,6 +18,8 @@ change in `capture.scene_opens`, with its one-based frame number.
 After Play starts the Game preview, the Performance dock shows its latest
 preparation time. Hover for initialization and scenario selection. Exports
 include the scene, scenario, and both timings under `last_game_preparation`.
+On D3D12, the startup and Game preparation entries also show prepared shader
+hits, writable cache hits, and source compile attempts in `d3d12_shaders`.
 
 **Record 30 Seconds** skips two seconds of warmup, then records presented
 frames. Reports contain the project, scene, view, renderer, drawable size,
@@ -29,7 +31,10 @@ recording.
 Use **Compare Performance Recordings** in the Performance dock or View menu to open a baseline and a
 second recording. Choose p50, p95, p99, or the maximum to see the timing change.
 Select a row to plot that timing on a shared time scale. The comparison calls
-out differences in recorded scene, camera, graphics, or viewport setup.
+out differences in recorded scene, camera, graphics, or viewport setup. It
+shows renderer initialization, Scene prewarm, and Game preparation when the
+recordings include them. Game preparation labels identify the scene,
+scenario, and whether the preview was initialized or reused.
 
 For a scripted run, use `--record-performance-at=<frame>` to begin after the
 specified zero-based presented frame. Set `--record-performance-seconds`,
@@ -107,6 +112,44 @@ A separate D3D12 launch started with an empty engine shader cache and left
 the driver cache in place. World pipeline creation alone took 43.87 seconds.
 The first Game present was at 62.25 seconds, then 15.49 seconds on
 the repeat with that same cache. Each cache state was measured once.
+
+### D3D12 shader package and cold launch
+
+A second Windows qualification used the isolated Outskirt project at 1280 × 720
+on the RTX 2060 SUPER. With empty writable application caches and the same
+88-program package beside the descriptor, the old Qt editor launched from an
+unrelated folder and compiled 88 HLSL programs. Its first Game frame arrived
+at 68.38 seconds. The updated editor found the project package, compiled zero
+programs under strict preparation, and reached the frame at 15.92 and 16.91
+seconds. The driver cache stayed in place. These were one baseline and two
+prepared launches.
+
+A separate two-run-per-build comparison used the previous partial project
+package from the project folder. The bounded parallel compilation of five
+independent world pixel programs reduced median world pipeline time from
+46.99 to 38.76 seconds and median first Game frame time from 64.88 to 56.62
+seconds. All 38 newly compiled HLSL files and all four frame 30 captures
+matched byte for byte or pixel for pixel, respectively. In a separate single
+pair, peak editor working set was 2548 MiB before and 2561 MiB after.
+
+The installed Windows `PhlosionShaderCook --verify <recipes> <package>` checks
+that the package covers the exact captured shader recipes and reports missing
+or invalid cache records. The previous Outskirt publication covered 50 of the
+88 programs required for this run. The refreshed test package covered all 88.
+The installed cooker reproduced the same bytecode and detected missing,
+truncated and mismatched files and altered recipe identities.
+
+Separate Qt input replays reached the trainer battle on D3D12 and Vulkan.
+The game plugin spent 4.78–4.79 seconds constructing the encounter and
+4.43–4.62 seconds prewarming it. Waiting for move effects took about two
+seconds during construction. The opening battle draw took 3.27–3.53 seconds
+within prewarm.
+
+The final 490-frame replay reached the trainer opening on both renderers.
+It requested one D3D12 program beyond the 88 captured during first Play.
+The extended 89-program pack reproduced the D3D12 opening capture pixel
+for pixel in strict mode with an empty writable shader cache and zero HLSL
+compiles during the replay.
 
 ## Legacy live viewport statistics
 
