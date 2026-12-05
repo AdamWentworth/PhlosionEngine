@@ -149,7 +149,7 @@ float LandscapeTerrain::gravelAt(glm::vec2 world) const {
 }
 
 bool LandscapeTerrain::dab(glm::vec2 world, const LandscapeBrush& brush, float flattenHeight) {
-    if (!heightAt(world) || !std::isfinite(brush.radius) || brush.radius < .25f || brush.radius > 64 ||
+    if ((!hasPaintMaterial && landscapePaintTool(brush.tool)) || !heightAt(world) || !std::isfinite(brush.radius) || brush.radius < .25f || brush.radius > 64 ||
         !std::isfinite(brush.strength) || brush.strength < .01f || brush.strength > 2 ||
         !std::isfinite(flattenHeight)) return false;
     const auto grid = (world - glm::vec2(origin.x, origin.z)) / spacing;

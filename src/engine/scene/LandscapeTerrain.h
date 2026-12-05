@@ -12,6 +12,10 @@ namespace engine::scene {
 
 enum class LandscapeTool { Raise, Lower, Smooth, Flatten, Sand, Gravel };
 
+constexpr bool landscapePaintTool(LandscapeTool tool) {
+    return tool == LandscapeTool::Sand || tool == LandscapeTool::Gravel;
+}
+
 struct LandscapeBrush {
     LandscapeTool tool = LandscapeTool::Raise;
     float radius = 3;
@@ -33,6 +37,7 @@ struct LandscapeTerrain {
     std::vector<float> heights;
     std::vector<std::uint8_t> gravel;
     LandscapeSurface surface;
+    bool hasPaintMaterial = false;
     bool operator==(const LandscapeTerrain&) const = default;
 
     static LandscapeTerrain make(int columns, int rows, glm::vec3 origin, float spacing,

@@ -56,9 +56,9 @@ std::shared_ptr<const GltfSceneAsset> makeAsset(std::string_view id) {
     auto& material = asset->materials.emplace_back();
     material.name = "Blockout";
     material.bindKey = asset->sourceIdentity + "/blockout";
-    material.baseColorFactor = {.77f, .81f, .86f, 1};
+    material.baseColorFactor = kBlockoutBaseColor;
     material.metallicFactor = 0;
-    material.roughnessFactor = .74f;
+    material.roughnessFactor = kBlockoutRoughness;
 
     auto& node = asset->nodes.emplace_back();
     node.name = std::string(id.substr(id.find('/') + 1));

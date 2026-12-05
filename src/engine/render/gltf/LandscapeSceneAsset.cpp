@@ -1,6 +1,7 @@
 #include "LandscapeSceneAsset.h"
 #include "GltfSceneAsset.h"
 #include "GltfSceneDrawPlan.h"
+#include "PrimitiveSceneAssets.h"
 #include "engine/scene/LandscapeTerrain.h"
 
 #include <algorithm>
@@ -55,12 +56,18 @@ std::shared_ptr<const GltfSceneAsset> makeLandscapeSceneAsset(const engine::scen
     asset->sourceIdentity = "phlosion-landscape/" + std::to_string(asset->generation);
 
     auto& material = asset->materials.emplace_back();
-    material.name = "Landscape Sand and Gravel";
     material.bindKey = asset->sourceIdentity + "/material";
-    material.hasBaseColorMap = true;
-    material.baseColor = paintMap(terrain, asset->sourceIdentity + "/color");
     material.metallicFactor = 0;
-    material.roughnessFactor = terrain.surface.roughness;
+    if (terrain.hasPaintMaterial) {
+        material.name = "Landscape Sand and Gravel";
+        material.hasBaseColorMap = true;
+        material.baseColor = paintMap(terrain, asset->sourceIdentity + "/color");
+        material.roughnessFactor = terrain.surface.roughness;
+    } else {
+        material.name = "Blockout";
+        material.baseColorFactor = kBlockoutBaseColor;
+        material.roughnessFactor = kBlockoutRoughness;
+    }
 
     auto& node = asset->nodes.emplace_back();
     node.name = "Landscape";
@@ -102,7 +109,7 @@ std::shared_ptr<const GltfSceneAsset> makeLandscapeSceneAsset(const engine::scen
     mesh.boundsValid = true;
     mesh.triangleCount = mesh.indices.size() / 3;
     asset->stats = {.nodeCount=1, .primitiveCount=1, .vertexCount=mesh.vertices.size(),
-        .indexCount=mesh.indices.size(), .materialCount=1, .textureCount=1};
+        .indexCount=mesh.indices.size(), .materialCount=1, .textureCount=terrain.hasPaintMaterial ? 1u : 0u};
 
     std::string error;
     if (!detail::publishGltfSceneDrawPlan(*asset, &error)) throw std::runtime_error(error);

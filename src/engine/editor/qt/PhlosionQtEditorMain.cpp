@@ -307,6 +307,7 @@ public:
         if (const auto landscape = library_.function<EditorLandscapeToolsFn>(kEditorLandscapeToolsSymbol)) {
             landscapeTools = landscape();
         }
+        landscapeMaterialName = library_.function<EditorLandscapeMaterialNameFn>(kEditorLandscapeMaterialNameSymbol);
         sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
@@ -489,6 +490,7 @@ public:
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     const EditorLandscapeTools* landscapeTools = nullptr;
+    EditorLandscapeMaterialNameFn landscapeMaterialName = nullptr;
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
@@ -3389,7 +3391,10 @@ private:
         if (landscapePanel_) {
             const auto info = project_.landscapeTools->describe(&runtime_);
             if (editorModes_) editorModes_->setAvailable(qt::EditorMode::Landscape, info.available);
-            landscapePanel_->refresh(info, editing && currentMode() == qt::EditorMode::Landscape);
+            std::optional<QString> material;
+            if (project_.landscapeMaterialName)
+                material = QString::fromUtf8(project_.landscapeMaterialName(&runtime_));
+            landscapePanel_->refresh(info, editing && currentMode() == qt::EditorMode::Landscape, material);
         }
         if (foliagePanel_) {
             const auto info = project_.foliageTools->describe(&runtime_);

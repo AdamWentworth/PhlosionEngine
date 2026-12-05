@@ -25,7 +25,7 @@ std::optional<LandscapeHeightmap> loadLandscapeHeightmap(const QString& path, fl
 class LandscapePanel final : public QWidget {
 public:
     explicit LandscapePanel(QWidget* parent);
-    void refresh(const EditorLandscapeInfo&, bool sceneEditing);
+    void refresh(const EditorLandscapeInfo&, bool sceneEditing, std::optional<QString> material = {});
     std::optional<scene::LandscapeBrush> brush() const;
 
     std::function<void(const EditorLandscapeCreate&)> onCreate;
@@ -37,10 +37,12 @@ private:
     void refreshControls();
 
     EditorLandscapeInfo info_;
+    std::optional<QString> material_;
     bool editing_ = false;
     bool defaultsSet_ = false;
     QTabWidget* tabs_ = nullptr;
     QLabel* status_ = nullptr;
+    QLabel* materialLabel_ = nullptr;
     QWidget* newTerrain_ = nullptr;
     QWidget* brushSettings_ = nullptr;
     QPushButton *remove_ = nullptr, *frame_ = nullptr;

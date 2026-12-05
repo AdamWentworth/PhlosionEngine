@@ -84,6 +84,9 @@ LandscapePanel::LandscapePanel(QWidget* parent) : QWidget(parent) {
     auto* import = new QPushButton(QStringLiteral("Import Heightmap…"), newTerrain_);
     import->setObjectName(QStringLiteral("ImportLandscape"));
     fields->addRow(import);
+    materialLabel_ = new QLabel(manage);
+    materialLabel_->setObjectName(QStringLiteral("LandscapeMaterial"));
+    manageLayout->addWidget(materialLabel_);
     manageLayout->addWidget(newTerrain_);
     frame_ = new QPushButton(QStringLiteral("Frame Landscape"), manage);
     remove_ = new QPushButton(QStringLiteral("Remove Landscape"), manage);
@@ -195,11 +198,12 @@ void LandscapePanel::importHeightmap() {
     onCreate(params);
 }
 
-void LandscapePanel::refresh(const EditorLandscapeInfo& info, bool sceneEditing) {
+void LandscapePanel::refresh(const EditorLandscapeInfo& info, bool sceneEditing, std::optional<QString> material) {
     const bool changed = info_.available != info.available || info_.exists != info.exists ||
         info_.columns != info.columns || info_.rows != info.rows || info_.spacing != info.spacing ||
-        !std::ranges::equal(info_.origin, info.origin) || editing_ != sceneEditing;
+        !std::ranges::equal(info_.origin, info.origin) || editing_ != sceneEditing || material_ != material;
     info_ = info;
+    material_ = std::move(material);
     editing_ = sceneEditing;
     if (!defaultsSet_ && info.available && !info.exists && info.columns >= 2 && info.rows >= 2) {
         columns_->setValue(info.columns);
@@ -215,7 +219,13 @@ void LandscapePanel::refreshControls() {
     const bool enabled = editing_ && info_.available;
     tabs_->setEnabled(enabled);
     sculpt_->setEnabled(info_.exists);
-    paint_->setEnabled(info_.exists);
+    const bool canPaint = !material_ || !material_->isEmpty();
+    paint_->setEnabled(info_.exists && canPaint);
+    materialLabel_->setVisible(material_.has_value());
+    if (material_) {
+        materialLabel_->setText(QStringLiteral("Material: %1")
+            .arg(material_->isEmpty() ? QStringLiteral("None") : *material_));
+    }
     for (auto* button : openManage_) button->setVisible(enabled && !info_.exists);
     newTerrain_->setVisible(!info_.exists);
     frame_->setVisible(info_.exists);
@@ -225,6 +235,8 @@ void LandscapePanel::refreshControls() {
     if (!editing_) status_->setText(QStringLiteral("Return to Scene to edit the landscape."));
     else if (!info_.available) status_->setText(QStringLiteral("This scene has no landscape workspace."));
     else if (!info_.exists) status_->setText(QStringLiteral("Create or import a Landscape in Manage to use Sculpt and Paint."));
+    else if (tabs_->currentIndex() == 2 && !canPaint)
+        status_->setText(QStringLiteral("Choose a paint material in the selected Landscape's Inspector."));
     else if (!tool) status_->setText(QStringLiteral("%1 × %2 samples at %3 m spacing")
         .arg(info_.columns).arg(info_.rows).arg(info_.spacing) + QStringLiteral("\nOrigin X %1, Y %2, Z %3 m")
         .arg(info_.origin[0]).arg(info_.origin[1]).arg(info_.origin[2]));
@@ -235,6 +247,7 @@ void LandscapePanel::refreshControls() {
 
 std::optional<scene::LandscapeBrush> LandscapePanel::brush() const {
     if (!editing_ || !info_.available || !info_.exists || tabs_->currentIndex() == 0) return {};
+    if (tabs_->currentIndex() == 2 && material_ && material_->isEmpty()) return {};
     const auto* selected = tabs_->currentIndex() == 1 ? sculpt_ : paint_;
     return scene::LandscapeBrush{static_cast<scene::LandscapeTool>(selected->currentData().toInt()),
         static_cast<float>(radius_->value()), static_cast<float>(strength_->value())};

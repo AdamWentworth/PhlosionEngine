@@ -44,6 +44,10 @@ struct EditorLandscapeTools {
 inline constexpr char kEditorLandscapeToolsSymbol[] = "phlosionEditorLandscapeToolsV1";
 using EditorLandscapeToolsFn = const EditorLandscapeTools* (*)();
 
+// Optional. A null result means the Landscape has no assigned paint material.
+inline constexpr char kEditorLandscapeMaterialNameSymbol[] = "phlosionEditorLandscapeMaterialNameV1";
+using EditorLandscapeMaterialNameFn = const char* (*)(const IEditorProjectRuntime*);
+
 struct EditorLandscapePlanStroke {
     scene::LandscapeBrush brush;
     std::span<const glm::vec2> points;
