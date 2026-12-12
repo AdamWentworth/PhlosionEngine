@@ -14,7 +14,12 @@ void validate(const WorldWindSettings& s){
 }
 double wrap(double a){return std::remainder(a,2*std::numbers::pi);}
 }
-WorldWindController::WorldWindController(WorldWindSettings s){reset(s);}
+WorldWindController::WorldWindController(WorldWindSettings s, double gustPeriodSeconds)
+    : gustPeriodSeconds_(gustPeriodSeconds) {
+    if (!std::isfinite(gustPeriodSeconds_) || gustPeriodSeconds_ < 2. || gustPeriodSeconds_ > 120.)
+        throw std::invalid_argument("Invalid wind gust period");
+    reset(s);
+}
 void WorldWindController::reset(WorldWindSettings s){
     validate(s);const auto generation=integrated_.generation+1;from_=to_=s;integrated_={};integrated_.generation=generation;remainder_=transitionBegin_=transitionEnd_=0;fixed_=false;refresh();
 }
@@ -43,9 +48,10 @@ WorldWindController::Flow WorldWindController::evaluate(double seconds) const {
     const double speed=from_.speed+(to_.speed-from_.speed)*t;
     const double strength=std::clamp(speed/20.,0.,1.);
     const double amount=from_.gustStrength+(to_.gustStrength-from_.gustStrength)*t;
-    const auto epoch=static_cast<std::uint32_t>(std::fmod(std::floor(seconds/32.),4294967296.));
+    const double gustClock=seconds*(32./gustPeriodSeconds_);
+    const auto epoch=static_cast<std::uint32_t>(std::fmod(std::floor(gustClock/32.),4294967296.));
     const auto seed=to_.seed+epoch*0x9e3779b9u;
-    const double local=std::fmod(seconds,32.)-(2+hash(seed)*9);
+    const double local=std::fmod(gustClock,32.)-(2+hash(seed)*9);
     const double rise=2+hash(seed+1)*2,hold=1+hash(seed+2)*3,fall=4+hash(seed+3)*4;
     double gust=local<rise?smooth(local/rise):1-smooth((local-rise-hold)/fall);
     gust*=amount*(.5+.5*hash(seed+4));
@@ -95,7 +101,7 @@ void WorldWindController::advance(double seconds){
     // Invalidate phase history explicitly, then simulate the bounded remainder.
     if(seconds>3600||integrated_.seconds>1.e9){
         const auto generation=integrated_.generation+1;const auto settings=to_;
-        reset(settings);integrated_.generation=generation;seconds=std::fmod(seconds,32.);
+        reset(settings);integrated_.generation=generation;seconds=std::fmod(seconds,gustPeriodSeconds_);
     }
     double remaining=seconds+remainder_;remainder_=0;
     const auto steps=static_cast<unsigned>(std::floor((remaining+1.e-10)/tick));

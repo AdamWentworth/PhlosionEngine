@@ -19,7 +19,7 @@ struct WorldWindSnapshot {
 // Game simulation owns this value. Rendering consumes immutable snapshots.
 class WorldWindController {
 public:
-    explicit WorldWindController(WorldWindSettings settings={});
+    explicit WorldWindController(WorldWindSettings settings={}, double gustPeriodSeconds=32.);
     void reset(WorldWindSettings settings={});
     // The seed identifies the simulation; reseeding is an explicit reset.
     void transition(WorldWindSettings settings,double seconds);
@@ -36,7 +36,7 @@ private:
     WorldWindSettings from_{},to_{};
     WorldWindSnapshot integrated_{};
     std::array<float,2> fixedVelocity_{};
-    double remainder_=0,transitionBegin_=0,transitionEnd_=0;
+    double gustPeriodSeconds_, remainder_=0,transitionBegin_=0,transitionEnd_=0;
     bool fixed_=false;
 };
 }

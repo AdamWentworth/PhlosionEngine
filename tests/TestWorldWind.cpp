@@ -24,6 +24,19 @@ int main()try{
     WorldWindController gust;float peak=0;double maxDelta=0;auto prior=gust.snapshot();
     for(unsigned i=0;i<120*120;++i){gust.advance(1./120);const auto next=gust.snapshot();peak=std::max(peak,next.gust);maxDelta=std::max<double>(maxDelta,std::hypot(next.velocity[0]-prior.velocity[0],next.velocity[1]-prior.velocity[1]));prior=next;}
     check(peak>.1f&&maxDelta<.1,"Gust absent or discontinuous");
+    WorldWindSettings exposed;
+    exposed.speed=12.f;exposed.gustStrength=.46f;
+    WorldWindController shortGusts(exposed,11.);
+    auto shortGustsSplit=shortGusts;
+    shortGusts.advance(2.15);
+    for (int i=0;i<258;++i) shortGustsSplit.advance(1./120.);
+    check(shortGusts.snapshot().gust>.3f,"Short wind profile failed to crest early");
+    check(std::abs(shortGusts.snapshot().travel[0]-shortGustsSplit.snapshot().travel[0])<1e-7,
+        "Short gusts changed with update cadence");
+    bool invalidPeriod=false;
+    try { WorldWindController invalid(exposed,0.); }
+    catch (const std::invalid_argument&) { invalidPeriod=true; }
+    check(invalidPeriod,"Invalid wind gust interval accepted");
     WorldWindController fractional;fractional.advance(7.003);
     const auto beforeTransition=fractional.snapshot();auto changing=WorldWindSettings{};
     changing.speed=15;changing.angle=2;fractional.transition(changing,3);
