@@ -205,11 +205,12 @@ for a subsequent edit.
 A plan has `schema`, `project_id`, `scene_id`, `expected_revision` and
 `strokes`. An optional `create` object specifies `columns`, `rows`,
 `origin` (X, Y, Z in metres) and `spacing`. It creates a flat grid in a
-scene without a patch. New terrain uses a neutral preview, and paint strokes
-require a material assigned through the project editor. Each stroke specifies
-`tool` (raise, lower, smooth,
-flatten, sand or gravel), `radius`, `strength` and an array of world
-X/Z `points`. Flatten samples the first point's height, just as the
+scene without a patch. New terrain uses a neutral preview. Projects exposing
+Landscape recipe plans can assign a `material_recipe` in the same transaction.
+Each stroke specifies `tool`, `radius`, `strength` and an array of world X/Z
+`points`. In addition to sculpting and legacy paint tools, project materials
+support `paint-base` and numbered `paint-layer-N`, `erase-layer-N`, and
+`smooth-layer-N` brushes. The scene revision guards the target order. Flatten samples the first point's height, just as the
 viewport does. A failed stroke rejects the entire plan. The resulting
 height and paint samples open in the usual Sculpt and Paint tools.
 
@@ -336,3 +337,9 @@ cmake -S D:\Projects\MyGame `
   -DPHLOSION_ENGINE_SOURCE_DIR:PATH= `
   -DPHLOSION_VFX_SOURCE_DIR:PATH=
 ```
+
+### Reusing Landscape palettes
+
+Landscape Paint can build a custom material from an unassigned base and optional target layers. Import Surface accepts an albedo image and optional normal, roughness, and microblend maps. Assign imported surfaces to targets, then set their ordering, tint, scale, and blend. Save as Landscape Material makes a project-local recipe. Export Palette packages the assigned surface maps and their complete mips in a portable `.phlandscape` file. Import Palette installs it in the destination project's material library for explicit assignment. Geometry and painted coverage belong to the level. A newly assigned palette starts without any of the exported level's strokes.
+
+Projects expose these operations through `phlosionEditorLandscapePaintToolsV2`. The Qt editor and `PhlosionSceneEdit --import-landscape-palette=<path> --write` / `--export-landscape-palette=<path> --write` use that same extension. A Landscape plan references the imported content ID as `material_recipe` and uses the normal brush tools for coverage. Only redistribute palettes containing maps you can share.

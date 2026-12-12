@@ -172,6 +172,36 @@ int main(int argc,char** argv)try{
     }
     check(scopes.requestWorldResourceScopeRelease(owner),"Final layered retirement");r.beginFrame(0,0,0,1);r.endFrame();
     check(scopes.getWorldResourceStats().liveScopes==0,"Layered scope leaked");
+
+    // A new brush snapshot gets its own mask and parameter buffer while the
+    // previously prepared surface image table stays alive across snapshot retirement.
+    auto brush=materialSet(false);
+    brush->textures.resize(9);
+    brush->materials.resize(2);
+    brush->sharedTextureCount=8;
+    auto strokeOwner=scopes.createWorldResourceScope(1u<<20);
+    check(scopes.bindWorldResourceAssetGroup(strokeOwner,1234,1u<<20),"Brush asset group");
+    check(scopes.beginWorldResourceScope(strokeOwner),"Brush owner");
+    layered.bindWorldLayeredMaterials(strokeOwner,brush);
+    check(scopes.endWorldResourceScope(),"Brush owner exit");
+    const auto initial=scopes.getWorldResourceStats().allocated.textures;
+    auto edit=std::make_shared<WorldLayerMaterialSet>(*brush);
+    edit->identity="layered-brush-update";
+    for(auto& material:edit->materials) material.masks.atlas[0]=32;
+    edit->textures.back().mips.front().rgba[0]=32;
+    const auto updatedOwner=scopes.createWorldResourceScope(1u<<20);
+    check(scopes.bindWorldResourceAssetGroup(updatedOwner,1234,1u<<20),"Reuse brush asset group");
+    check(scopes.requestWorldResourceScopeRelease(strokeOwner),"Retire old brush");
+    r.beginFrame(0,0,0,1);r.endFrame();
+    check(scopes.beginWorldResourceScope(updatedOwner),"Updated brush owner");
+    layered.bindWorldLayeredMaterials(updatedOwner,edit);
+    check(scopes.endWorldResourceScope(),"Updated brush exit");
+    const auto uploads=scopes.getWorldResourceStats().allocated.textures-initial;
+    check(uploads==1,"Painting a mask reuploaded immutable terrain images");
+    report["brush_update_texture_uploads"]=uploads;
+    check(scopes.requestWorldResourceScopeRelease(updatedOwner),"Retire updated brush");
+    r.beginFrame(0,0,0,1);r.endFrame();
+    check(scopes.getWorldResourceStats().liveScopes==0,"Brush asset group leaked");
     layered.bindWorldLayeredMaterials(0,nullptr);
     renderer->shutdown();renderer.reset();std::ofstream(output)<<report.dump(2)<<'\n';
     std::cout<<"PASS native layered colour, sparse high/low masks, priority, terrain specular, fallback, reuse and retirement "<<api<<'\n';return 0;

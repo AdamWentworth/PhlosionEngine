@@ -812,13 +812,14 @@ D3D12RenderBackend::SpriteTexture* D3D12RenderBackend::ensureWorldTextureRaw(con
                                                                               int wrapT,
                                                                               bool srgb,
                                                                               const WorldTextureMipLevel* authoredMipLevels,
-                                                                              std::uint32_t authoredMipLevelCount, bool materialImage) {
+                                                                              std::uint32_t authoredMipLevelCount, bool materialImage, bool shareAsset) {
 #if defined(_WIN32)
     if(auto* weather=findWorldRainTexture(key))return weather;
     if (!key || key[0] == '\0' || !rgba || width <= 0 || height <= 0) {
         return nullptr;
     }
-    engine::render::WorldResourceScopeState::AssetResources assets(worldScopes_);
+    std::optional<engine::render::WorldResourceScopeState::AssetResources> assets;
+    if (shareAsset) assets.emplace(worldScopes_);
     engine::render::WorldResourceScopeState::AllocationAttempt attempt(worldScopes_);
     if (!worldScopes_.admitted()) return nullptr;
     if (!device_ || !commandQueue_ || !fence_ || !srvHeap_) return nullptr;

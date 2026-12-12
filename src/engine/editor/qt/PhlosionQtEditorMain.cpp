@@ -308,6 +308,16 @@ public:
             landscapeTools = landscape();
         }
         landscapeMaterialName = library_.function<EditorLandscapeMaterialNameFn>(kEditorLandscapeMaterialNameSymbol);
+        landscapeProjectMaterials = library_.function<EditorLandscapeProjectMaterialsFn>(kEditorLandscapeProjectMaterialsSymbol);
+        landscapeMaterialStack = library_.function<EditorLandscapeMaterialStackFn>(kEditorLandscapeMaterialStackSymbol);
+        const auto palettes = library_.function<EditorLandscapePaintToolsFn>(kEditorLandscapePaletteToolsSymbol);
+        if (const auto paint = palettes ? palettes : library_.function<EditorLandscapePaintToolsFn>(kEditorLandscapePaintToolsSymbol)) {
+            const auto* tools = paint();
+            if (tools && tools->describe && tools->apply) {
+                landscapePaintTools = tools;
+                landscapePalettes = palettes != nullptr;
+            }
+        }
         sceneParent_ = library_.function<EditorSceneParentFn>(kEditorSceneParentSymbol);
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
@@ -491,6 +501,10 @@ public:
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     const EditorLandscapeTools* landscapeTools = nullptr;
     EditorLandscapeMaterialNameFn landscapeMaterialName = nullptr;
+    EditorLandscapeProjectMaterialsFn landscapeProjectMaterials = nullptr;
+    EditorLandscapeMaterialStackFn landscapeMaterialStack = nullptr;
+    const EditorLandscapePaintTools* landscapePaintTools = nullptr;
+    bool landscapePalettes = false;
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
@@ -1265,6 +1279,7 @@ public:
         if (landscapePanel_) {
             landscapePanel_->onCreate = {};
             landscapePanel_->onRemove = {};
+            landscapePanel_->onPaintEdit = {};
             landscapePanel_->onFrame = {};
             landscapePanel_->onModeChanged = {};
         }
@@ -1299,7 +1314,7 @@ public:
             frameSelection();
         });
         auto* deleteKey = new QShortcut(QKeySequence(Qt::Key_Delete), &tree);
-        deleteKey->setContext(Qt::WidgetShortcut);
+        deleteKey->setContext(Qt::WidgetWithChildrenShortcut);
         connect(deleteKey, &QShortcut::activated, this, [this] {
             if (remove_ && remove_->isEnabled()) {
                 remove_->trigger();
@@ -1317,8 +1332,24 @@ public:
             auto* frame = menu.addAction(QStringLiteral("Frame Selection"));
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
-            if (browseSource_ && browseSource_->isEnabled()) menu.addAction(browseSource_);
             const auto object = selectedObject();
+            if (editingScene() && singleSelectedId() && (object.capabilities & EditorProjectLayoutReparent)) {
+                const QByteArray id(singleSelectedId());
+                const auto current = QString::fromUtf8(object.categoryPath);
+                menu.addAction(QStringLiteral("Move to Folder…"), this, [this, id, current] {
+                    bool accepted = false;
+                    const auto path = QInputDialog::getText(workspace_, QStringLiteral("Move to Folder"),
+                        QStringLiteral("Folder path"), QLineEdit::Normal, current, &accepted);
+                    if (accepted) reparentObject(id, path);
+                });
+                if (!current.isEmpty()) {
+                    menu.addAction(QStringLiteral("Move to Scene Root"), this, [this, id] {
+                        reparentObject(id, {});
+                    });
+                }
+            }
+            if (remove_) menu.addAction(remove_);
+            if (browseSource_ && browseSource_->isEnabled()) menu.addAction(browseSource_);
             if (editingScene() && assets_ && object.prefabAssetId && qt::canInspectAssetParts(*assets_, object.prefabAssetId)) {
                 const std::string id = object.prefabAssetId;
                 menu.addAction(QStringLiteral("Inspect Source Asset Parts"), this, [this, id] {
@@ -1504,6 +1535,25 @@ public:
             } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
             refreshBrushPanels();
         };
+        if (project_.landscapePaintTools) {
+            panel.onPaintEdit = [this](const EditorLandscapePaintEdit& edit) {
+                if (!editingScene()) return;
+                cancelBrushStroke();
+                std::string error;
+                using Operation=EditorLandscapePaintOperation;
+                const bool asset=edit.operation==Operation::SaveRecipe || edit.operation==Operation::ImportPalette ||
+                    edit.operation==Operation::ExportPalette || edit.operation==Operation::ImportSurface;
+                const bool saved=project_.landscapePaintTools->apply(&runtime_,edit,&error);
+                if (saved) {
+                    if (!asset) sceneSaved(true);
+                    const auto message=edit.operation==Operation::ExportPalette ? QStringLiteral("Landscape palette exported.") :
+                        asset ? QStringLiteral("Landscape material saved to the project.") :
+                        QStringLiteral("Landscape paint settings saved.");
+                    showMessage(message,4000);
+                } else if (!error.empty()) showMessage(QString::fromStdString(error), 8000);
+                refreshPlacementControls();
+            };
+        }
         panel.onFrame = [this] { frameLandscape(); };
         panel.onModeChanged = [this] { cancelBrushStroke(); };
         connect(&dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
@@ -3394,6 +3444,11 @@ private:
             std::optional<QString> material;
             if (project_.landscapeMaterialName)
                 material = QString::fromUtf8(project_.landscapeMaterialName(&runtime_));
+            if (project_.landscapePaintTools)
+                landscapePanel_->refreshPaint(project_.landscapePaintTools->describe(&runtime_),
+                    project_.landscapeProjectMaterials ? project_.landscapeProjectMaterials(&runtime_) : EditorLandscapeProjectMaterials{},
+                    project_.landscapeMaterialStack ? project_.landscapeMaterialStack(&runtime_) : EditorLandscapeMaterialStack{},
+                    project_.landscapePalettes);
             landscapePanel_->refresh(info, editing && currentMode() == qt::EditorMode::Landscape, material);
         }
         if (foliagePanel_) {
@@ -3429,7 +3484,7 @@ private:
             if (auto brush = foliagePanel_->brush(modifiers.testFlag(Qt::ShiftModifier))) return std::move(*brush);
         }
         if (currentMode() == qt::EditorMode::Landscape && landscapeVisible_ && landscapePanel_) {
-            if (const auto brush = landscapePanel_->brush()) return *brush;
+            if (const auto brush = landscapePanel_->brush(modifiers.testFlag(Qt::ShiftModifier))) return *brush;
         }
         return {};
     }

@@ -1,11 +1,121 @@
 ﻿#include "engine/render/WorldLayeredMaterial.h"
+#include "engine/render/LandscapePalette.h"
+#include "engine/render/WorldLayerMaterialPackage.h"
+#include <chrono>
+#include <cstring>
+#include <fstream>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 using namespace engine::render;
-namespace {void require(bool x,const char* message){if(!x)throw std::runtime_error(message);}}
-int main()try {
+namespace {
+void require(bool x,const char* message){if(!x)throw std::runtime_error(message);}
+
+std::size_t compareSurfaces(const WorldLayerMaterialSet& expected,const WorldLayerMaterialSet& actual) {
+    const auto& a=expected.materials.front();
+    const auto& b=actual.materials.front();
+    require(a.tiling==b.tiling && a.normalStrength==b.normalStrength && a.normalGradient==b.normalGradient &&
+        a.microGradient==b.microGradient && a.terrainDistanceFade==b.terrainDistanceFade,"Palette terrain profile changed");
+    require(a.layers.size()==b.layers.size(),"Palette surface layer count changed");
+    for (std::size_t i=0;i<a.layers.size();++i)
+        require(std::memcmp(&a.layers[i],&b.layers[i],sizeof(WorldLayerRecord))==0,"Palette shader inputs changed");
+    require(expected.textures.size()==actual.textures.size(),"Palette surface texture count changed");
+    std::size_t bytes=0;
+    for (std::size_t i=0;i<expected.textures.size();++i) {
+        const auto& x=expected.textures[i];
+        const auto& y=actual.textures[i];
+        require(x.srgb==y.srgb && x.levels().size()==y.levels().size(),"Palette image format changed");
+        for (std::size_t mip=0;mip<x.levels().size();++mip) {
+            const auto& p=x.levels()[mip];
+            const auto& q=y.levels()[mip];
+            require(p.width==q.width && p.height==q.height && p.rgba==q.rgba,"Palette image pixels changed");
+            bytes+=p.rgba.size();
+        }
+    }
+    return bytes;
+}
+
+void portablePalette() {
+    using namespace engine::scene;
+    const auto root=std::filesystem::temp_directory_path()/
+        ("phlosion-palette-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup(){std::error_code error;std::filesystem::remove_all(root,error);}
+    } cleanup{root};
+    require(std::filesystem::create_directory(root),"Create palette test workspace");
+    const auto first=root/"project-a/config/landscape-materials";
+    const auto second=root/"project-b/config/landscape-materials";
+    const std::array<std::uint8_t,16> rock{180,108,40,255,20,70,80,255,120,152,80,255,85,95,235,255};
+    const std::array<std::uint8_t,4> dirt{112,79,30,255}, micro{144,110,244,255};
+    const auto rockSource=makeLandscapeSurface("Handmade rock",{{{2,2,rock},{},{},{1,1,micro}}});
+    const auto dirtSource=makeLandscapeSurface("Handmade dirt",{{{1,1,dirt},{},{},{}}});
+    auto terrain=LandscapeTerrain::make(17,17,{},1);
+    terrain.hasPaintMaterial=true;
+    terrain.projectPaint=LandscapeProjectPaint::make(17,17);
+    auto& paint=*terrain.projectPaint;
+    const auto defineSurface=[&](std::string_view name,const auto& source) {
+        auto single=LandscapeProjectPaint::make(17,17);
+        single.layers.front().name=name;
+        return "palette/"+saveLandscapePalette(root/"surface-library",name,single,std::span{&source,1})+"/0";
+    };
+    paint.layers.front().name="Handmade dirt";
+    paint.layers.front().material=defineSurface("Handmade dirt",dirtSource);
+    paint.layers.push_back({.id="rock",.name="Handmade rock",.material=defineSurface("Handmade rock",rockSource),
+        .blend=LandscapeBlend::Height,
+        .overlay=true,.scale=2.f,.tint={240,245,250},.weights=std::vector<std::uint8_t>(17*17)});
+    constexpr auto tool=LandscapeTool::ProjectPaint;
+    require(terrain.dab({8,8},{landscapeTargetTool(tool,1),3.f,1.f},0),"Initial brush coverage");
+    const std::array sources{dirtSource,rockSource};
+    const auto id=saveLandscapePalette(first,"Handmade terrain",paint,sources);
+    const auto file=first/(id+std::string(kLandscapePaletteExtension));
+    const auto imported=importLandscapePalette(file,second);
+    require(imported.id==id && !std::filesystem::exists(first/"station.json"),"Independent palette transfer");
+    require(importLandscapePalette(file,second).id==id,"Repeat palette import must be stable");
+    require(std::filesystem::remove(file),"Remove original palette for portability proof");
+    const auto reopened=readLandscapePalette(second/file.filename());
+    const auto& layer=reopened.paint.layers.at(1);
+    require(layer.id=="rock" && layer.name=="Handmade rock" && layer.overlay && layer.scale==2.f &&
+        layer.tint==std::array<int,3>{240,245,250} && layer.blend==LandscapeBlend::Height &&
+        landscapePaletteId(layer.material)==id && landscapePaletteLayer(layer.material)==1, "Palette layer settings changed");
+    require(reopened.paint.coverage(1,{.5f,.5f})==0.f && paint.coverage(1,{.5f,.5f})>0.f,
+        "A reusable palette must exclude its source level's coverage");
+    require(compareSurfaces(assembleLandscapeSurfaces(sources),*reopened.surfaces)>0,"Embedded maps");
+    auto refined=terrain;
+    refined.projectPaint=reopened.paint;
+    require(refined.dab({8,8},{landscapeTargetTool(tool,1),3.f,.5f},0),"Plan brush on imported palette");
+    const auto before=refined.projectPaint->coverage(1,{.5f,.5f});
+    require(refined.dab({8,8},{landscapeTargetTool(tool,1),2.f,.4f},0) &&
+        refined.projectPaint->coverage(1,{.5f,.5f})>before,"Later brush refinement");
+    std::ofstream damaged(root/"corrupt.phlandscape",std::ios::binary);
+    damaged<<"broken";
+    damaged.close();
+    bool failed=false;
+    try{(void)importLandscapePalette(root/"corrupt.phlandscape",second);}
+    catch(const std::invalid_argument&){failed=true;}
+    require(failed && std::distance(std::filesystem::directory_iterator(second),
+        std::filesystem::directory_iterator())==1,"Invalid palette must not change destination library");
+}
+}
+
+int main(int argc,char** argv)try {
+    if (argc==3) {
+        std::shared_ptr<const WorldLayerMaterialPackage> original;
+        std::string error;
+        if (!loadWorldLayerMaterialPackage(argv[1],original,&error)) throw std::runtime_error(error);
+        const auto index=original->bindings.at("Ground | ochre hardpan sand and gravel")-1;
+        const auto palette=readLandscapePalette(argv[2]);
+        require(palette.paint.layers.size()==8,"Approved Outskirt palette has eight layers");
+        std::vector<LandscapeSurfaceSource> sources;
+        for (std::size_t i=0;i<palette.paint.layers.size();++i) sources.push_back({original->materials,index,i});
+        const auto expected=assembleLandscapeSurfaces(sources);
+        const auto bytes=compareSurfaces(expected,*palette.surfaces);
+        std::cout<<"PASS approved Outskirt palette: 8 matching layers, "<<expected.textures.size()
+            <<" matching textures, "<<bytes<<" matching mip bytes\n";
+        return 0;
+    }
+    portablePalette();
     std::vector<WorldLayerRecord> layers(32);std::uint32_t bits=123;std::string error;
     require(validateWorldLayerSetup(layers,1,bits,&error)&&bits==~0u,"All 32 layer bits");
     layers[31].tintOpacity[3]=0;

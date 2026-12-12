@@ -558,6 +558,7 @@ add_library(engine_render STATIC
     src/engine/render/WorldMaterialProfile.cpp
     src/engine/render/WorldLayeredMaterial.cpp
     src/engine/render/WorldLayerMaterialPackage.cpp
+    src/engine/render/LandscapePalette.cpp
     src/engine/render/WorldLayeredSampling.cpp
     src/engine/render/NeutralPmrem.cpp
     src/engine/render/gltf/ModelFastGltfLoader.cpp

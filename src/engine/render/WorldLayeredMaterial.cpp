@@ -112,26 +112,29 @@ WorldLayerPackedSet packWorldLayerMaterialSet(const WorldLayerMaterialSet& set) 
     constexpr std::uint64_t textureBudget=256ull<<20;
     constexpr std::size_t wordBudget=(16u<<20)/sizeof(std::uint32_t);
     if(set.identity.empty()||set.materials.empty()||set.materials.size()>256||
-       set.textures.empty()||set.textures.size()>kWorldLayerTextureLimit)
+       set.textures.empty()||set.textures.size()>kWorldLayerTextureLimit||set.sharedTextureCount>set.textures.size())
         throw std::invalid_argument("Layered set identity or table budget");
     WorldLayerPackedSet out;
     std::unordered_set<std::string> identities;
-    for(const auto& t:set.textures) {
-        if(t.identity.empty()||!identities.insert(t.identity).second||t.mips.empty()||t.mips.size()>15)
+    for(std::size_t index=0;index<set.textures.size();++index) {
+        const auto& t=set.textures[index];
+        const auto levels=t.levels();
+        if(t.identity.empty()||!identities.insert(t.identity).second||levels.empty()||levels.size()>15)
             throw std::invalid_argument("Layered texture identity or mip count");
-        auto width=t.mips.front().width,height=t.mips.front().height;
+        auto width=levels.front().width,height=levels.front().height;
         if(!width||!height||width>16384||height>16384)
             throw std::invalid_argument("Layered texture dimensions");
-        for(std::size_t i=0;i<t.mips.size();++i) {
-            const auto& mip=t.mips[i];
+        for(std::size_t i=0;i<levels.size();++i) {
+            const auto& mip=levels[i];
             if(mip.width!=width||mip.height!=height||mip.rgba.size()!=std::uint64_t(width)*height*4)
                 throw std::invalid_argument("Layered texture mip payload");
             out.textureBytes+=mip.rgba.size();
+            if(index<set.sharedTextureCount)out.sharedTextureBytes+=mip.rgba.size();
             if(out.textureBytes>textureBudget)throw std::invalid_argument("Layered texture memory budget");
-            if(width==1&&height==1&&i+1!=t.mips.size())throw std::invalid_argument("Redundant layered texture mip");
+            if(width==1&&height==1&&i+1!=levels.size())throw std::invalid_argument("Redundant layered texture mip");
             width=std::max(1u,width/2);height=std::max(1u,height/2);
         }
-        if(t.mips.back().width!=1||t.mips.back().height!=1)
+        if(levels.back().width!=1||levels.back().height!=1)
             throw std::invalid_argument("Incomplete layered texture mip chain");
     }
     out.words.resize(4+set.materials.size()*32);
@@ -169,7 +172,9 @@ WorldLayerPackedSet packWorldLayerMaterialSet(const WorldLayerMaterialSet& set) 
             for(float x:*row)if(!std::isfinite(x))throw std::invalid_argument("Layered global normal coordinates");
         texture(m.maskTexture,false);
         texture(m.macroColor,true,true);texture(m.globalNormal,false,true);texture(m.tilingMap,false,true);
-        const auto& atlas=set.textures[m.maskTexture].mips.front();
+        if(m.maskTexture<set.sharedTextureCount)
+            throw std::invalid_argument("Layered mask cannot use a shared surface texture slot");
+        const auto& atlas=set.textures[m.maskTexture].levels().front();
         if(atlas.width!=m.masks.atlasExtent[0]||atlas.height!=m.masks.atlasExtent[1])
             throw std::invalid_argument("Layered mask texture extent");
         for(std::size_t i=0;i<m.masks.atlas.size();++i)

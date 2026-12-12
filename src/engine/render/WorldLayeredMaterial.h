@@ -65,6 +65,11 @@ struct WorldLayerTexture {
     std::string identity;
     bool srgb=false;
     std::vector<WorldLayerTextureMip> mips;
+    std::shared_ptr<const WorldLayerTexture> source;
+
+    std::span<const WorldLayerTextureMip> levels() const {
+        return source ? source->levels() : std::span<const WorldLayerTextureMip>(mips);
+    }
 };
 struct WorldLayerMaterial {
     std::vector<WorldLayerRecord> layers;
@@ -87,12 +92,14 @@ struct WorldLayerMaterialSet {
     std::string identity;
     std::vector<WorldLayerTexture> textures;
     std::vector<WorldLayerMaterial> materials;
+    // Prefix of immutable images retained by the view scope's asset group.
+    std::uint32_t sharedTextureCount = 0;
 };
 struct WorldLayerPackedSet {
     // Word addresses, never native pointers. Header: version, material count,
     // texture count, reserved. Then one 32-word header per material.
     std::vector<std::uint32_t> words;
-    std::uint64_t textureBytes=0;
+    std::uint64_t textureBytes=0, sharedTextureBytes=0;
 };
 WorldLayerPackedSet packWorldLayerMaterialSet(const WorldLayerMaterialSet&);
 }

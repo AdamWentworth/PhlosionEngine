@@ -58,7 +58,8 @@ void D3D12RenderBackend::bindWorldLayeredMaterials(std::uint64_t owner,std::shar
     (void)worldLayeredAddress();auto& state=*layeredMaterials_;
     if(set && (!owner || worldScopes_.active()!=owner || !worldScopes_.admitted()))
         throw std::invalid_argument("Layered material owner or phase");
-    engine::render::WorldResourceScopeState::AssetResources assets(worldScopes_);
+    std::optional<WorldResourceScopeState::AssetResources> assets;
+    if(!set||!set->sharedTextureCount)assets.emplace(worldScopes_);
     if(set)owner=worldScopes_.active();
     if(!set&&!state.selected)return;
     if(set&&state.selected&&state.selected->owner==owner&&state.selected->source==set.get()&&state.selected->identity==set->identity)return;
@@ -74,19 +75,23 @@ void D3D12RenderBackend::bindWorldLayeredMaterials(std::uint64_t owner,std::shar
     auto it=std::find_if(state.entries.begin(),state.entries.end(),[](const auto& v){return !v.owner;});
     if(it==state.entries.end())throw std::runtime_error("Layered material scope budget");
     const auto packed=packWorldLayerMaterialSet(*set);const UINT64 bytes=packed.words.size()*4;
-    if(!worldScopes_.admit(bytes*2+packed.textureBytes))throw std::runtime_error("Layered material memory budget");
+    if(!worldScopes_.admit(bytes*2+packed.textureBytes-packed.sharedTextureBytes))
+        throw std::runtime_error("Layered material memory budget");
     std::vector<const SpriteTexture*> textures;
     for(const auto& t:set->textures){
         const auto index=std::uint32_t(&t-set->textures.data());
+        std::optional<WorldResourceScopeState::AssetResources> shared;
+        if(index<set->sharedTextureCount)shared.emplace(worldScopes_);
+        const auto imageOwner=worldScopes_.active();
         const bool materialImage=std::none_of(set->materials.begin(),set->materials.end(),[&](const auto& m){
             return m.maskTexture==index||m.tilingMap==index;
         });
         std::vector<WorldTextureMipLevel> levels;
-        for(const auto& mip:t.mips)levels.push_back({mip.rgba.data(),static_cast<int>(mip.width),static_cast<int>(mip.height)});
-        const auto& mip=t.mips.front();
+        for(const auto& mip:t.levels())levels.push_back({mip.rgba.data(),static_cast<int>(mip.width),static_cast<int>(mip.height)});
+        const auto& mip=t.levels().front();
         auto* texture=ensureWorldTextureRaw(t.identity.c_str(),nullptr,mip.rgba.data(),int(mip.width),int(mip.height),
-            10497,10497,t.srgb,levels.data(),static_cast<std::uint32_t>(levels.size()),materialImage);
-        if(!texture||texture->scope!=owner)throw std::runtime_error("Layered texture admission");
+            10497,10497,t.srgb,levels.data(),static_cast<std::uint32_t>(levels.size()),materialImage,false);
+        if(!texture||texture->scope!=imageOwner)throw std::runtime_error("Layered texture admission");
         textures.push_back(texture);
     }
     LayeredState::Entry entry;entry.owner=owner;entry.source=set.get();entry.identity=set->identity;

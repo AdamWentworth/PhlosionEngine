@@ -842,7 +842,7 @@ struct VulkanRenderBackendImpl {
                                    const IRenderBackend::WorldTextureMipLevel*
                                        authoredMipLevels = nullptr,
                                    std::uint32_t authoredMipLevelCount = 0u,
-                          bool linearMipSampling = false, bool materialImage = false);
+                          bool linearMipSampling = false, bool materialImage = false, bool shareAsset = true);
     WorldMaterial* ensureWorldMaterial(const IRenderBackend::WorldTextureData* texture);
     WorldMaterial createWorldMaterial(Texture& base,
                                       Texture& normal,

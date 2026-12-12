@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -34,7 +35,8 @@ constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scen
                         "[--asset-origin=project|library|workspace] [--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
                         "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] "
                         "[--landscape] [--script=<path> | --plan=<path> | --placement-plan=<path> "
-                        "| --actor-field-plan=<path> | --landscape-plan=<path>] [--write]\n"
+                        "| --actor-field-plan=<path> | --landscape-plan=<path>\n"
+                        " | --import-landscape-palette=<path> | --export-landscape-palette=<path>] [--write]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --cooked-asset=<id-or-path> [...]\n"
                         "       PhlosionSceneEdit --project=<descriptor> --validate-cooked-assets";
 
@@ -45,6 +47,7 @@ struct Options {
     std::filesystem::path placementPlan;
     std::filesystem::path actorFieldPlan;
     std::filesystem::path landscapePlan;
+    std::filesystem::path importPalette, exportPalette;
     std::string scene;
     std::string actorDetails;
     std::string asset;
@@ -102,6 +105,10 @@ Options parseOptions(int argc, char** argv) {
             options.plan = value;
         } else if (name == "--actor-field-plan" && options.actorFieldPlan.empty()) {
             options.actorFieldPlan = value;
+        } else if (name == "--import-landscape-palette" && options.importPalette.empty()) {
+            options.importPalette = std::filesystem::path(std::u8string(value.begin(),value.end()));
+        } else if (name == "--export-landscape-palette" && options.exportPalette.empty()) {
+            options.exportPalette = std::filesystem::path(std::u8string(value.begin(),value.end()));
         } else if (name == "--landscape-plan" && options.landscapePlan.empty()) {
             options.landscapePlan = value;
         } else if (name == "--placement-plan" && options.placementPlan.empty()) {
@@ -140,11 +147,14 @@ Options parseOptions(int argc, char** argv) {
     }
     const auto editCount = std::ranges::count(std::array{
         options.script.empty(), options.plan.empty(), options.placementPlan.empty(),
-        options.actorFieldPlan.empty(), options.landscapePlan.empty()}, false);
+        options.actorFieldPlan.empty(), options.landscapePlan.empty(),
+        options.importPalette.empty(),options.exportPalette.empty()}, false);
     if (options.project.empty() || editCount > 1 ||
         (options.write && editCount == 0)) {
         throw std::runtime_error(kUsage);
     }
+    if ((!options.importPalette.empty()||!options.exportPalette.empty())&&!options.write)
+        throw std::runtime_error("Landscape palette transfers require --write.");
     if ((options.write && !options.actorDetails.empty()) ||
         (!options.actorFieldPlan.empty() && (options.assets || !options.asset.empty() || options.projectCommands ||
             options.gamePreviews || !options.actorDetails.empty()))) {
@@ -418,12 +428,26 @@ json describeLandscape(const EditorLandscapePlanState& state) {
 
 engine::scene::LandscapeTool landscapeTool(const std::string& name) {
     using Tool = engine::scene::LandscapeTool;
-    constexpr std::array<std::pair<std::string_view, Tool>, 6> tools{{
+    constexpr std::array<std::pair<std::string_view, Tool>, 12> tools{{
         {"raise", Tool::Raise}, {"lower", Tool::Lower}, {"smooth", Tool::Smooth},
-        {"flatten", Tool::Flatten}, {"sand", Tool::Sand}, {"gravel", Tool::Gravel}
+        {"flatten", Tool::Flatten}, {"sand", Tool::Sand}, {"gravel", Tool::Gravel},
+        {"smooth-weights", Tool::SmoothWeights}, {"paint-base", Tool::PaintBase},
+        {"paint-layer-1", Tool::PaintLayerOne}, {"paint-layer-2", Tool::PaintLayerTwo},
+        {"erase-layer-1", Tool::EraseLayerOne}, {"erase-layer-2", Tool::EraseLayerTwo}
     }};
     for (const auto& [label, tool] : tools) {
         if (label == name) return tool;
+    }
+    constexpr std::array<std::pair<std::string_view, Tool>,3> targets{{
+        {"paint-layer-",Tool::ProjectPaint},{"erase-layer-",Tool::ProjectErase},{"smooth-layer-",Tool::ProjectSmooth}
+    }};
+    for (const auto& [prefix, action] : targets) {
+        if (!name.starts_with(prefix)) continue;
+        unsigned index=0;
+        const auto tail=std::string_view(name).substr(prefix.size());
+        const auto result=std::from_chars(tail.data(),tail.data()+tail.size(),index);
+        if(result.ec==std::errc{}&&result.ptr==tail.data()+tail.size()&&index>0&&index<engine::scene::kLandscapeTargetLimit)
+            return engine::scene::landscapeTargetTool(action,index);
     }
     throw std::runtime_error("Unknown Landscape brush " + name + ".");
 }
@@ -442,7 +466,7 @@ std::array<float, Size> landscapePosition(const json& value) {
 }
 
 json runLandscapePlan(const Options& options, const ProjectDescriptor& descriptor,
-    IEditorProjectRuntime& runtime, const EditorLandscapePlanTools& tools) {
+    IEditorProjectRuntime& runtime, const EditorLandscapePlanTools& tools, bool supportsMaterial) {
     if (!std::filesystem::is_regular_file(options.landscapePlan) ||
         std::filesystem::file_size(options.landscapePlan) > 128 * 1024) {
         throw std::runtime_error("Provide a Landscape plan file of at most 128 KiB.");
@@ -451,10 +475,13 @@ json runLandscapePlan(const Options& options, const ProjectDescriptor& descripto
     const auto input = json::parse(stream);
     if (!input.is_object() || input.value("schema", "") != "phlosion-landscape-plan-v1" ||
         input.value("project_id", "") != descriptor.projectId || input.value("scene_id", "") != descriptor.startupSceneId ||
-        input.size() != 5 + std::size_t(input.contains("create"))) {
+        input.size() != 5 + std::size_t(input.contains("create")) + std::size_t(input.contains("material_recipe"))) {
         throw std::runtime_error("Use phlosion-landscape-plan-v1 for the active project and scene.");
     }
     const auto revision = input.at("expected_revision").get<std::string>();
+    const auto recipe = input.value("material_recipe", "");
+    if (input.contains("material_recipe") && (!supportsMaterial || recipe.empty() || recipe.size()>96))
+        throw std::runtime_error("Use a project Landscape material ID with a project that supports material plans.");
     std::optional<EditorLandscapeCreate> create;
     if (input.contains("create")) {
         const auto& grid = input.at("create");
@@ -468,8 +495,8 @@ json runLandscapePlan(const Options& options, const ProjectDescriptor& descripto
         std::ranges::copy(origin, create->origin);
     }
     const auto& strokeSpecs = input.at("strokes");
-    if (!strokeSpecs.is_array() || strokeSpecs.size() > 128 || (!create && strokeSpecs.empty()))
-        throw std::runtime_error("A Landscape plan must create terrain or contain up to 128 strokes.");
+    if (!strokeSpecs.is_array() || strokeSpecs.size() > 128 || (!create && recipe.empty() && strokeSpecs.empty()))
+        throw std::runtime_error("A Landscape plan must create terrain, assign a material or contain up to 128 strokes.");
     std::vector<std::vector<glm::vec2>> points;
     std::vector<EditorLandscapePlanStroke> strokes;
     points.reserve(strokeSpecs.size());
@@ -491,7 +518,8 @@ json runLandscapePlan(const Options& options, const ProjectDescriptor& descripto
     }
     const auto before = describeLandscape(tools.describe(&runtime));
     EditorLandscapePlanState proposed;
-    const EditorLandscapePlan plan{revision.c_str(), create ? &*create : nullptr, strokes};
+    const EditorLandscapePlan plan{revision.c_str(), create ? &*create : nullptr, strokes,
+        recipe.empty() ? nullptr : recipe.c_str()};
     std::string error;
     if (!tools.apply(&runtime, plan, options.write, proposed, &error))
         throw std::runtime_error(error.empty() ? "The project rejected the Landscape plan." : error);
@@ -569,15 +597,30 @@ int editScene(const Options& options) {
         throw std::runtime_error(error.empty() ? "The editor plugin could not open the scene." : error);
     }
 
+    json paletteReport;
+    if (!options.importPalette.empty() || !options.exportPalette.empty()) {
+        const auto provider=module.function<EditorLandscapePaintToolsFn>(kEditorLandscapePaletteToolsSymbol);
+        const auto* tools=provider?provider():nullptr;
+        if (!tools || !tools->apply) throw std::runtime_error("This project does not expose Landscape palette transfers.");
+        const bool importing=!options.importPalette.empty();
+        const auto palettePath=(importing?options.importPalette:options.exportPalette).generic_u8string();
+        const std::string text(palettePath.begin(),palettePath.end());
+        const EditorLandscapePaintEdit request{.operation=importing?EditorLandscapePaintOperation::ImportPalette:
+            EditorLandscapePaintOperation::ExportPalette,.name=text.c_str()};
+        if (!tools->apply(runtime.get(),request,&error))
+            throw std::runtime_error(error.empty()?"Landscape palette transfer failed.":error);
+        paletteReport={{"operation",importing?"import":"export"},{"file",text}};
+    }
     json landscapeReport;
     json landscapePlanReport;
     if (options.landscape || !options.landscapePlan.empty()) {
-        const auto provider = module.function<EditorLandscapePlanToolsFn>(kEditorLandscapePlanToolsSymbol);
+        const auto modern = module.function<EditorLandscapePlanToolsFn>(kEditorLandscapePlanRecipeToolsSymbol);
+        const auto provider = modern ? modern : module.function<EditorLandscapePlanToolsFn>(kEditorLandscapePlanToolsSymbol);
         const auto* tools = provider ? provider() : nullptr;
         if (!tools || !tools->describe || !tools->apply)
             throw std::runtime_error("This project does not expose headless Landscape tools.");
         if (!options.landscapePlan.empty())
-            landscapePlanReport = runLandscapePlan(options, descriptor, *runtime, *tools);
+            landscapePlanReport = runLandscapePlan(options, descriptor, *runtime, *tools, modern!=nullptr);
         if (options.landscape)
             landscapeReport = describeLandscape(tools->describe(runtime.get()));
     }
@@ -639,16 +682,17 @@ int editScene(const Options& options) {
     json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
+    if (!paletteReport.is_null()) report["landscape_palette"] = std::move(paletteReport);
     if (!landscapeReport.is_null()) report["landscape"] = std::move(landscapeReport);
     if (!landscapePlanReport.is_null()) report["landscape_plan"] = std::move(landscapePlanReport);
     if (options.assets) {
         report["assets"] = std::move(catalog);
         report["layout_revision"] = scenePlacementLayoutRevision(*runtime);
         if (const auto provider = module.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol)) {
-            const auto catalog = provider(runtime.get());
+            const auto actors = provider(runtime.get());
             auto entries = json::array();
-            for (std::size_t i = 0; catalog.data && i < catalog.size; ++i) {
-                const auto& item = catalog.data[i];
+            for (std::size_t i = 0; actors.data && i < actors.size; ++i) {
+                const auto& item = actors.data[i];
                 if (item.id && item.name && item.category) {
                     entries.push_back({{"id", item.id}, {"display_name", item.name}, {"category", item.category}});
                 }

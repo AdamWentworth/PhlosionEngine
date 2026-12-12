@@ -9,9 +9,11 @@ float unit(float x){return std::clamp(x,0.f,1.f);}
 float linear(float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);}
 glm::vec3 normal(glm::vec3 n){return glm::dot(n,n)>1e-20f?glm::normalize(n):glm::vec3(0,0,1);}
 glm::vec4 sample(const WorldLayerMaterialSet& set,unsigned index,glm::vec2 uv,float level){
-    const auto& texture=set.textures.at(index);level=std::clamp(level,0.f,float(texture.mips.size()-1));
+    const auto& texture=set.textures.at(index);
+    const auto levels=texture.levels();
+    level=std::clamp(level,0.f,float(levels.size()-1));
     const auto at=[&](unsigned mip){
-        const auto& image=texture.mips[mip];
+        const auto& image=levels[mip];
         const glm::vec2 p=glm::fract(uv)*glm::vec2(image.width,image.height)-.5f;
         const glm::ivec2 origin(glm::floor(p));const glm::vec2 weight=glm::fract(p);
         const auto texel=[&](int x,int y){
@@ -23,7 +25,7 @@ glm::vec4 sample(const WorldLayerMaterialSet& set,unsigned index,glm::vec2 uv,fl
         return glm::mix(glm::mix(texel(origin.x,origin.y),texel(origin.x+1,origin.y),weight.x),
             glm::mix(texel(origin.x,origin.y+1),texel(origin.x+1,origin.y+1),weight.x),weight.y);
     };
-    const unsigned lower=unsigned(level),upper=std::min(lower+1,unsigned(texture.mips.size()-1));
+    const unsigned lower=unsigned(level),upper=std::min(lower+1,unsigned(levels.size()-1));
     return glm::mix(at(lower),at(upper),level-float(lower));
 }
 glm::vec3 reconstruct(glm::vec2 n){return {n,std::sqrt(std::max(0.f,1.f-glm::dot(n,n)))};}

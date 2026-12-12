@@ -42,10 +42,11 @@ VulkanRenderBackendImpl::Texture* VulkanRenderBackendImpl::ensureWorldTextureRaw
     bool srgb,
     std::string* outResolvedKey,
     const IRenderBackend::WorldTextureMipLevel* authoredMipLevels,
-    std::uint32_t authoredMipLevelCount, bool linearMipSampling, bool materialImage) {
+    std::uint32_t authoredMipLevelCount, bool linearMipSampling, bool materialImage, bool shareAsset) {
     if(auto* weather=findWorldRainTexture(key)) {if(outResolvedKey)*outResolvedKey=key;return weather;}
     if (!rgba || width <= 0 || height <= 0) return nullptr;
-    engine::render::WorldResourceScopeState::AssetResources assets(worldScopes);
+    std::optional<engine::render::WorldResourceScopeState::AssetResources> assets;
+    if (shareAsset) assets.emplace(worldScopes);
     engine::render::WorldResourceScopeState::AllocationAttempt attempt(worldScopes);
     if (!worldScopes.admitted()) return nullptr;
     const std::string resolved = worldScopes.key(engine::render::vulkan_backend::resolvedWorldTextureKey(

@@ -10,6 +10,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -88,6 +89,91 @@ int main(int argc, char** argv) try {
     CHECK(tabs->currentIndex()==2 && panel.brush() && panel.brush()->tool==engine::scene::LandscapeTool::Gravel);
     panel.refresh(created,false);
     CHECK(!tabs->isEnabled() && !panel.brush());
+
+    EditorLandscapePaintEdit last{};
+    panel.onPaintEdit = [&](const auto& edit) { last = edit; };
+    EditorLandscapePaintInfo material{};
+    panel.refreshPaint(material);
+    panel.refresh(created,true,QString{});
+    auto* choice=panel.findChild<QComboBox*>(QStringLiteral("LandscapePaintMaterial"));
+    auto* blend=panel.findChild<QComboBox*>(QStringLiteral("LandscapePaintBlend"));
+    CHECK(choice&&choice->isEnabled()&&!panel.brush());
+    CHECK(status->text().contains(QStringLiteral("Choose a material")));
+    choice->setCurrentIndex(2);
+    choice->activated(2);
+    CHECK(last.operation==EditorLandscapePaintOperation::Material&&last.material==EditorLandscapePaintMaterial::Custom);
+    material.material=EditorLandscapePaintMaterial::Custom;
+    material.layers={{{"Dirt",{210,187,149},false,false},{"Grass",{96,141,77},false,false}}};
+    panel.refreshPaint(material);
+    panel.refresh(created,true,QStringLiteral("Custom two-layer material"));
+    CHECK(paint->itemText(1)==QStringLiteral("Grass")&&panel.brush());
+    CHECK(panel.brush(true)->tool==engine::scene::LandscapeTool::Sand);
+    blend->activated(1);
+    CHECK(last.operation==EditorLandscapePaintOperation::Blend&&last.blend==engine::scene::LandscapeBlend::Height);
+    const auto buttons=panel.findChildren<QPushButton*>();
+    const auto fill=std::find_if(buttons.begin(),buttons.end(),[](const auto* button) {
+        return button->text()==QStringLiteral("Fill Layer");
+    });
+    CHECK(fill!=buttons.end()&&(*fill)->isEnabled());
+    (*fill)->click();
+    CHECK(last.operation==EditorLandscapePaintOperation::Fill&&last.layer==1);
+
+    const std::array library{
+        engine::scene::LandscapeMaterialChoice{"sand", "Loose Sand"},
+        engine::scene::LandscapeMaterialChoice{"pebbles", "Gravel"},
+        engine::scene::LandscapeMaterialChoice{"soil", "Cracked Ground"},
+    };
+    material.material=EditorLandscapePaintMaterial::None;
+    panel.refreshPaint(material,{.catalog=library});
+    CHECK(choice->count()==4);
+    choice->activated(3);
+    CHECK(last.material==EditorLandscapePaintMaterial::ProjectMaterials);
+    material.material=EditorLandscapePaintMaterial::ProjectMaterials;
+    panel.refreshPaint(material,{.catalog=library});
+    CHECK(!panel.brush()&&paint->count()==3);
+    panel.refreshPaint(material,{.catalog=library,.assigned={"sand","pebbles","soil"}});
+    panel.refresh(created,true,QStringLiteral("Project Landscape Materials"));
+    paint->setCurrentIndex(2);
+    CHECK(paint->itemText(2).contains(QStringLiteral("Cracked Ground")));
+    CHECK(panel.brush()->tool==engine::scene::LandscapeTool::PaintLayerTwo);
+    CHECK(panel.brush(true)->tool==engine::scene::LandscapeTool::EraseLayerTwo);
+    CHECK(blend->itemText(1)==QStringLiteral("Microblend"));
+    auto* surface=panel.findChild<QComboBox*>(QStringLiteral("LandscapeLayerProjectMaterial"));
+    CHECK(surface&&surface->isVisible()&&surface->currentData().toString()==QStringLiteral("soil"));
+    std::string assigned;
+    panel.onPaintEdit=[&](const auto& edit) { last=edit; assigned=edit.name?edit.name:""; };
+    surface->activated(surface->findData(QStringLiteral("pebbles")));
+    CHECK(last.operation==EditorLandscapePaintOperation::ProjectMaterial&&last.layer==2&&assigned=="pebbles");
+
+    const std::array recipes{engine::scene::LandscapeMaterialChoice{"outskirt-terrain","Outskirt Terrain"}};
+    std::array<EditorLandscapeTarget,8> stack{};
+    for(auto& target:stack) target={"target","Base","sand"};
+    stack[7]={"asphalt-patches","Asphalt Patches","soil",engine::scene::LandscapeBlend::Height,true};
+    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="outskirt-terrain"});
+    CHECK(choice->currentText()==QStringLiteral("Outskirt Terrain")&&paint->count()==8);
+    choice->activated(choice->currentIndex());
+    CHECK(last.operation==EditorLandscapePaintOperation::AssignRecipe&&assigned=="outskirt-terrain");
+    paint->setCurrentIndex(7);
+    CHECK(paint->currentText()==QStringLiteral("Asphalt Patches"));
+    CHECK(panel.brush()->tool==engine::scene::landscapeTargetTool(engine::scene::LandscapeTool::ProjectPaint,7));
+    CHECK(panel.brush(true)->tool==engine::scene::landscapeTargetTool(engine::scene::LandscapeTool::ProjectErase,7));
+    CHECK(surface->currentData().toString()==QStringLiteral("soil"));
+
+    auto* importPalette=panel.findChild<QPushButton*>(QStringLiteral("LandscapeImportPalette"));
+    auto* importSurface=panel.findChild<QPushButton*>(QStringLiteral("LandscapeImportSurface"));
+    auto* exportPalette=panel.findChild<QPushButton*>(QStringLiteral("LandscapeExportPalette"));
+    CHECK(importPalette&&importSurface&&exportPalette&&!importPalette->isVisible()&&!exportPalette->isVisible());
+    material.material=EditorLandscapePaintMaterial::None;
+    panel.refreshPaint(material,{},{},true);
+    CHECK(importPalette->isVisible()&&importSurface->isVisible()&&choice->count()==4);
+    choice->activated(3);
+    CHECK(last.material==EditorLandscapePaintMaterial::ProjectMaterials);
+    material.material=EditorLandscapePaintMaterial::ProjectMaterials;
+    const std::array<EditorLandscapeTarget,1> unassigned{{{"base","Base",""}}};
+    panel.refreshPaint(material,{}, {.targets=unassigned},true);
+    CHECK(paint->count()==1&&!panel.brush()&&!exportPalette->isEnabled());
+    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="outskirt-terrain"},true);
+    CHECK(exportPalette->isVisible()&&exportPalette->isEnabled());
 
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
