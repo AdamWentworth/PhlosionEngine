@@ -401,6 +401,8 @@ Percentages are illustrative milestones, not estimates of time or effort. Priori
 8. Complete a small playable project's import, edit, cook, package and release path.
 9. Expand manual authoring and large-scale runtime capabilities in response to real games.
 
+The [character rendering roadmap](CHARACTER_RENDERING_ROADMAP.md) uses Wes V004 to qualify production skeletal import, hair and garment rendering, and playable character fidelity.
+
 ### Windows import-to-play verification
 
 The December 4 workflow check ran on ADAM-GPU with D3D12 and Vulkan. It
