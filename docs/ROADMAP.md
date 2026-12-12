@@ -12,9 +12,10 @@ People approve what ships. A player needs only the runtime modules and
 content the game uses. The editor, model weights and generation services
 stay on the development side.
 
-**Next, build [one playable location](#next-task) from a small kit.**
-The [first prop trial](#first-task) reached a relocated build with both
-instances intact. Use that workflow to build the room and verify its exit.
+**Next, [connect two authored locations](#next-task).** The [first prop
+trial](#first-task) reached a relocated build with both instances intact.
+The room trial then verified movement through a working door. A playable
+exit to a different scene is the first missing step.
 
 This proposal reflects the evidence available on 12 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
@@ -91,23 +92,27 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-Make one small location playable from a fresh grid in a disposable
-project. Keep the original reference and main playable area unchanged.
+Two fresh project copies reused a kit with floors, walls, lights, a
+player start and a hinged door. The editor saved and reopened both
+layouts. In each, Qt Play and a relocated standalone build agreed on
+movement, collision, facing and camera poses over three round trips on
+D3D12 and Vulkan. Each run stayed inside one loaded layout. The trial
+used prepared prefabs and the existing scene slots.
 
-1. Create a floor, a connected room, a start, a light and a door from
-   the editor. Use the same kit in a second location. Verify collisions
-   and the spawn point in Play after save and reopen.
-2. Bind the exit and return route. Check position, facing, input and
-   camera after each transition. Break a destination dependency in the
-   copy and confirm the current scene remains playable.
-3. Repeat the route in a relocated build. Record memory, loading time
-   and resource counts on the first trip and after repeated visits. Investigate
-   persistent growth before adding more rooms.
-4. Keep the prop revision check in the route. A proposed edit must show
-   its target and changes, reject stale input and support undo.
+1. **Bind an exit and return in the game adapter.** The current trigger
+   can toggle a door but cannot select a destination scene and arrival
+   point. Add the binding in a disposable project and show its target
+   before saving. Check undo and stale edits. Keep the original reference
+   and main playable area unchanged.
+2. **Test a failed transition.** Remove a destination dependency in the
+   copy and confirm the current scene stays playable. Restore it and
+   check position, facing, input and camera after each transition.
+3. **Repeat in a relocated build.** Include the revised prop. Record
+   memory, resource counts and loading time on the first trip and after
+   repeated visits. Investigate persistent growth before adding rooms.
 
-Record the first failing step and its owner. Keep project rules in the
-adapter and reproduce generic failures with a public engine fixture.
+Keep project rules in the adapter. Reproduce any missing engine capability
+with a public fixture before extending the shared API.
 
 ## Work areas
 
