@@ -384,6 +384,7 @@ function(phlosion_apply_settings target_name)
 endfunction()
 
 add_library(engine_collision STATIC
+    src/engine/collision/ClothPatch.cpp
     src/engine/collision/CollisionWorld.cpp
 )
 target_link_libraries(engine_collision PUBLIC glm::glm PRIVATE Jolt::Jolt)
@@ -2631,6 +2632,11 @@ if (PHLOSION_BUILD_TESTS)
     phlosion_apply_settings(PhlosionSdlInputTests)
     add_test(NAME PhlosionSdlInputContracts COMMAND PhlosionSdlInputTests)
     set_tests_properties(PhlosionSdlInputContracts PROPERTIES TIMEOUT 120)
+
+    add_executable(PhlosionClothTests tests/TestClothPatch.cpp)
+    target_link_libraries(PhlosionClothTests PRIVATE Phlosion::Collision)
+    phlosion_apply_settings(PhlosionClothTests)
+    add_test(NAME PhlosionClothPatch COMMAND PhlosionClothTests)
 
     add_executable(PhlosionCollisionTests tests/TestCollisionWorld.cpp)
     target_link_libraries(PhlosionCollisionTests PRIVATE Phlosion::Collision)
