@@ -23,6 +23,7 @@ RWTexture2D<uint2> outputIdentity:register(u1);
 #define LOAD4(q) s4.Load(int3(q,0))
 #define LOAD5(q) s5.Load(int3(q,0))
 #define LOAD6(q) s6.Load(int3(q,0))
+#define LOAD7(q) s7.Load(int3(q,0))
 #define ID8(q) s8.Load(int3(q,0)).r
 #define ID9(q) s9.Load(int3(q,0)).r
 #define REACTIVE8(q) (float(s8.Load(int3(q,0)).g>>24u)/255.0)

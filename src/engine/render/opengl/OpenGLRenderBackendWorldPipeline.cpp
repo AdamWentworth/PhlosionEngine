@@ -500,6 +500,7 @@ __PHLOSION_PROJECT_MATERIAL_EVALUATION__
         uniform float uMetallicFactor;
         uniform float uRoughnessFactor;
         uniform float uOcclusionStrength;
+        uniform float uWorldDielectricReflectance;
         uniform vec3 uEmissiveFactor;
         uniform float uCharacterInkingEnabled;
         uniform float uSceneColorPostEnabled;
@@ -563,8 +564,11 @@ uniform vec4 uLocalShadows[120];
 __PHLOSION_WORLD_SHADOW_SHADER__
 #define VOLUME_SAMPLE(uv) texture(uTexture, uv).a
 __PHLOSION_WORLD_VOLUME_SHADER__
+bool worldMaterialMirrored() { return (uint(max(uMaterialFlags, 0.0) + 0.5) & 16384u) != 0u; }
+bool worldMaterialFrontFace() { return worldReflectionFrontFace(gl_FrontFacing != worldMaterialMirrored()); }
 __PHLOSION_PROJECT_MATERIAL_DECLARATIONS__
         void main() {
+            if (!worldMaterialFrontFace() && (uint(max(uMaterialFlags, 0.0) + 0.5) & 8192u) != 0u) discard;
             if (uMaterialMode == 246.0 || uMaterialMode == 247.0 || uMaterialMode == 248.0) {
                 FragColor=worldLocalHazePass(vUv,uCameraPos,uMaterialMode);FragBlendAlpha=vec4(0.0);return;
             }
@@ -780,7 +784,7 @@ __PHLOSION_SHARED_WORLD_PBR_SECTION__
             float sourceNormalScale) {
             // Keep OpenGL tangent-space face handling tied to native front-face
             // classification for stable normal-map response.
-            bool isFrontFace = worldReflectionFrontFace(gl_FrontFacing);
+            bool isFrontFace = worldMaterialFrontFace();
             float faceDirection = isFrontFace ? 1.0 : -1.0;
             vec3 n = normalize(vWorldNormal);
             if (dot(n, n) < 1e-6) {
@@ -821,6 +825,7 @@ __PHLOSION_SHARED_WORLD_PBR_SECTION__
                 if (orthoLenSq > 1e-10) {
                     tangent *= inversesqrt(orthoLenSq);
                     float tangentSign = (vWorldTangent.w < 0.0) ? -1.0 : 1.0;
+                    if (worldMaterialMirrored()) tangentSign = -tangentSign;
                     vec3 bitangent = normalize(cross(n, tangent)) * tangentSign;
                     if (!isFrontFace) {
                         tangent = -tangent;
@@ -863,7 +868,7 @@ __PHLOSION_SHARED_WORLD_PBR_SECTION__
             float ao = mix(1.0, occTex, clamp(uOcclusionStrength, 0.0, 1.0));
 
             vec3 albedo = clamp(linearColor, 0.0, 1.0);
-            float dielectricSpecular = 0.04;
+            float dielectricSpecular = uWorldDielectricReflectance;
             environmentWetMaterial(vWorldPos, n, albedo, roughness, dielectricSpecular, metallic, n);
             vec3 F0 = mix(vec3(dielectricSpecular), albedo, metallic);
             vec3 diffuseColor = albedo * (1.0 - metallic);
@@ -958,7 +963,7 @@ __PHLOSION_SHARED_WORLD_PBR_SECTION__
         R"GLSL(
             FragBlendAlpha = vec4(0.0);
             if (uMaterialMode > 2.5 && uMaterialMode < 3.5) {
-                if (worldReflectionFrontFace(gl_FrontFacing)) discard;
+                if (worldMaterialFrontFace()) discard;
                 FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 return;
             }
@@ -1255,6 +1260,7 @@ __PHLOSION_SHARED_WORLD_PBR_SECTION__
     worldMetallicFactorLoc_ = glGetUniformLocation(worldProgram_, "uMetallicFactor");
     worldRoughnessFactorLoc_ = glGetUniformLocation(worldProgram_, "uRoughnessFactor");
     worldOcclusionStrengthLoc_ = glGetUniformLocation(worldProgram_, "uOcclusionStrength");
+    worldDielectricReflectanceLoc_ = glGetUniformLocation(worldProgram_, "uWorldDielectricReflectance");
     worldEmissiveFactorLoc_ = glGetUniformLocation(worldProgram_, "uEmissiveFactor");
     worldCharacterInkingEnabledLoc_ = glGetUniformLocation(worldProgram_, "uCharacterInkingEnabled");
     worldSceneColorPostEnabledLoc_ =
@@ -1464,6 +1470,7 @@ void OpenGLRenderBackend::destroyWorldPipeline() {
     worldMetallicFactorLoc_ = -1;
     worldRoughnessFactorLoc_ = -1;
     worldOcclusionStrengthLoc_ = -1;
+    worldDielectricReflectanceLoc_ = -1;
     worldEmissiveFactorLoc_ = -1;
     worldCharacterInkingEnabledLoc_ = -1;
     worldSceneColorPostEnabledLoc_ = -1;

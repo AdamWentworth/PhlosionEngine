@@ -130,6 +130,7 @@ layout(set=6,binding=21) uniform sampler2D worldCloudResolved;
 layout(set = 2, binding = 0) uniform sampler2D worldPlanarTexture;
 #define PLANAR(index) worldView.planar[index]
 #define PLANAR_SAMPLE(uv) textureLod(worldPlanarTexture,uv,0.0)
+#define PHLOSION_VULKAN_MATERIAL_FACES 1
 #include "world_planar.glsl"
 #define ENV_POINT(index) worldView.pointLights[index]
 #define ENV_RECT(index) worldView.rectLights[index]
@@ -277,6 +278,9 @@ void main() {
 #endif
     worldWetScreen=gl_FragCoord.xy;worldWetDepth=gl_FragCoord.z;
     WorldIndirectDrawState portableDraw = worldIndirectDraws.states[drawStateIndex];
+    worldMaterialFaceFlags = uint(max(portableDraw.specializedTimingFlagsAtlas.y, 0.0) + 0.5);
+    worldMaterialDielectricReflectance = worldDecodeDielectricReflectance(portableDraw.specializedLayered.y);
+    if (worldMaterialDiscardsFace(gl_FrontFacing)) discard;
     worldLayeredMaterialIndex=portableDraw.specializedLayered.x;
     worldFogAdditive=portableDraw.drawParams.z!=0u;
     if((worldContactPrepass() || worldScreenReflectionCapture() || worldLocalReflectionCapture()) && (portableDraw.materialParams.x>1.5 || (portableDraw.materialParams.w>246.5 && portableDraw.materialParams.w!=254.0)))discard;
@@ -308,7 +312,7 @@ void main() {
     float materialMode = drawState.materialParams.w;
 
     if (materialMode > 2.5 && materialMode < 3.5) {
-        if (worldReflectionFrontFace(gl_FrontFacing)) discard;
+        if (worldMaterialFrontFace(gl_FrontFacing)) discard;
         writeWorldColor(vec4(0.0, 0.0, 0.0, 1.0));
         return;
     }

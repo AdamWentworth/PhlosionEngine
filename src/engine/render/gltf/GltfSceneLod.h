@@ -1,9 +1,58 @@
 #pragma once
 #include "GltfSceneAsset.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 namespace engine::render::gltf::scene {
+inline std::size_t gltfSceneLodLevel(float distance, std::span<const float> distances, float scale = 1.0f) {
+    std::size_t level = 0;
+    while (level < distances.size() && distance >= distances[level] * scale) ++level;
+    return level;
+}
+
+inline constexpr std::uint8_t kAutomaticSkinnedLod = 255u;
+
+// Owned by one camera/actor pair. Resolve once before preparing any of that
+// view's passes. Groups without a named anchor retain posed-bounds selection.
+class GltfSkinnedLodState {
+public:
+    std::span<const std::uint8_t> update(const GltfSceneAsset& asset, const GltfScenePose& pose,
+        const glm::mat4& placement, std::array<float, 3> camera, float hysteresis = .08f) {
+        if (!gltfScenePoseMatchesAsset(asset, pose)) throw std::invalid_argument("glTF LOD pose generation");
+        if (!std::isfinite(hysteresis) || hysteresis < 0.f || hysteresis > .5f)
+            throw std::invalid_argument("glTF skinned LOD hysteresis");
+        const bool carry = generation_ == asset.generation && levels_.size() == asset.lodGroups.size();
+        if (!carry) levels_.assign(asset.lodGroups.size(), kAutomaticSkinnedLod);
+        generation_ = asset.generation;
+        const glm::vec3 eye(camera[0], camera[1], camera[2]);
+        for (std::size_t i = 0; i < levels_.size(); ++i) {
+            const auto& group = asset.lodGroups[i];
+            if (group.skinnedPrimitives.empty() || group.distanceAnchor < 0) continue;
+            const auto point = glm::vec3(placement * pose.global.at(group.distanceAnchor)[3]);
+            const auto distance = glm::distance(eye, point);
+            if (!std::isfinite(distance)) {
+                levels_[i] = kAutomaticSkinnedLod;
+                continue;
+            }
+            std::size_t level = gltfSceneLodLevel(distance, group.distances);
+            if (levels_[i] != kAutomaticSkinnedLod) {
+                const auto outward = gltfSceneLodLevel(distance, group.distances, 1.0f + hysteresis);
+                const auto inward = gltfSceneLodLevel(distance, group.distances, 1.0f - hysteresis);
+                level = std::clamp(std::size_t(levels_[i]), outward, inward);
+            }
+            levels_[i] = static_cast<std::uint8_t>(level);
+        }
+        return levels_;
+    }
+
+    void reset() { levels_.clear(); generation_ = 0; }
+
+private:
+    std::vector<std::uint8_t> levels_;
+    std::uint64_t generation_ = 0;
+};
+
 // Select exclusions for a view owner. Persistent cached views use their own
 // stable anchor; primary-camera LOD must not invalidate world content.
 // The last authored mesh persists at distance; there is no cull.
@@ -13,6 +62,8 @@ inline void appendGltfSceneLodExclusions(const GltfSceneAsset& asset,const GltfS
     for(float x:camera)if(!std::isfinite(x))throw std::invalid_argument("glTF LOD camera");
     if(!gltfScenePoseMatchesAsset(asset,pose))throw std::invalid_argument("glTF LOD pose generation");
     for(const auto& group:asset.lodGroups){
+        // Skinned groups are resolved from the prepared pose during submission.
+        if (!group.skinnedPrimitives.empty()) continue;
         glm::vec3 low(std::numeric_limits<float>::max()),high(std::numeric_limits<float>::lowest());
         for(std::size_t level=0;level<group.nodes.size();++level){
             const auto& transform=pose.global.at(group.nodes[level]);
@@ -27,7 +78,7 @@ inline void appendGltfSceneLodExclusions(const GltfSceneAsset& asset,const GltfS
         }
         const auto eye=glm::vec3(camera[0],camera[1],camera[2]);
         const float distance=glm::length(eye-glm::clamp(eye,low,high));
-        std::size_t level=0;while(level<group.distances.size()&&distance>=group.distances[level]*scale)++level;
+        const auto level = gltfSceneLodLevel(distance, group.distances, scale);
         for(std::size_t i=0;i<group.nodes.size();++i)if(i!=level)excluded.push_back(group.nodes[i]);
     }
 }

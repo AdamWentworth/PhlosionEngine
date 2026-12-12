@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +103,17 @@ struct WorldPreparedViewToken {
     std::uint32_t index = 0;
     explicit operator bool() const noexcept { return owner != nullptr; }
 };
+
+// Material flags carried in the existing world draw constants on every pass.
+inline constexpr std::uint32_t kWorldCullMaterialBackFaces = 1u << 13u;
+inline constexpr std::uint32_t kWorldMirroredMaterialFacing = 1u << 14u;
+
+inline constexpr float kDefaultWorldDielectricReflectance = 0.04f;
+
+// Zero remains the default for material packets produced by older callers.
+inline std::uint32_t packWorldDielectricReflectance(float reflectance) {
+    return reflectance >= 0.0f && reflectance <= 1.0f ? std::bit_cast<std::uint32_t>(reflectance) + 1u : 0u;
+}
 
 struct WorldTextureData {
     // Immutable view snapshot, valid until the native view/pass or frame changes.
@@ -221,6 +233,7 @@ struct WorldTextureData {
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
     float occlusionStrength = 1.0f;
+    float dielectricReflectance = kDefaultWorldDielectricReflectance;
     float emissiveFactorR = 0.0f;
     float emissiveFactorG = 0.0f;
     float emissiveFactorB = 0.0f;
@@ -523,6 +536,7 @@ struct WorldSceneMaterial {
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
     float occlusionStrength = 1.0f;
+    float dielectricReflectance = kDefaultWorldDielectricReflectance;
     float emissiveFactorR = 0.0f;
     float emissiveFactorG = 0.0f;
     float emissiveFactorB = 0.0f;

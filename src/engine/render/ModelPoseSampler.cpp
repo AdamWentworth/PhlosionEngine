@@ -74,49 +74,50 @@ void samplePose(const PoseSource& source,
     outGlobal.assign(nodesDefault.size(), glm::mat4(1.0f));
     if (nodesDefault.empty()) return;
 
-    const int nodeCount = (int)nodesDefault.size();
-
-    // ---- Build parent pointers (best-effort) ----
-    std::vector<int> parent(nodeCount, -1);
-    for (int p = 0; p < nodeCount; ++p) {
-        if (p >= (int)nodeChildren.size()) continue;
-        for (int c : nodeChildren[p]) {
-            if (c < 0 || c >= nodeCount) continue;
-            if (parent[c] == -1) parent[c] = p;
-        }
-    }
-
-    // ---- Root-motion carrier set (horizontal only) ----
-    // We strip animated X/Z translation ONLY on these nodes:
-    // - nodes named origin/waist/hips (common PM rigs)
-    // - skeleton root joint per skin (joint with no parent among joints)
-    // This avoids breaking grid placement (we do NOT touch scene roots or mesh nodes generically).
     std::unordered_set<int> rmNodes;
+    if (suppressHorizontalRootMotion && animIndex >= 0 &&
+        animIndex < static_cast<int>(animations.size())) {
+        if (!source.rootMotionNodes.empty()) {
+            rmNodes.insert(source.rootMotionNodes.begin(), source.rootMotionNodes.end());
+        } else {
+            const int nodeCount = (int)nodesDefault.size();
 
-    auto addNodeByExactName = [&](const char* name) {
-        for (int i = 0; i < (int)nodeNames.size(); ++i) {
-            if (nodeNames[(size_t)i] == name) {
-                if (i >= 0 && i < nodeCount) rmNodes.insert(i);
-                return;
+            // ---- Build parent pointers (best-effort) ----
+            std::vector<int> parent(nodeCount, -1);
+            for (int p = 0; p < nodeCount; ++p) {
+                if (p >= (int)nodeChildren.size()) continue;
+                for (int c : nodeChildren[p]) {
+                    if (c < 0 || c >= nodeCount) continue;
+                    if (parent[c] == -1) parent[c] = p;
+                }
             }
-        }
-    };
 
-    addNodeByExactName("origin");
-    addNodeByExactName("waist");
-    addNodeByExactName("hips");
+            auto addNodeByExactName = [&](const char* name) {
+                for (int i = 0; i < (int)nodeNames.size(); ++i) {
+                    if (nodeNames[(size_t)i] == name) {
+                        if (i >= 0 && i < nodeCount) rmNodes.insert(i);
+                        return;
+                    }
+                }
+            };
 
-    for (const auto& sk : skins) {
-        if (sk.joints.empty()) continue;
-        std::unordered_set<int> jointSet;
-        jointSet.reserve(sk.joints.size());
-        for (int j : sk.joints) jointSet.insert(j);
+            addNodeByExactName("origin");
+            addNodeByExactName("waist");
+            addNodeByExactName("hips");
 
-        // Find joints that have no parent in the joint set => skeleton roots.
-        for (int j : sk.joints) {
-            int pj = (j >= 0 && j < nodeCount) ? parent[j] : -1;
-            if (pj == -1 || jointSet.find(pj) == jointSet.end()) {
-                rmNodes.insert(j);
+            for (const auto& sk : skins) {
+                if (sk.joints.empty()) continue;
+                std::unordered_set<int> jointSet;
+                jointSet.reserve(sk.joints.size());
+                for (int j : sk.joints) jointSet.insert(j);
+
+                // Find joints that have no parent in the joint set => skeleton roots.
+                for (int j : sk.joints) {
+                    int pj = (j >= 0 && j < nodeCount) ? parent[j] : -1;
+                    if (pj == -1 || jointSet.find(pj) == jointSet.end()) {
+                        rmNodes.insert(j);
+                    }
+                }
             }
         }
     }

@@ -26,7 +26,7 @@ int main(int argc,char** argv)try {
     else renderer=std::make_unique<D3D12RenderBackend>(window.getSDLWindow(),width,height,false);
     if(argc==3){std::cout<<"Loading project profile\n";renderer->setWorldMaterialProfile(loadWorldMaterialProfile(argv[2],"config/render/world_materials.json"));std::cout<<"Project profile loaded\n";}
     auto& surface=dynamic_cast<IWorldSurfaceBuffer&>(*renderer);
-    constexpr std::array<std::uint32_t,6> indices{0,2,1,0,3,2};
+    constexpr std::array<std::uint32_t,6> clockwise{0,2,1,0,3,2};
     std::array<IRenderBackend::WorldMeshVertex,4> vertices{};
     for(int i=0;i<4;++i) {
         auto& v=vertices[i];v.x=i==0||i==3?-.35f:.35f;v.y=i<2?-.35f:.35f;
@@ -36,12 +36,19 @@ int main(int argc,char** argv)try {
     constexpr std::array<unsigned char,4> body{64,128,192,255},bodyNormal{192,128,255,255},
         bodyRoughness{255,117,255,255},bodyOcclusion{77,255,255,255};
     // Exercise actual render targets, not the CPU projection helper.
-    for(const std::string mode:{"class-character","class-vehicle","class-reduced","class-first","cpu","cpu-cached","first","still","rigid","camera","combined","skin","skin-paired","skin-owned-prepared","skin-owned-prepared-paired","skin-owned-prepared-cached","skin-owned-prepared-paired-cached","skin-prepared","skin-prepared-paired","skin-prepared-cached","skin-prepared-paired-cached","skin-instances-prepared","skin-instances-prepared-paired","skin-rewrite","skin-rewrite-paired","skin-rewrite-cached","skin-rewrite-paired-cached","skin-rewrite-interleaved","skin-rewrite-interleaved-paired","skin-rewrite-interleaved-cached","skin-rewrite-interleaved-paired-cached","skin-instances","skin-instances-paired","skin-capacity","skin-capacity-paired-cached","masked","transparent","behind","instances","clear","unenrolled","wind","wind-tree","sss","sss-masked","sss-hole"}) {
+    for(const std::string mode:{"class-character","class-vehicle","class-reduced","class-first","cpu","cpu-cached","first","still","rigid","camera","combined","skin","skin-paired","skin-owned-prepared","skin-owned-prepared-paired","skin-owned-prepared-cached","skin-owned-prepared-paired-cached","skin-prepared","skin-prepared-paired","skin-prepared-cached","skin-prepared-paired-cached","skin-instances-prepared","skin-instances-prepared-paired","skin-rewrite","skin-rewrite-paired","skin-rewrite-cached","skin-rewrite-paired-cached","skin-rewrite-interleaved","skin-rewrite-interleaved-paired","skin-rewrite-interleaved-cached","skin-rewrite-interleaved-paired-cached","skin-instances","skin-instances-paired","skin-capacity","skin-capacity-paired-cached","masked","masked-single-front","masked-single-back","masked-double-back","dielectric-ior","transparent","behind","instances","clear","unenrolled","wind","wind-tree","sss","sss-masked","sss-hole"}) {
         if((mode.starts_with("wind") || mode.starts_with("sss")) && argc!=3)continue;
         std::cout<<"Starting "<<mode<<'\n';
         for(auto& vertex:vertices){vertex.z=mode.starts_with("wind")?.5f:0.f;vertex.tx=1;vertex.ty=0;vertex.weight3=0;}
         IRenderBackend::WorldTextureData t;t.key=t.cacheKey="motion-white";t.rgba=white.data();t.width=t.height=1;
         t.materialMode=2;t.textureSrgb=0;
+        auto indices = clockwise;
+        if (mode.starts_with("masked-single") || mode == "masked-double-back") {
+            t.alphaMode = 1u;
+            if (mode.starts_with("masked-single")) t.materialFlags = static_cast<float>(backend::kWorldCullMaterialBackFaces);
+            if (mode.ends_with("back")) indices = {0,1,2,0,2,3};
+        }
+        if (mode == "dielectric-ior") t.dielectricReflectance = .0132f;
         WorldMotionPose previous;previous.model=previous.instance=worldMotionIdentity;
         if(mode.starts_with("class"))previous.temporalMaterial=mode=="class-vehicle"?WorldTemporalMaterial::Vehicle:
             mode=="class-reduced"?WorldTemporalMaterial::ReducedHistory:WorldTemporalMaterial::Character;
@@ -181,8 +188,18 @@ int main(int argc,char** argv)try {
         };
         if(mode=="instances"){verify(width/4,0xfedcba98u,.25f,0,true);verify(width*3/4,0x12345678u,-.25f,0,true);}
         else {
-            const bool empty=mode=="masked"||mode=="transparent"||mode=="clear"||mode=="unenrolled"||mode=="sss-hole";
+            const bool empty=mode=="masked"||mode=="masked-single-back"||mode=="transparent"||mode=="clear"||mode=="unenrolled"||mode=="sss-hole";
             verify(width/2,empty?0:0xfedcba98u,expectedX,expectedY,!empty&&mode!="first"&&mode!="class-first"&&mode!="behind");
+        }
+        if (mode == "masked-single-front" || mode == "masked-double-back" || mode == "dielectric-ior") {
+            const auto index = (height / 2) * width + width / 2;
+            check(image.materialClass[index] == (mode == "dielectric-ior" ? 1u : 2u),
+                  "Visible native material did not write its expected surface class");
+            if (mode == "dielectric-ior") {
+                const auto f0 = static_cast<float>((image.material[index] >> 8u) & 255u) / 255.0f;
+                check(std::abs(f0 - t.dielectricReflectance) <= .6f / 255.0f,
+                      "Surface capture lost the authored dielectric reflectance");
+            }
         }
         if(mode.starts_with("wind")) {
             const auto index=(height/2)*width+width/2;

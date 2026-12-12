@@ -142,6 +142,7 @@ IRenderBackend::WorldTextureData makeWorldSceneTextureData(
     tex.metallicFactor = material.metallicFactor;
     tex.roughnessFactor = material.roughnessFactor;
     tex.occlusionStrength = material.occlusionStrength;
+    tex.dielectricReflectance = material.dielectricReflectance;
     tex.emissiveFactorR = material.emissiveFactorR;
     tex.emissiveFactorG = material.emissiveFactorG;
     tex.emissiveFactorB = material.emissiveFactorB;

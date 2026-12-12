@@ -34,6 +34,7 @@ layout(set=0,binding=11,rg32ui) uniform writeonly uimage2D outputIdentity;
 #define LOAD4(q) texelFetch(s4,q,0)
 #define LOAD5(q) texelFetch(s5,q,0)
 #define LOAD6(q) texelFetch(s6,q,0)
+#define LOAD7(q) texelFetch(s7,q,0)
 #define ID8(q) texelFetch(s8,q,0).r
 #define ID9(q) texelFetch(s9,q,0).r
 #define REACTIVE8(q) (float(texelFetch(s8,q,0).g>>24u)/255.0)

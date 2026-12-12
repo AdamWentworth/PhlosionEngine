@@ -11,6 +11,7 @@
 
 #include "ModelAnimationTypes.h"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ struct PoseSource {
     const std::vector<model_types::SkinData>& skins;
     const std::vector<model_types::AnimationClip>& animations;
     const std::vector<std::string>& nodeNames;
+    // Optional authored/inferred skeleton roots, independent of draw palettes.
+    std::span<const int> rootMotionNodes{};
 };
 
 // Local TRS or authored matrix to a local transform matrix.

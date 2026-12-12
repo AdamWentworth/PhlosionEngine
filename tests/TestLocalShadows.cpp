@@ -169,31 +169,54 @@ int main() try {
     check(invalidPlan&&!stable.planned,"Invalid plan changed allocation");
     {
         using namespace engine::render::gltf::scene;
-        GltfScenePrimitive p;p.skinIndex=0;p.boundsValid=true;p.boundsMin={-1,-1,-1};p.boundsMax={1,1,1};
-        p.vertices.resize(1);p.vertices[0].weight0=.25f;p.vertices[0].weight1=.75f;p.vertices[0].joint1=1;
-        std::array<glm::mat4,2> palette{
-            glm::translate(glm::mat4(1),glm::vec3(3,0,0)),
-            glm::rotate(glm::translate(glm::mat4(1),glm::vec3(-2,1,0)),.7f,glm::vec3(0,1,0))};
-        const auto model=glm::translate(glm::mat4(1),glm::vec3(10,2,-5));
-        const auto bounds=gltfSceneSkinnedBounds(p,model,palette);
-        check(bounds.valid,"Valid animated bounds rejected");
-        for(unsigned i=0;i<100;++i) {
-            const float weight=float(i)/99;
-            const glm::vec4 v(float(i%5)/2-1,float(i%7)/3-1,float(i%11)/5-1,1);
-            const auto actual=model*(palette[0]*v*weight+palette[1]*v*(1-weight));
-            for(unsigned axis=0;axis<3;++axis)
-                check(actual[axis]>=bounds.boundsMin[axis]&&actual[axis]<=bounds.boundsMax[axis],
+        GltfScenePrimitive primitive;
+        primitive.skinIndex = 0;
+        primitive.boundsValid = true;
+        const std::array<glm::mat4, 3> palette{
+            glm::translate(glm::mat4(1), glm::vec3(3, 0, 0)),
+            glm::rotate(glm::translate(glm::mat4(1), glm::vec3(-2, 1, 0)), .7f, glm::vec3(0, 1, 0)),
+            glm::translate(glm::mat4(1), glm::vec3(-1000, 0, 0))};
+        const auto model = glm::translate(glm::mat4(1), glm::vec3(10, 2, -5));
+        for (unsigned i = 0; i < 100; ++i) {
+            auto& vertex = primitive.vertices.emplace_back();
+            vertex.x = float(i % 5) / 2 - 1;
+            vertex.y = float(i % 7) / 3 - 1;
+            vertex.z = float(i % 11) / 5 - 1;
+            vertex.weight0 = float(i) / 99;
+            vertex.weight1 = 1.0f - vertex.weight0;
+            vertex.joint1 = 1;
+        }
+        const auto input = prepareGltfSceneSkinBounds(primitive, palette.size());
+        const auto bounds = gltfSceneSkinnedBounds(input, model, palette);
+        check(bounds.valid && input.joints.size() == 2, "Animated bounds included an unused joint");
+        for (const auto& vertex : primitive.vertices) {
+            const glm::vec4 position(vertex.x, vertex.y, vertex.z, 1);
+            const auto actual = model * (palette[0] * position * vertex.weight0 + palette[1] * position * vertex.weight1);
+            for (unsigned axis = 0; axis < 3; ++axis)
+                check(actual[axis] >= bounds.boundsMin[axis] && actual[axis] <= bounds.boundsMax[axis],
                     "Conservative pose bounds lost a blended vertex");
         }
-        std::array<float,16> identity{};identity[0]=identity[5]=identity[10]=identity[15]=1;
-        check(gltfSceneBoundsOutsideView(bounds,identity),"Distant animated caster admitted");
-        const auto moved=gltfSceneSkinnedBounds(p,glm::mat4(1),palette);
-        check(!gltfSceneBoundsOutsideView(moved,identity),"Crossing animated caster rejected");
-        p.vertices[0].weight0=2;
-        check(!gltfSceneSkinnedBounds(p,model,palette).valid,"Unsupported weights used unsafe bounds");
-        p.vertices[0].weight0=.9995f;p.vertices[0].weight1=0;
-        const auto residual=gltfSceneSkinnedBounds(p,glm::mat4(1),palette);
-        check(residual.boundsMin[0]<=-1&&residual.boundsMax[0]>=1,"Residual bind position omitted");
+        std::array<float, 16> identity{};
+        identity[0] = identity[5] = identity[10] = identity[15] = 1;
+        check(gltfSceneBoundsOutsideView(bounds, identity), "Distant animated caster admitted");
+        const auto moved = gltfSceneSkinnedBounds(input, glm::mat4(1), palette);
+        check(!gltfSceneBoundsOutsideView(moved, identity), "Crossing animated caster rejected");
+        primitive.vertices.front().weight0 = 2;
+        const auto invalidSkin = prepareGltfSceneSkinBounds(primitive, palette.size());
+        check(!gltfSceneSkinnedBounds(invalidSkin, model, palette).valid, "Unsupported weights used unsafe bounds");
+
+        primitive.vertices.resize(1);
+        primitive.vertices.front().weight0 = .25f;
+        primitive.vertices.front().weight1 = 0.0f;
+        const auto residual = gltfSceneSkinnedBounds(prepareGltfSceneSkinBounds(primitive, palette.size()), glm::mat4(1), palette);
+        check(residual.boundsMin[0] <= -1.0f && residual.boundsMax[0] >= 2.0f, "Residual bind positions escaped their bounds");
+
+        primitive.vertices.front().weight0 = .9995f;
+        const std::array farPalette{glm::translate(glm::mat4(1), glm::vec3(1000, 0, 0))};
+        const auto farInput = prepareGltfSceneSkinBounds(primitive, farPalette.size());
+        const auto withScale = gltfSceneSkinnedBounds(farInput, glm::mat4(1), farPalette);
+        check(withScale.boundsMin[0] <= 999.0f * .9995f && withScale.boundsMax[0] >= 999.0f,
+              "A near-normalized homogeneous weight escaped its bounds");
     }
     ProbeRenderer renderer;
     WorldEnvironmentLighting environment; environment.rectLights.fill(light);

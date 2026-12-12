@@ -3,10 +3,13 @@
 #include "engine/render/WorldSurfaceComposition.h"
 #include "GltfSceneRenderer.h"
 #include "GltfSceneDrawPlan.h"
+#include "GltfSceneLod.h"
 #include "engine/render/IWorldDeformationPreparation.h"
 #include "engine/render/IWorldLayeredMaterials.h"
 #include "GltfSceneCulling.h"
 #include "engine/render/WorldRecordingWorkers.h"
+
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -113,6 +116,18 @@ bool validateView(const GltfSceneAsset& asset,const GltfSceneDrawOptions& option
     }
     if (options.cullingViewProjection && !finiteMatrix(*options.cullingViewProjection))
         return fail("glTF culling matrix must be finite");
+    if (options.skinnedLodCamera && !std::ranges::all_of(*options.skinnedLodCamera,
+            [](float coordinate) { return std::isfinite(coordinate); }))
+        return fail("glTF skinned LOD camera must be finite");
+    if (!options.skinnedLodLevels.empty()) {
+        if (options.skinnedLodLevels.size() != asset.lodGroups.size()) return fail("glTF skinned LOD group count differs");
+        for (std::size_t i = 0; i < asset.lodGroups.size(); ++i) {
+            const auto level = options.skinnedLodLevels[i];
+            const auto& group = asset.lodGroups[i];
+            if (level != kAutomaticSkinnedLod && (group.skinnedPrimitives.empty() || level >= group.nodes.size()))
+                return fail("glTF skinned LOD level is out of range");
+        }
+    }
     for (const auto& vector : {options.cameraPosition, options.cameraForward, options.cameraTarget}) {
         for (const float value : vector) {
             if (!std::isfinite(value)) return fail("glTF scene camera must be finite");
@@ -233,6 +248,10 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         const auto materialSlot=prepareMaterial(materialIndex);
         WorldTextureData texture=materialStates[materialSlot];
         texture.modelMatrix=modelMatrix;
+        if (glm::determinant(glm::mat3(glm::make_mat4(modelMatrix.data()))) < 0.0f) {
+            texture.materialFlags = static_cast<float>(static_cast<std::uint32_t>(texture.materialFlags) |
+                                                       backend::kWorldMirroredMaterialFacing);
+        }
         if (!options.prewarmOnly) {
             auto& view = preparedViews[materialIndex];
             if (!view) view = renderer.prepareWorldViewData(texture);
@@ -257,7 +276,8 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         WorldMotionSample motionSample;
         if (!options.prewarmOnly && !transparent && options.motionHistory) {
             WorldMotionObject motion;
-            motion.identity = {options.motionObject, index};
+            const auto part = plan->motionParts.empty() ? index : plan->motionParts[index];
+            motion.identity = {options.motionObject, part};
             motion.revision = asset.generation;
             motion.temporalMaterial=options.temporalMaterial;
             motion.model = modelMatrix;
@@ -356,6 +376,7 @@ struct GltfCollectedView {
         GltfCollectedObject object;
         GltfSceneDrawOptions options;
         std::vector<int> excluded;
+        std::vector<std::uint8_t> lodLevels;
         std::shared_ptr<const GltfPreparedMaterials> materials;
         std::shared_ptr<const GltfPreparedSelection> selection;
         std::shared_ptr<const PreparedMaterialView> preparedMaterials;
@@ -420,6 +441,8 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
         if(!object.plan->prepareMaterials(*object.asset,r.options,draw.materials,error))return false;
         draw.excluded.assign(r.options.excludedNodes.begin(),r.options.excludedNodes.end());
         draw.options.excludedNodes=draw.excluded;
+        draw.lodLevels.assign(r.options.skinnedLodLevels.begin(), r.options.skinnedLodLevels.end());
+        draw.options.skinnedLodLevels=draw.lodLevels;
         // Material records now own all authored spans; no caller scratch survives.
         draw.options.baseColorFactors={};draw.options.emissiveFactors={};draw.options.probeEmissionChannels={};
         view->draws.push_back(std::move(draw));
@@ -435,8 +458,10 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
     const auto same=[](const Draw& a,const Draw& b) {
         const auto& x=a.options;const auto& y=b.options;
         return a.object.plan==b.object.plan && a.object.instance==b.object.instance &&
-            x.cullingViewProjection==y.cullingViewProjection && x.prewarmOnly==y.prewarmOnly &&
-            x.translucent==y.translucent && (x.materialMode==2u)==(y.materialMode==2u) && a.excluded==b.excluded;
+            x.cullingViewProjection==y.cullingViewProjection && x.cullSkinnedShadow==y.cullSkinnedShadow &&
+            x.skinnedLodCamera==y.skinnedLodCamera && x.prewarmOnly==y.prewarmOnly &&
+            x.translucent==y.translucent && (x.materialMode==2u)==(y.materialMode==2u) &&
+            a.excluded==b.excluded && a.lodLevels==b.lodLevels;
     };
     for(std::size_t v=impl_->ready;v<impl_->views.size();++v)for(auto& d:impl_->views[v]->draws) {
         ++requests;d.selection=d.object.plan->findSelection(*d.object.instance,d.options);

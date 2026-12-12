@@ -1,5 +1,6 @@
 #include "GltfSceneDrawPlan.h"
 #include "GltfSceneCulling.h"
+#include "GltfSceneLod.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -16,6 +17,29 @@ std::array<float,16> toArray(const glm::mat4& m) {
 }
 bool finiteMatrix(const std::array<float,16>& m) {
     return std::all_of(m.begin(),m.end(),[](float v){return std::isfinite(v);});
+}
+
+std::size_t selectSkinnedLod(const GltfSceneLodGroup& group, const GltfPreparedInstance& instance,
+                            const std::optional<std::array<float, 3>>& camera) {
+    if (!camera || group.distances.empty()) return 0;
+    const glm::vec3 eye = glm::make_vec3(camera->data());
+    if (group.distanceAnchor >= 0) {
+        const auto point = glm::make_mat4(instance.placement.data()) *
+            instance.globals.at(static_cast<std::size_t>(group.distanceAnchor))[3];
+        const auto distance = glm::distance(eye, glm::vec3(point));
+        return std::isfinite(distance) ? gltfSceneLodLevel(distance, group.distances) : 0;
+    }
+    GltfSceneBounds unionBounds;
+    for (const auto primitive : group.skinnedPrimitives) {
+        const auto& bounds = instance.skinnedBounds.at(primitive);
+        if (!bounds.valid) return 0;
+        extendGltfSceneBounds(unionBounds, bounds.boundsMin);
+        extendGltfSceneBounds(unionBounds, bounds.boundsMax);
+    }
+    if (!unionBounds.valid) return 0;
+    const glm::vec3 nearest = glm::clamp(eye, glm::make_vec3(unionBounds.boundsMin.data()),
+                                            glm::make_vec3(unionBounds.boundsMax.data()));
+    return gltfSceneLodLevel(glm::distance(eye, nearest), group.distances);
 }
 template<class T> bool sameBytes(const std::vector<T>& a,const std::vector<T>& b) {
     return a.size()==b.size() && (a.empty() || std::memcmp(a.data(),b.data(),a.size()*sizeof(T))==0);
@@ -71,11 +95,15 @@ WorldTextureData materialTemplate(const GltfSceneMaterial& material) {
     texture.emissiveTextureSrgb = material.emissive.textureSrgb;
 
     texture.alphaCutoff = material.alphaCutoff;
+    if (!material.doubleSided) {
+        texture.materialFlags = static_cast<float>(backend::kWorldCullMaterialBackFaces);
+    }
     texture.depthTestEnabled = 1u;
     texture.normalScale = material.normalScale;
     texture.metallicFactor = material.metallicFactor;
     texture.roughnessFactor = material.roughnessFactor;
     texture.occlusionStrength = material.occlusionStrength;
+    texture.dielectricReflectance = material.dielectricReflectance;
     texture.emissiveFactorR = material.emissiveFactor[0];
     texture.emissiveFactorG = material.emissiveFactor[1];
     texture.emissiveFactorB = material.emissiveFactor[2];
@@ -103,14 +131,36 @@ GltfSceneDrawPlan::GltfSceneDrawPlan(const GltfSceneAsset& asset):owner(&asset),
             record.levels[r]={roles[r]->rgba.data(),roles[r]->width,roles[r]->height};
             *pointers[r]=&record.levels[r];*counts[r]=1;
         }
+        if (!material.baseColorCoverageMips.empty()) {
+            int width = material.baseColor.width;
+            int height = material.baseColor.height;
+            record.baseColorMips.push_back({material.baseColor.rgba.data(), width, height});
+            for (const auto& level : material.baseColorCoverageMips) {
+                width = std::max(1, width / 2);
+                height = std::max(1, height / 2);
+                record.baseColorMips.push_back({level.data(), width, height});
+            }
+            record.texture.mipLevels = record.baseColorMips.data();
+            record.texture.mipLevelCount = static_cast<std::uint32_t>(record.baseColorMips.size());
+        }
     }
     authored.resize(asset.primitives.size());std::iota(authored.begin(),authored.end(),std::size_t{0});
+    skinBounds_.reserve(asset.primitives.size());
     for(const auto& p:asset.primitives) {
         if(p.materialIndex<0 || std::size_t(p.materialIndex)>=asset.materials.size() ||
            p.nodeIndex<0 || std::size_t(p.nodeIndex)>=asset.nodes.size() ||
            p.vertices.empty() || p.indices.empty() ||
            (p.skinIndex>=0 && std::size_t(p.skinIndex)>=asset.skins.size()))
             throw std::invalid_argument("glTF primitive has invalid material/node/skin or empty geometry");
+        skinBounds_.push_back(p.skinIndex >= 0
+            ? prepareGltfSceneSkinBounds(p, asset.skins[p.skinIndex].joints.size())
+            : GltfSceneSkinBounds{});
+    }
+    for (const auto& lod : asset.lodGroups) {
+        if (!lod.preserveMotionHistory) continue;
+        if (motionParts.empty()) motionParts = authored;
+        const auto part = lod.skinnedPrimitives.front();
+        for (const auto primitive : lod.skinnedPrimitives) motionParts[primitive] = part;
     }
     ordered.reserve(authored.size());
     for(unsigned pass=0;pass<2;++pass)for(auto i:authored)
@@ -272,7 +322,7 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
     prepared->skinnedBounds.resize(asset.primitives.size());
     for(std::size_t i=0;i<asset.primitives.size();++i) {
         const auto& p=asset.primitives[i];
-        if(p.skinIndex>=0)prepared->skinnedBounds[i]=gltfSceneSkinnedBounds(p,
+        if(p.skinIndex>=0)prepared->skinnedBounds[i]=gltfSceneSkinnedBounds(skinBounds_[i],
             glm::make_mat4(prepared->models[p.nodeIndex].data()),pose.palettes[i]);
     }
     prepared->id=nextInstance_++;
@@ -302,6 +352,8 @@ std::shared_ptr<const GltfPreparedSelection> GltfSceneDrawPlan::findSelection(
     for(const auto& s:selections_) {
         if(s->instance==instance.id && s->view==options.cullingViewProjection && s->cullSkinnedShadow==options.cullSkinnedShadow &&
            s->prewarm==options.prewarmOnly && s->translucent==options.translucent && s->standard==standard &&
+           s->skinnedLodCamera==options.skinnedLodCamera &&
+           std::ranges::equal(s->skinnedLodLevels, options.skinnedLodLevels) &&
            s->excluded.size()==options.excludedNodes.size() &&
            std::equal(s->excluded.begin(),s->excluded.end(),options.excludedNodes.begin())) {
             ++stats.visibilityReuses;return s;
@@ -315,7 +367,19 @@ std::shared_ptr<const GltfPreparedSelection> GltfSceneDrawPlan::buildSelection(
     auto s=std::make_shared<GltfPreparedSelection>();s->instance=instance.id;s->view=options.cullingViewProjection;
     s->prewarm=options.prewarmOnly;s->translucent=options.translucent;s->standard=standard;s->cullSkinnedShadow=options.cullSkinnedShadow;
     s->excluded.assign(options.excludedNodes.begin(),options.excludedNodes.end());
+    s->skinnedLodCamera = options.skinnedLodCamera;
+    s->skinnedLodLevels.assign(options.skinnedLodLevels.begin(), options.skinnedLodLevels.end());
     std::vector<bool> excluded(asset.nodes.size());for(int node:options.excludedNodes)excluded[node]=true;
+    if (!options.prewarmOnly) {
+        for (std::size_t i = 0; i < asset.lodGroups.size(); ++i) {
+            const auto& group = asset.lodGroups[i];
+            if (group.skinnedPrimitives.empty()) continue;
+            const auto requested = options.skinnedLodLevels.empty() ? kAutomaticSkinnedLod : options.skinnedLodLevels[i];
+            const auto chosen = requested == kAutomaticSkinnedLod ? selectSkinnedLod(group, instance, options.skinnedLodCamera) : requested;
+            for (std::size_t level = 0; level < group.nodes.size(); ++level)
+                if (level != chosen) excluded[group.nodes[level]] = true;
+        }
+    }
     s->draws.reserve(asset.primitives.size());
     for(auto i:options.translucent?authored:ordered) {
         const auto& p=asset.primitives[i];if(excluded[p.nodeIndex])continue;
@@ -327,7 +391,8 @@ std::shared_ptr<const GltfPreparedSelection> GltfSceneDrawPlan::buildSelection(
         }
         s->draws.push_back({i,culled});
     }
-    s->bytes=s->draws.capacity()*sizeof(GltfPreparedSelection::Draw)+s->excluded.size()*sizeof(int);
+    s->bytes=s->draws.capacity()*sizeof(GltfPreparedSelection::Draw)+s->excluded.size()*sizeof(int)+
+        s->skinnedLodLevels.capacity();
     return s;
 }
 void GltfSceneDrawPlan::retainSelection(std::shared_ptr<const GltfPreparedSelection> s) {

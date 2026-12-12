@@ -2,6 +2,18 @@
 // already represented by an analytic area source in the direct specular BRDF.
 bool worldReflectionCapture() { return PLANAR(4).w < -0.5; }
 bool worldReflectionFrontFace(bool front) { return worldReflectionCapture() ? !front : front; }
+#if defined(PHLOSION_VULKAN_MATERIAL_FACES)
+uint worldMaterialFaceFlags = 0u;
+float worldMaterialDielectricReflectance = 0.04;
+float worldDecodeDielectricReflectance(uint encoded) {
+    return encoded == 0u ? 0.04 : uintBitsToFloat(encoded - 1u);
+}
+bool worldMaterialMirrored() { return (worldMaterialFaceFlags & 16384u) != 0u; }
+bool worldMaterialFrontFace(bool front) { return worldReflectionFrontFace(front != worldMaterialMirrored()); }
+bool worldMaterialDiscardsFace(bool front) {
+    return (worldMaterialFaceFlags & 8192u) != 0u && !worldMaterialFrontFace(front);
+}
+#endif
 void worldReflectionClip(vec3 position, float materialMode) {
     if (worldReflectionCapture() && materialMode > 0.5 && position.y < PLANAR(4).x + .012)
         discard;

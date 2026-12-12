@@ -333,6 +333,7 @@ __PHLOSION_WORLD_LAYERED_SHADER__
 __PHLOSION_WORLD_SHADOW_SHADER__
 #define VOLUME_SAMPLE(uv) gTex.Sample(gSampCC, uv).a
 __PHLOSION_WORLD_VOLUME_SHADER__
+bool worldMaterialMirrored() { return (uint(max(uMaterialFlags, 0.0f) + 0.5f) & 16384u) != 0u; }
 __PHLOSION_PROJECT_MATERIAL_DECLARATIONS__
 __PHLOSION_PROBE_RELIGHT_SHADER__
 int legacyWrapIndex(int index, int size, float mode) {
@@ -347,9 +348,10 @@ int legacyWrapIndex(int index, int size, float mode) {
 float4 evaluateWorldPixel(PSIn i, bool isFrontFace) {
   worldWetScreen=i.pos.xy;worldWetDepth=i.pos.z;
   localLightConsumer=uAlphaMode>1.5?128u:4u;
+  isFrontFace = worldReflectionFrontFace(isFrontFace != worldMaterialMirrored());
+  if (!isFrontFace && (uint(max(uMaterialFlags, 0.0f) + 0.5f) & 8192u) != 0u) discard;
 #ifdef PHLOSION_WORLD_SURFACE_CAPTURE
   worldReflectionClip(i.worldPos,uMaterialMode);
-  isFrontFace = worldReflectionFrontFace(isFrontFace);
   if (uAlphaMode > 1.5 || (uMaterialMode > 246.5 && uMaterialMode != 254.0) ||
       (ENV_SUN.w > 0.5 && ENV_RADIANCE.w > 0.5)) discard;
 #else
@@ -361,7 +363,6 @@ float4 evaluateWorldPixel(PSIn i, bool isFrontFace) {
 #endif
   if((worldContactPrepass() || worldScreenReflectionCapture() || worldLocalReflectionCapture()) && (uAlphaMode>1.5 || (uMaterialMode>246.5 && uMaterialMode!=254.0)))discard;
   worldReflectionClip(i.worldPos,uMaterialMode);
-  isFrontFace = worldReflectionFrontFace(isFrontFace);
   updateEnvironmentForwardDirectionalVisibility(i.worldPos, i.worldNormal, uMaterialMode);
 #endif
 #ifndef PHLOSION_WORLD_SURFACE_ONLY
@@ -773,6 +774,7 @@ float3 computeMappedNormalFromTexel(PSIn i,
     if (orthoLen2 > 1e-10f) {
       tangent *= rsqrt(orthoLen2);
       float tangentSign = (i.worldTangent.w < 0.0f) ? -1.0f : 1.0f;
+      if (worldMaterialMirrored()) tangentSign = -tangentSign;
       float3 bitangent = normalize(cross(n, tangent)) * tangentSign;
       if (!isFrontFace) {
         tangent = -tangent;
@@ -849,7 +851,7 @@ WorldSurfaceMaterial prepareWorldMaterial(PSIn i,
   float3 albedo = saturate(linearColor);
   float dielectricSpecular = useSpecularStrengthTexture
       ? saturate(specularIntensity) * saturate(orm.a)
-      : 0.04f;
+      : (uLayeredMaterial.y == 0u ? 0.04f : asfloat(uLayeredMaterial.y - 1u));
   environmentWetMaterial(i.worldPos, n, albedo, roughness, dielectricSpecular, metallic, i.worldNormal);
   WorldSurfaceMaterial surface;
   surface.albedo = albedo;

@@ -155,7 +155,7 @@ vec3 mappedWorldNormal(vec2 uv,
                        sampler2D map,
                        float textureDetailLodBias,
                        float normalScale) {
-    float faceDirection = worldReflectionFrontFace(gl_FrontFacing) ? 1.0 : -1.0;
+    float faceDirection = worldMaterialFrontFace(gl_FrontFacing) ? 1.0 : -1.0;
     vec3 normal = safeNormalize(sourceNormal, vec3(0.0, 1.0, 0.0)) * faceDirection;
     if (normalScale <= 0.0) return normal;
     vec3 texel = sampleWorldMaterialTexture(
@@ -177,8 +177,9 @@ vec3 mappedWorldNormal(vec2 uv,
     if (dot(tangent, tangent) > 1e-6 && abs(sourceTangent.w) > 0.5) {
         tangent = safeNormalize(tangent - normal * dot(normal, tangent), vec3(1.0, 0.0, 0.0));
         vec3 bitangent = safeNormalize(cross(normal, tangent), vec3(0.0, 0.0, 1.0)) *
-                         (sourceTangent.w < 0.0 ? -1.0 : 1.0);
-        if (!worldReflectionFrontFace(gl_FrontFacing)) {
+                         (sourceTangent.w < 0.0 ? -1.0 : 1.0) *
+                         (worldMaterialMirrored() ? -1.0 : 1.0);
+        if (!worldMaterialFrontFace(gl_FrontFacing)) {
             tangent = -tangent;
             bitangent = -bitangent;
         }
@@ -244,7 +245,7 @@ WorldSurfaceMaterial prepareWorldMaterial(vec3 albedo,
     float dielectricSpecular = dielectricSpecularIntensity >= 0.0
         ? clamp(dielectricSpecularIntensity, 0.0, 1.0) *
               clamp(orm.a, 0.0, 1.0)
-        : 0.04;
+        : worldMaterialDielectricReflectance;
     environmentWetMaterial(position, normal, albedo, roughness, dielectricSpecular, metallic, sourceNormal);
     WorldSurfaceMaterial surface;
     surface.albedo = albedo;

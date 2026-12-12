@@ -283,6 +283,7 @@ bool VulkanRenderBackendImpl::processWorldTemporalScene(bool finish,bool distort
     images[5]=sampled(t.valid?v.meta[previous].texture.view:v.meta[current].texture.view,true);
     images[6]=sampled(v.mask.texture.view);
     images[8]=sampled(worldSurfaceTarget->planes[5].view,true);
+    images[7]=sampled(worldSurfaceTarget->planes[1].view,true);
     dispatch(3,v.color[current],width,height);
     {
         images[0]=sampled(v.color[current].texture.view);int w=width,h=height;

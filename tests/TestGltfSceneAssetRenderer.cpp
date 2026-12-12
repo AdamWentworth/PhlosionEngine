@@ -8,8 +8,10 @@
 
 #include "gltf_import/GltfSceneTestSupport.h"
 
+#include "engine/render/WorldTextureQuality.h"
 #include "engine/render/gltf/GltfSceneAsset.h"
 #include "engine/render/gltf/GltfSceneRenderer.h"
+#include "engine/render/gltf/GltfSceneLod.h"
 #include "engine/render/gltf/GltfSceneDrawPlan.h"
 #include <cstring>
 #include "engine/render/IWorldSurfaceBuffer.h"
@@ -230,6 +232,194 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
     if (!check(poseSampled,
                "pose sampling failed: " + error)) {
         return false;
+    }
+
+    {
+        using namespace engine::render::gltf::scene;
+        SceneSource lod = gltf_scene_contract::makeValidSceneSource();
+        auto& authored = lod.document;
+        auto lower = authored["nodes"][AuthoredRig::kBlockMeshNode];
+        lower["name"] = "BlockGameplay";
+        lower["mesh"] = authored["meshes"].size();
+        auto mesh = authored["meshes"][0];
+        auto& primitive = mesh["primitives"][0];
+        auto indexAccessor = authored["accessors"][primitive["indices"].get<std::size_t>()];
+        indexAccessor["count"] = 3;
+        indexAccessor.erase("min");
+        indexAccessor.erase("max");
+        primitive["indices"] = authored["accessors"].size();
+        authored["accessors"].push_back(std::move(indexAccessor));
+        authored["meshes"].push_back(std::move(mesh));
+        authored["scenes"][0]["nodes"].push_back(authored["nodes"].size());
+        authored["nodes"].push_back(std::move(lower));
+        FixtureDirectory lodDirectory("phlosion-gltf-skin-lod");
+        const auto path = stageScene(lodDirectory, lod);
+        GltfSceneLoadOptions load;
+        load.lodGroups = {{{"Block", "BlockGameplay"}, {2.0f}, "Elbow"}};
+        std::shared_ptr<const GltfSceneAsset> imported;
+        if (!check(loadGltfSceneAsset(path.string(), imported, &error, load) && imported &&
+                   imported->lodGroups[0].skinnedPrimitives.size() == 2, "Skinned alternatives did not load. " + error))
+            return false;
+        GltfScenePose animated;
+        if (!check(sampleGltfScenePose(imported, AuthoredRig::kAnimatedTimeSec, 0, animated, &error), error))
+            return false;
+        GltfSceneDrawOptions draw;
+        draw.surfaceWidth = 640;
+        draw.surfaceHeight = 360;
+        draw.instanceTransform[12] = 10.0f;
+        const glm::vec3 anchor = glm::vec3(animated.global[AuthoredRig::kElbowNode][3]) + glm::vec3(10,0,0);
+        GltfSceneDrawStats stats;
+        const auto verifyLevel = [&](std::optional<std::array<float,3>> eye, bool reduced) {
+            draw.skinnedLodCamera = eye;
+            RecordingBackend fixture;
+            if (!check(drawGltfSceneAsset(fixture, *imported, animated, draw, stats, &error) &&
+                stats.skinnedDraws == 1 && fixture.submissions.size() == 2, "Skinned LOD rendered zero or two levels. " + error))
+                return false;
+            const auto skin = std::ranges::find_if(fixture.submissions, [](const auto& item) { return !item.palette.empty(); });
+            return check(skin != fixture.submissions.end() && (skin->indexCount == 3) == reduced,
+                "Skinned LOD selected the wrong level at the reference camera.");
+        };
+        if (!verifyLevel(std::nullopt,false) ||
+            !verifyLevel(std::array{anchor.x,anchor.y,anchor.z+1.9f},false) ||
+            !verifyLevel(std::array{anchor.x,anchor.y,anchor.z+2.0f},true) ||
+            !verifyLevel(std::array{anchor.x,anchor.y,anchor.z+20.0f},true) ||
+            !verifyLevel(std::array{anchor.x,anchor.y,anchor.z+1.9f},false)) return false;
+        const auto verifyMotion = [&](const std::shared_ptr<const GltfSceneAsset>& specimen, bool continuous) {
+            engine::render::WorldMotionHistory history;
+            engine::render::WorldMotionView motionView{1, 1, 1, 640, 360};
+            GltfSceneDrawOptions capture = draw;
+            capture.motionHistory = &history;
+            RecordingBackend recorder;
+            std::vector<std::uint32_t> previous;
+            for (const auto distance : {1.25f, 3.25f, 1.25f, 3.25f}) {
+                const bool cut = motionView.frame == 4u;
+                motionView.reset = cut;
+                engine::render::WorldMotionCapture frame(history, motionView);
+                GltfScenePose sampled;
+                if (!check(sampleGltfScenePose(specimen, float(motionView.frame) * 0.12f, 0, sampled, &error), error))
+                    return false;
+                const auto posed = glm::vec3(sampled.global[AuthoredRig::kElbowNode][3]) + glm::vec3(10, 0, 0);
+                capture.skinnedLodCamera = std::array{posed.x, posed.y, posed.z + distance};
+                capture.motionObject = 44;
+                if (!check(drawGltfSceneAsset(recorder, *specimen, sampled, capture, stats, &error), error)) return false;
+                capture.skinnedLodCamera = std::array{posed.x, posed.y, posed.z + 1.25f};
+                capture.motionObject = 45;
+                if (!check(drawGltfSceneAsset(recorder, *specimen, sampled, capture, stats, &error), error)) return false;
+                frame.commit();
+                const auto visible = history.imageIdentities(1, 44);
+                const auto other = history.imageIdentities(1, 45);
+                const auto valid = motionView.frame == 1u || cut ? 0u : continuous ? 4u : 3u;
+                if (!check(visible.size() == 2 && other.size() == 2 && visible != other &&
+                           history.stats().objects == 4 && history.stats().valid == valid &&
+                           (motionView.frame == 1u || (visible == previous) == (continuous && !cut)),
+                           "Skinned LOD motion history did not respect the level, owner or camera cut.")) return false;
+                previous = visible;
+                ++motionView.frame;
+            }
+            return true;
+        };
+        if (!verifyMotion(imported, false)) return false;
+        auto continuousLoad = load;
+        continuousLoad.lodGroups[0].preserveMotionHistory = true;
+        std::shared_ptr<const GltfSceneAsset> continuous;
+        if (!check(loadGltfSceneAsset(path.string(), continuous, &error, continuousLoad) &&
+                   continuous->lodGroups[0].preserveMotionHistory, "Compatible LOD motion was rejected. " + error) ||
+            !verifyMotion(continuous, true)) return false;
+
+        const auto rejectMotion = [&](const SceneSource& candidate, std::string_view reason) {
+            FixtureDirectory invalid("phlosion-gltf-incompatible-lod-motion");
+            const auto invalidPath = stageScene(invalid, candidate);
+            auto current = continuous;
+            return check(!loadGltfSceneAsset(invalidPath.string(), current, &error, continuousLoad) &&
+                         current == continuous && error.find(reason) != std::string::npos,
+                         "Incompatible LOD motion was accepted or replaced the active asset. " + error);
+        };
+        const auto alternateNode = authored["nodes"].size() - 1;
+        auto invalid = lod;
+        invalid.document["nodes"][alternateNode]["translation"] = {99.f, 0.f, 0.f};
+        if (!rejectMotion(invalid, "identical mesh placement")) return false;
+        invalid = lod;
+        auto channel = invalid.document["animations"][0]["channels"][0];
+        channel["target"]["node"] = alternateNode;
+        invalid.document["animations"][0]["channels"].push_back(std::move(channel));
+        if (!rejectMotion(invalid, "no direct animation")) return false;
+        invalid = lod;
+        auto& materials = invalid.document["materials"];
+        auto material = materials[0];
+        auto& alternatePrimitive = invalid.document["meshes"].back()["primitives"].front();
+        alternatePrimitive["material"] = materials.size();
+        materials.push_back(std::move(material));
+        if (!rejectMotion(invalid, "one shared material")) return false;
+        invalid = lod;
+        invalid.document["materials"][0]["alphaMode"] = "BLEND";
+        if (!rejectMotion(invalid, "opaque or masked material")) return false;
+        invalid = lod;
+        auto& parts = invalid.document["meshes"].back()["primitives"];
+        auto extra = parts.front();
+        parts.push_back(std::move(extra));
+        if (!rejectMotion(invalid, "one skinned primitive per level")) return false;
+
+        draw.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+8.0f};
+        GltfSceneViewFamily family;
+        std::size_t object = 0;
+        if (!check(family.collect(imported, animated, draw.instanceTransform, object, &error), error)) return false;
+        std::array<GltfSceneViewRequest, 2> requests{{{object,draw},{object,draw}}};
+        requests[1].options.cameraPosition[2] = -900.0f;
+        GltfSceneCollectedView selected;
+        if (!check(family.prepareView(requests, selected, &error), error)) return false;
+        RecordingBackend primary, alternate;
+        if (!check(selected.draw(primary,0,stats,&error) && selected.draw(alternate,1,stats,&error) &&
+                   primary.submissions[0].indexCount == alternate.submissions[0].indexCount &&
+                   family.stats().selectionReuses == 1, "View-local camera changed shared skinned LOD selection."))
+            return false;
+        requests[0].options.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+1.25f};
+        requests[1].options.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+3.25f};
+        if (!check(family.prepareView(requests, selected, &error), error)) return false;
+        const auto skinnedIndices = [](const RecordingBackend& target) {
+            const auto skin = std::ranges::find_if(target.submissions, [](const auto& draw) { return !draw.palette.empty(); });
+            return skin == target.submissions.end() ? std::size_t(0) : skin->indexCount;
+        };
+        RecordingBackend close, distant;
+        if (!check(selected.draw(close,0,stats,&error) && selected.draw(distant,1,stats,&error) &&
+                   skinnedIndices(close) == 6 && skinnedIndices(distant) == 3,
+                   "Simultaneously planned owner cameras shared incompatible skinned LOD decisions."))
+            return false;
+        GltfSkinnedLodState state;
+        const glm::mat4 world = glm::translate(glm::mat4(1),glm::vec3(10,0,0));
+        const auto hysteresisLevel = [&](float distance) {
+            return state.update(*imported, animated, world, {anchor.x,anchor.y,anchor.z+distance})[0];
+        };
+        if (!check(hysteresisLevel(1.90f) == 0 && hysteresisLevel(2.05f) == 0 && hysteresisLevel(2.17f) == 1 &&
+                   hysteresisLevel(1.95f) == 1 && hysteresisLevel(1.83f) == 0,
+                   "Skinned LOD crossed back and forth inside its hysteresis band.")) return false;
+        requests[0].options.skinnedLodLevels = state.update(*imported,animated,world,{anchor.x,anchor.y,anchor.z+1.95f});
+        requests[0].options.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+2.02f};
+        std::size_t planned = 0;
+        if (!check(family.planView(std::span(requests).first(1),planned,&error), error)) return false;
+        if (!check(hysteresisLevel(2.17f)==1 && family.preparePlannedViews(&error),error)) return false;
+        selected = family.plannedView(planned);
+        RecordingBackend retained;
+        if (!check(selected.draw(retained,0,stats,&error) && skinnedIndices(retained)==6,
+                   "A planned view borrowed mutable LOD decisions or resolved the anchor twice.")) return false;
+        draw.prewarmOnly = true;
+        RecordingBackend warm;
+        if (!check(drawGltfSceneAsset(warm,*imported,animated,draw,stats,&error) &&
+                   warm.preparedGeometry == 3 && warm.submissions.empty(), "Skinned LOD prewarm missed a level."))
+            return false;
+        const auto original = imported;
+        load.lodGroups[0].distanceAnchor = "Missing";
+        if (!check(!loadGltfSceneAsset(path.string(),imported,&error,load) && imported==original,
+                   "Invalid skinned LOD anchor replaced a published scene.")) return false;
+        load.lodGroups[0].distanceAnchor.clear();
+        if (!check(loadGltfSceneAsset(path.string(),imported,&error,load) &&
+                   sampleGltfScenePose(imported,AuthoredRig::kAnimatedTimeSec,0,animated,&error),
+                   "Skinned LOD without an anchor did not load.")) return false;
+        draw.prewarmOnly=false;
+        if (!verifyLevel(std::array{anchor.x,anchor.y,anchor.z+40.0f},true)) return false;
+        load.lodGroups[0].nodes[1] = "Prop";
+        if (!check(!loadGltfSceneAsset(path.string(),imported,&error,load) &&
+                   error.find("same skin") != std::string::npos, "Mixed rigid and skinned LOD levels were accepted."))
+            return false;
     }
 
     {
@@ -457,14 +647,180 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                        engine::render::gltf::scene::drawGltfSceneAsset(backend, *neutralAsset,
                            neutralPose, options, stats, &error) && backend.submissions.size() == 2u &&
                        backend.submissions[1].texture.rgba[0] == 255u &&
-                       backend.submissions[1].texture.vertexColorMulR == 1.0f,
+                       backend.submissions[1].texture.vertexColorMulR == 1.0f &&
+                       backend.submissions[1].texture.materialFlags ==
+                           static_cast<float>(engine::render::backend::kWorldCullMaterialBackFaces),
                    "a primitive without a material must draw with the legal default: " + error)) return false;
+    }
+
+    // A filtered one-pixel mip of these three opaque texels has alpha 191.
+    // Coverage at a 0.8 cutoff should keep the mip visible.
+    {
+        const unsigned char pixels[] = {0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,0};
+        const auto mips = engine::render::texture_quality::buildAlphaCoverageMips(
+            pixels, 2, 2, 10497, 10497, true, 0.8f);
+        if (!check(mips.size() == 1u && mips[0].width == 1 && mips[0].height == 1 &&
+                       mips[0].rgba[3] >= 204u && pixels[3] == 255u,
+                   "masked mips must retain visible coverage and preserve base texels")) return false;
+    }
+    {
+        // Transparent blue should not leak into the visible red footprint. A
+        // fully transparent footprint keeps the art's filtered padding color.
+        const unsigned char image[] = {
+            224,80,36,255, 0,0,255,0, 32,96,160,0, 32,96,160,0,
+            224,80,36,255, 0,0,255,0, 32,96,160,0, 32,96,160,0};
+        namespace textures = engine::render::texture_quality;
+        const auto coverage = textures::buildAlphaCoverageMips(image, 4, 2, 10497, 10497, true, .5f);
+        const auto ordinary = textures::buildRgbaMipChain(image, 4, 2, 10497, 10497, true);
+        const std::vector<unsigned char> pigment{224,80,36};
+        const std::vector<unsigned char> padding{32,96,160};
+        if (!check(coverage.size() == 2 && ordinary.size() == 3 &&
+                   std::equal(pigment.begin(), pigment.end(), coverage[0].rgba.begin()) &&
+                   std::equal(padding.begin(), padding.end(), coverage[0].rgba.begin()+4) &&
+                   std::equal(pigment.begin(), pigment.end(), coverage[1].rgba.begin()) &&
+                   coverage[0].rgba[3] >= 128 && coverage[0].rgba[7] == 0 &&
+                   ordinary[1].rgba[2] > coverage[0].rgba[2],
+                   "coverage mips must filter visible pigment independently of transparent padding")) return false;
+    }
+
+    {
+        SceneSource mask = gltf_scene_contract::makeValidSceneSource();
+        mask.document["materials"][0]["alphaMode"] = "MASK";
+        auto path = stageScene(directory, mask);
+        std::shared_ptr<const GltfSceneAsset> maskedAsset;
+        GltfScenePose maskedPose;
+        RecordingBackend backend;
+        GltfSceneDrawStats stats;
+        if (!check(loadGltfSceneAsset(path.string(), maskedAsset, &error) &&
+                       sampleGltfScenePose(maskedAsset, 0, kBindPoseClip, maskedPose, &error) &&
+                       engine::render::gltf::scene::drawGltfSceneAsset(backend, *maskedAsset,
+                           maskedPose, options, stats, &error) && backend.submissions.size() == 2u &&
+                       backend.submissions[0].texture.mipLevelCount == 2u &&
+                       backend.submissions[0].texture.mipLevels[0].rgba == maskedAsset->materials[0].baseColor.rgba.data() &&
+                       backend.submissions[0].texture.mipLevels[1].width == 1 &&
+                       backend.submissions[1].texture.mipLevelCount == 0u,
+                   "a masked material must submit its coverage mip chain: " + error)) return false;
+    }
+
+    {
+        namespace backend = engine::render::backend;
+        SceneSource sided = gltf_scene_contract::makeValidSceneSource();
+        sided.document["materials"][0]["doubleSided"] = true;
+        sided.document["materials"][0]["alphaMode"] = "MASK";
+        auto path = stageScene(directory, sided);
+        std::shared_ptr<const GltfSceneAsset> sidedAsset;
+        GltfScenePose sidedPose;
+        GltfSceneDrawStats stats;
+        RecordingBackend renderer;
+        auto mirrored = options;
+        mirrored.instanceTransform[0] = -1.0f;
+        if (!check(loadGltfSceneAsset(path.string(), sidedAsset, &error) &&
+                   sidedAsset->materials[0].doubleSided && !sidedAsset->materials[1].doubleSided &&
+                   sampleGltfScenePose(sidedAsset, 0, kBindPoseClip, sidedPose, &error) &&
+                   engine::render::gltf::scene::drawGltfSceneAsset(renderer, *sidedAsset,
+                       sidedPose, mirrored, stats, &error) && renderer.submissions.size() == 2u &&
+                   renderer.submissions[0].texture.alphaMode == 1u &&
+                   renderer.submissions[0].texture.materialFlags == float(backend::kWorldMirroredMaterialFacing) &&
+                   renderer.submissions[1].texture.materialFlags == float(backend::kWorldMirroredMaterialFacing |
+                                                                           backend::kWorldCullMaterialBackFaces),
+                   "sidedness must survive masked, mirrored and default material submission: " + error)) return false;
+    }
+
+    {
+        SceneSource mask = gltf_scene_contract::makeValidSceneSource();
+        mask.document["materials"][0]["alphaMode"] = "MASK";
+        const auto path = stageScene(directory, mask);
+        std::shared_ptr<const GltfSceneAsset> original, limited;
+        engine::render::gltf::scene::GltfSceneLoadOptions limits;
+        limits.maxTextureDimension = 1u;
+        if (!check(loadGltfSceneAsset(path.string(), original, &error) &&
+                   loadGltfSceneAsset(path.string(), limited, &error, limits) &&
+                   original->materials[0].baseColorCoverageMips.size() == 1u &&
+                   limited->materials[0].baseColor.rgba == original->materials[0].baseColorCoverageMips[0] &&
+                   limited->materials[0].baseColorCoverageMips.empty() &&
+                   limited->materials[0].baseColor.width == 1 && limited->materials[0].baseColor.height == 1 &&
+                   limited->materials[0].normal.width == 1 && limited->materials[0].normal.height == 1 &&
+                   limited->stats.retainedTextureBytes < original->stats.retainedTextureBytes,
+                   "a texture dimension limit must preserve the selected alpha-coverage mip: " + error)) return false;
+    }
+
+    {
+        SceneSource glass = gltf_scene_contract::makeValidSceneSource();
+        glass.document["extensionsUsed"] = {"KHR_materials_ior"};
+        glass.document["extensionsRequired"] = {"KHR_materials_ior"};
+        auto& material = glass.document["materials"][0];
+        material["extensions"]["KHR_materials_ior"]["ior"] = 1.25f;
+        const auto path = stageScene(directory, glass);
+        std::shared_ptr<const GltfSceneAsset> dielectric;
+        GltfScenePose pose;
+        RecordingBackend backend;
+        GltfSceneDrawStats stats;
+        if (!check(loadGltfSceneAsset(path.string(), dielectric, &error) &&
+                   sampleGltfScenePose(dielectric, 0, kBindPoseClip, pose, &error) &&
+                   engine::render::gltf::scene::drawGltfSceneAsset(backend, *dielectric, pose, options, stats, &error) &&
+                   backend.submissions.size() == 2u &&
+                   nearlyEqual(backend.submissions[0].texture.dielectricReflectance, 1.0f / 81.0f) &&
+                   nearlyEqual(backend.submissions[1].texture.dielectricReflectance, 0.04f),
+                   "glTF index of refraction must reach the dielectric reflectance input: " + error)) return false;
+        material["extensions"]["KHR_materials_ior"]["ior"] = 0.0f;
+        const auto legacy = stageScene(directory, glass);
+        if (!check(loadGltfSceneAsset(legacy.string(), dielectric, &error) &&
+                   dielectric->materials[0].dielectricReflectance == 1.0f,
+                   "glTF IOR zero must retain full legacy reflectance: " + error)) return false;
+        material["extensions"]["KHR_materials_ior"]["ior"] = .5f;
+        const auto invalid = stageScene(directory, glass);
+        if (!check(!loadGltfSceneAsset(invalid.string(), dielectric, &error) &&
+                   error.find("invalid index of refraction") != std::string::npos,
+                   "glTF IOR must reject values between zero and one")) return false;
+    }
+
+    {
+        SceneSource materialSource = gltf_scene_contract::makeValidSceneSource();
+        auto& document = materialSource.document;
+        document["extensionsUsed"] = {"KHR_materials_ior", "KHR_materials_specular"};
+        document["extensionsRequired"] = document["extensionsUsed"];
+        auto& extensions = document["materials"][0]["extensions"];
+        auto& specular = extensions["KHR_materials_specular"];
+        specular["specularColorFactor"] = {.25f,.25f,.25f};
+        std::shared_ptr<const GltfSceneAsset> asset;
+        const auto materialPath = stageScene(directory, materialSource);
+        if (!check(loadGltfSceneAsset(materialPath.string(), asset, &error) &&
+                   nearlyEqual(asset->materials[0].dielectricReflectance, .01f),
+                   "Neutral glTF specular color must scale default F0: " + error)) return false;
+        extensions["KHR_materials_ior"]["ior"] = 1.25f;
+        specular["specularColorFactor"] = {2.0f,2.0f,2.0f};
+        const auto layeredPath = stageScene(directory, materialSource);
+        GltfScenePose pose;
+        RecordingBackend backend;
+        GltfSceneDrawStats stats;
+        if (!check(loadGltfSceneAsset(layeredPath.string(), asset, &error) &&
+                   sampleGltfScenePose(asset, 0, kBindPoseClip, pose, &error) &&
+                   engine::render::gltf::scene::drawGltfSceneAsset(backend, *asset, pose, options, stats, &error) &&
+                   nearlyEqual(backend.submissions[0].texture.dielectricReflectance, 2.0f/81.f) &&
+                   nearlyEqual(backend.submissions[1].texture.dielectricReflectance, .04f),
+                   "Neutral specular color must multiply authored IOR and retain unrelated materials: " + error)) return false;
+        specular["specularColorFactor"] = {100.0f,100.0f,100.0f};
+        const auto clampPath = stageScene(directory, materialSource);
+        if (!check(loadGltfSceneAsset(clampPath.string(), asset, &error) && asset->materials[0].dielectricReflectance == 1.f,
+                   "Neutral specular color must clamp the product after applying IOR")) return false;
+        const auto revision = asset;
+        for (const auto& unsupported : {nlohmann::json{{"specularFactor",.5f}},
+                nlohmann::json{{"specularColorFactor",{.1f,.4f,.9f}}},
+                nlohmann::json{{"specularColorTexture",{{"index",0}}}},
+                nlohmann::json{{"specularTexture",{{"index",0}}}}}) {
+            specular = unsupported;
+            const auto invalidPath = stageScene(directory, materialSource);
+            if (!check(!loadGltfSceneAsset(invalidPath.string(), asset, &error) && asset == revision &&
+                       error.find("unsupported KHR_materials_specular") != std::string::npos,
+                       "Unsupported specular response replaced a published scene: " + error)) return false;
+        }
     }
 
     // Explicit LINEAR minification retains only the authored base level.
     {
         SceneSource linear = gltf_scene_contract::makeValidSceneSource();
         linear.document["samplers"][0]["minFilter"] = 9729;
+        linear.document["materials"][0]["alphaMode"] = "MASK";
         auto path = stageScene(directory, linear);
         std::shared_ptr<const GltfSceneAsset> linearAsset;
         GltfScenePose linearPose;

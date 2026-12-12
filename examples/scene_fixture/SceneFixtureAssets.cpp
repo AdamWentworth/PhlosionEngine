@@ -999,6 +999,8 @@ bool stageSceneDocument(SceneVariant variant,
     for (const AuthoredMaterial& material : materialTable) {
         json entry;
         entry["name"] = material.name;
+        // The flat skinned arm shares the body material and turns over as it bends.
+        entry["doubleSided"] = materials.size() == kMaterialBody;
         json pbr;
         if (material.image != nullptr) {
             pbr["baseColorTexture"] = {{"index", textureIndexFor(material.image)}};

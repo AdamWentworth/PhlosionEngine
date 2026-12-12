@@ -13,7 +13,8 @@ namespace engine::render::vulkan_backend {
 inline std::uint32_t worldMaterialTexturePresenceFlags(
     const backend::WorldTextureData* texture) {
     if (!texture) return 0u;
-    std::uint32_t flags = 0u;
+    const auto faceFlags = backend::kWorldCullMaterialBackFaces | backend::kWorldMirroredMaterialFacing;
+    std::uint32_t flags = static_cast<std::uint32_t>(texture->materialFlags) & faceFlags;
     if (texture->normalRgba && texture->normalWidth > 0 &&
         texture->normalHeight > 0) {
         flags |= 1u << 0u;
@@ -111,6 +112,7 @@ inline WorldSpecializedMaterialState makeWorldSpecializedMaterialState(
         std::max(texture->projectedShadowBias, 0.0f),
         0.0f};
     out.layered[0]=texture->layeredMaterialIndex;
+    out.layered[1]=backend::packWorldDielectricReflectance(texture->dielectricReflectance);
     out.lightProjectionUvRowU = texture->lightProjectionUvRowU;
     out.lightProjectionUvRowV = texture->lightProjectionUvRowV;
     return out;

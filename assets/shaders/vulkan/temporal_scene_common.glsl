@@ -29,6 +29,12 @@ vec4 temporalSkyMotion(ivec2 pixel) {
     vec2 previous=vec2(clip.x,-clip.y)/clip.w*.5+.5;
     return vec4(previous-uv,1,1);
 }
+bool isCharacterCutout(ivec2 pixel) {
+    if(CLASS8(pixel)!=1u)return false;
+    float surfaceClass=LOAD7(pixel).a;
+    return surfaceClass>=.5&&surfaceClass<=.84;
+}
+
 void temporalScene(ivec2 pixel) {
     if(pixel.x>=int(p0.x)||pixel.y>=int(p0.y))return;
     int stage=int(p1.w);
@@ -107,15 +113,27 @@ void temporalScene(ivec2 pixel) {
            previousUV.x<0.||previousUV.y<0.||previousUV.x>=1.||previousUV.y>=1.)invalid=1.;
         vec3 crossMin=toTemporalColor(now.rgb),crossMax=crossMin;
         vec3 boxMin=crossMin,boxMax=crossMax;
+        // Use the current cutout and depth buffers to mix across visible
+        // boundaries only. Filter both sides to preserve thin lock coverage.
+        bool centerCutout=isCharacterCutout(pixel);
+        float centerDepth=LOAD2(pixel).x;
+        vec3 cutoutDelta=vec3(0,0,0);
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x) {
-            vec3 c=toTemporalColor(LOAD0(boundCoord(pixel+ivec2(x,y),p0.xy)).rgb);
+            ivec2 q=boundCoord(pixel+ivec2(x,y),p0.xy);
+            vec3 color=LOAD0(q).rgb;
+            vec3 c=toTemporalColor(color);
+            if(abs(x)+abs(y)==1 && centerCutout!=isCharacterCutout(q)) {
+                float otherDepth=LOAD2(q).x;
+                bool hairInFront=centerCutout?centerDepth<=otherDepth+1e-6:otherDepth<=centerDepth+1e-6;
+                if(hairInFront)cutoutDelta+=color-now.rgb;
+            }
             boxMin=min(boxMin,c);boxMax=max(boxMax,c);
             if(x==0||y==0){crossMin=min(crossMin,c);crossMax=max(crossMax,c);}
         }
         vec3 low=.5*(crossMin+boxMin),high=.5*(crossMax+boxMax);
         vec4 old=historyCubic(previousUV);
         vec3 history=clamp(toTemporalColor(max(old.rgb*p1.z,vec3(0,0,0))),low,high);
-        vec3 current=toTemporalColor(max(now.rgb,vec3(0,0,0)));
+        vec3 current=toTemporalColor(max(now.rgb+cutoutDelta*.055,vec3(0,0,0)));
         float edges=max(high.x-low.x,0.);
         float distanceToEdge=max(min(abs(history.x-high.x),abs(history.x-low.x)),0.);
         float motionPixels=min(.5,length(motion.xy*p0.xy));

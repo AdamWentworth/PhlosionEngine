@@ -382,6 +382,61 @@ bool test_gltf_scene_asset_contract(std::string& outFail) {
         return false;
     }
 
+    {
+        SceneSource split = source;
+        auto& doc = split.document;
+        // The smaller palette contains the elbow but omits its skeleton root.
+        // Both palettes are part of the same rig.
+        doc["nodes"][AuthoredRig::kArmatureNode]["children"] =
+            {AuthoredRig::kShoulderNode, AuthoredRig::kElbowNode};
+        doc["nodes"][AuthoredRig::kShoulderNode].erase("children");
+        doc["skins"].push_back({{"joints", {AuthoredRig::kElbowNode}}});
+
+        const std::size_t offset = split.binary.size();
+        split.binary.resize(offset + 6u * sizeof(float));
+        patchF32(split, offset + 3u * sizeof(float), 1.5f);
+        patchF32(split, offset + 4u * sizeof(float), 2.0f);
+        patchF32(split, offset + 5u * sizeof(float), -1.0f);
+        doc["buffers"][0]["byteLength"] = split.binary.size();
+        const std::size_t view = doc["bufferViews"].size();
+        doc["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", offset},
+                                      {"byteLength", 6u * sizeof(float)}});
+        const std::size_t accessor = doc["accessors"].size();
+        doc["accessors"].push_back({{"bufferView", view}, {"componentType", 5126},
+                                     {"count", 2}, {"type", "VEC3"}});
+        auto& animation = doc["animations"][0];
+        const auto timeAccessor = animation["samplers"][0]["input"];
+        animation["samplers"].push_back({{"input", timeAccessor}, {"output", accessor}});
+        for (const int node : {AuthoredRig::kArmatureNode, AuthoredRig::kElbowNode}) {
+            animation["channels"].push_back({{"sampler", 1}, {"target", {{"node", node},
+                                                                         {"path", "translation"}}}});
+        }
+
+        for (const bool authoredRoot : {false, true}) {
+            if (authoredRoot) {
+                doc["skins"].erase(1);
+                doc["skins"][0]["skeleton"] = AuthoredRig::kArmatureNode;
+            }
+            const auto path = stageScene(directory, split);
+            std::shared_ptr<const GltfSceneAsset> rig;
+            GltfScenePose pose;
+            if (!check(loadGltfSceneAsset(path.string(), rig, &error) &&
+                       sampleGltfScenePose(rig, 0.5f, 0, pose, &error) &&
+                       nearlyEqual(pose.local[AuthoredRig::kArmatureNode].t, glm::vec3(0, 1, 0)) &&
+                       nearlyEqual(pose.local[AuthoredRig::kElbowNode].t, glm::vec3(0.75f, 1.0f, -0.5f)),
+                       "root motion must freeze only the rig root's horizontal channels: " + error)) {
+                return false;
+            }
+            auto blendRequest = blend;
+            blendRequest.targetTimeSec = 0.5f;
+            if (!check(engine::render::gltf::scene::sampleGltfSceneBlendedPose(rig, blendRequest, pose, &error) &&
+                       nearlyEqual(pose.local[AuthoredRig::kElbowNode].t, glm::vec3(0.375f, 0.75f, -0.25f)),
+                       "blending must retain the elbow's authored horizontal translation: " + error)) {
+                return false;
+            }
+        }
+    }
+
     // Bounded arithmetic: each admission limit rejects with a diagnostic.
     struct BoundedCase {
         GltfSceneLoadOptions options;
@@ -502,10 +557,6 @@ bool test_gltf_scene_asset_contract(std::string& outFail) {
         mutated = source;
         mutated.document["materials"][0]["alphaCutoff"] = -0.1;
         addRejection("invalid-alpha-cutoff", std::move(mutated), "alpha cutoff");
-
-        mutated = source;
-        mutated.document["materials"][0]["doubleSided"] = true;
-        addRejection("double-sided", std::move(mutated), "double-sided");
 
         mutated = source;
         mutated.document["materials"][0]["pbrMetallicRoughness"]

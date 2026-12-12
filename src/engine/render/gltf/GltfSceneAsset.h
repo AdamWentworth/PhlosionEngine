@@ -11,7 +11,7 @@
 //
 // The import is a bounded subset, not general glTF support. Unsupported
 // topologies, morph targets, extra joint sets, non-default UV sets or texture
-// transforms, double-sided materials and unsupported material
+// transforms and unsupported material
 // extensions are rejected with an explicit diagnostic.
 
 #include <array>
@@ -45,11 +45,19 @@ inline constexpr std::size_t kMaxSkinJoints = 128u;
 struct GltfSceneLodSource {
     std::vector<std::string> nodes;
     std::vector<float> distances;
+    // Optional animated node shared by groups that should change detail together.
+    std::string distanceAnchor;
+    // The author identifies these levels as approximations of the same surface.
+    bool preserveMotionHistory = false;
 };
 struct GltfSceneLodGroup {
     std::vector<int> nodes;
     std::vector<float> distances;
     std::vector<std::array<float,3>> boundsMin,boundsMax;
+    // Empty for the existing rigid, caller-selected LOD path.
+    std::vector<std::size_t> skinnedPrimitives;
+    int distanceAnchor = -1;
+    bool preserveMotionHistory = false;
 };
 struct GltfSceneLoadOptions {
     std::shared_ptr<const WorldLayerMaterialPackage> layeredMaterials;
@@ -61,6 +69,9 @@ struct GltfSceneLoadOptions {
     // Retained decoded payload only. Parser and decoder temporaries and
     // filesystem reads are outside this accounting.
     std::size_t maxTextureBytes = 128u << 20;
+    // Keep the first mip that fits this longest-side limit. Zero preserves the
+    // source size. Resizing happens after decoding and before retention.
+    std::uint32_t maxTextureDimension = 0u;
 };
 
 // One owned decoded image role. `authored` distinguishes a map the document
@@ -90,6 +101,8 @@ struct GltfSceneMaterial {
     std::uint32_t layeredMaterialIndex = 0;
     std::string name;
     GltfSceneTexture baseColor;
+    // Coverage-preserving RGBA8 levels below baseColor, in descending size.
+    std::vector<std::vector<std::uint8_t>> baseColorCoverageMips;
     GltfSceneTexture normal;
     GltfSceneTexture metallicRoughness;
     GltfSceneTexture occlusion;
@@ -100,8 +113,10 @@ struct GltfSceneMaterial {
     float roughnessFactor = 1.0f;
     float normalScale = 1.0f;
     float occlusionStrength = 1.0f;
+    float dielectricReflectance = backend::kDefaultWorldDielectricReflectance;
     std::uint8_t alphaMode = 0u; // OPAQUE, MASK, BLEND
     bool unlit = false;
+    bool doubleSided = true; // Imported glTF materials use their authored value.
     float alphaCutoff = 0.5f;
     bool hasBaseColorMap = false;
     bool hasNormalMap = false;
@@ -184,6 +199,7 @@ struct GltfSceneAsset {
     std::vector<GltfScenePrimitive> primitives;
     std::vector<GltfSceneMaterial> materials;
     std::vector<model_types::SkinData> skins;
+    std::vector<int> rootMotionNodes;
     std::vector<model_types::AnimationClip> animations;
     // Shared sampler layout (index-compatible with nodes).
     std::vector<model_types::NodeTRS> nodesDefault;

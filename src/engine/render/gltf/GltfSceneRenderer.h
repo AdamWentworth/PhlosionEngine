@@ -61,6 +61,12 @@ struct GltfSceneDrawOptions {
     // Skinning and custom vertex materials bypass it; prewarm always uploads.
     std::optional<std::array<float, 16>> cullingViewProjection;
     bool cullSkinnedShadow=false;
+    // World-space reference camera shared by passes that must agree on detail.
+    // Empty selects the highest detail for skinned groups; prewarm admits all levels.
+    std::optional<std::array<float, 3>> skinnedLodCamera;
+    // Optional per-group decisions from the camera owner's GltfSkinnedLodState.
+    // Automatic groups use the reference camera and the ordinary distance rule.
+    std::span<const std::uint8_t> skinnedLodLevels;
     // Omit primitives attached directly to these nodes. Asset data, hierarchy
     // and animation palettes remain intact; the span is borrowed for this call.
     std::span<const int> excludedNodes;

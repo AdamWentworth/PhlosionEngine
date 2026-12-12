@@ -14,6 +14,7 @@
 #include "ModelFastGltfSceneData.h"
 #include "ModelFastGltfTextures.h"
 #include "engine/render/ModelPoseSampler.h"
+#include "engine/render/WorldTextureQuality.h"
 #include "engine/core/IAssetStore.h"
 
 #include <algorithm>
@@ -199,7 +200,6 @@ bool materialHasUnsupportedExtension(const fastgltf::Material& material,
          "KHR_materials_diffuse_transmission"},
         {material.iridescence != nullptr, "KHR_materials_iridescence"},
         {material.sheen != nullptr, "KHR_materials_sheen"},
-        {material.specular != nullptr, "KHR_materials_specular"},
         {material.transmission != nullptr, "KHR_materials_transmission"},
         {material.volume != nullptr, "KHR_materials_volume"},
         {material.packedNormalMetallicRoughnessTexture.has_value(),
@@ -215,10 +215,6 @@ bool materialHasUnsupportedExtension(const fastgltf::Material& material,
     }
     if (material.emissiveStrength != 1.0f) {
         outFeature = "KHR_materials_emissive_strength (non-default strength)";
-        return true;
-    }
-    if (material.ior != 1.5f) {
-        outFeature = "KHR_materials_ior (non-default index of refraction)";
         return true;
     }
     if (material.dispersion != 0.0f) {
@@ -299,7 +295,7 @@ GltfSceneTexture makeImplicitWhite() {
     return texture;
 }
 
-GltfSceneTexture fromCPU(const CPUTexture& cpu,
+GltfSceneTexture fromCPU(CPUTexture&& cpu,
                          bool authored,
                          std::string keyPrefix) {
     GltfSceneTexture texture;
@@ -307,7 +303,7 @@ GltfSceneTexture fromCPU(const CPUTexture& cpu,
     texture.height = static_cast<int>(cpu.height);
     texture.wrapS = cpu.wrapS;
     texture.wrapT = cpu.wrapT;
-    texture.rgba = cpu.rgba;
+    texture.rgba = std::move(cpu.rgba);
     texture.authored = authored;
     texture.linearWithoutMipmaps = authored && cpu.minF == 9729;
     std::uint64_t hash = fnv1a64(texture.rgba.data(), texture.rgba.size(),
@@ -335,6 +331,7 @@ struct LoadState {
     std::size_t vertexCount = 0u;
     std::size_t indexCount = 0u;
     std::size_t retainedTextureBytes = 0u;
+    std::size_t coverageMipBytes = 0u;
     std::size_t retainedGeometryBytes = 0u;
     std::size_t textureCount = 0u;
 
@@ -449,7 +446,7 @@ bool floatAccessorValid(LoadState& state,
     return accessorPayloadValid(state, accessor, label);
 }
 
-const std::array<const char*, 23> kUnsupportedUsedExtensions{
+const std::array<const char*, 21> kUnsupportedUsedExtensions{
     "KHR_texture_transform",
     "KHR_texture_basisu",
     "MSFT_texture_dds",
@@ -462,8 +459,6 @@ const std::array<const char*, 23> kUnsupportedUsedExtensions{
     "MSFT_packing_normalRoughnessMetallic",
     "MSFT_packing_occlusionRoughnessMetallic",
     "KHR_materials_emissive_strength",
-    "KHR_materials_specular",
-    "KHR_materials_ior",
     "KHR_materials_iridescence",
     "KHR_materials_volume",
     "KHR_materials_transmission",
@@ -479,7 +474,8 @@ bool validateExtensionPolicy(LoadState& state) {
     const fastgltf::Asset& asset = *state.asset;
     for (const auto& required : asset.extensionsRequired) {
         const std::string name(required.begin(), required.end());
-        if (name != "KHR_materials_unlit")
+        if (name != "KHR_materials_unlit" && name != "KHR_materials_ior" &&
+            name != "KHR_materials_specular")
             return state.fail("the asset requires the unsupported extension '" + name + "'");
     }
     for (const auto& used : asset.extensionsUsed) {
@@ -729,6 +725,70 @@ bool validateSkins(LoadState& state,
                                   " inverse bind matrix " +
                                   std::to_string(joint) + " is not finite");
             }
+        }
+    }
+    return true;
+}
+
+bool resolveSkinMotionRoots(LoadState& state, GltfSceneAsset& out) {
+    const auto& skins = state.asset->skins;
+    if (skins.empty() || (skins.size() == 1u && !skins.front().skeleton.has_value())) {
+        return true;
+    }
+
+    const auto isAncestor = [&out](int ancestor, int node) {
+        for (int current = node; current >= 0;
+             current = out.nodes[static_cast<std::size_t>(current)].parent) {
+            if (current == ancestor) return true;
+        }
+        return false;
+    };
+    enum class RootKind { None, Inferred, Authored };
+    std::vector<RootKind> candidates(out.nodes.size(), RootKind::None);
+    const auto addInferred = [&candidates](std::size_t node) {
+        if (candidates[node] == RootKind::None) candidates[node] = RootKind::Inferred;
+    };
+    for (std::size_t skinIndex = 0u; skinIndex < skins.size(); ++skinIndex) {
+        const auto& skin = skins[skinIndex];
+        if (skin.skeleton.has_value()) {
+            const std::size_t root = skin.skeleton.value();
+            if (root >= out.nodes.size()) {
+                return state.fail("skin " + std::to_string(skinIndex) +
+                                  " references an out-of-range skeleton root");
+            }
+            for (const auto joint : skin.joints) {
+                if (!isAncestor(static_cast<int>(root), static_cast<int>(joint))) {
+                    return state.fail("skin " + std::to_string(skinIndex) +
+                                      " skeleton root is not an ancestor of its joints");
+                }
+            }
+            candidates[root] = RootKind::Authored;
+            continue;
+        }
+
+        int root = static_cast<int>(skin.joints.front());
+        for (const auto joint : skin.joints) {
+            while (root >= 0 && !isAncestor(root, static_cast<int>(joint))) {
+                root = out.nodes[static_cast<std::size_t>(root)].parent;
+            }
+        }
+        if (root >= 0) {
+            addInferred(static_cast<std::size_t>(root));
+        } else {
+            for (const auto joint : skin.joints) addInferred(joint);
+        }
+    }
+
+    // A smaller palette may infer a root below another palette's rig root.
+    // Keep explicitly authored roots for independently animated nested rigs.
+    for (std::size_t node = 0u; node < candidates.size(); ++node) {
+        if (candidates[node] == RootKind::None) continue;
+        int parent = out.nodes[node].parent;
+        while (parent >= 0 && candidates[static_cast<std::size_t>(parent)] == RootKind::None) {
+            parent = out.nodes[static_cast<std::size_t>(parent)].parent;
+        }
+        if (candidates[node] == RootKind::Authored || parent < 0) {
+            out.rootMotionNodes.push_back(static_cast<int>(node));
         }
     }
     return true;
@@ -998,14 +1058,29 @@ std::string materialKeyPrefix(const LoadState& state,
            std::to_string(materialIndex) + "/" + role;
 }
 
+bool exceedsTextureDimension(std::uint32_t width, std::uint32_t height, std::uint32_t limit) {
+    return limit != 0u && std::max(width, height) > limit;
+}
+
+void selectTextureMip(CPUTexture& texture, texture_quality::CpuMipLevel&& mip) {
+    texture.width = static_cast<std::uint32_t>(mip.width);
+    texture.height = static_cast<std::uint32_t>(mip.height);
+    texture.rgba = std::move(mip.rgba);
+}
+
 bool decodeMaterialRole(LoadState& state,
                         std::size_t materialIndex,
                         const char* role,
-                        const CPUTexture& cpu,
+                        CPUTexture cpu,
                         bool authored,
                         std::uint8_t textureSrgb,
                         GltfSceneTexture& out) {
     std::size_t bytes = 0u;
+    const auto limit = state.options->maxTextureDimension;
+    while (exceedsTextureDimension(cpu.width, cpu.height, limit)) {
+        selectTextureMip(cpu, texture_quality::downsampleRgbaMip(cpu.rgba.data(), cpu.width,
+                         cpu.height, cpu.wrapS, cpu.wrapT, textureSrgb != 0u));
+    }
     if (!checkedMul(cpu.rgba.size(), 1u, bytes)) {
         return state.fail("decoded " + std::string(role) +
                           " payload size overflows the byte accounting");
@@ -1020,7 +1095,7 @@ bool decodeMaterialRole(LoadState& state,
             "retained decoded texture bytes exceed the configured limit of " +
             std::to_string(state.options->maxTextureBytes) + " bytes");
     }
-    out = fromCPU(cpu, authored,
+    out = fromCPU(std::move(cpu), authored,
                   materialKeyPrefix(state, materialIndex, role));
     out.textureSrgb = textureSrgb;
     ++state.textureCount;
@@ -1048,10 +1123,27 @@ bool importMaterial(LoadState& state,
     out.unlit = material.unlit;
     if (!std::isfinite(out.alphaCutoff) || out.alphaCutoff < 0 || out.alphaCutoff > 1)
         return state.fail(label + " has an invalid alpha cutoff");
-    if (material.doubleSided) {
-        return state.fail(label +
-                          " is double-sided; only single-sided materials are "
-                          "supported");
+    out.doubleSided = material.doubleSided;
+    if (!std::isfinite(material.ior) || (material.ior != 0.0f && material.ior < 1.0f)) {
+        return state.fail(label + " has an invalid index of refraction");
+    }
+    if (material.ior != 1.5f) {
+        if (out.unlit) return state.fail(label + " uses an index of refraction on an unlit material");
+        // Zero selects the glTF specular-glossiness compatibility mode.
+        const float ratio = material.ior == 0.0f ? 1.0f : (material.ior - 1.0f) / (material.ior + 1.0f);
+        out.dielectricReflectance = ratio * ratio;
+    }
+    if (material.specular) {
+        const auto& specular = *material.specular;
+        const auto& color = specular.specularColorFactor;
+        // Neutral specularColor scales only F0. Weight also changes grazing
+        // reflectance and needs independent storage in captured surfaces.
+        if (out.unlit || specular.specularFactor != 1.0f || specular.specularTexture ||
+            specular.specularColorTexture || !std::isfinite(color[0]) || color[0] < 0 ||
+            color[0] != color[1] || color[0] != color[2])
+            return state.fail(label + " uses unsupported KHR_materials_specular parameters. "
+                "Use a neutral constant specularColorFactor with default strength on a lit material.");
+        out.dielectricReflectance = std::min(1.0f, out.dielectricReflectance * static_cast<float>(color[0]));
     }
 
     struct TextureRoute {
@@ -1175,7 +1267,7 @@ bool importMaterial(LoadState& state,
     }
 
     int texCoord = 0;
-    const CPUTexture baseCPU =
+    CPUTexture baseCPU =
         engine::render::gltf::model::decodeBaseColorTextureFast(
             asset,
             state.baseDir,
@@ -1184,12 +1276,45 @@ bool importMaterial(LoadState& state,
             state.sourcePath,
             &texCoord,
             BaseColorDecodePolicy::PreserveSource);
-    if (!decodeMaterialRole(state, materialIndex, "baseColor", baseCPU,
-                            out.hasBaseColorMap, 1u, out.baseColor)) {
-        return false;
+    std::vector<texture_quality::CpuMipLevel> coverageMips;
+    const auto limit = state.options->maxTextureDimension;
+    const bool reduceBase = exceedsTextureDimension(baseCPU.width, baseCPU.height, limit);
+    const bool keepMips = baseCPU.minF != 9729;
+    const auto hasCoverage = out.alphaMode == 1u && out.hasBaseColorMap && out.baseColorFactor[3] > 0.0f;
+    if (hasCoverage && (keepMips || reduceBase)) {
+        auto width = baseCPU.width;
+        auto height = baseCPU.height;
+        while (exceedsTextureDimension(width, height, limit)) {
+            width = std::max(width / 2, 1u);
+            height = std::max(height / 2, 1u);
+        }
+        if (static_cast<std::uint64_t>(width) * height * 4u > state.options->maxTextureBytes - state.retainedTextureBytes) {
+            return state.fail("retained decoded texture bytes exceed the configured limit of " +
+                              std::to_string(state.options->maxTextureBytes) + " bytes");
+        }
+        coverageMips = texture_quality::buildAlphaCoverageMips(
+            baseCPU.rgba.data(), baseCPU.width, baseCPU.height, baseCPU.wrapS, baseCPU.wrapT,
+            true, out.alphaCutoff / out.baseColorFactor[3]);
+    }
+    auto retainedMip = coverageMips.begin();
+    if (reduceBase && !coverageMips.empty()) {
+        while (exceedsTextureDimension(retainedMip->width, retainedMip->height, limit)) ++retainedMip;
+        selectTextureMip(baseCPU, std::move(*retainedMip));
+        ++retainedMip;
+    }
+    if (!decodeMaterialRole(state, materialIndex, "baseColor", std::move(baseCPU),
+                            out.hasBaseColorMap, 1u, out.baseColor)) return false;
+    if (keepMips && retainedMip != coverageMips.end()) {
+        out.baseColor.cacheKey += "/alpha-coverage-mips";
+        for (; retainedMip != coverageMips.end(); ++retainedMip) {
+            if (!checkedAdd(state.coverageMipBytes, retainedMip->rgba.size(), state.coverageMipBytes)) {
+                return state.fail("alpha-coverage mip bytes overflow the texture accounting");
+            }
+            out.baseColorCoverageMips.push_back(std::move(retainedMip->rgba));
+        }
     }
 
-    const CPUTexture normalCPU =
+    CPUTexture normalCPU =
         engine::render::gltf::model::decodeNormalTextureFast(
             asset,
             state.baseDir,
@@ -1197,12 +1322,12 @@ bool importMaterial(LoadState& state,
             false,
             state.sourcePath,
             &texCoord);
-    if (!decodeMaterialRole(state, materialIndex, "normal", normalCPU,
+    if (!decodeMaterialRole(state, materialIndex, "normal", std::move(normalCPU),
                             out.hasNormalMap, 0u, out.normal)) {
         return false;
     }
 
-    const CPUTexture mrCPU =
+    CPUTexture mrCPU =
         engine::render::gltf::model::decodeMetallicRoughnessTextureFast(
             asset,
             state.baseDir,
@@ -1210,13 +1335,13 @@ bool importMaterial(LoadState& state,
             false,
             state.sourcePath,
             &texCoord);
-    if (!decodeMaterialRole(state, materialIndex, "metallicRoughness", mrCPU,
+    if (!decodeMaterialRole(state, materialIndex, "metallicRoughness", std::move(mrCPU),
                             out.hasMetallicRoughnessMap, 0u,
                             out.metallicRoughness)) {
         return false;
     }
 
-    const CPUTexture aoCPU =
+    CPUTexture aoCPU =
         engine::render::gltf::model::decodeOcclusionTextureFast(
             asset,
             state.baseDir,
@@ -1224,7 +1349,7 @@ bool importMaterial(LoadState& state,
             false,
             state.sourcePath,
             &texCoord);
-    if (!decodeMaterialRole(state, materialIndex, "occlusion", aoCPU,
+    if (!decodeMaterialRole(state, materialIndex, "occlusion", std::move(aoCPU),
                             out.hasOcclusionMap, 0u, out.occlusion)) {
         return false;
     }
@@ -1232,7 +1357,7 @@ bool importMaterial(LoadState& state,
     if (out.hasEmissiveMap) {
         // A present map keeps the existing decoder behaviour, including its
         // black fallback for a corrupt payload.
-        const CPUTexture emissiveCPU =
+        CPUTexture emissiveCPU =
             engine::render::gltf::model::decodeEmissiveTextureFast(
                 asset,
                 state.baseDir,
@@ -1240,7 +1365,7 @@ bool importMaterial(LoadState& state,
                 false,
                 state.sourcePath,
                 &texCoord);
-        if (!decodeMaterialRole(state, materialIndex, "emissive", emissiveCPU,
+        if (!decodeMaterialRole(state, materialIndex, "emissive", std::move(emissiveCPU),
                                 true, 1u, out.emissive)) {
             return false;
         }
@@ -1294,6 +1419,7 @@ bool makeDefaultMaterial(LoadState& state, GltfSceneMaterial& out) {
     const CPUTexture flatNormal = makePixel({128u, 128u, 255u, 255u});
     out = GltfSceneMaterial{};
     out.name = "gltf-default";
+    out.doubleSided = false;
     out.baseColorFactor = {1.0f, 1.0f, 1.0f, 1.0f};
     out.emissiveFactor = {0.0f, 0.0f, 0.0f};
     out.metallicFactor = 1.0f;
@@ -2159,6 +2285,8 @@ bool buildAsset(LoadState& state, GltfSceneAsset& out) {
         }
     }
 
+    if (!resolveSkinMotionRoots(state, out)) return false;
+
     out.sceneRoots = sceneRoots;
     out.skins = std::move(skins);
     out.animations = std::move(animations);
@@ -2387,6 +2515,23 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
 
     if(options.lodGroups.size()>2048)return fail("glTF LOD group budget");
     std::vector<bool> usedLodNode(built->nodes.size());
+    std::vector<bool> directlyAnimated;
+    if (std::ranges::any_of(options.lodGroups, &GltfSceneLodSource::preserveMotionHistory)) {
+        directlyAnimated.resize(built->nodes.size());
+        for (const auto& clip : built->animations) {
+            for (const auto& channel : clip.channels) directlyAnimated[channel.targetNode] = true;
+        }
+        for (const auto node : built->rootMotionNodes) directlyAnimated[node] = true;
+    }
+    const auto lodNodeIndex = [&](std::string_view name) {
+        int result = -1;
+        for (std::size_t i = 0; i < built->nodes.size(); ++i) {
+            if (built->nodes[i].name != name) continue;
+            if (result >= 0) return -2;
+            result = static_cast<int>(i);
+        }
+        return result;
+    };
     for(const auto& source:options.lodGroups){
         if(source.nodes.empty()||source.nodes.size()>8||source.distances.size()+1!=source.nodes.size())
             return fail("glTF LOD group extent");
@@ -2396,31 +2541,61 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
             if(!std::isfinite(distance)||distance<=previous||distance>100000)return fail("glTF LOD distances must increase");
             previous=distance;
         }
-        for(const auto& name:source.nodes){
-            int node=-1;
-            for(std::size_t i=0;i<built->nodes.size();++i)if(built->nodes[i].name==name){
-                if(node!=-1)return fail("Ambiguous glTF LOD node: "+name);node=int(i);
-            }
-            if(node<0||usedLodNode[node])return fail("Missing or repeated glTF LOD node: "+name);
-            usedLodNode[node]=true;group.nodes.push_back(node);
-            bool found=false;
-            for(const auto& primitive:built->primitives)if(primitive.nodeIndex==node){
-                if(primitive.skinIndex>=0||!primitive.boundsValid)return fail("glTF static LOD needs bounded unskinned geometry");
-                found=true;
-            }
-            if(!found)return fail("Empty glTF LOD node: "+name);
-        }
-        // Decimation can expand a level slightly. Retain every level's local
-        // bounds; selection transforms their union using the current node poses.
-        for(int node:group.nodes){
-            std::array<float,3> low,high;
-            low.fill(std::numeric_limits<float>::max());high.fill(std::numeric_limits<float>::lowest());
-            for(const auto& primitive:built->primitives)if(primitive.nodeIndex==node)
-                for(unsigned axis=0;axis<3;++axis){
-                    low[axis]=std::min(low[axis],primitive.boundsMin[axis]);
-                    high[axis]=std::max(high[axis],primitive.boundsMax[axis]);
+        std::optional<int> commonSkin;
+        for (const auto& name : source.nodes) {
+            const int node = lodNodeIndex(name);
+            if (node == -2) return fail("Ambiguous glTF LOD node: " + name);
+            if (node < 0 || usedLodNode[node]) return fail("Missing or repeated glTF LOD node: " + name);
+            usedLodNode[node] = true;
+            group.nodes.push_back(node);
+            std::array<float, 3> low, high;
+            low.fill(std::numeric_limits<float>::max());
+            high.fill(std::numeric_limits<float>::lowest());
+            bool found = false;
+            for (std::size_t index = 0; index < built->primitives.size(); ++index) {
+                const auto& primitive = built->primitives[index];
+                if (primitive.nodeIndex != node) continue;
+                if (!primitive.boundsValid) return fail("glTF LOD needs bounded geometry: " + name);
+                if (commonSkin && *commonSkin != primitive.skinIndex)
+                    return fail("glTF LOD levels must use the same skin or all be unskinned");
+                commonSkin = primitive.skinIndex;
+                if (primitive.skinIndex >= 0) group.skinnedPrimitives.push_back(index);
+                found = true;
+                for (unsigned axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], primitive.boundsMin[axis]);
+                    high[axis] = std::max(high[axis], primitive.boundsMax[axis]);
                 }
-            group.boundsMin.push_back(low);group.boundsMax.push_back(high);
+            }
+            if (!found) return fail("Empty glTF LOD node: " + name);
+            // A reduced level can extend beyond the original. Keep every
+            // level's bounds when computing a distance without an anchor.
+            group.boundsMin.push_back(low);
+            group.boundsMax.push_back(high);
+        }
+        if (!source.distanceAnchor.empty()) {
+            group.distanceAnchor = lodNodeIndex(source.distanceAnchor);
+            if (group.skinnedPrimitives.empty() || group.distanceAnchor < 0)
+                return fail("glTF skinned LOD needs a unique distance anchor: " + source.distanceAnchor);
+        }
+        if (source.preserveMotionHistory) {
+            const auto& label = source.nodes.front();
+            if (group.nodes.size() < 2 || group.skinnedPrimitives.size() != group.nodes.size())
+                return fail("glTF LOD motion history needs one skinned primitive per level: " + label);
+            const auto& first = built->primitives[group.skinnedPrimitives.front()];
+            const auto& reference = built->nodes[first.nodeIndex];
+            if (built->materials[first.materialIndex].alphaMode == 2u)
+                return fail("glTF LOD motion history requires an opaque or masked material: " + label);
+            for (const auto index : group.skinnedPrimitives) {
+                const auto& primitive = built->primitives[index];
+                const auto& node = built->nodes[primitive.nodeIndex];
+                if (primitive.materialIndex != first.materialIndex)
+                    return fail("glTF LOD motion history requires one shared material: " + label);
+                if (node.parent != reference.parent || node.defaultGlobal != reference.defaultGlobal ||
+                    node.local.segmentScaleCompensate != reference.local.segmentScaleCompensate ||
+                    directlyAnimated[primitive.nodeIndex])
+                    return fail("glTF LOD motion history requires identical mesh placement and no direct animation: " + label);
+            }
+            group.preserveMotionHistory = true;
         }
         built->lodGroups.push_back(std::move(group));
     }
@@ -2441,7 +2616,8 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
     built->stats.clipCount = built->animations.size();
     built->stats.sourceFileBytes = fileBytes.size();
     built->stats.retainedGeometryBytes = state.retainedGeometryBytes;
-    built->stats.retainedTextureBytes = state.retainedTextureBytes;
+    built->stats.retainedTextureBytes = static_cast<std::uint64_t>(state.retainedTextureBytes) +
+        state.coverageMipBytes;
     if(built->layeredMaterials){
         const auto packed=packWorldLayerMaterialSet(*built->layeredMaterials);
         built->stats.retainedTextureBytes+=packed.textureBytes;
@@ -2468,8 +2644,10 @@ engine::assets::ResourceRequest requestGltfSceneAsset(engine::assets::ResourceBa
     const std::string& path,const GltfSceneLoadOptions& options) {
         const auto canonical=engine::assets::canonicalResourcePath(path);
         nlohmann::json variant{{"nodes",options.maxNodes},{"primitives",options.maxPrimitives},
-            {"vertices",options.maxVertices},{"indices",options.maxIndices},{"textures",options.maxTextureBytes}};
-        for(const auto& lod:options.lodGroups)variant["lod"].push_back({lod.nodes,lod.distances});
+            {"vertices",options.maxVertices},{"indices",options.maxIndices},{"textures",options.maxTextureBytes},
+            {"texture_dimension",options.maxTextureDimension}};
+        for(const auto& lod:options.lodGroups)
+            variant["lod"].push_back({lod.nodes,lod.distances,lod.distanceAnchor,lod.preserveMotionHistory});
         if(options.layeredMaterials){
             // The shared immutable set stays alive in the resulting scene;
             // pointer identity cannot be recycled while this cache entry lives.
@@ -2593,7 +2771,8 @@ bool sampleGltfScenePose(const std::shared_ptr<const GltfSceneAsset>& asset,
         asset->sceneRoots,
         asset->skins,
         asset->animations,
-        asset->nodeNames};
+        asset->nodeNames,
+        asset->rootMotionNodes};
     engine::render::animation::samplePose(source,
                                           pose.timeSec,
                                           clipIndex,
@@ -2624,7 +2803,7 @@ bool sampleGltfSceneBlendedPose(
     const auto started = std::chrono::steady_clock::now();
     const engine::render::animation::PoseSource source{
         asset->nodesDefault, asset->nodeChildren, asset->sceneRoots,
-        asset->skins, asset->animations, asset->nodeNames};
+        asset->skins, asset->animations, asset->nodeNames, asset->rootMotionNodes};
     GltfScenePose pose;
     if (!engine::render::animation::blendPose(
             source, request, pose.local, pose.global, error)) return false;

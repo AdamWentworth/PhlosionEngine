@@ -18,8 +18,8 @@ using WorldMotionMatrix = std::array<float, 16>;
 inline constexpr WorldMotionMatrix worldMotionIdentity{
     1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 
-// Identity belongs to the scene owner; part is an authored primitive/LOD, never
-// a draw index or a position in a compacted visible-instance array.
+// Identity belongs to the scene owner and authored surface. A validated LOD
+// group can share one surface identity across its mutually exclusive levels.
 struct WorldMotionIdentity {
     std::uint64_t object = 0, part = 0, instance = 0;
     bool operator==(const WorldMotionIdentity&) const = default;

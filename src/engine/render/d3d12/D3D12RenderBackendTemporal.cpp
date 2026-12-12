@@ -193,13 +193,14 @@ bool D3D12RenderBackend::processWorldTemporalScene(bool finish,bool distort) {
     ID3D12Resource* depth=nullptr;
     for(auto& [key,texture]:worldTextures_)if(texture.descriptorIndex==worldSurfaceDepth_)depth=texture.resource.Get();
     if(!depth)throw std::runtime_error("Temporal surface depth resource missing");
-    std::array<ID3D12Resource*,3> inputs{worldSurfaceTarget_->planes[4].resource.Get(),worldSurfaceTarget_->planes[5].resource.Get(),depth};
+    std::array<ID3D12Resource*,4> inputs{worldSurfaceTarget_->planes[4].resource.Get(),
+        worldSurfaceTarget_->planes[5].resource.Get(),depth,worldSurfaceTarget_->planes[1].resource.Get()};
     for(auto* input:inputs)temporalBarrier(commandList_.Get(),input,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     temporalBarrier(commandList_.Get(),scene,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     // A past output may still be in pixel-read state after the display pass.
     for(auto& color:v.color) {temporalBarrier(commandList_.Get(),color.resource.Get(),color.state,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);color.state=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;}
     std::array<UINT,10> source{sceneSrv,worldSurfaceTarget_->planes[4].descriptorIndex,worldSurfaceDepth_,t.valid?v.color[previous].srv:sceneSrv,
-        sceneSrv,t.valid?v.meta[previous].srv:sceneSrv,sceneSrv,sceneSrv,worldSurfaceTarget_->planes[5].descriptorIndex,t.valid?v.id[previous].srv:worldSurfaceTarget_->planes[5].descriptorIndex};
+        sceneSrv,t.valid?v.meta[previous].srv:sceneSrv,sceneSrv,worldSurfaceTarget_->planes[1].descriptorIndex,worldSurfaceTarget_->planes[5].descriptorIndex,t.valid?v.id[previous].srv:worldSurfaceTarget_->planes[5].descriptorIndex};
     ID3D12DescriptorHeap* heaps[]{srvHeap_.Get()};commandList_->SetDescriptorHeaps(1,heaps);
     commandList_->SetComputeRootSignature(t.root.Get());commandList_->SetPipelineState(t.pipeline.Get());
     temporalBarrier(commandList_.Get(),v.dummyId.resource.Get(),v.dummyId.state,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

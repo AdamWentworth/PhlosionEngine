@@ -340,6 +340,7 @@ private:
     int worldMetallicFactorLoc_ = -1;
     int worldRoughnessFactorLoc_ = -1;
     int worldOcclusionStrengthLoc_ = -1;
+    int worldDielectricReflectanceLoc_ = -1;
     int worldEmissiveFactorLoc_ = -1;
     int worldCharacterInkingEnabledLoc_ = -1;
     int worldSceneColorPostEnabledLoc_ = -1;

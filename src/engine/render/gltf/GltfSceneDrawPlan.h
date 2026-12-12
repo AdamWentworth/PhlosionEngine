@@ -39,6 +39,8 @@ struct GltfPreparedSelection {
     struct Draw { std::size_t primitive; bool culled; };
     std::uint64_t instance = 0;
     std::optional<std::array<float,16>> view;
+    std::optional<std::array<float,3>> skinnedLodCamera;
+    std::vector<std::uint8_t> skinnedLodLevels;
     std::vector<int> excluded;
     bool prewarm = false, translucent = false, standard = false, cullSkinnedShadow=false;
     std::vector<Draw> draws;
@@ -54,9 +56,11 @@ public:
     struct Material {
         backend::WorldTextureData texture;
         std::array<backend::WorldTextureMipLevel,5> levels;
+        std::vector<backend::WorldTextureMipLevel> baseColorMips;
     };
     std::vector<Material> materials;
     std::vector<std::size_t> authored, ordered;
+    std::vector<std::size_t> motionParts;
     GltfScenePreparationStats stats;
     GltfSceneMaterialPreparationStats materialStats;
     std::shared_ptr<GltfNativeResources> nativeResources(const IWorldPreparedResources*,WorldResourceScopeId);
@@ -79,6 +83,7 @@ public:
     std::shared_ptr<const GltfPreparedSelection> select(const GltfSceneAsset& asset,
         const GltfPreparedInstance& instance, const GltfSceneDrawOptions& options);
 private:
+    std::vector<GltfSceneSkinBounds> skinBounds_;
     std::vector<std::shared_ptr<GltfNativeResources>> nativeResources_;
     std::size_t nativeBytes_=0;
     std::vector<std::shared_ptr<const GltfPreparedMaterials>> materialInputs_;

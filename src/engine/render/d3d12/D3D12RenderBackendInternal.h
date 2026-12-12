@@ -243,6 +243,7 @@ inline WorldPsConstants makeWorldPsConstants(
     constants.vertexColorMulB = textureData->vertexColorMulB;
     constants.vertexColorMulA = textureData->vertexColorMulA;
     constants.layered[0]=textureData->layeredMaterialIndex;
+    constants.layered[1]=engine::render::backend::packWorldDielectricReflectance(textureData->dielectricReflectance);
     constants.materialMode = static_cast<float>(textureData->materialMode);
     constants.materialTimeSec = textureData->materialTimeSec;
     constants.materialFlags = textureData->materialFlags;
@@ -311,7 +312,10 @@ inline WorldPsConstants makeWorldPsConstants(
         const bool hasEmissive =
             textureData->emissiveRgba && textureData->emissiveWidth > 0 && textureData->emissiveHeight > 0;
 
-        std::uint32_t pbrFlags = static_cast<std::uint32_t>(textureData->materialFlags) & 4096u; // retain contact suppression
+        constexpr std::uint32_t retainedMaterialFlags = 4096u | // contact suppression
+            engine::render::backend::kWorldCullMaterialBackFaces |
+            engine::render::backend::kWorldMirroredMaterialFacing;
+        std::uint32_t pbrFlags = static_cast<std::uint32_t>(textureData->materialFlags) & retainedMaterialFlags;
         if (hasNormal) pbrFlags |= 1u << 0;             // useNormalTexture
         if (hasMetallicRoughness) pbrFlags |= 1u << 1;  // useMetallicRoughnessTexture
         if (hasOcclusion) pbrFlags |= 1u << 2;          // useOcclusionTexture

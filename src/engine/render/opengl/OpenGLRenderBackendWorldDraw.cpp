@@ -921,6 +921,11 @@ void OpenGLRenderBackend::drawWorldIndexedMeshTexturedInternal(unsigned int vao,
             worldUniformLocation(worldRoughnessFactorLoc_),
             texture ? std::clamp(texture->roughnessFactor, 0.0f, 1.0f) : 1.0f);
     }
+    if (worldDielectricReflectanceLoc_ >= 0) {
+        glUniform1f(worldUniformLocation(worldDielectricReflectanceLoc_), texture
+            ? std::clamp(texture->dielectricReflectance, 0.0f, 1.0f)
+            : engine::render::backend::kDefaultWorldDielectricReflectance);
+    }
     if (worldOcclusionStrengthLoc_ >= 0) {
         glUniform1f(worldUniformLocation(worldOcclusionStrengthLoc_), texture
                                                     ? std::clamp(texture->occlusionStrength, 0.0f,

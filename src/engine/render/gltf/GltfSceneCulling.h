@@ -67,46 +67,98 @@ inline bool gltfScenePrimitiveOutsideView(const GltfScenePrimitive& p,const std:
     if(p.skinIndex>=0)return false;
     return gltfSceneBoundsOutsideView({p.boundsMin,p.boundsMax,p.boundsValid},clip);
 }
-// Compute once per immutable pose. The union of transformed bind boxes contains
-// every normalized linear blend, including the shader's residual bind weight.
-inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfScenePrimitive& p,
-        const glm::mat4& model,std::span<const glm::mat4> palette) {
-    GltfSceneBounds out;
-    if(!p.boundsValid || p.skinIndex<0 || palette.empty() || p.vertices.empty())return out;
-    for(unsigned axis=0;axis<3;++axis)if(!std::isfinite(p.boundsMin[axis])||!std::isfinite(p.boundsMax[axis])||p.boundsMin[axis]>p.boundsMax[axis])return out;
-    bool bind=false;
-    for(const auto& v:p.vertices) {
-        float sum=0;
-        for(float w:{v.weight0,v.weight1,v.weight2,v.weight3}) {
-            if(!std::isfinite(w)||w<0)return out;
-            sum+=w;
+struct GltfSceneSkinBounds {
+    struct Joint {
+        std::size_t index; // jointCount identifies support from the undeformed mesh.
+        GltfSceneBounds bounds;
+    };
+    std::vector<Joint> joints;
+    std::size_t jointCount = 0;
+    float minWeightScale = 1.0f;
+    float maxWeightScale = 1.0f;
+};
+
+inline void extendGltfSceneBounds(GltfSceneBounds& bounds, const std::array<float, 3>& point) {
+    if (!bounds.valid) {
+        bounds = {point, point, true};
+        return;
+    }
+    for (unsigned axis = 0; axis < point.size(); ++axis) {
+        bounds.boundsMin[axis] = std::min(bounds.boundsMin[axis], point[axis]);
+        bounds.boundsMax[axis] = std::max(bounds.boundsMax[axis], point[axis]);
+    }
+}
+
+// Each joint only needs to bound the bind-space vertices it actually moves.
+// A normalized blend lies inside the union of the transformed joint bounds.
+inline GltfSceneSkinBounds prepareGltfSceneSkinBounds(const GltfScenePrimitive& primitive, std::size_t jointCount) {
+    if (!primitive.boundsValid || primitive.skinIndex < 0 || primitive.vertices.empty() ||
+        jointCount == 0 || jointCount > kMaxSkinJoints) return {};
+
+    GltfSceneSkinBounds result;
+    result.jointCount = jointCount;
+    std::array<GltfSceneBounds, kMaxSkinJoints + 1u> bindBounds{};
+    for (const auto& vertex : primitive.vertices) {
+        const std::array<float, 3> position{vertex.x, vertex.y, vertex.z};
+        if (!std::ranges::all_of(position, [](float value) { return std::isfinite(value); })) return {};
+        const std::array<float, 4> weights{vertex.weight0, vertex.weight1, vertex.weight2, vertex.weight3};
+        const std::array<float, 4> joints{vertex.joint0, vertex.joint1, vertex.joint2, vertex.joint3};
+        float weightSum = 0.0f;
+        for (unsigned channel = 0; channel < weights.size(); ++channel) {
+            const float weight = weights[channel];
+            if (!std::isfinite(weight) || weight < 0.0f) return {};
+            if (weight <= 0.00001f) continue;
+            const float joint = joints[channel];
+            if (!std::isfinite(joint) || joint < 0.0f || joint >= jointCount || joint != std::floor(joint)) return {};
+            extendGltfSceneBounds(bindBounds[static_cast<std::size_t>(joint)], position);
+            weightSum += weight;
         }
-        if(sum>1.00001f)return out;
-        bind|=sum<1.f;
-        const std::array<float,4> joints{v.joint0,v.joint1,v.joint2,v.joint3},weights{v.weight0,v.weight1,v.weight2,v.weight3};
-        for(unsigned i=0;i<4;++i)if(weights[i]>.00001f&&(!std::isfinite(joints[i])||joints[i]<0||joints[i]>=palette.size()))return out;
-    }
-    out.boundsMin.fill(std::numeric_limits<float>::max());
-    out.boundsMax.fill(std::numeric_limits<float>::lowest());
-    for(std::size_t joint=0;joint<palette.size()+(bind?1:0);++joint) {
-        const auto matrix=joint==palette.size()?model:model*palette[joint];
-        for(unsigned corner=0;corner<8;++corner) {
-            const auto point=matrix*glm::vec4(
-                (corner&1)?p.boundsMax[0]:p.boundsMin[0],
-                (corner&2)?p.boundsMax[1]:p.boundsMin[1],
-                (corner&4)?p.boundsMax[2]:p.boundsMin[2],1);
-            for(unsigned axis=0;axis<3;++axis) {
-                if(!std::isfinite(point[axis])||!std::isfinite(point.w)||std::abs(point.w-1)>1e-5)return {};
-                out.boundsMin[axis]=std::min(out.boundsMin[axis],point[axis]);
-                out.boundsMax[axis]=std::max(out.boundsMax[axis],point[axis]);
-            }
+        if (weightSum > 1.00001f) return {};
+        if (weightSum < 0.999f) {
+            extendGltfSceneBounds(bindBounds[jointCount], position);
+        } else {
+            // The shader keeps sums near one unnormalized and scales the
+            // skinned point about the mesh origin in this narrow interval.
+            result.minWeightScale = std::min(result.minWeightScale, weightSum);
+            result.maxWeightScale = std::max(result.maxWeightScale, weightSum);
         }
     }
-    for(unsigned axis=0;axis<3;++axis) {
-        const float pad=1e-4f*std::max({1.f,std::abs(out.boundsMin[axis]),std::abs(out.boundsMax[axis])});
-        out.boundsMin[axis]-=pad;out.boundsMax[axis]+=pad;
+    for (std::size_t joint = 0; joint <= jointCount; ++joint) {
+        if (bindBounds[joint].valid) result.joints.push_back({joint, bindBounds[joint]});
     }
-    out.valid=true;return out;
+    return result;
+}
+
+inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfSceneSkinBounds& skin,
+        const glm::mat4& model, std::span<const glm::mat4> palette) {
+    if (skin.jointCount != palette.size()) return {};
+    GltfSceneBounds result;
+    for (const auto& joint : skin.joints) {
+        const auto matrix = joint.index == skin.jointCount ? model : model * palette[joint.index];
+        const auto& bounds = joint.bounds;
+        for (unsigned corner = 0; corner < 8; ++corner) {
+            const auto position = matrix * glm::vec4(
+                (corner & 1) ? bounds.boundsMax[0] : bounds.boundsMin[0],
+                (corner & 2) ? bounds.boundsMax[1] : bounds.boundsMin[1],
+                (corner & 4) ? bounds.boundsMax[2] : bounds.boundsMin[2], 1.0f);
+            if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+                !std::isfinite(position.w) || std::abs(position.w - 1.0f) > 1e-5f) return {};
+            extendGltfSceneBounds(result, {position.x, position.y, position.z});
+        }
+    }
+    if (!result.valid) return {};
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const float origin = model[3][axis];
+        const float low = result.boundsMin[axis] - origin;
+        const float high = result.boundsMax[axis] - origin;
+        result.boundsMin[axis] = origin + std::min(low * skin.minWeightScale, low * skin.maxWeightScale);
+        result.boundsMax[axis] = origin + std::max(high * skin.minWeightScale, high * skin.maxWeightScale);
+        if (!std::isfinite(result.boundsMin[axis]) || !std::isfinite(result.boundsMax[axis])) return {};
+        const float pad = 1e-4f * std::max({1.0f, std::abs(result.boundsMin[axis]), std::abs(result.boundsMax[axis])});
+        result.boundsMin[axis] -= pad;
+        result.boundsMax[axis] += pad;
+    }
+    return result;
 }
 
 }

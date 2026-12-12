@@ -196,6 +196,7 @@ layout(set = 2, binding = 0) uniform sampler2D worldPlanarTexture;
 #define PLANAR(index) worldView.planar[index]
 #endif
 #define PLANAR_SAMPLE(uv) textureLod(worldPlanarTexture,uv,0.0)
+#define PHLOSION_VULKAN_MATERIAL_FACES 1
 #include "world_planar.glsl"
 #if defined(PHLOSION_WORLD_DIRECTIONAL_SHADOW_PASS)
 #define ENV_POINT(index) vec4(0.0)
@@ -415,6 +416,9 @@ void main() {
 #ifdef PHLOSION_PROBE_RELIGHT
     outColor=resolveWorldProbeSurface(gl_FragCoord.xy,worldView.cameraPosition.xyz);return;
 #endif
+    worldMaterialFaceFlags = uint(max(worldSpecializedMaterial.timingFlagsAtlas.y, 0.0) + 0.5);
+    worldMaterialDielectricReflectance = worldDecodeDielectricReflectance(worldSpecializedMaterial.layered.y);
+    if (worldMaterialDiscardsFace(gl_FrontFacing)) discard;
 #ifdef PHLOSION_WORLD_SURFACE_CAPTURE
     worldReflectionClip(worldPosition,WORLD_MATERIAL_MODE);
     if (pushData.materialParams.x > 1.5 ||
@@ -459,7 +463,7 @@ void main() {
     float materialMode = WORLD_MATERIAL_MODE;
 
     if (materialMode > 2.5 && materialMode < 3.5) {
-        if (worldReflectionFrontFace(gl_FrontFacing)) discard;
+        if (worldMaterialFrontFace(gl_FrontFacing)) discard;
         writeWorldColor(vec4(0.0, 0.0, 0.0, 1.0));
         return;
     }
