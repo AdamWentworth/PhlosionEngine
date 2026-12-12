@@ -12,10 +12,11 @@ People approve what ships. A player needs only the runtime modules and
 content the game uses. The editor, model weights and generation services
 stay on the development side.
 
-**Next, [connect two authored locations](#next-task).** The [first prop
-trial](#first-task) reached a relocated build with both instances intact.
-The room trial then verified movement through a working door. A playable
-exit to a different scene is the first missing step.
+**Current priorities are the Qt editor and performance.** Use the
+[Outskirt Stand interior](#next-task) from the Unreal project to find
+what a designer still needs to build and revise a real space in Phlosion.
+Measure how responsive the editor feels and how smoothly the game runs
+as the scene fills out.
 
 This proposal reflects the evidence available on 12 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
@@ -29,25 +30,23 @@ to judge progress.
 
 ## Order of work
 
-Each step adds one thing that must survive a change. First an object
-must survive reimport, then a location must survive a round trip, then a
-player's progress must survive a restart. Finally a project must survive
-an engine upgrade. This order exposes missing connections between systems
-while each test is still small.
+The [product direction](PRODUCT_DIRECTION.md#4-human-authoring-workspaces)
+puts visual judgment and precise editing in the designer's hands. Work on
+the first two priorities together. Use the game to choose concrete tools
+and representative workloads.
 
-| Order | Deliverable | Evidence to move on |
+| When | Focus | Evidence |
 | --- | --- | --- |
-| 1 | **One editable prop** | A revised source appears in both saved instances and the relocated build. A failed revision is recoverable. |
-| 2 | **One playable location** built from a small kit | A designer can create terrain, collision, a player start, lighting, a door and an exit. Walk the route, change locations and return. A failed load preserves the old scene. Repeated transitions release resources. |
-| 3 | **One character and one interaction** | Publish and reimport a rig with named clips. Time a camera cut, a line of dialogue, a prompt, a sound and an effect. Test skip, cancel and normal completion. Save, quit and resume across a transition. Exercise an older save and a damaged one. |
-| 4 | **One independently maintained original game** | Start the project during steps 1–3 to catch assumptions. Build it from pinned dependencies in a clean checkout. Complete the playable loop from a relocated package. Update the game and engine without losing existing saves or forking the editor. |
-| 5 | **Larger games and wider delivery** | Increase scene density, animation load and resident content against measured budgets. Test long sessions, recovery and upgrades. Consider multiplayer, prediction, more platforms and advanced graphics when a named product needs them. |
+| Now | **Qt editor and asset workflow** | A designer can place, select, align, group and revise interior parts, adjust materials, collision, lights and cameras, undo mistakes and reopen the work in Play. Record which operations still require hand editing or scripts. |
+| In parallel | **Editor and runtime performance** | Compare startup, first Play, edit latency, frame times and memory before and after each change. Check visual quality in motion, including characters and weather. |
+| Extend from there | **Character and interaction tools** | Revise a rig and named clips, inspect hair and cloth, and author camera, dialogue, sound and effect timing. Test normal playback, skip and cancel. |
+| Product goal | **Ship and update an independent original game** | Use pinned dependencies and a relocated build. Exercise upgrades, old saves and recovery without forking the editor. |
+| Later, as needed | **Larger worlds and wider delivery** | Add travel, streaming, additional platforms and networking when a game requires them. Measure load, recovery and long sessions against a representative workload. |
 
-**Start automation alongside the manual workflow.** Once the prop edit works,
-ask an agent to propose the same edit. Compare the result, reject a stale
-proposal and undo an accepted one. Then review a generated texture through
-the same import process. A failed or cancelled job should leave the scene
-usable.
+**Use automation to support manual work.** Once a designer can make an
+edit, test an assisted proposal through the same commands. Compare the
+result, reject a stale proposal and undo an accepted one. A failed or
+cancelled job should leave the scene usable.
 
 **Defer large investments until there is a specific need.** A loose build
 can ship before Vault. A stable SDK, a full visual programming language,
@@ -92,27 +91,27 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-Two fresh project copies reused a kit with floors, walls, lights, a
-player start and a hinged door. The editor saved and reopened both
-layouts. In each, Qt Play and a relocated standalone build agreed on
-movement, collision, facing and camera poses over three round trips on
-D3D12 and Vulkan. Each run stayed inside one loaded layout. The trial
-used prepared prefabs and the existing scene slots.
+**Build and revise part of a furnished interior through everyday Qt
+controls.** The [prop trial](#first-task) proved static reimport. The
+[room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
+proved movement and collision in two layouts using prepared prefabs and
+scripted placements. A designer still needs to be able to do that work
+directly in a busy scene.
 
-1. **Bind an exit and return in the game adapter.** The current trigger
-   can toggle a door but cannot select a destination scene and arrival
-   point. Add the binding in a disposable project and show its target
-   before saving. Check undo and stale edits. Keep the original reference
-   and main playable area unchanged.
-2. **Test a failed transition.** Remove a destination dependency in the
-   copy and confirm the current scene stays playable. Restore it and
-   check position, facing, input and camera after each transition.
-3. **Repeat in a relocated build.** Include the revised prop. Record
-   memory, resource counts and loading time on the first trip and after
-   repeated visits. Investigate persistent growth before adding rooms.
-
-Keep project rules in the adapter. Reproduce any missing engine capability
-with a public fixture before extending the shared API.
+1. **Compare the source and the tools.** Use the game's
+   [interior plan](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#manual-authoring-priorities)
+   to select a small section. Check scale, pivots, repeated meshes and
+   material assignments. Identify what is editable, inspectable or missing.
+2. **Follow a designer's workflow.** In a disposable Rebuild copy, use the
+   Content Browser, viewport, Outliner and Inspector to assemble and light
+   the section. Move a group, replace a shared asset, undo and reopen.
+   Record the first awkward or impossible operation, improve it and repeat.
+   Keep project content in the game and test reusable tools with public fixtures.
+3. **Measure while building.** Use the [editor performance tools](EDITOR_PERFORMANCE.md)
+   to compare an empty view and the furnished view. Time selection, editing,
+   first Play and return to editing. Compare median and p95 frame times and
+   memory on the same camera path in Qt and standalone on D3D12 and Vulkan.
+   Keep the existing station as a separate regression workload.
 
 ## Work areas
 
@@ -135,7 +134,7 @@ own consumer and compatibility check.
 
 [Qt and EditorCore](EDITOR_ARCHITECTURE.md) already support project browsing,
 Scene and Game views, inspectors, transforms and guarded edits. Adapters
-determine which operations a project can save. Make a second location
+determine which operations a project can save. Make real scenes
 practical to build with prefabs, blockout, terrain, material painting,
 foliage, collision, lighting, weather and spawn points. Test docking, keyboard
 access, DPI, undo, reopening and recovery during that work. Give artists
@@ -230,10 +229,12 @@ The normal opening improved less. Neither met the 16.67 ms target.
 The [station study](agent-work/lighting-foundation/2026-12-12-station-costs.md)
 isolated backdrop, sun shadow and clustered lighting costs. Visibility
 and depth-only opaque shadows improved the moving field and opening.
-Next, measure wet surface work and backdrop overdraw without changing
-draw order. Trace the D3D12 battle CPU tail across the handoff. Repeat
-the weather and opening checks for any change. Skeletal reimport and
-costume fit across the remaining clips are still open.
+The [wet material experiments](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#vulkan-wet-material-experiments)
+found a median gain that did not improve slow frames. Keep the shipping
+shaders. Measure backdrop overdraw and trace the slowest D3D12 CPU frames
+as the game enters battle. Repeat the weather and opening checks for any
+change. Skeletal reimport and costume fit across the remaining clips are
+still open.
 
 ## Editor milestones
 
