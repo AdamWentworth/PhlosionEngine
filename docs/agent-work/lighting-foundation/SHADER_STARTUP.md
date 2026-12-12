@@ -343,7 +343,15 @@ expanded source recipes in the private development task.
 For a changed shader/content set:
 1. Build optimized runtime/editor and collect the normal scene, battle and all
    supported presets with PHLOSION_SHADER_RECIPE_DIR pointing to a private folder.
-2. Run tools/render/PrepareShaderPackage.ps1 with -Recipes, -Cooker and -Output.
+2. Run `tools/render/PrepareShaderPackage.ps1` with `-Recipes`, `-Cooker` and
+   `-Output`. For an incremental candidate, supply `-BasePackage` pointing to
+   a trusted prepared directory and use a new output directory outside it.
+   The script validates the base manifest and each listed file hash, copies
+   those records unchanged, cooks missing requests and verifies all captured
+   requests. The new manifest records the base manifest hash and inherited
+   and added counts. It retains unused keys. Only a full cook from complete
+   recipes can remove them. A failure may leave partial output. Discard it
+   and retry in a fresh directory.
 3. Publish the selected manifest/program files as a new game asset release,
    review/pin it in config/assets/environment_packages.json and restore it.
 4. Qualify empty writable caches with PHLOSION_REQUIRE_PREPARED_SHADERS=1, plus

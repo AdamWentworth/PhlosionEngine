@@ -19,6 +19,7 @@ using nlohmann::json;
 
 constexpr std::string_view usage =
     "Usage: PhlosionShaderCook <recipe-directory> <output-directory>\n"
+    "       PhlosionShaderCook --add-missing <recipe-directory> <output-directory>\n"
     "       PhlosionShaderCook --verify <recipe-directory> <package-directory>";
 
 struct Recipe {
@@ -96,7 +97,7 @@ int verify(const std::vector<Recipe>& recipes, const std::filesystem::path& dire
     return valid == recipes.size() ? 0 : 1;
 }
 
-void cook(const std::vector<Recipe>& recipes, const std::filesystem::path& output) {
+void cook(const std::vector<Recipe>& recipes, const std::filesystem::path& output, bool addMissing) {
     if (_putenv_s("PHLOSION_PREPARED_SHADER_DIR", (output / "no-input-package").string().c_str()) ||
         _putenv_s("PHLOSION_SHADER_RECIPE_DIR", "") || _putenv_s("PHLOSION_REQUIRE_PREPARED_SHADERS", "") ||
         _putenv_s("PHLOSION_REQUIRE_SHADER_CACHE_WRITES", "1")) {
@@ -104,6 +105,14 @@ void cook(const std::vector<Recipe>& recipes, const std::filesystem::path& outpu
     }
     engine::render::PreparationBatch jobs;
     for (const auto& recipe : recipes) {
+        if (addMissing) {
+            const auto file = shaderFile(output, recipe.key);
+            if (std::filesystem::exists(file)) {
+                if (cache::read(file, 1, recipe.key, cache::maxShaderBytes).empty())
+                    throw std::runtime_error("Invalid inherited shader: " + cache::name(recipe.key));
+                continue;
+            }
+        }
         jobs.add([&recipe, &output] {
             Microsoft::WRL::ComPtr<ID3DBlob> code, error;
             if (!pipeline::compileHlslWithCache(recipe.source.data(), recipe.source.size(), recipe.entry.c_str(),
@@ -130,11 +139,13 @@ int main(int argc, char** argv) try {
         return 0;
     }
     const bool verifying = argc > 1 && std::string_view(argv[1]) == "--verify";
-    if (argc != (verifying ? 4 : 3)) throw std::runtime_error(std::string(usage));
-    const auto recipes = readRecipes(argv[verifying ? 2 : 1]);
-    const std::filesystem::path directory = argv[verifying ? 3 : 2];
+    const bool addMissing = argc > 1 && std::string_view(argv[1]) == "--add-missing";
+    const int first = verifying || addMissing ? 2 : 1;
+    if (argc != first + 2) throw std::runtime_error(std::string(usage));
+    const auto recipes = readRecipes(argv[first]);
+    const std::filesystem::path directory = argv[first + 1];
     if (verifying) return verify(recipes, directory);
-    cook(recipes, directory);
+    cook(recipes, directory, addMissing);
     return 0;
 #else
     (void)argc;

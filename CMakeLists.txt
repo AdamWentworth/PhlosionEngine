@@ -3012,6 +3012,16 @@ if(PHLOSION_BUILD_TESTS)
     target_link_libraries(PhlosionShaderPreparationTests PRIVATE Engine)
     phlosion_apply_settings(PhlosionShaderPreparationTests)
     add_test(NAME PhlosionShaderPreparation COMMAND PhlosionShaderPreparationTests)
+    if(WIN32)
+        find_program(PHLOSION_POWERSHELL NAMES powershell pwsh)
+        if(PHLOSION_POWERSHELL)
+            add_dependencies(PhlosionShaderPreparationTests PhlosionShaderCook)
+            add_test(NAME PhlosionShaderPackage
+                COMMAND "${PHLOSION_POWERSHELL}" -NoProfile -File
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/TestShaderPackage.ps1"
+                    -Cooker "$<TARGET_FILE:PhlosionShaderCook>")
+        endif()
+    endif()
 endif()
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vulkan/world_clouds.glsl")
