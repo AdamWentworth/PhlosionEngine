@@ -123,6 +123,22 @@ for each view and actor. Update it from the primary camera, then pass the
 same levels to color, shadow and motion draws. The state uses an 8% distance
 band to avoid rapid switching at a threshold.
 
+For detail based on projected size, set a positive `referenceFocalPixels`
+on an anchored group and call `updateForView` with the primary draw
+options. Derive the reference focal length in pixels from the vertical
+field of view and render height, `0.5 × height / tan(fov / 2)`.
+The distances describe an actor at unit scale in that reference view.
+A higher render height, narrower field of view or larger actor can
+retain the finer level farther away.
+
+The selector uses clip W at the animated anchor, the vertical projection
+scale with jitter removed, and the largest placement axis scale. Use a
+rigid view transform and a placement without shear. Orthographic views
+use zoom independent of depth. An anchor on or behind the perspective
+eye plane falls back to camera distance. A zero reference or the
+camera-only `update` also keeps distance selection. An invalid projected
+view or missing required anchor fails validation.
+
 `preserveMotionHistory` requires at least two levels with one skinned
 primitive per level, a shared skin and opaque or masked material, identical
 placement and no direct animation of the mesh nodes. See the

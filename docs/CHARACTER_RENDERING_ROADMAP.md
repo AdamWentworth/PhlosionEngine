@@ -13,10 +13,12 @@ for the private package and override rules. The results below span several
 earlier revisions. The field-only clip indices, eight-section comparisons
 and 85-group guide tests describe their respective inputs.
 
-The latest [motion review](#full-hair-silhouette-in-motion) used the
-existing Anim22 send-out and the field replay at native 1080p. The
-[GPU measurements](#field-and-send-out-gpu-time) separate whole-frame
-cost from the temporal resolve. Earlier backlit tests used 1080p and
+The [frame time study](agent-work/character-rendering/2026-12-12-frame-time.md)
+measures the regular opening, a close-up of Anim22 and the field replay.
+Reusing the primary opaque surface saved the most time in the close-up.
+Keep the published mesh and draw order. The [motion review](#full-hair-silhouette-in-motion)
+and [earlier GPU measurements](#field-and-send-out-gpu-time) isolate the
+impact of the temporal filter. Earlier backlit tests used 1080p and
 1440p. The sharp recoil clip and its camera were private tests.
 Both remain outside the regular game. Use existing clips for
 further checks and keep new content separate from renderer qualification.
@@ -75,7 +77,7 @@ A held-pose dolly compared full, compact and border-preserving geometry through 
 
 A private experiment carried the previous pose across compatible mesh levels that use the same skin and material. At the first outward switch in the held-pose review, balanced detail dropped from 6.6–6.8 to 1.2 channel steps of error. Compact detail dropped from about 9 to 3.1 channel steps. Both results held on D3D12 and Vulkan. On the Run clip, one paired dolly per API reduced the balanced transition from about 7.5 to 1.4 channel steps moving outward and from 6.6–6.8 to 2.4–2.5 moving inward. Both inward runs matched the full reference by the third frame after the switch. A second outward Run capture started behind Wes and turned in the opposite direction. The final review asset reduced the first visible head-region error from 5.22–5.25 to 0.89–0.91 channel steps across D3D12 and Vulkan. The reviewed profile now enables this behavior with `preserve_motion_history` on each group. The importer requires one opaque or masked skinned primitive per level, the same skin and material, and matching mesh placement without independent mesh-node animation. Asset Parts reports the group setting. Tests exercised separate actor histories and camera resets. The native Run capture and Outskirt Stand replay verified the supported path on D3D12 and Vulkan on ADAM-PC. The native Vulkan field replay also passed on ADAM-GPU.
 
-Keep the reviewed GLB and its `phlosion-gltf-lod-v1` profile together. `PHLOSION_OUTSKIRT_WES_GLB` chooses the GLB. `PHLOSION_OUTSKIRT_WES_LOD_JSON` supplies the node groups, world-space distances and optional anchor name. Set both when previewing the combined asset through the field runtime or the game's Qt asset preview. The current V004 profiles are opt-in. Outskirt review export stages a self-contained override GLB and its profile together. The packaged launcher resolves both paths locally. A package without a profile clears any inherited profile setting before startup. Field startup now requests the same import variant it draws. Three paired Ubuntu runs with the balanced source each avoided a rejected default-profile load and 165,187,784 bytes of duplicate input reads. All six runs used 849,732 player triangles and the same measured resident asset budget.
+The initial trials paired `PHLOSION_OUTSKIRT_WES_GLB` and `PHLOSION_OUTSKIRT_WES_LOD_JSON` to choose a private GLB and profile. Today the station loads its published pair by default. For experiments, follow the [current override rules](../../../Games/PokemonCyberpunk/docs/EDITOR_SCENE_MODEL.md#character-review). The [projected size trial](agent-work/character-rendering/2026-12-12-frame-time.md#camera-and-detail) is optional. Field startup requests the same import variant it draws. Three paired Ubuntu runs with the balanced source each avoided a rejected default-profile load and 165,187,784 bytes of duplicate input reads. All six runs used 849,732 player triangles and the same measured resident asset budget.
 
 ## Native preview lighting and material inspection
 

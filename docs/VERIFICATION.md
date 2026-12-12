@@ -199,6 +199,25 @@ The Ubuntu job uses Xvfb and software Vulkan for selected installed-editor,
 standalone play, performance and reload checks. Full native GPU comparisons and
 performance measurements still need the applicable host and hardware.
 
+### Replay frame times
+
+Set `PHLOSION_RENDER_PROFILE_PATH` to a fresh JSON path for each run.
+Capture images and poses in a separate run. To measure frame serials
+61 through 330 with the field visible, use the
+[profile summary](../tools/render/summarize_frame_profile.py) from the
+engine root.
+
+```powershell
+python tools/render/summarize_frame_profile.py profile.json --require-view field-view --warmup 60 --samples 270 --output summary.json --csv phases.csv
+```
+
+`--require-view` rejects gaps, missing views and lost spans in the
+requested interval. Use `battle-view` for a battle replay. To measure
+only active frames without fixing their serials, `--view` filters
+before warmup and can return fewer samples. Parent phases include
+their children. Keep CPU wall time, setup waits, presentation and
+GPU time separate when interpreting differences.
+
 ## Recorded evidence
 
 See the [milestone results](VERIFICATION_HISTORY.md) and

@@ -194,14 +194,19 @@ the count of strong single-frame dark samples fell by 3.8% on D3D12
 and 2.3% on Vulkan. Keep the filter narrow. The 4K reference still
 shows hair at most remaining dark samples in the crown crop.
 
-Prioritize [frame time](CHARACTER_RENDERING_ROADMAP.md#field-and-send-out-gpu-time).
-Hold the close camera and pose fixed and measure hair, other character
-surfaces and scenery separately in the geometry pass. In the field,
-break down the surface draws inside `contact-depth` by actor, foliage
-and scenery. Track clustered lighting separately. Repeat the moving
-replays and check coverage before accepting any change to hair detail.
-Skeletal reimport and costume fit across the remaining clips are still
-open.
+The [frame time study](agent-work/character-rendering/2026-12-12-frame-time.md)
+found that shading the character twice cost more than the triangle
+count suggested. Reuse the primary opaque surface and leave the
+published meshes and index order intact. The diagnostic close-up fell
+from 71.81 to 26.26 ms on D3D12 and from 94.29 to 30.06 ms on Vulkan.
+The normal opening improved less. Neither met the 16.67 ms target.
+
+Next, profile the field's opaque scenery by material and draw count,
+then separate shadow and clustered light costs at the same camera.
+Compare CPU recording and GPU time in moving views. Check character
+coverage at both detail levels, weather occlusion and opening effects
+before changing defaults. Skeletal reimport and costume fit across
+the remaining clips are still open.
 
 ## Editor milestones
 
