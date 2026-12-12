@@ -122,6 +122,27 @@ class SkinnedGlbTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), original)
 
     @unittest.skipUnless(os.environ.get("PHLOSION_MESHOPTIMIZER_LIBRARY"), "needs meshoptimizer shared library")
+    def test_cache_order_preserves_oriented_triangles_and_vertex_numbers(self):
+        library = Path(os.environ["PHLOSION_MESHOPTIMIZER_LIBRARY"])
+        write_glb(self.source, self.doc, self.data)
+        plan = [{"nodes": ["panel"], "reorder_triangles": True}]
+        row = reduce_model(self.source, self.output, plan, library)["primitives"][0]
+        self.assertEqual(row["operation"], "reorder")
+        self.assertEqual(row["vertices_before"], row["vertices_after"])
+        result = self.output.read_bytes()
+        doc, start = read_glb(result)
+        before, _, old = inputs(self.doc, self.data, self.node, self.primitive)
+        after, _, new = inputs(doc, result[start:], doc["nodes"][0], doc["meshes"][0]["primitives"][0])
+        self.assertFalse(np.array_equal(old, new))
+        self.assertEqual(sorted(old.tolist()), sorted(new.tolist()))
+        for name in before:
+            np.testing.assert_array_equal(before[name], after[name])
+        for invalid in [False, 1, "yes"]:
+            plan[0]["reorder_triangles"] = invalid
+            with self.assertRaises(ValueError):
+                reduce_model(self.source, self.root / "bad.glb", plan, library)
+
+    @unittest.skipUnless(os.environ.get("PHLOSION_MESHOPTIMIZER_LIBRARY"), "needs meshoptimizer shared library")
     def test_reduction(self):
         library = Path(os.environ["PHLOSION_MESHOPTIMIZER_LIBRARY"])
         write_glb(self.source, self.doc, self.data)

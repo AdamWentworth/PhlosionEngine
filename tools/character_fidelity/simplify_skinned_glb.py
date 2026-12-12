@@ -1,4 +1,4 @@
-"""Reduce selected skinned triangle meshes without resampling vertex attributes."""
+"""Reorder or reduce selected skinned triangles without resampling vertex attributes."""
 
 import argparse
 from collections import Counter
@@ -110,6 +110,16 @@ def skin_metric(position, triangles, joints, weights, limit):
     return channels, shared[weld], island
 
 
+def cache_order(lib, triangles, vertex_count):
+    faces = np.ascontiguousarray(triangles, dtype="u4").reshape(-1, 3)
+    ordered = np.empty_like(faces)
+    lib.meshopt_optimizeVertexCache(ordered.ctypes.data, faces.ctypes.data, faces.size, vertex_count)
+    # Compare whole oriented faces, including multiplicity, before narrowing indices.
+    if not np.array_equal(np.sort(faces.view("V12").ravel()), np.sort(ordered.view("V12").ravel())):
+        raise ValueError("Cache optimization changed the triangle set")
+    return ordered.reshape(-1, 1)
+
+
 def simplify(lib, attrs, triangles, ratio, error):
     position = attrs["POSITION"]
     joints = attrs["JOINTS_0"]
@@ -137,9 +147,8 @@ def simplify(lib, attrs, triangles, ratio, error):
         raise ValueError("Invalid result from meshoptimizer")
     if n == faces.size:
         return np.arange(len(position)), triangles, 0.0
-    ordered = np.empty(n, dtype="u4")
-    lib.meshopt_optimizeVertexCache(ordered.ctypes.data, out.ctypes.data, n, len(position))
-    keep, remap = np.unique(ordered, return_inverse=True)
+    ordered = cache_order(lib, out[:n], len(position))
+    keep, remap = np.unique(ordered.ravel(), return_inverse=True)
     if not np.array_equal(np.unique(islands), np.unique(islands[keep])):
         raise ValueError("Reduction removed an entire connected component")
 
@@ -275,13 +284,18 @@ def reduce_model(source, output, plan, library):
     users = Counter(row[k] for row, k in references(document))
     instances = Counter(node["mesh"] for node in document["nodes"] if "mesh" in node)
     replacements, changes = {}, []
+    modified = False
     for group in plan:
-        if set(group) != {"nodes", "ratio", "max_error"}:
-            raise ValueError("Each group needs nodes, ratio and max_error")
-        names, ratio, error = group["nodes"], group["ratio"], group["max_error"]
-        if (not isinstance(names, list) or not names or not 0 < ratio < 1 or
-                not 0 <= error <= 1 or isinstance(error, bool)):
-            raise ValueError("Expected node names, 0 < ratio < 1 and 0 <= max_error <= 1")
+        if not isinstance(group, dict) or not isinstance(group.get("nodes"), list) or not group["nodes"]:
+            raise ValueError("Each group needs a nonempty list of nodes")
+        names = group["nodes"]
+        reorder = set(group) == {"nodes", "reorder_triangles"} and group["reorder_triangles"] is True
+        if not reorder:
+            if set(group) != {"nodes", "ratio", "max_error"}:
+                raise ValueError("Choose reorder_triangles true or supply ratio and max_error")
+            ratio, error = group["ratio"], group["max_error"]
+            if not 0 < ratio < 1 or not 0 <= error <= 1 or isinstance(error, bool):
+                raise ValueError("Expected 0 < ratio < 1 and 0 <= max_error <= 1")
         for name in names:
             if not isinstance(name, str) or not name:
                 raise ValueError("Expected a nonempty node name")
@@ -293,15 +307,22 @@ def reduce_model(source, output, plan, library):
                 indices = primitive["indices"]
                 if any(users[i] != 1 or i in replacements for i in [indices, *primitive["attributes"].values()]):
                     raise ValueError(f"{name}: duplicate selection or shared accessor")
-                keep, result, achieved = simplify(lib, attrs, faces, ratio, error)
+                count = len(raw["POSITION"])
+                if reorder:
+                    result = cache_order(lib, faces, count).astype(faces.dtype)
+                    remaining, achieved = count, 0.0
+                else:
+                    keep, result, achieved = simplify(lib, attrs, faces, ratio, error)
+                    remaining = len(keep)
+                    for key, index in primitive["attributes"].items():
+                        replacements[index] = raw[key][keep]
                 replacements[indices] = result.reshape(-1, 1)
-                for key, index in primitive["attributes"].items():
-                    replacements[index] = raw[key][keep]
+                modified |= not np.array_equal(result.ravel(), faces.ravel())
                 changes.append(dict(node=name, triangles_before=len(faces), triangles_after=result.size // 3,
-                                    vertices_before=len(raw["POSITION"]), vertices_after=len(keep),
-                                    relative_error=achieved))
-    if not changes or all(row["triangles_after"] == row["triangles_before"] for row in changes):
-        raise ValueError("The selected meshes could not be reduced within the requested limits")
+                                    vertices_before=count, vertices_after=remaining, relative_error=achieved,
+                                    operation="reorder" if reorder else "simplify"))
+    if not modified:
+        raise ValueError("The plan made no changes within the requested limits")
     binary = repack(document, data, replacements)
     write_glb(output, document, binary)
     return {"source_sha256": hashlib.sha256(payload).hexdigest(),
@@ -313,7 +334,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path, help="new GLB, must not exist")
-    parser.add_argument("--plan", type=Path, required=True, help="JSON array of nodes, ratio and max_error groups")
+    parser.add_argument("--plan", type=Path, required=True, help="JSON groups with nodes and either reorder_triangles or ratio and max_error")
     parser.add_argument("--meshoptimizer", type=Path, required=True, help="path to the meshoptimizer 1.0 shared library")
     args = parser.parse_args()
     try:

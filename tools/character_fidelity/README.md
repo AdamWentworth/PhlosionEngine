@@ -1,4 +1,4 @@
-# Testing a smaller skinned mesh
+# Testing skinned mesh optimizations
 
 Run [simplify_skinned_glb.py](simplify_skinned_glb.py) offline on a copy
 of an exported model. This is a way to compare alternative geometry at an
@@ -48,24 +48,40 @@ python tools/character_fidelity/simplify_skinned_glb.py source.glb trial.glb --p
 `ratio` is the target fraction of triangles to **keep** per primitive.
 `max_error` limits meshoptimizer's relative error in the attribute-aware
 simplification. Neither number bounds animated pixel error. Locked vertices
-and the error limit can stop reduction early. The command fails if nothing
-can be reduced. The JSON report records actual counts, error and SHA-256
+and the error limit can stop reduction early. The command fails if the plan
+would leave every index unchanged. The JSON report records actual counts, error and SHA-256
 hashes of the input, output and library.
+
+To try better vertex cache reuse at full detail, use this group instead.
+
+```json
+[
+  { "nodes": ["Gameplay fringe"], "reorder_triangles": true }
+]
+```
+
+This mode keeps all vertices in their original order. It verifies the
+same oriented triangles including duplicate faces. It changes the order
+in which triangles reach the GPU. Check depth ties where faces overlap
+and avoid meshes with references to specific triangle numbers. Use
+separate groups to reorder one mesh and reduce another.
+
+## Limits
 
 - Use a single embedded GLB 2.0 buffer, embedded images, dense tightly
   packed accessors, core glTF with optional `KHR_materials_ior` and no
   morph targets. Select indexed opaque or masked triangles with one skin
   weight set and up to one UV and one color set. Each selected node needs
   its own mesh and accessors. All its vertices must be indexed.
-- Retained vertices keep their original attributes, including skin slots
+- After reduction, retained vertices keep their original attributes, including skin slots
   and weights. The reduction considers normal, tangent, UV, color and
   per-joint weight changes. Pieces with too many joint channels for
   the remaining attribute budget are locked. Coincident positions count
   as connected. A face per connected piece and a face at each joint's
   peak influence are protected. These checks cannot guarantee the shape
   of a moving lock of hair or preserve all seams.
-- Node, material and skin indices survive. Mesh and accessor numbers, vertex
-  and triangle order, and binary layout can change. Keep cloth sections,
+- Node, material and skin indices survive. Mesh and accessor numbers,
+  triangle order and binary layout can change. Reduction renumbers vertices. Keep cloth sections,
   collision targets and any topology-dependent bindings out of the plan.
   Review references that rely on numeric indices before using a trial.
 
