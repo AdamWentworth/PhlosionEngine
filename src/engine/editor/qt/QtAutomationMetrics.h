@@ -73,7 +73,9 @@ struct AutomationMetricsContext {
     const WorkspaceAsset* previewAsset = nullptr;
     const Camera3D* previewCamera = nullptr;
     EditorProjectAssetPreviewInfo previewInfo;
+    std::string_view previewAnimationName;
     EditorAssetPreviewSoundInfo previewSound;
+    std::string_view previewParts;
     const EditorSceneTransformScript* sceneTransformScript = nullptr;
 };
 

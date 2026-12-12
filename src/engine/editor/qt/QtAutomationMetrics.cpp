@@ -6,6 +6,7 @@
 #include "engine/editor/ProjectDescriptor.h"
 #include "engine/render/Camera3D.h"
 #include "engine/render/IRenderBackendFrame.h"
+#include "engine/render/IWorldResourceScope.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -89,6 +90,18 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
         {"gpu_is_discrete", renderer.activeGpuIsDiscrete()},
         {"last_frame_stats", automationFrameStats(renderer)}
     };
+    if (const auto* scope = dynamic_cast<const IWorldResourceScope*>(&renderer)) {
+        const auto resources = scope->getWorldResourceStats();
+        rendering["world_resources"] = {
+            {"live_scopes", resources.liveScopes},
+            {"geometry_buffers", resources.retained.geometryBuffers},
+            {"textures", resources.retained.textures},
+            {"retained_payload_bytes", resources.retained.payloadBytes},
+            {"retained_api_allocation_bytes", resources.retained.apiAllocationBytes},
+            {"api_allocation_estimated", resources.retained.apiAllocationBytesEstimated},
+            {"allocation_failures", resources.allocationFailures},
+        };
+    }
     struct Metric {
         const char* name;
         double EditorPerformanceSample::*value;
@@ -192,7 +205,8 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
             {"id", context.previewAsset->id}, {"path", context.previewAsset->path},
             {"kind", info.kind == EditorProjectAssetPreviewKind::Sound ? "sound"
                 : info.kind == EditorProjectAssetPreviewKind::VisualEffect ? "visual-effect" : "model"},
-            {"ready", info.ready}, {"animation_index", info.animationIndex}, {"graphics_quality", info.graphicsQuality},
+            {"ready", info.ready}, {"animation_index", info.animationIndex}, {"animation_name", context.previewAnimationName},
+            {"graphics_quality", info.graphicsQuality},
             {"lighting_profile", info.lightingProfile}, {"material_debug_view", info.materialDebugView},
             {"animation_time_seconds", info.animationTimeSeconds}, {"animation_duration_seconds", info.animationDurationSeconds},
             {"vertex_count", info.vertexCount}, {"triangle_count", info.triangleCount},
@@ -204,6 +218,11 @@ void AutomationMetrics::write(const IRenderBackendFrame& renderer, const Automat
                 {"cue_count", sound.cueCount}, {"enabled", sound.enabled}, {"device_ready", sound.deviceReady},
                 {"peak", sound.peak}, {"status", sound.status ? sound.status : ""}
             };
+        }
+        if (!context.previewParts.empty()) {
+            auto parts = nlohmann::json::parse(context.previewParts);
+            if (!parts.is_array()) throw std::runtime_error("Asset parts metrics require a JSON array.");
+            document["asset_preview"]["parts"] = std::move(parts);
         }
         if (context.previewCamera) {
             document["asset_preview"]["camera"] = cameraPose(*context.previewCamera);

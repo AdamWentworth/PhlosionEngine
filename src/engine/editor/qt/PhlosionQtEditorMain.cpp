@@ -141,11 +141,15 @@ struct ScheduledSceneOpen {
 struct AssetPreviewLaunch {
     std::string asset;
     std::optional<int> animation;
+    std::optional<std::string> animationName;
     std::optional<int> quality;
     std::optional<int> material;
     std::optional<int> lighting;
     std::optional<float> time;
     qt::AssetPreviewFraming framing;
+    float orbitDegreesPerSecond = 0.0f;
+    std::optional<float> finalZoom;
+    bool includeParts = false;
     bool sound = false;
 };
 
@@ -167,6 +171,7 @@ struct LaunchOptions {
     std::optional<AssetPreviewLaunch> assetPreview;
     QString metricsOutput;
     QString viewportCapture;
+    QString viewportCaptureSequence;
     int viewportCaptureFrame = 0;
     int metricsWarmupSamples = 10;
     bool showPerformance = false;
@@ -1130,6 +1135,9 @@ public:
           frameLimit_(launch.frameLimit), hiddenViewport_(launch.hiddenViewport),
           gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
           requestedAsset_(launch.assetPreview ? launch.assetPreview->asset : std::string{}),
+          previewOrbitRate_(launch.assetPreview ? launch.assetPreview->orbitDegreesPerSecond : 0.0f),
+          previewFinalZoom_(launch.assetPreview ? launch.assetPreview->finalZoom : std::nullopt),
+          includeAssetParts_(launch.assetPreview && launch.assetPreview->includeParts),
           showOpenError_(showOpenError),
           sceneId_(project.descriptor.startupSceneId), startOnFirstFrame_(launch.playGamePreview),
           frameStartupSelection_(launch.frameSceneSelection) {
@@ -1138,7 +1146,14 @@ public:
         }
         captureOutput_ = launch.viewportCapture;
         captureFrame_ = launch.viewportCaptureFrame;
-        scriptedCapture_ = !captureOutput_.isEmpty();
+        captureSequence_ = launch.viewportCaptureSequence;
+        if (!captureSequence_.isEmpty()) {
+            const QFileInfo directory(captureSequence_);
+            if (directory.exists() || !directory.dir().mkdir(directory.fileName())) {
+                throw std::runtime_error("The viewport sequence needs a new directory inside an existing directory.");
+            }
+        }
+        scriptedCapture_ = !captureOutput_.isEmpty() || !captureSequence_.isEmpty();
         setTitle(QStringLiteral("Scene"));
         if (!hiddenViewport_.isEmpty()) {
             setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
@@ -1166,7 +1181,10 @@ public:
 
     bool metricsComplete() const { return !metrics_ || metricsWritten_; }
     bool recordingComplete() const { return !performance_ || performance_->automationComplete(); }
-    bool viewportCaptureComplete() const { return !scriptedCapture_ || captureOutput_.isEmpty(); }
+    bool viewportCaptureComplete() const {
+        if (!captureSequence_.isEmpty()) return sequenceFramesSaved_ == frameLimit_ - captureFrame_;
+        return !scriptedCapture_ || captureOutput_.isEmpty();
+    }
 
     void saveViewportImage() {
         if (!captureOutput_.isEmpty()) {
@@ -1885,8 +1903,22 @@ public:
                 static_cast<std::size_t>(*launch->animation) >= info.animationCount) {
                 throw std::runtime_error("Animation index is out of range for " + asset.id + ".");
             }
+            int animation = launch->animation.value_or(info.animationIndex);
+            if (launch->animationName) {
+                animation = -1;
+                for (std::size_t index = 0; index < info.animationCount; ++index) {
+                    const auto clip = preview.assetPreviewAnimation(index);
+                    if (clip.name && *launch->animationName == clip.name) {
+                        if (animation >= 0)
+                            throw std::runtime_error("Animation name is ambiguous for " + asset.id + ": " + *launch->animationName);
+                        animation = static_cast<int>(index);
+                    }
+                }
+                if (animation < 0)
+                    throw std::runtime_error("Animation was not found for " + asset.id + ": " + *launch->animationName);
+            }
             startup = EditorProjectAssetPreviewOptions{
-                .animationIndex = launch->animation.value_or(info.animationIndex),
+                .animationIndex = animation,
                 .graphicsQuality = launch->quality.value_or(info.graphicsQuality),
                 .materialDebugView = launch->material.value_or(info.materialDebugView),
                 .lightingProfile = launch->lighting.value_or(info.lightingProfile),
@@ -3975,7 +4007,16 @@ private:
         showMessage(QStringLiteral("Saved viewport image to %1.").arg(QDir::toNativeSeparators(path)), 7000);
     }
 
-    void writeViewportCapture(engine::render::CapturedFrame frame) {
+    const char* previewAnimationName(const EditorProjectAssetPreviewInfo& info) const {
+        if (previewRuntime_ && info.animationIndex >= 0 &&
+            static_cast<std::size_t>(info.animationIndex) < info.animationCount) {
+            if (const auto clip = previewRuntime_->assetPreviewAnimation(info.animationIndex); clip.name)
+                return clip.name;
+        }
+        return "";
+    }
+
+    void writeViewportCapture(engine::render::CapturedFrame frame, const Camera3D& camera) {
         if (frame.rgba.empty()) {
             finishViewportCapture(QStringLiteral("Could not read the viewport pixels."));
             return;
@@ -3989,6 +4030,21 @@ private:
         std::cout << "[Qt Capture] size=" << frame.width << 'x' << frame.height;
         if (scriptedCapture_) std::cout << " frame=" << framesRendered_;
         std::cout << '\n' << std::flush;
+        if (!captureSequence_.isEmpty()) {
+            const auto position = camera.getPosition();
+            const auto target = camera.getTarget();
+            const auto info = previewRuntime_ ? previewRuntime_->assetPreviewInfo() : EditorProjectAssetPreviewInfo{};
+            std::cout << "[Qt Capture Frame] " << nlohmann::json{
+                {"frame", framesRendered_}, {"file", QFileInfo(captureOutput_).fileName().toStdString()},
+                {"position", {position.x, position.y, position.z}}, {"target", {target.x, target.y, target.z}},
+                {"animation_index", info.animationIndex}, {"animation_name", previewAnimationName(info)},
+                {"animation_seconds", info.animationTimeSeconds}, {"triangle_count", info.triangleCount}
+            }.dump() << '\n' << std::flush;
+            ++sequenceFramesSaved_;
+            captureOutput_.clear();
+            captureQueued_ = false;
+            return;
+        }
         finishViewportCapture();
     }
 
@@ -4141,10 +4197,21 @@ private:
                     assetPreviewPanel_->updatePreview(info);
                 }
                 if (assetReady) {
-                    if (previewCameraNeedsReset_) {
+                    if (previewCameraNeedsReset_ || previewOrbitRate_ != 0.0f || previewFinalZoom_) {
                         const auto aspect = static_cast<float>(size.width()) / static_cast<float>(size.height());
+                        auto framing = previewFraming_;
+                        if (previewOrbitRate_ != 0.0f) {
+                            const double yaw = framing.yawDegrees.value_or(framing.back ? 180.0f : 0.0f);
+                            const double turn = static_cast<double>(framesRendered_) * *fixedDelta_ * previewOrbitRate_;
+                            framing.yawDegrees = static_cast<float>(std::remainder(yaw + turn, 360.0));
+                        }
+                        if (previewFinalZoom_) {
+                            const float progress = std::clamp(static_cast<float>(framesRendered_) /
+                                static_cast<float>(frameLimit_ - 1), 0.0f, 1.0f);
+                            framing.zoom = std::lerp(framing.zoom, *previewFinalZoom_, progress);
+                        }
                         previewCamera_.setHome(qt::assetPreviewHome(camera_.home(), info.boundsRadius,
-                                                                    info.boundsCenterY, aspect, previewFraming_));
+                                                                    info.boundsCenterY, aspect, framing));
                         previewCameraNeedsReset_ = false;
                     }
                     activeCamera = previewCamera_.view();
@@ -4188,7 +4255,12 @@ private:
                 }
             }
             const auto viewportEnd = timestamp();
-            const bool captureDue = !captureOutput_.isEmpty() && (!scriptedCapture_ || framesRendered_ == captureFrame_);
+            if (!captureSequence_.isEmpty() && framesRendered_ >= captureFrame_) {
+                captureOutput_ = QDir(captureSequence_).filePath(QStringLiteral("frame-%1.png")
+                    .arg(framesRendered_, 6, 10, QLatin1Char('0')));
+            }
+            const bool captureDue = !captureOutput_.isEmpty() && (!scriptedCapture_ ||
+                !captureSequence_.isEmpty() || framesRendered_ == captureFrame_);
             auto* capture = captureDue ? dynamic_cast<engine::render::IFrameCapture*>(renderer_.get()) : nullptr;
             if (capture && !captureQueued_) {
                 captureQueued_ = capture->requestFrameCapture();
@@ -4221,7 +4293,7 @@ private:
                 if (!captureQueued_) {
                     finishViewportCapture(QStringLiteral("The active renderer could not start a viewport capture."));
                 } else if (auto frame = capture->takeFrameCapture()) {
-                    writeViewportCapture(std::move(*frame));
+                    writeViewportCapture(std::move(*frame), activeCamera);
                 } else if (scriptedCapture_) {
                     finishViewportCapture(QStringLiteral("The renderer did not return an image for the requested frame."));
                 }
@@ -4281,6 +4353,13 @@ private:
                     throw std::runtime_error("The requested asset preview did not become ready: " + requestedAsset_);
                 }
                 if (metrics_) {
+                    std::string previewParts;
+                    if (includeAssetParts_) {
+                        if (!previewAsset_ || !previewInfo.ready || !project_.supportsAssetParts())
+                            throw std::runtime_error("The current asset does not expose its parts through the project plugin.");
+                        previewParts = project_.describeAssetParts(*previewAsset_);
+                        if (previewParts.empty()) throw std::runtime_error("The project did not return asset parts.");
+                    }
                     metrics_->write(*renderer_, {
                         .viewport = size, .hidden = !hiddenViewport_.isEmpty(),
                         .camera = activeCamera, .view = viewName(), .startup = project_.startup,
@@ -4288,15 +4367,16 @@ private:
                         .project = project_.descriptor, .runtime = runtime_, .sceneId = sceneId_,
                         .gamePreview = game_.active() ? scenario_->currentData().toString() : QString{},
                         .gameTicks = game_.active() ? std::optional{game_.fixedTicks()} : std::nullopt,
-                        .viewportCaptureFrame = scriptedCapture_ && viewportCaptureComplete()
+                        .viewportCaptureFrame = scriptedCapture_ && captureSequence_.isEmpty() && viewportCaptureComplete()
                             ? std::optional{captureFrame_} : std::nullopt,
                         .fixedDelta = fixedDelta_, .assets = qt::assetBrowserAssets(*assets_),
                         .assetCatalog = qt::assetBrowserStartupTimings(*assets_),
                         .placeActorClasses = placeActorPanel_ ? std::optional{placeActorPanel_->classCount()} : std::nullopt,
                         .requestedAsset = requestedAsset_, .previewAsset = previewAsset_ ? &*previewAsset_ : nullptr,
                         .previewCamera = assetReady ? &activeCamera : nullptr,
-                        .previewInfo = previewInfo,
+                        .previewInfo = previewInfo, .previewAnimationName = previewAnimationName(previewInfo),
                         .previewSound = assetPreviewPanel_ ? assetPreviewPanel_->soundInfo() : EditorAssetPreviewSoundInfo{},
+                        .previewParts = previewParts,
                         .sceneTransformScript = sceneTransformScript_ ? &*sceneTransformScript_ : nullptr
                     });
                     metricsWritten_ = true;
@@ -4388,9 +4468,14 @@ private:
     const QSize gameAspect_;
     const std::optional<float> fixedDelta_;
     const std::string requestedAsset_;
+    const float previewOrbitRate_;
+    const std::optional<float> previewFinalZoom_;
+    const bool includeAssetParts_;
     std::optional<qt::AutomationMetrics> metrics_;
     bool metricsWritten_ = false;
     QString captureOutput_;
+    QString captureSequence_;
+    int sequenceFramesSaved_ = 0;
     int captureFrame_ = 0;
     bool captureQueued_ = false;
     bool scriptedCapture_ = false;
@@ -5234,12 +5319,14 @@ int main(int argc, char** argv) {
     const QCommandLineOption previewOption(QStringLiteral("game-preview"), QStringLiteral("Select this Game preview at startup"), QStringLiteral("id"));
     const QCommandLineOption playOption(QStringLiteral("play-game-preview"), QStringLiteral("Start the selected Game preview immediately"));
     const QCommandLineOption aspectOption(QStringLiteral("game-aspect"), QStringLiteral("Fit Game to 16:9 or 21:9"), QStringLiteral("ratio"));
-    const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance Game by a fixed time per frame"), QStringLiteral("seconds"));
+    const QCommandLineOption deltaOption(QStringLiteral("fixed-delta"), QStringLiteral("Advance a preview by a fixed time per frame"), QStringLiteral("seconds"));
     const QCommandLineOption replayOption(QStringLiteral("input-replay"), QStringLiteral("Replay scripted SDL Game input in a bounded launch"), QStringLiteral("path"));
     const QCommandLineOption realTimeReplayOption(QStringLiteral("real-time-replay"), QStringLiteral("Run the input replay with the Game preview's wall clock"));
     const QCommandLineOption assetOption(QStringLiteral("asset-preview"), QStringLiteral("Open an asset preview by exact catalog ID or path"), QStringLiteral("asset"));
-    const QCommandLineOption animationOption(QStringLiteral("asset-preview-animation"), QStringLiteral("Select a zero-based animation clip or bind pose"), QStringLiteral("clip"));
+    const QCommandLineOption animationOption(QStringLiteral("asset-preview-animation"), QStringLiteral("Select an exact animation name, zero-based index or bind pose"), QStringLiteral("clip"));
     const QCommandLineOption timeOption(QStringLiteral("asset-preview-time"), QStringLiteral("Seek to a time and pause the asset preview"), QStringLiteral("seconds"));
+    const QCommandLineOption assetPartsOption(QStringLiteral("asset-preview-parts"),
+        QStringLiteral("Include the selected asset's parts in a hidden metrics report"));
     const QCommandLineOption soundOption(QStringLiteral("asset-preview-sound"), QStringLiteral("Enable sound in the requested asset preview"));
     const QCommandLineOption qualityOption(QStringLiteral("asset-preview-quality"), QStringLiteral("Set model preview quality (low, medium, high, ultra)"), QStringLiteral("quality"));
     const QCommandLineOption materialOption(QStringLiteral("asset-preview-material-view"), QStringLiteral("Choose a model preview material view"), QStringLiteral("view"));
@@ -5247,16 +5334,22 @@ int main(int argc, char** argv) {
     const QCommandLineOption frontOption(QStringLiteral("asset-preview-front"), QStringLiteral("Frame the asset from the front"));
     const QCommandLineOption backOption(QStringLiteral("asset-preview-back"), QStringLiteral("Frame the asset from the back"));
     const QCommandLineOption yawOption(QStringLiteral("asset-preview-yaw"), QStringLiteral("Set the preview camera yaw"), QStringLiteral("degrees"));
+    const QCommandLineOption orbitRateOption(QStringLiteral("asset-preview-orbit-rate"),
+        QStringLiteral("Turn the hidden asset preview camera at a fixed speed"), QStringLiteral("degrees-per-second"));
     const QCommandLineOption elevationOption(QStringLiteral("asset-preview-elevation"), QStringLiteral("Set the preview camera elevation"), QStringLiteral("degrees"));
     const QCommandLineOption zoomOption(QStringLiteral("asset-preview-zoom"), QStringLiteral("Move the preview camera closer"), QStringLiteral("amount"));
+    const QCommandLineOption finalZoomOption(QStringLiteral("asset-preview-final-zoom"),
+        QStringLiteral("Dolly to this zoom by the last frame of a hidden asset capture"), QStringLiteral("amount"));
     const QCommandLineOption offsetOption(QStringLiteral("asset-preview-target-offset-y"), QStringLiteral("Offset the preview target by asset radii"), QStringLiteral("radii"));
     const QCommandLineOption fieldOfViewOption(QStringLiteral("asset-preview-fov"),
         QStringLiteral("Set the asset preview camera's vertical field of view"), QStringLiteral("degrees"));
     const QCommandLineOption metricsOption(QStringLiteral("metrics-output"), QStringLiteral("Write JSON timings when a bounded run completes"), QStringLiteral("path"));
     const QCommandLineOption viewportCaptureOption(QStringLiteral("capture-viewport"),
         QStringLiteral("Save the presented viewport as a PNG in a bounded hidden run"), QStringLiteral("path"));
+    const QCommandLineOption viewportSequenceOption(QStringLiteral("capture-viewport-sequence"),
+        QStringLiteral("Save consecutive viewport frames to a new directory in a bounded hidden run"), QStringLiteral("directory"));
     const QCommandLineOption viewportCaptureFrameOption(QStringLiteral("capture-viewport-frame"),
-        QStringLiteral("Save this zero-based presented frame (default 0)"), QStringLiteral("index"));
+        QStringLiteral("Save from this zero-based presented frame (default 0)"), QStringLiteral("index"));
     const QCommandLineOption metricsWarmupOption(QStringLiteral("metrics-warmup-samples"), QStringLiteral("Exclude this many initial frames from steady timing summaries"), QStringLiteral("count"), QStringLiteral("10"));
     const QCommandLineOption statsOption(QStringLiteral("stats"), QStringLiteral("Show the Performance dock"));
     const QCommandLineOption recordAtOption(QStringLiteral("record-performance-at"), QStringLiteral("Start recording after this zero-based presented frame"), QStringLiteral("frame"));
@@ -5290,10 +5383,10 @@ int main(int argc, char** argv) {
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
                        selectObjectOption, frameSelectionOption, planViewOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
-                       viewportCaptureOption, viewportCaptureFrameOption,
+                       viewportCaptureOption, viewportSequenceOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
                        assetOption, animationOption, timeOption, soundOption, qualityOption, materialOption, lightingOption,
-                       frontOption, backOption, yawOption, elevationOption, zoomOption, offsetOption, fieldOfViewOption,
+                       frontOption, backOption, yawOption, orbitRateOption, elevationOption, zoomOption, finalZoomOption, offsetOption, fieldOfViewOption, assetPartsOption,
                        framesOption, hiddenOption, sizeOption, switchOption, reloadSceneOption, stateOption, projectsOption, rebuildOption,
                        launchPlayOption, exitAfterPlayOption, cookedCaptureOption, cookedCaptureTimeoutOption,
                        cookedCaptureManifestOption, cookedExportOption, verifyCookOption,
@@ -5439,12 +5532,21 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (parser.isSet(viewportSequenceOption)) {
+            const auto path = parser.value(viewportSequenceOption);
+            if (path.isEmpty() || launch.hiddenViewport.isEmpty() || parser.isSet(viewportCaptureOption) ||
+                parser.isSet(rebuildOption) || parser.isSet(launchPlayOption) || parser.isSet(cookedCaptureOption) ||
+                parser.isSet(cookedExportOption) || parser.isSet(exitAfterRecordingOption)) {
+                throw std::runtime_error("--capture-viewport-sequence requires a new directory and a bounded hidden viewport launch.");
+            }
+            launch.viewportCaptureSequence = QFileInfo(path).absoluteFilePath();
+        }
         if (parser.isSet(viewportCaptureFrameOption)) {
             bool parsed = false;
             launch.viewportCaptureFrame = parser.value(viewportCaptureFrameOption).toInt(&parsed);
-            if (launch.viewportCapture.isEmpty() || !parsed ||
+            if ((launch.viewportCapture.isEmpty() && launch.viewportCaptureSequence.isEmpty()) || !parsed ||
                 launch.viewportCaptureFrame < 0 || launch.viewportCaptureFrame >= launch.frameLimit) {
-                throw std::runtime_error("--capture-viewport-frame requires --capture-viewport and an index within --frames.");
+                throw std::runtime_error("--capture-viewport-frame requires a viewport capture and an index within --frames.");
             }
         }
         launch.showPerformance = parser.isSet(statsOption);
@@ -5590,8 +5692,10 @@ int main(int argc, char** argv) {
                     asset.animation = -1;
                 } else if (parsed && clip >= -1) {
                     asset.animation = clip;
+                } else if (!parsed && !value.trimmed().isEmpty()) {
+                    asset.animationName = value.toStdString();
                 } else {
-                    throw std::runtime_error("--asset-preview-animation requires a clip index or bind.");
+                    throw std::runtime_error("--asset-preview-animation requires a clip name, index or bind.");
                 }
             }
             if (parser.isSet(timeOption)) {
@@ -5603,6 +5707,10 @@ int main(int argc, char** argv) {
                 asset.time = seconds;
             }
             asset.sound = parser.isSet(soundOption);
+            asset.includeParts = parser.isSet(assetPartsOption);
+            if (asset.includeParts && (launch.hiddenViewport.isEmpty() || launch.metricsOutput.isEmpty())) {
+                throw std::runtime_error("--asset-preview-parts requires a hidden run with --metrics-output.");
+            }
             const auto choice = [&](const QCommandLineOption& option, const QStringList& values) -> std::optional<int> {
                 if (!parser.isSet(option)) {
                     return std::nullopt;
@@ -5637,11 +5745,23 @@ int main(int argc, char** argv) {
             if (parser.isSet(yawOption)) {
                 asset.framing.yawDegrees = std::remainder(number(yawOption), 360.0f);
             }
+            if (parser.isSet(orbitRateOption)) {
+                if (launch.hiddenViewport.isEmpty() || !launch.fixedDelta) {
+                    throw std::runtime_error("--asset-preview-orbit-rate requires a bounded hidden launch with --fixed-delta.");
+                }
+                asset.orbitDegreesPerSecond = number(orbitRateOption);
+            }
             if (parser.isSet(elevationOption)) {
                 asset.framing.elevationDegrees = std::clamp(number(elevationOption), -85.0f, 85.0f);
             }
             if (parser.isSet(zoomOption)) {
                 asset.framing.zoom = std::clamp(number(zoomOption), 0.0f, 20.0f);
+            }
+            if (parser.isSet(finalZoomOption)) {
+                if (launch.hiddenViewport.isEmpty() || !launch.fixedDelta || launch.frameLimit < 2) {
+                    throw std::runtime_error("--asset-preview-final-zoom requires at least two hidden frames with --fixed-delta.");
+                }
+                asset.finalZoom = std::clamp(number(finalZoomOption), 0.0f, 20.0f);
             }
             if (parser.isSet(offsetOption)) {
                 asset.framing.targetOffsetY = std::clamp(number(offsetOption), -2.0f, 2.0f);
@@ -5657,7 +5777,8 @@ int main(int argc, char** argv) {
                    parser.isSet(materialOption) || parser.isSet(lightingOption) ||
                    parser.isSet(frontOption) || parser.isSet(backOption) || parser.isSet(yawOption) ||
                    parser.isSet(elevationOption) || parser.isSet(zoomOption) || parser.isSet(offsetOption) ||
-                   parser.isSet(fieldOfViewOption)) {
+                   parser.isSet(fieldOfViewOption) || parser.isSet(orbitRateOption) || parser.isSet(finalZoomOption) ||
+                   parser.isSet(assetPartsOption)) {
             throw std::runtime_error("Asset preview settings require --asset-preview.");
         }
         if (parser.isSet(projectOption) && descriptorPath.isEmpty()) {

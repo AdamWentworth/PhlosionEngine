@@ -140,14 +140,26 @@ foreach(axis RANGE 0 2)
 endforeach()
 
 set(framed_metrics "${TEST_ROOT}/framed.json")
+set(framed_sequence "${TEST_ROOT}/framed-sequence-${profile_id}")
 file(REMOVE "${framed_metrics}")
 execute_process(
-    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=2
+    COMMAND "${EDITOR}" "--project=${PROJECT}" "--renderer=${API}" --hidden --frames=3
         --viewport-size=640x360 --select-object=marker --select-object=board --frame-selection "--metrics-output=${framed_metrics}"
-    TIMEOUT ${scene_timeout} RESULT_VARIABLE result ERROR_VARIABLE errors)
+        "--capture-viewport-sequence=${framed_sequence}" --capture-viewport-frame=1
+    TIMEOUT ${scene_timeout} RESULT_VARIABLE result OUTPUT_VARIABLE sequence_log ERROR_VARIABLE errors)
 if (NOT result STREQUAL "0" OR NOT EXISTS "${framed_metrics}")
-    message(FATAL_ERROR "Could not frame the requested Scene object (${result}).\n${errors}")
+    message(FATAL_ERROR "Could not frame and capture the requested Scene objects (${result}).\n${errors}")
 endif()
+file(GLOB captured RELATIVE "${framed_sequence}" "${framed_sequence}/*.png")
+if (NOT captured STREQUAL "frame-000001.png;frame-000002.png")
+    message(FATAL_ERROR "The viewport sequence must contain exactly frames 1 and 2. Found ${captured}.")
+endif()
+foreach(png IN LISTS captured)
+    file(READ "${framed_sequence}/${png}" header LIMIT 24 HEX)
+    if (NOT header STREQUAL "89504e470d0a1a0a0000000d494844520000028000000168" OR NOT sequence_log MATCHES "${png}")
+        message(FATAL_ERROR "Missing camera receipt or expected PNG dimensions for ${png}.")
+    endif()
+endforeach()
 file(READ "${framed_metrics}" framed_data)
 string(JSON framed_camera GET "${framed_data}" capture camera target)
 string(JSON framed_selection GET "${framed_data}" capture selection 0)
