@@ -188,11 +188,20 @@ contact at the left temple, collar and shoulder. Repeat those checks when
 the mesh, hair or costume changes.
 
 The [crown review](CHARACTER_RENDERING_ROADMAP.md#crown-strand-during-recovery)
-found a one-frame dark flash on D3D12. The shared temporal filter reduced
-its peak by 62% in this shot. Check another moving silhouette against a
-bright sky and a detailed background before extending the filter. Measure
-the field and battle frame costs, including the temporal pass. Skeletal
-reimport and costume fit across the remaining clips are still open.
+measured a 62% reduction in one D3D12 flash. In the
+[full silhouette review](CHARACTER_RENDERING_ROADMAP.md#full-hair-silhouette-in-motion)
+the count of strong single-frame dark samples fell by 3.8% on D3D12
+and 2.3% on Vulkan. Keep the filter narrow. The 4K reference still
+shows hair at most remaining dark samples in the crown crop.
+
+Prioritize [frame time](CHARACTER_RENDERING_ROADMAP.md#field-and-send-out-gpu-time).
+Hold the close camera and pose fixed and measure hair, other character
+surfaces and scenery separately in the geometry pass. In the field,
+break down the surface draws inside `contact-depth` by actor, foliage
+and scenery. Track clustered lighting separately. Repeat the moving
+replays and check coverage before accepting any change to hair detail.
+Skeletal reimport and costume fit across the remaining clips are still
+open.
 
 ## Editor milestones
 

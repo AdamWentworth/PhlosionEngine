@@ -13,10 +13,12 @@ for the private package and override rules. The results below span several
 earlier revisions. The field-only clip indices, eight-section comparisons
 and 85-group guide tests describe their respective inputs.
 
-The latest [motion review](#moving-silhouette-and-collar-clearance) used
-the existing Anim22 send-out at native 1080p after earlier backlit tests
-at 1080p and 1440p. The sharp recoil was a private test clip. Neither the
-clip nor its camera is part of the regular game. Use existing clips for
+The latest [motion review](#full-hair-silhouette-in-motion) used the
+existing Anim22 send-out and the field replay at native 1080p. The
+[GPU measurements](#field-and-send-out-gpu-time) separate whole-frame
+cost from the temporal resolve. Earlier backlit tests used 1080p and
+1440p. The sharp recoil clip and its camera were private tests.
+Both remain outside the regular game. Use existing clips for
 further checks and keep new content separate from renderer qualification.
 
 Production sign-off still requires a repeatable skeletal publish and
@@ -570,8 +572,96 @@ raster coverage between APIs remains open.
 
 [Native policy tests](../tests/TestWorldTemporalPolicyNative.cpp) cover
 an isolated cutout, a persistent strand, a wider edge, a reset, missing
-motion and ordinary geometry. Check other backgrounds, shots and frame
-costs before expanding this treatment.
+motion and ordinary geometry.
+
+### Full hair silhouette in motion
+
+On 12 December 2026 the 1080p High replay compared engine revisions
+`28d08bf` and `12abfcd` before and after the [crown fix](#crown-strand-during-recovery).
+We matched visible hair by draw identity across 85 groups on each API.
+The [game replay](../../../Games/PokemonCyberpunk/docs/TEST_PLAN.md#hair-silhouette-and-frame-time)
+covers 145 send-out frames and 208 field frames. Before and after masks
+matched for every frame. The same groups returned to close detail at
+tick 1024 and stayed at gameplay detail in the field.
+
+The earlier 62% improvement measured the **peak change in one D3D12
+strip**. For the whole outline, we counted single-frame dark pixels
+against bright backgrounds. These counts include genuine strand motion.
+A single moving lock can account for many pixels in this count.
+
+| Send-out measurement | D3D12 | Vulkan |
+| --- | ---: | ---: |
+| Hair boundary samples with a bright background on both adjacent frames | 42,108 | 41,162 |
+| Samples at least 32 RGB steps darker, before → after | 18,812 → 18,092 | 19,397 → 18,952 |
+| Reduction in those samples | 3.8% | 2.3% |
+| Remaining dark samples with visible hair in the 4K crown reference | 2,463 / 2,814 | 2,693 / 2,956 |
+
+We tested both sides of each horizontal or vertical hair boundary.
+A candidate had hair at the current pixel and none there on the adjacent
+frames. Both adjacent mean RGB values in the original run had to reach
+160 out of 255 and differ by at most 8. We compared each run with the
+average of its own two neighbors. We excluded triples spanning the
+camera cut at tick 1072.
+
+In the field, all 153,883 boundary samples on D3D12 and 152,824 on
+Vulkan had identical RGB values before and after. These samples cover
+the two sprints, the walk and all three stops.
+
+The last row covers only the [earlier crop and ticks](#crown-strand-during-recovery).
+We counted coverage if any of the four 4K pixels had a hair ID. The
+reference also shows a tradeoff. Among bright-background candidates in
+that crop whose color changed by at least 8 in any channel, mean absolute
+RGB error fell from 28.94 to 14.03 on D3D12 and 24.41 to 16.20 on Vulkan.
+Error rose by at least 8 at 56 of 817 such samples on D3D12 and 91 of
+509 on Vulkan. Keep the current filter narrow. Follow moving side locks
+in a higher-resolution reference before treating their motion as flicker.
+
+### Field and send-out GPU time
+
+ADAM-PC, GeForce GTX 1070, Windows, 1920 × 1080 High. The normal
+runtime recorded GPU timestamps without image readback. The field used
+frames 61–330. The sunset review camera used frames 961–1160 after
+rendering resumed at 925, with steady 12 m/s wind. The close-up is a
+diagnostic shot. The regular battle cuts away earlier. Every measured
+frame had complete timing spans.
+
+| API and view | Median frame before → after (ms) | Current p95 (ms) | Current geometry (ms) | Current contact-depth (ms) | Current pass including display (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| D3D12 field | 40.30 → 37.65 | 39.80 | 2.93 | 15.16 | 1.20 |
+| D3D12 send-out | 75.46 → 72.62 | 84.22 | 48.55 | 13.98 | 1.15 |
+| Vulkan field | 45.10 → 48.36 | 53.48 | 4.22 | 19.53 | 1.67 |
+| Vulkan send-out | 101.05 → 127.81 | 170.25 | 88.34 | 23.50 | 1.85 |
+
+Pass times are inclusive medians. D3D12 reports `temporal-scene`.
+Vulkan resolves the scene inside `post-compose`, which also includes
+composition. Compare like scopes within one API. The independent runs
+varied substantially in work outside the resolve. Their difference
+cannot isolate shader cost.
+
+A diagnostic timed the stage 3 color resolve twice per shader on the
+same inputs for every frame above. It alternated the order between
+old–new–new–old and new–old–old–new on successive frames. The regular
+resolve then supplied history. Each column below reports a median over
+frames. The last column uses the difference between the two per-frame
+averages. This measures repeated GPU dispatches with warm caches.
+It excludes other stages and changes to frame scheduling.
+
+| API and view | Previous resolve (ms) | Current resolve (ms) | Added time per resolve (ms) |
+| --- | ---: | ---: | ---: |
+| D3D12 field | 0.405 | 0.453 | +0.048 |
+| D3D12 send-out | 0.403 | 0.454 | +0.050 |
+| Vulkan field | 0.496 | 0.632 | +0.135 |
+| Vulkan send-out | 0.489 | 0.633 | +0.143 |
+
+Both scenes exceeded the 16.67 ms target. Geometry dominated the
+close-up. The most expensive field phase was `contact-depth`. Its
+surface draws took a median 8.45 ms on D3D12 and 10.93 ms on Vulkan.
+Clustered lighting took 5.11 ms and 6.81 ms respectively. Measure
+which surfaces account for the drawing time before changing hair detail.
+
+The shared asset bank peaked at 734,440,691 bytes
+in all eight normal runs. Per-character texture residency and total GPU
+memory remain unmeasured here.
 
 ## Pass 1 capture protocol
 
