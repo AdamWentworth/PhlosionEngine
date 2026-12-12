@@ -19,6 +19,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #if defined(_WIN32)
 #define NOMINMAX
@@ -106,7 +107,23 @@ engine::render::d3d12_internal::WorldDiffuseBindings D3D12RenderBackend::prepare
     const auto screen=worldShadowActive_ ? engine::render::WorldScreenReflectionUniforms{} : worldScreenReflection_;
     const auto local=worldShadowActive_ ? engine::render::WorldLocalReflectionUniforms{} : worldLocalReflection_;
     if (!worldDiffuseProbeMapped_) throw std::runtime_error("Diffuse probe upload buffer unavailable");
-    if (worldDiffuseProbePacketCount_==0 || lastWorldDiffuseProbes_!=worldDiffuseProbes_ || lastWorldContact_!=contact || lastWorldScreenReflection_!=screen || lastWorldLocalReflection_!=local || lastWorldClusteredView_!=cluster || lastWorldFog_!=fog || lastWorldWet_!=wet || lastWorldClouds_!=cloud || lastWorldSun_!=sun || lastWorldSkyCloud_!=skyCloud) {
+    // Compare the bytes uploaded to the GPU. A bitwise difference (even
+    // signed zero) can only cause an extra lookup in the frame packet cache.
+    const auto differs = []<class T>(const T& previous, const T& current) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        return std::memcmp(&previous, &current, sizeof(current)) != 0;
+    };
+    if (worldDiffuseProbePacketCount_ == 0 ||
+        differs(lastWorldDiffuseProbes_, worldDiffuseProbes_) ||
+        differs(lastWorldContact_, contact) ||
+        differs(lastWorldScreenReflection_, screen) ||
+        differs(lastWorldLocalReflection_, local) ||
+        differs(lastWorldClusteredView_, cluster) ||
+        differs(lastWorldFog_, fog) ||
+        differs(lastWorldWet_, wet) ||
+        differs(lastWorldClouds_, cloud) ||
+        differs(lastWorldSun_, sun) ||
+        differs(lastWorldSkyCloud_, skyCloud)) {
         // Alpha/additive effects alternate a few view states many times.
         // Reuse immutable packets throughout this frame, not only consecutive draws.
         std::array<std::byte,kDiffuseProbePacketStride> packet{};
@@ -150,73 +167,39 @@ engine::render::d3d12_internal::WorldDiffuseBindings D3D12RenderBackend::prepare
     });
     if(!planarAddress)throw std::runtime_error("Planar constant frame budget");
     bindings.planar=*planarAddress;
-    const auto descriptor=haze ? worldHazeDescriptor_ : worldPlanarDescriptor_!=0xffffffffu ? worldPlanarDescriptor_ : ensureFallbackSpriteTexture()->descriptorIndex;
-    auto handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=static_cast<UINT64>(descriptor)*srvDescriptorSize_;
-    bindings.tables[(8)-8]=handle;
-    const auto momentDescriptor=!worldShadowActive_ && worldMomentSrv_!=0xffffffffu
-        ? worldMomentSrv_+2 : ensureFallbackSpriteTexture()->descriptorIndex;
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=static_cast<UINT64>(momentDescriptor)*srvDescriptorSize_;
-    bindings.tables[(9)-8]=handle;
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    const bool screenDepth=worldScreenReflection_[8][3]>.5f || worldScreenReflection_[8][3]<-1.5f;
-    const auto depth=(worldContact_[8][3]>.5f || screenDepth) ? worldDepthSnapshotDescriptor_ : ensureFallbackSpriteTexture()->descriptorIndex;
-    handle.ptr+=static_cast<UINT64>(depth)*srvDescriptorSize_;
-    bindings.tables[(10)-8]=handle;
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=static_cast<UINT64>(worldScreenReflectionDescriptor_!=0xffffffffu ? worldScreenReflectionDescriptor_ : ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-    bindings.tables[(11)-8]=handle;
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=static_cast<UINT64>(worldLocalReflectionDescriptor_!=0xffffffffu ? worldLocalReflectionDescriptor_ : ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-    bindings.tables[(12)-8]=handle;
-    for(unsigned i=0;i<2;++i) {
-        const auto slot=worldFogDescriptors_[i];
-        handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr+=UINT64(slot!=0xffffffffu?slot:ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-        bindings.tables[28+i-8]=handle;
+    const auto base = srvHeap_->GetGPUDescriptorHandleForHeapStart();
+    const auto address = [&](std::uint32_t index) {
+        return D3D12_GPU_DESCRIPTOR_HANDLE{base.ptr + UINT64(index) * srvDescriptorSize_};
+    };
+    // Several absent inputs use the same fallback. Look it up once per draw.
+    constexpr std::uint32_t missing = 0xffffffffu;
+    std::uint32_t fallbackSprite = missing;
+    const auto sample = [&](std::uint32_t slot) {
+        if (slot != missing) return address(slot);
+        if (fallbackSprite == missing) {
+            const auto* fallback = ensureFallbackSpriteTexture();
+            if (!fallback) throw std::runtime_error("World fallback sprite unavailable");
+            fallbackSprite = fallback->descriptorIndex;
+        }
+        return address(fallbackSprite);
+    };
+    auto& tables = bindings.tables;
+    tables[8-8] = haze ? address(worldHazeDescriptor_) : sample(worldPlanarDescriptor_);
+    tables[9-8] = sample(!worldShadowActive_ && worldMomentSrv_ != missing ? worldMomentSrv_+2 : missing);
+    const bool screenDepth = worldScreenReflection_[8][3] > .5f || worldScreenReflection_[8][3] < -1.5f;
+    tables[10-8] = (worldContact_[8][3] > .5f || screenDepth) ? address(worldDepthSnapshotDescriptor_) : sample(missing);
+    tables[11-8] = sample(worldScreenReflectionDescriptor_);
+    tables[12-8] = sample(worldLocalReflectionDescriptor_);
+    for (unsigned i=0; i<2; ++i) tables[28+i-8] = sample(worldFogDescriptors_[i]);
+    for (unsigned i=0; i<4; ++i)
+        tables[20+i-8] = sample(worldSurfaceReady_ && !worldSurfaceActive_ ? worldStoredSurfaceDescriptors_[i] : missing);
+    for (unsigned i=0; i<3; ++i) tables[17+i-8] = sample(worldClusteredDescriptors_[i]);
+    for (unsigned i=0; i<3; ++i) tables[13+i-8] = sample(worldContactFilterDescriptors_[i]);
+    for (unsigned i=0; i<2; ++i) {
+        const auto slot = worldIndirectDescriptors_[i];
+        tables[25+i-8] = address(slot != missing ? slot : ensureWorldIndirectNull());
     }
-    for(unsigned i=0;i<4;++i) {
-        const auto slot=worldSurfaceReady_ && !worldSurfaceActive_ ? worldStoredSurfaceDescriptors_[i] : 0xffffffffu;
-        handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr+=UINT64(slot!=0xffffffffu?slot:ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-        bindings.tables[(20+i)-8]=handle;
-    }
-    for(unsigned i=0;i<3;++i) {
-        const auto slot=worldClusteredDescriptors_[i];
-        handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr+=UINT64(slot!=0xffffffffu?slot:ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-        bindings.tables[(17+i)-8]=handle;
-    }
-    for(unsigned i=0;i<3;++i) {
-        const auto slot=worldContactFilterDescriptors_[i];
-        handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr+=static_cast<UINT64>(slot!=0xffffffffu ? slot : ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-        bindings.tables[(13+i)-8]=handle;
-    }
-    for(unsigned i=0;i<2;++i) {
-        const auto slot=worldIndirectDescriptors_[i];
-        handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr+=UINT64(slot!=0xffffffffu?slot:ensureWorldIndirectNull())*srvDescriptorSize_;
-        bindings.tables[25+i-8]=handle;
-    }
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=UINT64(worldIndirectReceiver_!=0xffffffffu?worldIndirectReceiver_:ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-    bindings.tables[27-8]=handle;
-    auto wetDescriptor=worldWetDescriptor_;
-    if(wetDescriptor==0xffffffffu) {
-        const auto found=worldWetFallbackDescriptors_.find(worldScopes_.active());
-        if(found!=worldWetFallbackDescriptors_.end())wetDescriptor=found->second;
-    }
-    if(wetDescriptor==0xffffffffu) {
-        constexpr unsigned char white[]{255,255,255,255};
-        auto* fallback=ensureWorldTextureRaw("__wet_fallback",nullptr,white,1,1,1,1,false);
-        if(!fallback)throw std::runtime_error("Wet fallback texture");
-        const auto d=fallback->descriptorIndex;
-        wetDescriptor=ensureWorldMaterialDescriptorBlock(d,d,d,d,d,d,d,d);
-        if(wetDescriptor==0xffffffffu)throw std::runtime_error("Wet fallback descriptors");
-        worldWetFallbackDescriptors_[worldScopes_.active()]=wetDescriptor;
-    }
+    tables[27-8] = sample(worldIndirectReceiver_);
     if(worldSunDescriptor_==0xffffffffu) {
         if(nextSrvDescriptorIndex_>=kMaxSrvDescriptors)throw std::runtime_error("Sun descriptor budget");
         worldSunDescriptor_=nextSrvDescriptorIndex_++;
@@ -225,32 +208,33 @@ engine::render::d3d12_internal::WorldDiffuseBindings D3D12RenderBackend::prepare
         auto cpu=srvHeap_->GetCPUDescriptorHandleForHeapStart();cpu.ptr+=SIZE_T(worldSunDescriptor_)*srvDescriptorSize_;
         device_->CreateShaderResourceView(nullptr,&srv,cpu);
     }
-    {
-        std::array<std::uint32_t,5> inputs=worldWetInputs_;
-        if(worldWetDescriptor_==0xffffffffu) {
+    auto inputs = worldWetInputs_;
+    if (worldWetDescriptor_ == missing) {
+        // Cache the input SRV. Build just the final table with the current
+        // cloud and sun descriptors, using the existing resource scope.
+        const auto owner = worldScopes_.active();
+        auto found = worldWetFallbackDescriptors_.find(owner);
+        if (found == worldWetFallbackDescriptors_.end()) {
             constexpr unsigned char white[]{255,255,255,255};
-            const auto* fallback=ensureWorldTextureRaw("__wet_fallback",nullptr,white,1,1,1,1,false);
-            if(!fallback)throw std::runtime_error("Cloud fallback input");inputs.fill(fallback->descriptorIndex);
+            const auto* fallback = ensureWorldTextureRaw("__wet_fallback",nullptr,white,1,1,1,1,false);
+            if (!fallback) throw std::runtime_error("Cloud fallback input");
+            found = worldWetFallbackDescriptors_.emplace(owner, fallback->descriptorIndex).first;
         }
-        wetDescriptor=ensureWorldMaterialDescriptorBlock(inputs[0],inputs[1],inputs[2],inputs[3],inputs[4],
-            worldCloudOwner_&&!worldShadowActive_?worldCloudDescriptors_[0]:inputs[0],
-            worldCloudOwner_&&!worldShadowActive_?worldCloudDescriptors_[1]:inputs[0],worldSunDescriptor_);
-        if(wetDescriptor==0xffffffffu)throw std::runtime_error("Cloud consumer descriptors");
+        inputs.fill(found->second);
     }
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();handle.ptr+=UINT64(wetDescriptor)*srvDescriptorSize_;
-    bindings.tables[30-8]=handle;
+    const auto wetDescriptor = ensureWorldMaterialDescriptorBlock(inputs[0],inputs[1],inputs[2],inputs[3],inputs[4],
+        worldCloudOwner_ && !worldShadowActive_ ? worldCloudDescriptors_[0] : inputs[0],
+        worldCloudOwner_ && !worldShadowActive_ ? worldCloudDescriptors_[1] : inputs[0],worldSunDescriptor_);
+    if (wetDescriptor == missing) throw std::runtime_error("Cloud consumer descriptors");
+    tables[30-8] = address(wetDescriptor);
     auto* noiseTexture = [&] {
         engine::render::WorldResourceScopeState::SharedResources shared(worldScopes_);
         const auto& noise=engine::render::worldSunShadowNoise();
         return ensureWorldTextureRaw("__temporal_reflection_noise_u16_v2",noise.data(),64,4096,1,1,false);
     }();
     if(!noiseTexture)throw std::runtime_error("Sun blue noise allocation");
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();handle.ptr+=UINT64(noiseTexture->descriptorIndex)*srvDescriptorSize_;
-    bindings.tables[31-8]=handle;
-    handle=srvHeap_->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr+=UINT64(worldSkyModelDescriptor_!=0xffffffffu&&!worldShadowActive_?
-        worldSkyModelDescriptor_:ensureFallbackSpriteTexture()->descriptorIndex)*srvDescriptorSize_;
-    bindings.fogSky=handle;
+    tables[31-8] = address(noiseTexture->descriptorIndex);
+    bindings.fogSky = sample(worldShadowActive_ ? missing : worldSkyModelDescriptor_);
     return bindings;
 }
 #endif
