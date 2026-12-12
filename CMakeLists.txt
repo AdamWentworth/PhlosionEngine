@@ -569,6 +569,7 @@ add_library(engine_render STATIC
     src/engine/render/gltf/ModelFastGltfTextures.cpp
     src/engine/render/gltf/GltfSceneAsset.cpp
     src/engine/render/gltf/PrimitiveSceneAssets.cpp
+    src/engine/render/gltf/CookedStaticScene.cpp
     src/engine/render/gltf/GltfSurfacePaint.cpp
     src/engine/render/gltf/LandscapeSceneAsset.cpp
     src/engine/render/gltf/GltfSceneSession.cpp

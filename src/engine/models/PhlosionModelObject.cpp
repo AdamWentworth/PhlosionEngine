@@ -2084,9 +2084,10 @@ bool loadModelPreviewGeometry(const std::filesystem::path& phloPath, MeshData& o
     }
 }
 
-bool loadModelObject(
-    const std::string& phloPath,
+static bool decodeModelObject(
+    const fs::path& phloPath,
     MeshData& out,
+    std::uint64_t* staticImportRevision,
     std::string* outError) {
     Document phlo;
     if (!readDocument(phloPath, "PHLO", phlo, outError)) {
@@ -2095,6 +2096,12 @@ bool loadModelObject(
     try {
         const nlohmann::json manifest =
             nlohmann::json::parse(phlo.manifestJson);
+        if (staticImportRevision &&
+            (manifest.value("prefab_kind", "") != "Static Mesh" ||
+             !manifest.value("source_model", std::string{}).starts_with("forge/static/") ||
+             !manifest.contains("import_sources") || !manifest.at("import_sources").is_array())) {
+            return fail(outError, "Choose a static mesh published by Forge.");
+        }
         const std::uint32_t manifestSchemaVersion =
             manifest.at("schema_version").get<std::uint32_t>();
         if (manifest.at("root_type") != "Prefab" ||
@@ -2382,6 +2389,7 @@ bool loadModelObject(
         // but carry different material payloads (for example, alternate surface variants).
         decoded.assetCacheIdentity =
             "phlo:" + fs::path(phloPath).lexically_normal().generic_string();
+        if (staticImportRevision) *staticImportRevision = phlo.contentHash;
         out = std::move(decoded);
         return true;
     } catch (const std::exception& exception) {
@@ -2390,6 +2398,14 @@ bool loadModelObject(
             "Could not load PHLO prefab: " +
                 std::string(exception.what()));
     }
+}
+
+bool loadModelObject(const std::string& phloPath, MeshData& out, std::string* outError) {
+    return decodeModelObject(phloPath, out, nullptr, outError);
+}
+
+bool loadStaticModelImport(const fs::path& path, MeshData& out, std::uint64_t& revision, std::string* outError) {
+    return decodeModelObject(path, out, &revision, outError);
 }
 
 bool listModelObjectTextureDependencies(

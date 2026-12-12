@@ -1,6 +1,9 @@
 #include "engine/core/Paths.h"
 #include "engine/editor/EditorAssetBrowser.h"
 #include "engine/editor/StaticModelImport.h"
+#include "engine/editor/EditorProjectPlugin.h"
+#include "engine/render/gltf/CookedStaticScene.h"
+#include "engine/render/gltf/GltfSceneAsset.h"
 
 #include "gltf_import/GltfImportTestSupport.h"
 #include "gltf_import/GltfTextureFixtures.h"
@@ -17,6 +20,16 @@ namespace {
 using namespace engine::editor;
 using nlohmann::json;
 namespace fs = std::filesystem;
+namespace scene = engine::render::gltf::scene;
+
+struct TestProject final : IEditorProjectRuntime {
+    bool open(const EditorProjectOpenContext&, std::string*) override { return true; }
+    void prewarm(IRenderBackend&, const EditorProjectCameraContext&) override {}
+    void update(float) override {}
+    void render(const EditorProjectRenderContext&) override {}
+    EditorProjectStats stats() const override { return {}; }
+    const char* status() const noexcept override { return ""; }
+};
 
 void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
@@ -139,9 +152,29 @@ void verify() {
             mesh.submeshBaseTextures.front().rgba == gltf_texture_contract::kPngCFixture.rgba &&
             mesh.submeshRoughnessFactor.front() == 0.8f, "Cooked PBR inputs changed.");
 
+    scene::CookedStaticScene placed;
+    require(scene::loadCookedStaticScene(path, placed, &error), error);
+    const auto original = placed.asset;
+    const auto& first = original->primitives.at(0);
+    require(original->primitives.size() == 2 && first.vertices.size() == 3 && first.vertices[0].r == 0.5f &&
+            first.vertices[0].tw == -1.f && first.boundsValid && placed.minimum == mesh.boundsMin &&
+            placed.maximum == mesh.boundsMax && original->materials[0].baseColorFactor[0] == 1.f &&
+            original->materials[0].baseColor.rgba == mesh.submeshBaseTextures[0].rgba &&
+            original->materials[0].roughnessFactor == 0.8f, "Cooked scene changed the baked model.");
+    scene::GltfScenePose pose;
+    require(scene::sampleGltfScenePose(original, 0, scene::kBindPoseClip, pose, &error), error);
     auto catalog = discoverCookedAssets(project, descriptor, sources);
     const auto imported = std::ranges::find(catalog, result.assetPath, &WorkspaceAsset::id);
     require(imported != catalog.end() && imported->typeName == "Static Mesh", "Imported model missing from the catalog.");
+    TestProject runtime;
+    require(!imported->sceneInstantiable, "Placement must be opt-in.");
+    updateWorkspaceAssetContext(runtime, [](const IEditorProjectRuntime*, std::string* records) {
+        *records = R"({"placeable_static_mounts":["project"]})";
+    }, catalog);
+    require(imported->sceneInstantiable && std::ranges::count(catalog, true, &WorkspaceAsset::sceneInstantiable) == 1,
+            "The project must be able to opt in only cooked static imports.");
+    updateWorkspaceAssetContext(runtime, nullptr, catalog);
+    require(!imported->sceneInstantiable, "Placement leaked across scene changes.");
     const auto model = inspectWorkspaceAsset(project, *imported).at("cooked_model");
     const auto& provenance = model.at("import_sources");
     require(provenance.size() == 3 && provenance[0].at("path") == "base.png" &&
@@ -183,6 +216,14 @@ void verify() {
     require(read(path) != accepted, "Reimport did not replace the root.");
     require(engine::models::loadModelObject(path.string(), mesh, &error) &&
             mesh.vertices.front().color == glm::vec4(1.f, 0.25f, 0.5f, 1.f), "The new root did not load the revised model.");
+    require(scene::loadCookedStaticScene(path, placed, &error), error);
+    const auto revised = placed.asset;
+    require(revised->materials[0].bindKey != original->materials[0].bindKey &&
+            revised->primitives[0].geometryKey != first.geometryKey &&
+            revised->primitives[0].vertices[0].g == 0.25f && first.vertices[0].g == 0.75f,
+            "Reimport reused stale bindings or mutated the published snapshot.");
+    require(!scene::loadCookedStaticScene(project / "missing.phlo", placed, &error) && placed.asset == revised,
+            "Failed refresh discarded the current revision.");
     const auto previous = path.parent_path() / "old-reader.phlo";
     {
         std::ofstream saved(previous, std::ios::binary);

@@ -646,7 +646,9 @@ std::vector<WorkspaceAsset> discoverCookedAssets(
                         },
                         .contentFolder = modelSource ? paths::toUtf8(folder) : folder.generic_string(),
                         .origin = origin,
-                        .modelSource = modelSource},
+                        .modelSource = modelSource,
+                        .staticImportMount = metadata && metadata->kind == "Static Mesh" &&
+                            !metadata->importId.empty() && origin == AssetOrigin::Project ? mount.id : std::string{}},
                 .sortOrder = type.sortOrder});
             auto& properties = pending.back().view.properties;
             if (metadata) {
@@ -765,7 +767,7 @@ std::string_view assetOriginLabel(AssetOrigin origin) {
 
 void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeEditorAssetBrowserFn describe,
                                  std::vector<WorkspaceAsset>& assets) {
-    std::set<std::string, std::less<>> libraries, used;
+    std::set<std::string, std::less<>> libraries, used, staticMounts;
     if (describe) {
         std::string records;
         describe(&runtime, &records);
@@ -780,6 +782,7 @@ void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeE
             };
             readIds("library_ids", libraries);
             readIds("used_ids", used);
+            readIds("placeable_static_mounts", staticMounts);
         }
     }
     for (std::size_t index = 0; index < runtime.layoutObjectCount(); ++index) {
@@ -787,6 +790,8 @@ void updateWorkspaceAssetContext(const IEditorProjectRuntime& runtime, DescribeE
         if (object.prefabAssetId && *object.prefabAssetId && !object.suppressed) used.emplace(object.prefabAssetId);
     }
     for (auto& asset : assets) {
+        if (!asset.staticImportMount.empty())
+            asset.sceneInstantiable = staticMounts.contains(asset.staticImportMount);
         if (asset.projectRuntimeAsset) asset.origin = libraries.contains(asset.id) ? AssetOrigin::Library : AssetOrigin::Project;
         asset.usedInScene = asset.origin != AssetOrigin::Workspace && (used.contains(asset.id) ||
             std::ranges::any_of(asset.sourceAssetIds, [&](const auto& id) { return used.contains(id); }));

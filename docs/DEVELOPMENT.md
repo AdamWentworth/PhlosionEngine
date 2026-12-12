@@ -622,6 +622,37 @@ Reimport publishes new resource files before changing the prefab. Existing
 readers can still use the prior resource files. The model and material slot
 IDs stay stable across revisions.
 
+#### Place a cooked static mesh
+
+In a scene that accepts the import, select **Add to Scene** or drag the
+**Static Mesh** from the Content Browser. The **Placeable** filter and
+`PhlosionSceneEdit --assets --asset-use=placeable` list eligible entries.
+Each placed object needs its own ID and transform. Its mesh reference is
+the full project-relative `.phlo` path. Keep the source file and the short
+Forge asset ID for future imports.
+
+For project adapters, return a `placeable_static_mounts` array of project
+mount IDs from `phlosionDescribeEditorAssetBrowserV1` for the active
+scene. Omitting it keeps Forge imports preview-only. Qt and SceneEdit apply
+this to recognized static imports in project mounts. The adapter still
+validates the path, scene and asset when handling instantiate and drop.
+
+`loadCookedStaticScene` in
+[CookedStaticScene.h](../src/engine/render/gltf/CookedStaticScene.h) reads
+the published root, mesh, skeleton, animation, materials and referenced
+textures. It returns local bounds and a snapshot for the existing glTF
+draw path. The import has already baked the node transforms and base color
+factor. Share the snapshot across instances and use separate motion IDs.
+
+To refresh an open scene after a successful Qt reimport, export the
+optional `phlosionRefreshStaticImportV1` callback declared in
+[EditorAssetBrowser.h](../src/engine/editor/EditorAssetBrowser.h).
+Reload the shared snapshot on the editor thread. A load failure leaves
+the old snapshot intact. Qt reports the error and the publication stays on
+disk. External edits require a scene reload unless the project watches them.
+For distribution, follow the current root’s dependency graph and include
+its referenced textures. Prior revisions may share the same folder.
+
 ### Validate cooked assets
 
 Choose **Content Browser > Settings > Validate Cooked Assets** before sharing

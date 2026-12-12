@@ -43,7 +43,8 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage = {},
                              DescribeEditorAssetBrowserFn describeCatalog = nullptr,
                              const AssetBrowserSources& sources = {},
-                             AssetCatalogStartup startup = AssetCatalogStartup::Synchronous);
+                             AssetCatalogStartup startup = AssetCatalogStartup::Synchronous,
+                             std::function<bool(const char*, std::string*)> refreshImport = {});
 void reloadAssetBrowser(QDockWidget& dock, bool rescanMounted = false);
 void refreshAssetBrowserUsage(QDockWidget& dock);
 void setAssetPlacementEnabled(QDockWidget& dock, bool enabled);

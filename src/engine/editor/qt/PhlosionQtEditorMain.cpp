@@ -327,6 +327,7 @@ public:
         describeParts_ = library_.function<DescribeEditorAssetPartsFn>(kDescribeEditorAssetPartsSymbol);
         partImage_ = library_.function<EditorAssetPartImageFn>(kEditorAssetPartImageSymbol);
         describeAssetBrowser = library_.function<DescribeEditorAssetBrowserFn>(kDescribeEditorAssetBrowserSymbol);
+        refreshStaticImport = library_.function<RefreshStaticImportFn>(kRefreshStaticImportSymbol);
         if (const auto getGameInput = library_.function<EditorSdlGameInputFn>(kEditorSdlGameInputSymbol)) {
             sdlGameInput_ = getGameInput();
             if (!validateEditorSdlGameInput(sdlGameInput_, error)) {
@@ -515,6 +516,7 @@ public:
     const EditorModelingTools* modelingTools = nullptr;
     const EditorMeshPaintTools* meshPaintTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
+    RefreshStaticImportFn refreshStaticImport = nullptr;
     const EditorSceneActorTools* actorTools = nullptr;
     EditorSceneInspectorFn actorInspector = nullptr;
     EditorSceneActorPrefabFn actorPrefab = nullptr;
@@ -4775,7 +4777,10 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
         [sceneWindow](std::string_view id) { sceneWindow->selectAssetInstances(id); }, std::move(describeParts),
         [&project](const char* id, const char* key) { return project.assetPartImage(id, key); },
         project.describeAssetBrowser, project.assetBrowserSources,
-        launch.interactive() && !launch.assetPreview ? qt::AssetCatalogStartup::Background : qt::AssetCatalogStartup::Synchronous);
+        launch.interactive() && !launch.assetPreview ? qt::AssetCatalogStartup::Background : qt::AssetCatalogStartup::Synchronous,
+        [&project](const char* path, std::string* error) {
+            return !project.refreshStaticImport || project.refreshStaticImport(&project.runtime(), path, error);
+        });
     sceneWindow->bindAssetBrowser(*assets);
     performancePanel->setAssetBrowser(*assets);
     if (const auto& request = launch.assetPreview) {

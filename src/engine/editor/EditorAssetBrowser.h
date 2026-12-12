@@ -18,6 +18,8 @@ namespace engine::editor {
 class IEditorProjectRuntime;
 inline constexpr char kDescribeEditorAssetBrowserSymbol[] = "phlosionDescribeEditorAssetBrowserV1";
 using DescribeEditorAssetBrowserFn = void (*)(const IEditorProjectRuntime*, std::string*);
+inline constexpr char kRefreshStaticImportSymbol[] = "phlosionRefreshStaticImportV1";
+using RefreshStaticImportFn = bool (*)(IEditorProjectRuntime*, const char*, std::string*);
 
 struct WorkspaceProperty {
     std::string name;
@@ -41,6 +43,7 @@ struct WorkspaceAsset {
     bool usedInScene = false;
     std::vector<std::string> sourceAssetIds{};
     bool modelSource = false;
+    std::string staticImportMount{};
 };
 
 void appendProjectAssets(const IEditorProjectRuntime& runtime, std::vector<WorkspaceAsset>& assets);

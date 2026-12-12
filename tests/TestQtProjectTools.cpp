@@ -4,6 +4,8 @@
 #include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/qt/QtAssetBrowser.h"
+#include "engine/render/gltf/CookedStaticScene.h"
+#include "engine/render/gltf/GltfSceneAsset.h"
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtAssetThumbnail.h"
 #include "engine/editor/qt/QtCookManifest.h"
@@ -882,8 +884,15 @@ bool importModel() {
     descriptor.contentMounts.push_back({.id = "project", .root = "content", .assetBrowserExcludePatterns = {}});
     qt::ProjectWindow window(root.filePath(QStringLiteral("phlosion.project.json")), QStringLiteral("Import Fixture"),
         {root.filePath(QStringLiteral("state")), {}, {}}, false);
+    std::vector<std::string> refreshed;
+    engine::render::gltf::scene::CookedStaticScene placed;
     auto* dock = qt::addAssetBrowser(window, runtime, descriptor, root.filesystemPath(), {}, {},
-        false, {}, {}, {}, nullptr, {.workspace = "drafts"});
+        false, {}, {}, {}, [](const IEditorProjectRuntime*, std::string* records) {
+            *records = R"({"placeable_static_mounts":["project"]})";
+        }, {.workspace = "drafts"}, qt::AssetCatalogStartup::Synchronous, [&](const char* path, std::string* error) {
+            refreshed.emplace_back(path);
+            return engine::render::gltf::scene::loadCookedStaticScene(root.filesystemPath() / path, placed, error);
+        });
     auto* import = dock->findChild<QPushButton*>(QStringLiteral("ImportStaticModel"));
     auto* catalog = dock->findChild<QTreeWidget*>(QStringLiteral("AssetCatalogResults"));
     if (!import || !catalog || !import->isEnabled()) return false;
@@ -1003,6 +1012,9 @@ bool importModel() {
     });
     if (!import->isEnabled() || !catalog->currentItem() || imported == assets.end() ||
         !catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive)) return false;
+    if (!imported->sceneInstantiable || !refreshed.empty() ||
+        !engine::render::gltf::scene::loadCookedStaticScene(root.filesystemPath() / imported->path, placed)) return false;
+    const auto original = placed.asset;
     const auto importedId = imported->id;
     const auto contentHash = [&] {
         const auto current = qt::assetBrowserAssets(*dock);
@@ -1054,7 +1066,9 @@ bool importModel() {
     trackRevision.start(10);
     waitRevision.exec();
     const auto revised = contentHash();
-    return !revised.empty() && revised != originalHash && catalog->currentItem() &&
+    return refreshed == std::vector<std::string>{importedId} && placed.asset != original &&
+        placed.asset->primitives.at(0).vertices.at(0).g == 0.8f &&
+        !revised.empty() && revised != originalHash && catalog->currentItem() &&
         catalog->currentItem()->text(0).contains(QStringLiteral("preview"), Qt::CaseInsensitive);
 }
 

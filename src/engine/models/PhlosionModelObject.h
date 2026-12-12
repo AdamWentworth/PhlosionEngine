@@ -61,6 +61,10 @@ bool loadModelObject(
     engine::models::MeshData& out,
     std::string* outError = nullptr);
 
+// Read the revision from the same root as the decoded immutable dependencies.
+bool loadStaticModelImport(const std::filesystem::path& path, MeshData& out,
+                           std::uint64_t& revision, std::string* outError = nullptr);
+
 // Reads just the mesh and bind pose for lightweight editor previews.
 bool loadModelPreviewGeometry(const std::filesystem::path& phloPath, MeshData& out);
 

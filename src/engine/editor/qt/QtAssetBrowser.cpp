@@ -265,12 +265,13 @@ public:
                  std::function<std::string(const WorkspaceAsset&)> projectParts,
                  std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
                  DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sourceConfig,
-                 AssetCatalogStartup startup, QWidget* parent)
+                 AssetCatalogStartup startup, std::function<bool(const char*, std::string*)> refreshImport,
+                 QWidget* parent)
         : QWidget(parent), window_(window), runtime_(runtime), descriptor_(descriptor), projectRoot_(std::move(projectRoot)),
           preview_(std::move(preview)), place_(std::move(place)), selectInstances_(std::move(selectInstances)),
           projectParts_(std::move(projectParts)),
           projectPartImage_(std::move(projectPartImage)),
-          describeCatalog_(describeCatalog),
+          describeCatalog_(describeCatalog), refreshImport_(std::move(refreshImport)),
           sourceConfig_(sourceConfig),
           viewportPlacement_(viewportPlacement),
           presentation_(window.contentBrowserLayout()) {
@@ -911,6 +912,13 @@ private:
                 return;
             }
             assetToReveal_ = result->assetPath;
+            if (reimport && refreshImport_ && !refreshImport_(result->assetPath.c_str(), error.get())) {
+                rescan();
+                window_.statusBar()->showMessage(
+                    QStringLiteral("Model published. The open scene kept the previous revision. %1")
+                        .arg(QString::fromStdString(*error)), 15000);
+                return;
+            }
             window_.statusBar()->showMessage((reimport ? QStringLiteral("Reimported %1.") : QStringLiteral("Imported %1."))
                 .arg(QString::fromStdString(result->assetPath)), 8000);
             rescan();
@@ -1726,6 +1734,7 @@ private:
     std::function<std::string(const WorkspaceAsset&)> projectParts_;
     std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage_;
     DescribeEditorAssetBrowserFn describeCatalog_;
+    std::function<bool(const char*, std::string*)> refreshImport_;
     AssetBrowserSources sourceConfig_;
     bool viewportPlacement_;
     ContentBrowserLayout presentation_;
@@ -1799,12 +1808,14 @@ QDockWidget* addAssetBrowser(ProjectWindow& window, const IEditorProjectRuntime&
                              std::function<void(std::string_view)> selectInstances,
                              std::function<std::string(const WorkspaceAsset&)> projectParts,
                              std::function<EditorAssetPartImage(const char*, const char*)> projectPartImage,
-                             DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sources, AssetCatalogStartup startup) {
+                             DescribeEditorAssetBrowserFn describeCatalog, const AssetBrowserSources& sources,
+                             AssetCatalogStartup startup, std::function<bool(const char*, std::string*)> refreshImport) {
     auto* dock = new QDockWidget(QStringLiteral("Content Browser"), &window);
     dock->setObjectName(QStringLiteral("AssetBrowserDock"));
     dock->setWidget(new AssetBrowser(window, runtime, descriptor, projectRoot, std::move(preview), std::move(place),
                                      viewportPlacement, std::move(selectInstances), std::move(projectParts),
-                                     std::move(projectPartImage), describeCatalog, sources, startup, dock));
+                                     std::move(projectPartImage), describeCatalog, sources, startup,
+                                     std::move(refreshImport), dock));
     window.addDockWidget(Qt::BottomDockWidgetArea, dock);
     return dock;
 }
