@@ -3632,7 +3632,8 @@ private:
             refreshActorDetails();
         }
         if (transformControls_) {
-            transformControls_->setVisible(editing);
+            // Reserve the Game layout before sizing the first swapchain.
+            transformControls_->setVisible(editing && !startOnFirstFrame_);
             refreshProjectionChoice();
             selectionControls_->setVisible(!brushModeActive());
             const auto supports = [&](const TransformToolControl& control) {
