@@ -23,6 +23,10 @@ impact of the temporal filter. Earlier backlit tests used 1080p and
 Both remain outside the regular game. Use existing clips for
 further checks and keep new content separate from renderer qualification.
 
+The [station follow-up](agent-work/lighting-foundation/2026-12-12-station-costs.md)
+cut sun shadow cost while preserving the hair coverage path. The regular
+opening and field still miss the 16.67 ms frame budget on ADAM-PC.
+
 Production sign-off still requires a repeatable skeletal publish and
 reimport workflow, matched field and battle budgets and final costume
 fit. Test each new default revision in a relocated game package.

@@ -12,9 +12,9 @@ People approve what ships. A player needs only the runtime modules and
 content the game uses. The editor, model weights and generation services
 stay on the development side.
 
-**Start with [one new prop, one revision and a playable export](#first-task).**
-Static import, editing and standalone playback have each been demonstrated.
-A designer also needs a revision to reach every placed copy safely.
+**Next, build [one playable location](#next-task) from a small kit.**
+The [first prop trial](#first-task) reached a relocated build with both
+instances intact. Use that workflow to build the room and verify its exit.
 
 This proposal reflects the evidence available on 12 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
@@ -55,15 +55,21 @@ macOS, mobile and consoles each need a product case and a cost comparison.
 
 ## First task
 
-**Can a designer change the source of a prop tomorrow without rebuilding
-the scene by hand?** Start with one original opaque glTF prop, one texture
-and two instances. The key uncertainty is the handoff from a published
-asset to a placeable, persistent instance. The [import guide](DEVELOPMENT.md#import-a-static-model)
-leaves placement to the project. The December 5 authoring audit in
-`PokemonCyberpunk` flagged this handoff. Its December 11 update describes
-new Rebuild tools. Test the current adapter before adding code. The
-consumer records are `docs/EDITOR_AUTHORING_AUDIT.md` and
-`docs/EDITOR_SCENE_MODEL.md` at game commit `1ba4c8d`.
+**Passed for one opaque static prop on Windows, 12 December 2026.** A
+disposable copy of Outskirt Rebuild used an original 80-triangle marker.
+Two Qt placements shared one model and survived undo, redo and reopen.
+A blue-to-orange texture reimport changed both instances in Scene and
+Play on D3D12 and Vulkan. The relocated runtime showed the revision with
+the same saved layout. Stale source, stale asset, stale placement and
+missing source texture checks all preserved the last valid result.
+
+See the [project adapter guide](DEVELOPMENT.md#place-a-cooked-static-mesh)
+and the [consumer audit](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#import-and-placement-on-12-december).
+The trial used scripted Qt actions, a fixture floor and a player. A
+separate Qt contract covered the reimport dialog and refresh callback.
+Animated assets and arbitrary project adapters need their own evidence.
+
+### Repeat the prop trial
 
 1. **Establish the baseline.** Use a disposable project copy. In the
    Cyberpunk trial, keep the Colosseum reference for comparison, the main
@@ -83,10 +89,25 @@ consumer records are `docs/EDITOR_AUTHORING_AUDIT.md` and
    source workspace. Verify the revised texture and both transforms at
    matching views. Check that the other two locations are unchanged.
 
-Record the first failing step and its owner. If placement policy is the
-only gap, fix the adapter in the game. If a shared service loses an ID or
-dependency, reproduce it with a public engine fixture. If everything works,
-retain the regression check and move on to the location.
+## Next task
+
+Make one small location playable from a fresh grid in a disposable
+project. Keep the original reference and main playable area unchanged.
+
+1. Create a floor, a connected room, a start, a light and a door from
+   the editor. Use the same kit in a second location. Verify collisions
+   and the spawn point in Play after save and reopen.
+2. Bind the exit and return route. Check position, facing, input and
+   camera after each transition. Break a destination dependency in the
+   copy and confirm the current scene remains playable.
+3. Repeat the route in a relocated build. Record memory, loading time
+   and resource counts on the first trip and after repeated visits. Investigate
+   persistent growth before adding more rooms.
+4. Keep the prop revision check in the route. A proposed edit must show
+   its target and changes, reject stale input and support undo.
+
+Record the first failing step and its owner. Keep project rules in the
+adapter and reproduce generic failures with a public engine fixture.
 
 ## Work areas
 
@@ -201,12 +222,13 @@ published meshes and index order intact. The diagnostic close-up fell
 from 71.81 to 26.26 ms on D3D12 and from 94.29 to 30.06 ms on Vulkan.
 The normal opening improved less. Neither met the 16.67 ms target.
 
-Next, profile the field's opaque scenery by material and draw count,
-then separate shadow and clustered light costs at the same camera.
-Compare CPU recording and GPU time in moving views. Check character
-coverage at both detail levels, weather occlusion and opening effects
-before changing defaults. Skeletal reimport and costume fit across
-the remaining clips are still open.
+The [station study](agent-work/lighting-foundation/2026-12-12-station-costs.md)
+isolated backdrop, sun shadow and clustered lighting costs. Visibility
+and depth-only opaque shadows improved the moving field and opening.
+Next, measure wet surface work and backdrop overdraw without changing
+draw order. Trace the D3D12 battle CPU tail across the handoff. Repeat
+the weather and opening checks for any change. Skeletal reimport and
+costume fit across the remaining clips are still open.
 
 ## Editor milestones
 
