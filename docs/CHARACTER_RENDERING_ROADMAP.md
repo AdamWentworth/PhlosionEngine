@@ -471,7 +471,7 @@ ADAM-PC with D3D12 and Vulkan. For each sampled pose it advanced a second
 copy of the hair solver. The reference kept the normal 12 m/s wind. The
 second input turned 90 degrees and rose to 16 m/s from tick 1009 to 1024,
 held through 1034, then returned by 1050. Both ramps used smoothstep at
-60 Hz. Only the reference pose was submitted for drawing.
+60 Hz. This first run drew only the reference pose.
 
 All 166 paired samples (ticks 965–1130) matched between APIs. The reference
 also reproduced all 146 overlapping hair states from the original shot.
@@ -479,10 +479,32 @@ The largest tip displacement relative to the reference was 106.44 mm
 at the left crown on tick 1039. By tick 1091 all eight tips were within
 1 mm of the moving reference and stayed there through the end of the run.
 Minimum guide clearance from the authored capsules fell from 2.33 mm to
-0.27 mm. Check the left nape at tick 1025 (0.32 mm) and left temple at
-tick 1028 (0.27 mm) first. To assess visible clipping, compare the posed,
-alpha-tested hair triangles with the head and collar at those poses.
-The guide measurements alone cannot establish surface clearance.
+0.27 mm. The closest left nape and temple approaches occurred at ticks
+1025 and 1028, respectively. A surface check sampled nine poses,
+including both approaches. No strict crossings survived the hair texture’s
+alpha cutoff in the sampled temple and nape regions. The check excludes
+tangency, coplanar overlap and contact between snapshots.
+
+### Rendered gust and recovery
+
+A second diagnostic submitted each pose in a separate replay of the same
+1080p shot. It compared the same head region in each pair of frames from
+ticks 1006 through 1110 on ADAM-PC. A third replay repeated the reference
+wind. All six runs reproduced the paired solver trace. The table reports
+mean absolute differences in 8-bit RGB channel values. The final column
+compares the two steady-wind runs over the same last 20 frames.
+
+| API | Peak at tick 1041 | Median over ticks 1091–1110 | Repeated reference median |
+| --- | ---: | ---: | ---: |
+| D3D12 | 5.98 | 0.24 | 0.003 |
+| Vulkan | 5.81 | 0.24 | 0.000 |
+
+The largest image difference occurred two ticks after the largest tip
+displacement. At tick 1110, about 0.47% of head-region pixels on D3D12
+and 0.46% on Vulkan still differed by more than 12 steps in at least one
+channel. The region includes shading and temporal history. The measurement
+cannot isolate hair motion or establish whether a viewer notices a change
+in the silhouette.
 
 ## Pass 1 capture protocol
 

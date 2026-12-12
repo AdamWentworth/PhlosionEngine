@@ -61,9 +61,10 @@ loose assets. The original Route 1 goals are a migration example.
 
 ## Character review
 
-For the [existing character trial](CHARACTER_RENDERING_ROADMAP.md), the
-next visual question is how the hair silhouette settles during a change
-of wind direction. The [paired simulation](CHARACTER_RENDERING_ROADMAP.md#direction-changing-gust-during-the-existing-send-out)
-measured movement. It drew only the steady-wind pose. Review the same
-animation and camera with the gust visible before promoting the result.
+Review the [rendered gust](CHARACTER_RENDERING_ROADMAP.md#rendered-gust-and-recovery)
+during the existing send-out at normal speed. Compare the silhouette at
+the detail switch (tick 1024), peak image difference (1041) and recovery
+(1091–1110). The numerical comparison still shows a small difference
+after the guide tips settle. Check the hair edges against the moving head
+and collar before changing damping or promoting the trial.
 The game owns asset selection, costume fit and the approved default model.
