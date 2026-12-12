@@ -176,7 +176,7 @@ void contactCompute(ivec2 pixel){
     // Gather order defines ties: bottom-left, bottom-right, top-right, top-left.
     CONTACT_LOOP for(int k=0;k<4;++k){
         ivec2 q=cClamp(b+ivec2(k==1||k==2?1:0,k<2?1:0),CP(8).xy);
-        float d=FULL_DEPTH(q);flags|=FULL_FLAGS(q);
+        float d=FULL_DEPTH(q);flags|=FULL_FLAGS(q)&3u;
         if(d>depth){depth=d;selected=q;}
     }
     vec4 motion=FULL_VELOCITY(selected);

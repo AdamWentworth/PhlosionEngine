@@ -22,7 +22,7 @@ layout(std430,set=0,binding=11)buffer Arguments{uint arguments[];};
 #define NORMAL_LOAD(p) texelFetch(normalTexture,p,0)
 #define MATERIAL_LOAD(p) texelFetch(materialTexture,p,0)
 #define IDENTITY_LOAD(p) texelFetch(identityTexture,p,0).r
-#define LIGHT_CHANNELS_LOAD(p) (texelFetch(identityTexture,p,0).g&255u)
+#define SURFACE_METADATA_LOAD(p) (texelFetch(identityTexture,p,0).g)
 #define ENV_SUN CP(11)
 #define ENV_POINT(i) CP(12+i)
 #define ENV_RECT(i) CP(32+i)

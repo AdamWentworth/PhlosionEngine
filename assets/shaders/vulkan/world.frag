@@ -255,6 +255,7 @@ layout(std430,set=6,binding=11) readonly buffer WorldIndirectRadiance { vec4 wor
 layout(set=6,binding=12) uniform sampler2D worldIndirectReceiver;
 #define WORLD_GI_RECEIVER(p) texelFetch(worldIndirectReceiver,p,0)
 #ifdef PHLOSION_WORLD_SURFACE_COMPOSITION
+#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(ivec2(gl_FragCoord.xy))
 #define WORLD_GI_PREPARED texelFetch(worldIndirectReceiver,ivec2(gl_FragCoord.xy),0)
 #define WORLD_GI_PREPARED_REVERSE texelFetch(worldIndirectReceiver,ivec2(gl_FragCoord.xy)+ivec2(0,int(CLUSTER_VIEW(4).y)),0)
 #define WORLD_GI_PREPARED_NORMAL (STORED_NORMAL(ivec2(gl_FragCoord.xy)).xyz*2.0-1.0)
@@ -339,7 +340,7 @@ void writeWorldColor(vec4 color) {
     outSurfaceEmission = worldSurfaceValid?worldSurfaceOutput.emission:vec4(0);
     uint contactFlags=(uint(WORLD_MATERIAL_MODE+.5)==238u?1u:0u)|
         ((uint(worldSpecializedMaterial.timingFlagsAtlas.y)&4096u)!=0u?2u:0u);
-    outSurfaceIdentity=uvec2(motionObjectId,(uint(worldView.pointLights[1].w)>>16u)|((motionHistoryValid>>1u)<<8u)|(contactFlags<<16u)|(uint(round(clamp(worldWetReactive,0.0,1.0)*255.0))<<24u));
+    outSurfaceIdentity=uvec2(motionObjectId,(uint(worldView.pointLights[1].w)>>16u)|((motionHistoryValid>>1u)<<8u)|(contactFlags<<16u)|worldSurfaceResponseFlag(worldMaterialFrontFace(gl_FrontFacing))|(uint(round(clamp(worldWetReactive,0.0,1.0)*255.0))<<24u));
     outSurfaceMotion=vec4(0);
     vec4 c=motionCurrentClip,p=motionPreviousClip;
     if((motionHistoryValid&1u)!=0u && c.w>1e-6 && p.w>1e-6 &&
@@ -404,7 +405,7 @@ void main() {
 #ifdef PHLOSION_WORLD_SURFACE_COMPOSITION
     vec3 emission,position;vec2 foliage;
     WorldSurfaceMaterial surface=loadWorldCompositionSurface(gl_FragCoord.xy,emission,position,foliage);
-    updateEnvironmentDirectionalVisibility(position,surface.normal,2.0);
+    updateEnvironmentDirectionalVisibility(position,worldCompositionShadowNormal(surface.normal),2.0);
     vec3 color;
     [[branch]] if(foliage.x>=0.0){environmentWetMaterialApplied=1.0;color=worldLightFoliageSurface(surface.albedo,surface.normal,
         normalize(worldView.cameraPosition.xyz-position),foliage.x,surface.roughness,position,worldView.cameraPosition.xyz,foliage.y);}

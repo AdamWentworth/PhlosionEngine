@@ -76,12 +76,14 @@ struct WorldMotionImage {
     // Signed previousUV-currentUV, previous depth 0..1, validity.
     std::vector<std::array<float,4>> velocity;
     std::vector<std::uint32_t> identity;
-    std::vector<std::uint32_t> identityMetadata; // unmodified second integer word, including compact probe diagnostics
+    // Primary metadata packs receivers (0..7), temporal class (8..15), contact (16..17),
+    // neutral composition facing (22..23) and weather (24..31). Probe packing is independent.
+    std::vector<std::uint32_t> identityMetadata;
     std::vector<std::uint8_t> temporalMaterial;
     // Optional diagnostic data from the same surface draw: 0 empty, 1 opaque
     // evaluated, 2 masked evaluated, 3 motion-only; packed RGBA8 metal/F0/AO/roughness.
     std::vector<std::uint8_t> materialClass;
-    std::vector<std::uint32_t> albedo; // RGB10A2 sqrt albedo; alpha 0 standard, 1 specialized forward, 2 composable standard
+    std::vector<std::uint32_t> albedo; // RGB10A2 sqrt albedo; alpha 0 standard, 1 specialized forward, 2 composable standard, 3 foliage
     std::vector<std::uint32_t> normal; // packed RGB10A2 mapped normal/class
     std::vector<std::uint32_t> material;
     std::uint64_t surfaceTexelBytes=0; // all six planes, excluding depth/alignment

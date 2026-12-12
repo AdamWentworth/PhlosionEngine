@@ -125,13 +125,17 @@ vec3 clusterNeighbourNormal(ivec2 p,ivec2 q,vec3 normal) {
 }
 void clusterShade(ivec2 pixel) {
     if(!clusterEligible(pixel)||clusterClass(pixel)!=uint(CLUSTER_PASS-4))return;
-    localLightReceiverOverride=LIGHT_CHANNELS_LOAD(pixel);localLightConsumer=4u;
+    uint metadata=SURFACE_METADATA_LOAD(pixel);
+    localLightReceiverOverride=metadata&255u;localLightConsumer=4u;
+    // Diffuse alpha: 0 absent, 1 view response, 2/3 neutral front/back.
+    // Even an empty light list must publish the choice to primary shading.
+    float participation=1.0+float((metadata>>22u)&3u);
     float depth=DEPTH_LOAD(pixel);
     vec3 position=clusterUnproject((vec2(pixel)+vec2(.5,.5))/CP(8).xy,depth);
     vec3 positionError=clusterPositionError((vec2(pixel)+vec2(.5,.5))/CP(8).xy,depth,position);
     uint mask=WORK(clusterFineIndex(uvec3(uvec2(pixel)/16u,clusterSlice(position))));
     if(mask==0u) {
-        STORE_DIFFUSE(pixel,vec4(0.0,0.0,0.0,1.0));
+        STORE_DIFFUSE(pixel,vec4(0.0,0.0,0.0,participation));
         return;
     }
     vec3 normal=normalize(NORMAL_LOAD(pixel).xyz*2.0-1.0),view=normalize(CP(9).xyz-position);
@@ -162,7 +166,7 @@ void clusterShade(ivec2 pixel) {
         }
         diffuse+=response.diffuse;specular+=response.specular;
     }
-    STORE_DIFFUSE(pixel,vec4(min(diffuse,vec3(65504.0,65504.0,65504.0)),1.0));
+    STORE_DIFFUSE(pixel,vec4(min(diffuse,vec3(65504.0,65504.0,65504.0)),participation));
     STORE_SPECULAR(pixel,vec4(min(specular,vec3(65504.0,65504.0,65504.0)),0.0));
 }
 #endif

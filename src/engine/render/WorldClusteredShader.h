@@ -37,7 +37,7 @@ RWStructuredBuffer<uint> arguments:register(u3);
 #define NORMAL_LOAD(p) normalTexture.Load(int3(p,0))
 #define MATERIAL_LOAD(p) materialTexture.Load(int3(p,0))
 #define IDENTITY_LOAD(p) identityTexture.Load(int3(p,0)).r
-#define LIGHT_CHANNELS_LOAD(p) (identityTexture.Load(int3(p,0)).g&255u)
+#define SURFACE_METADATA_LOAD(p) (identityTexture.Load(int3(p,0)).g)
 #define ENV_SUN CP(11)
 #define ENV_POINT(i) CP(12+i)
 #define ENV_RECT(i) CP(32+i)

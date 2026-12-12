@@ -81,6 +81,28 @@ bool test_world_material_profile_contract(std::string &outFail) {
         view.environment.reflectionResponse={1.2f,1.3f,0,1};
         if(!worldSurfaceCompositionMaterial(&leaf,view,true))
             throw std::runtime_error("Unmodified leaf reflection lobe must not inherit surface tuning");
+        auto standard=leaf;
+        standard.materialMode=2;
+        auto neutralView=view;
+        neutralView.environment=standard.environment;
+        if(worldSurfaceCompositionLightingMatches(neutralView,view))
+            throw std::runtime_error("Composition view accepted a different reflection response");
+        if(!worldSurfaceCompositionMaterial(&standard,view))
+            throw std::runtime_error("Masked neutral material rejected a tuned view");
+        standard.alphaMode=0;
+        if(!worldSurfaceCompositionMaterial(&standard,view))
+            throw std::runtime_error("Opaque neutral material rejected a tuned view");
+        standard.environment.reflectionResponseWeight=.5f;
+        if(worldSurfaceCompositionMaterial(&standard,view) || worldSurfaceCompositionMaterial(&standard,neutralView))
+            throw std::runtime_error("Active material accepted a different reflection response");
+        standard.environment=neutralView.environment;
+        standard.environment.sunRadiance[0]+=1;
+        if(worldSurfaceCompositionMaterial(&standard,view))
+            throw std::runtime_error("Neutral material accepted different sunlight");
+        standard.environment=neutralView.environment;
+        standard.alphaMode=2;
+        if(worldSurfaceCompositionMaterial(&standard,view))
+            throw std::runtime_error("Transparent neutral material entered composition");
         leaf.environment.reflectionResponseWeight=1;
         if(worldSurfaceCompositionMaterial(&leaf,view,true))
             throw std::runtime_error("Different active leaf reflection response was accepted");

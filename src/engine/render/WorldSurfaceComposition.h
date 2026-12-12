@@ -29,7 +29,8 @@ inline bool worldSurfaceCompositionMaterial(const IRenderBackend::WorldTextureDa
         std::array{t->cameraPosX,t->cameraPosY,t->cameraPosZ}==lighting.camera &&
         std::array{t->cameraForwardX,t->cameraForwardY,t->cameraForwardZ}==lighting.forward &&
         worldSurfaceCompositionEnvironmentMatches(t->environment,lighting.environment,
-            !foliage || packWorldReflectionResponse(t->environment)[1][0]>0.f);
+            // Neutral response is carried per pixel. Active tuning must match the view.
+            packWorldReflectionResponse(t->environment)[1][0]>0.f);
 }
 // Scope covers the identical primary geometry submission used for surface capture.
 // Transparent/specialized draws still execute; later effects are outside the scope.

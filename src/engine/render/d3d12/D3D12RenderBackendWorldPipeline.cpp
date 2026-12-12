@@ -283,6 +283,7 @@ Texture2D<float4> gWorldIndirectReceiver : register(t27);
 #define WORLD_GI_RECEIVER(p) gWorldIndirectReceiver.Load(int3(p,0))
 #ifdef PHLOSION_WORLD_SURFACE_COMPOSITION
 static float2 worldGiReceiverPixel;
+#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(int2(worldGiReceiverPixel))
 #define WORLD_GI_PREPARED gWorldIndirectReceiver.Load(int3(int2(worldGiReceiverPixel),0))
 #define WORLD_GI_PREPARED_REVERSE gWorldIndirectReceiver.Load(int3(int2(worldGiReceiverPixel)+int2(0,int(CLUSTER_VIEW(4).y)),0))
 #define WORLD_GI_PREPARED_NORMAL (STORED_NORMAL(int2(worldGiReceiverPixel)).xyz*2.0-1.0)
@@ -444,7 +445,7 @@ SurfacePSOut mainSurface(PSIn i, bool isFrontFace : SV_IsFrontFace) {
   result.material = worldSurfaceValid?worldSurfaceOutput.material:float4(0,0,0,0);
   result.emission = worldSurfaceValid?worldSurfaceOutput.emission:float4(0,0,0,0);
   uint contactFlags=(uint(uMaterialMode+.5f)==238u?1u:0u)|((uint(uMaterialFlags)&4096u)!=0u?2u:0u);
-  result.identity=uint2(i.motionId,(uint(uWorldPointLights[1].w)>>16u)|((i.motionValid>>1u)<<8u)|(contactFlags<<16u)|(uint(round(saturate(worldWetReactive)*255.0))<<24u));result.velocity=0;
+  result.identity=uint2(i.motionId,(uint(uWorldPointLights[1].w)>>16u)|((i.motionValid>>1u)<<8u)|(contactFlags<<16u)|worldSurfaceResponseFlag(worldReflectionFrontFace(isFrontFace != worldMaterialMirrored()))|(uint(round(saturate(worldWetReactive)*255.0))<<24u));result.velocity=0;
   float4 c=i.motionCurrent,p=i.motionPrevious;
   if((i.motionValid&1u)!=0 && c.w>1e-6 && p.w>1e-6 && abs(c.z)<=c.w && abs(p.z)<=p.w) {
       float3 a=c.xyz/c.w,b=p.xyz/p.w;
@@ -474,7 +475,7 @@ float4 mainSurfaceComposition(PSIn i) : SV_TARGET {
     float3 emission,position;float2 foliage;
     WorldSurfaceMaterial surface=loadWorldCompositionSurface(i.pos.xy,emission,position,foliage);
     worldGiReceiverPixel=i.pos.xy;
-    updateEnvironmentDirectionalVisibility(position,surface.normal,2.0);
+    updateEnvironmentDirectionalVisibility(position,worldCompositionShadowNormal(surface.normal),2.0);
     float3 color;
 #ifdef PHLOSION_WORLD_FOLIAGE_COMPOSITION
     environmentWetMaterialApplied=1.0;

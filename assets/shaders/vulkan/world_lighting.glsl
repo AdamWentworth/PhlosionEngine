@@ -49,9 +49,28 @@ vec2 environmentReflectionDfg(float normalDotView, float roughness) {
 #define ENV_REFLECTION_RESPONSE vec4(1.0,1.0,0.0,0.0)
 #define ENV_REFLECTION_RESPONSE_PARAMS vec4(0.0,0.0,0.0,0.0)
 #endif
+#ifdef PHLOSION_WORLD_SURFACE_CAPTURE
+// Standard composition carries a neutral reflection override through identity
+// bits 22..23. Keep facing for shadow bias on two-sided cards. Foliage has
+// its own weight in the evaluated material.
+uint worldSurfaceResponseFlag(bool front) {
+    if(!worldSurfaceValid || ENV_REFLECTION_RESPONSE_PARAMS.x>0.0)return 0u;
+    float tag=worldSurfaceOutput.albedo.a;
+    return tag>.5 && tag<.84 ? ((front?1u:2u)<<22u) : 0u;
+}
+#endif
+#ifdef WORLD_COMPOSITION_DIFFUSE
+vec3 worldCompositionShadowNormal(vec3 normal) {
+    // The former forward receiver offset used the unflipped vertex normal.
+    return ENV_REFLECTION_RESPONSE_PARAMS.x>0.0 && WORLD_COMPOSITION_DIFFUSE.a>2.5 ? -normal : normal;
+}
+#endif
 vec3 environmentReflectionResponse(vec3 normal, vec3 view, vec3 f0, float roughness,
                                    vec3 albedo, float visibility, vec3 neutral) {
     if (ENV_SUN.w < .5 || ENV_REFLECTION_RESPONSE_PARAMS.x <= 0.0) return neutral;
+#ifdef WORLD_COMPOSITION_DIFFUSE
+    if (WORLD_COMPOSITION_DIFFUSE.a > 1.5) return neutral;
+#endif
     vec2 dfg=environmentReflectionDfg(abs(dot(normal,view)),roughness);
     float weight=clamp(ENV_REFLECTION_RESPONSE_PARAMS.x,0.0,1.0);
     float q=weight*clamp(visibility,0.0,1.0);

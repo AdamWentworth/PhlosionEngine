@@ -24,7 +24,7 @@ void env(const char* key,const std::string& value) {
 #endif
 }
 struct Capture {int width,height;std::vector<unsigned char> pixels;IRenderBackend::BackendFrameStats stats;};
-Capture capture(const std::string& api,const std::string& variant,bool reuse,const std::filesystem::path& path) {
+Capture capture(const std::string& api,const std::string& variant,bool reuse,const std::filesystem::path& path,bool tuneForeground=false) {
     const bool planar=variant.starts_with("planar-");
     const std::string mode=planar?variant.substr(7):variant;
     env("PHLOSION_BACKEND_SCREENSHOT_PATH",path.string());
@@ -36,7 +36,9 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
     else renderer=std::make_unique<D3D12RenderBackend>(window.getSDLWindow(),width,height,false);
     auto& surface=dynamic_cast<IWorldSurfaceBuffer&>(*renderer);
 
-    constexpr std::array<std::uint32_t,6> indices{0,2,1,0,3,2};
+    // Opposite winding across the diagonal exercises both sides of a cutout.
+    const std::array<std::uint32_t,6> indices=mode=="neutral-masked" ?
+        std::array{0u,2u,1u,0u,2u,3u} : std::array{0u,2u,1u,0u,3u,2u};
     constexpr std::array<unsigned char,4> white{255,255,255,255};
     std::array<unsigned char,16*16*4> mask{};
     for(int i=0;i<256;++i){mask[4*i]=mask[4*i+1]=mask[4*i+2]=255;mask[4*i+3]=((i%16)/4+(i/16)/4)%2?255:0;}
@@ -46,6 +48,14 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
     lighting.environment.ambientRadiance={.08f,.09f,.12f};
     if(mode=="wet" || mode=="wet-emission") {lighting.environment.surfaceWeatherEnabled=true;lighting.environment.surfaceWetness=.8f;lighting.environment.surfaceAbsorption=.8f;}
     lighting.environment.pointLights[0]={{-.5f,.7f,1.5f},5,{.3f,.6f,1.f}};
+    const bool neutral=mode=="neutral-masked" || mode=="neutral-no-local";
+    const int foregroundAlpha=mode=="masked" || mode=="neutral-masked"?1:0;
+    if(neutral) {
+        lighting.environment.reflectionResponse={0,0,0,0};
+        lighting.environment.reflectionResponseWeight=1;
+        lighting.environment.ambientRadiance={.5f,.55f,.6f};
+        if(mode=="neutral-no-local")lighting.environment.pointLights[0].intensity={0,0,0};
+    }
     if(mode=="wet-emission") {
         lighting.environment.sunRadiance=lighting.environment.ambientRadiance={0,0,0};
         lighting.environment.pointLights[0].intensity={0,0,0};
@@ -85,6 +95,12 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
             // Exactly representable emission isolates wetness ownership from BRDF quantization.
             t.vertexColorMulR=t.vertexColorMulG=t.vertexColorMulB=0;
             t.emissiveFactorR=.5f;t.emissiveFactorG=.125f;t.emissiveFactorB=.0625f;
+        }
+        if(neutral && !unlit) {
+            t.roughnessFactor=.25f;
+            t.metallicFactor=half<.7f?1.f:0.f;
+            t.emissiveFactorR=t.emissiveFactorG=t.emissiveFactorB=0;
+            if(half<.7f && !tuneForeground)t.environment.reflectionResponseWeight=0;
         }
         if(mode=="mixed" && half<.7f) {
             t.environment.reflectionResponse={.2f,.3f,.1f,.8f};
@@ -132,11 +148,13 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         WorldMotionPose previous;previous.model=previous.instance=worldMotionIdentity;
         WorldMotionSample motion{&previous,123,true};
         if(mode=="forward")check(surface.setWorldSurfaceMotion(worldMotionIdentity,{&motion,1}),"Forward motion enrollment");
-        quad(.6f,.5f,{.05f,.12f,.3f},mode=="masked"?1:0,mode=="forward");
+        quad(.6f,.5f,{.05f,.12f,.3f},foregroundAlpha,mode=="forward");
         if(mode=="forward")surface.setWorldSurfaceMotion(worldMotionIdentity,{});
         if(mode!="occluded")quad(1.4f,0,{.4f,.07f,.02f});
         if(mode=="transparent")quad(.9f,.75f,{.1f,.4f,.1f},2);
         check(surface.endWorldSurfaceBuffer(),"Surface end");
+        const bool checkFacing=mode=="neutral-masked" && reuse && frame==3;
+        if(checkFacing)check(surface.captureWorldSurfaceMotion(),"Missing cutout metadata");
         check(surface.resolveWorldClusteredLighting(lighting),"Clustered lighting");
         dynamic_cast<IWorldSceneRadiance&>(*renderer).setWorldSceneRadianceExposure(0);
         check(!surface.beginWorldSurfaceComposition(view,lighting),"Non-HDR composition accepted");
@@ -162,7 +180,7 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         }
         finalSubmission=true;
         quad(1.4f,0,{.4f,.07f,.02f});
-        if(mode!="occluded")quad(.6f,.5f,{.05f,.12f,.3f},mode=="masked"?1:0,mode=="forward");
+        if(mode!="occluded")quad(.6f,.5f,{.05f,.12f,.3f},foregroundAlpha,mode=="forward");
         if(mode=="transparent")quad(.9f,.75f,{.1f,.4f,.1f},2);
         finalSubmission=false;
         if(mode=="depth-reset") {
@@ -203,10 +221,25 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
             renderer->drawWorldIndexedMeshTextured(ground.data(),ground.size(),indices.data(),indices.size(),
                 &t,glm::value_ptr(vp),width,height);
             // A primary draw with the same material must not remain suppressed.
-            quad(.6f,.5f,{.05f,.12f,.3f},mode=="masked"?1:0);
+            quad(.6f,.5f,{.05f,.12f,.3f},foregroundAlpha);
         }
         renderer->endWorldSceneColorPass();renderer->endFrame();
         if(!renderer->handlesPresentation())window.swapBuffers();
+        if(checkFacing) {
+            const auto image=surface.readWorldSurfaceMotion();
+            std::array<unsigned,3> counts{};
+            for(std::size_t i=0;i<image.identityMetadata.size();++i) {
+                const auto response=(image.identityMetadata[i]>>22u)&3u;
+                if(image.materialClass.at(i)!=2) {
+                    check(!response,"Override leaked into the tuned background");
+                    continue;
+                }
+                const auto z=(image.normal.at(i)>>20u)&1023u;
+                check(response==(z>511u?1u:2u),"Cutout lost its shadow bias orientation");
+                ++counts[response];
+            }
+            check(counts[1]>1000 && counts[2]>1000,"Both sides of the cutout must be visible");
+        }
     }
     IRenderBackend::BackendFrameStats stats;check(renderer->getLastFrameStats(stats),"Missing submission statistics");
     renderer->shutdown();renderer.reset();
@@ -219,13 +252,21 @@ int main(int argc,char** argv)try {
     check(argc==4,"Expected API case directory");const std::string api=argv[1],variant=argv[2];
     const std::string mode=variant.starts_with("planar-")?variant.substr(7):variant;
     check(api=="d3d12"||api=="vulkan","Invalid API");
-    check(mode=="opaque"||mode=="masked"||mode=="transparent"||mode=="forward"||mode=="motion"||mode=="extent"||mode=="authority"||mode=="late"||mode=="mixed"||mode=="depth-reset"||mode=="cached"||mode=="wet"||mode=="wet-emission"||mode=="coplanar"||mode=="probe-switch"||mode=="reset","Invalid case");
+    check(mode=="opaque"||mode=="masked"||mode=="transparent"||mode=="forward"||mode=="motion"||mode=="extent"||mode=="authority"||mode=="late"||mode=="mixed"||mode=="neutral-masked"||mode=="neutral-no-local"||mode=="depth-reset"||mode=="cached"||mode=="wet"||mode=="wet-emission"||mode=="coplanar"||mode=="probe-switch"||mode=="reset","Invalid case");
     SDL_SetMainReady();struct Quit{~Quit(){SDL_Quit();}}quit;
     std::filesystem::path root=argv[3];std::filesystem::create_directories(root);
     auto reference=capture(api,variant,false,root/"reference.png"),result=capture(api,variant,true,root/"composed.png");
     check(reference.width==result.width&&reference.height==result.height,"Image extent changed");
     int maxDelta=0;for(std::size_t i=0;i<reference.pixels.size();++i)maxDelta=std::max(maxDelta,std::abs(int(reference.pixels[i])-result.pixels[i]));
     check(maxDelta<=1,"Surface composition changed visible output");
+    if(mode=="neutral-masked" || mode=="neutral-no-local") {
+        const auto tuned=capture(api,variant,false,root/"tuned.png",true);
+        check(tuned.pixels.size()==reference.pixels.size(),"Control image extent changed");
+        std::size_t changed=0;
+        for(std::size_t i=0;i<reference.pixels.size();++i)
+            if(std::abs(int(reference.pixels[i])-tuned.pixels[i])>4)++changed;
+        check(changed>1000,"Reference did not distinguish neutral and tuned reflection responses");
+    }
     const int suppressed=mode=="reset"?0:mode=="forward"||mode=="mixed"?1:2;
     const int addedDraws=mode=="reset"?0:api=="d3d12"?2:1;
     const int addedTriangles=mode=="reset"?0:api=="d3d12"?3:2;
