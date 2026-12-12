@@ -2661,6 +2661,11 @@ if (PHLOSION_BUILD_TESTS)
     add_test(NAME PhlosionResourceBankContracts COMMAND PhlosionResourceBankTests)
     set_tests_properties(PhlosionResourceBankContracts PROPERTIES TIMEOUT 45)
 
+    add_executable(PhlosionSampleMeshClearance EXCLUDE_FROM_ALL
+        tools/character_fidelity/SampleMeshClearance.cpp)
+    target_link_libraries(PhlosionSampleMeshClearance PRIVATE Engine)
+    phlosion_apply_settings(PhlosionSampleMeshClearance)
+
     add_executable(PhlosionEngineTests
         tests/TestMain.cpp
         tests/TestWorldMaterialProfile.cpp
