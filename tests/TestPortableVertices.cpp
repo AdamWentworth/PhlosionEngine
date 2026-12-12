@@ -76,6 +76,27 @@ int main() {
         const glm::mat4 identity(1);
         repeated.render(renderer,50,identity,{1,0,0},{0,1,0},&identity[0][0],640,360);
         if(renderer.draws!=1 || !renderer.drawnRepeat)throw std::runtime_error("Prepared sampler changed on draw");
+        vfx::portable::Draw triangle;
+        triangle.vertices.resize(3);
+        for(auto& v:triangle.vertices)v.x=2;
+        if(!triangle.outsideView(identity))throw std::runtime_error("Offscreen effect requested depth");
+        triangle.vertices[0].x=-2;
+        if(triangle.outsideView(identity))throw std::runtime_error("Culled a triangle spanning the viewport");
+        triangle.vertices[0].x=1.000001f;
+        if(triangle.outsideView(identity))throw std::runtime_error("Culled a grazing effect");
+        triangle.vertices[0].x=0;
+        triangle.vertices[0].z=1;
+        triangle.vertices[2].x=-2;
+        triangle.vertices[1].z=triangle.vertices[2].z=-3;
+        if(triangle.outsideView(glm::perspective(1.f,1.f,.1f,100.f)))
+            throw std::runtime_error("Culled a triangle crossing the eye");
+        const auto prepared=repeated.sample(50,identity,{1,0,0},{0,1,0},&identity[0][0],360);
+        repeated.renderSample(renderer,{},&identity[0][0],640,360);
+        repeated.renderSample(renderer,prepared,nullptr,640,360);
+        if(renderer.draws!=1)throw std::runtime_error("Invalid or empty sample drew");
+        renderer.drawnRepeat=false;
+        repeated.renderSample(renderer,prepared,&identity[0][0],640,360);
+        if(renderer.draws!=2 || !renderer.drawnRepeat)throw std::runtime_error("Pre-sampled draw lost its material");
         source.cardSpans[0].first[0].flags|=64;
         bool rejected=false;try{vfx::portable::PortableEffect unsupported(source);}catch(const std::runtime_error&){rejected=true;}
         if(!rejected)throw std::runtime_error("Unsupported projection silently accepted");

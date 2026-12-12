@@ -156,6 +156,27 @@ constexpr std::array<vfxlibrary::Vec2, 4> defaultUvs{{
 
 } // namespace
 
+bool Draw::outsideView(const glm::mat4& viewProjection) const {
+    // Reject only a common separating clip plane. Dividing by w would also
+    // reject some triangles that cross the eye or span the entire viewport.
+    unsigned common = 63u;
+    const glm::dmat4 matrix(viewProjection);
+    for (const auto& vertex : vertices) {
+        const auto clip = matrix * glm::dvec4(vertex.x, vertex.y, vertex.z, 1.0);
+        if (!std::isfinite(clip.w)) return false;
+        unsigned outside = 0;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(clip[axis])) return false;
+            const double slack = 1e-5 * std::max({1.0, std::abs(clip[axis]), std::abs(clip.w)});
+            if (clip.w + clip[axis] < -slack) outside |= 1u << (axis * 2);
+            if (clip.w - clip[axis] < -slack) outside |= 2u << (axis * 2);
+        }
+        common &= outside;
+        if (!common) return false;
+    }
+    return true;
+}
+
 PortableEffect::PortableEffect(const std::filesystem::path& manifest)
     : PortableEffect(vfxlibrary::load(manifest)) {}
 
@@ -531,6 +552,13 @@ void PortableEffect::render(IRenderBackend& renderer, std::int64_t timeMs,
     const glm::vec3& cameraUp, const float* viewProjection,
     int surfaceWidth, int surfaceHeight) const {
     if (!viewProjection || surfaceWidth <= 0 || surfaceHeight <= 0) return;
+    renderSample(renderer, sample(timeMs, world, cameraRight, cameraUp, viewProjection, surfaceHeight),
+                 viewProjection, surfaceWidth, surfaceHeight);
+}
+
+void PortableEffect::renderSample(IRenderBackend& renderer, std::span<const Draw> draws,
+    const float* viewProjection, int surfaceWidth, int surfaceHeight) const {
+    if (!viewProjection || surfaceWidth <= 0 || surfaceHeight <= 0) return;
     Draw batch;
     const auto flush = [&] {
         if (batch.vertices.empty()) return;
@@ -540,8 +568,7 @@ void PortableEffect::render(IRenderBackend& renderer, std::int64_t timeMs,
             viewProjection, surfaceWidth, surfaceHeight);
         batch = {};
     };
-    for (const auto& draw : sample(timeMs, world, cameraRight, cameraUp,
-                                   viewProjection, surfaceHeight)) {
+    for (const auto& draw : draws) {
         if (!batch.vertices.empty() && (batch.texture != draw.texture ||
             batch.blend != draw.blend || batch.depthTest != draw.depthTest ||
             batch.depthWrite != draw.depthWrite ||

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,9 @@ struct Draw {
     int wrapS = 33071;
     int wrapT = 33071;
     std::uint8_t materialMode = 255;
+
+    // Test final world-space vertices after billboarding, sweeps and attachments.
+    bool outsideView(const glm::mat4& viewProjection) const;
 };
 
 // Renderer-neutral sampled meshes, cards and ordered gradient lines.
@@ -39,6 +43,9 @@ public:
                              const glm::vec3& cameraUp,
                              const float* viewProjection = nullptr,
                              int surfaceHeight = 720) const;
+    // Submit a sample from this effect after the host has prepared its depth layer.
+    void renderSample(IRenderBackend& renderer, std::span<const Draw> draws,
+                      const float* viewProjection, int surfaceWidth, int surfaceHeight) const;
     void render(IRenderBackend& renderer, std::int64_t timeMs,
                 const glm::mat4& world, const glm::vec3& cameraRight,
                 const glm::vec3& cameraUp, const float* viewProjection,
