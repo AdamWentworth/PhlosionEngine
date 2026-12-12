@@ -16,7 +16,7 @@ stay on the development side.
 Static import, editing and standalone playback have each been demonstrated.
 A designer also needs a revision to reach every placed copy safely.
 
-This proposal reflects the evidence available on 11 December 2026.
+This proposal reflects the evidence available on 12 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
 and [product direction](PRODUCT_DIRECTION.md) for the original proposals.
 The November scores were estimates. Use repeatable results and releases
@@ -182,14 +182,16 @@ valuable once separate consumers can demonstrate a reliable upgrade path.
 
 ## Character review
 
-The next decision in the existing [rendered gust trial](CHARACTER_RENDERING_ROADMAP.md#rendered-gust-and-recovery)
-is whether the moving silhouette needs correction. Review the detail
-switch at tick 1024, peak image difference at 1041 and recovery at
-1091–1110 at normal speed. Inspect the hair against the moving head and
-collar. Record either a visible defect with a reproducible view or acceptance
-for this shot. A numerical difference alone is insufficient reason to tune
-damping. The game has selected V004 for its authored station. Skeletal
-publication, performance in field and battle, and costume fit remain open.
+The [sunset send-out review](CHARACTER_RENDERING_ROADMAP.md#moving-silhouette-and-collar-clearance)
+supports keeping the current detail switch and damping. The game corrected
+contact at the left temple, collar and shoulder. Repeat those checks when
+the mesh, hair or costume changes.
+
+Next, isolate the thin strand at the upper left of the crown during
+recovery. Compare the coverage mask with the final color on D3D12 and
+Vulkan at the same resolution, pose and camera. Check whether it flickers
+in normal playback before considering a renderer change. Skeletal reimport,
+field and battle costs and fit across the remaining clips are still open.
 
 ## Editor milestones
 

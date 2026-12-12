@@ -4,7 +4,7 @@ Wes V004 is the first production character used to qualify this work. The engine
 
 A face or outfit revision can proceed during engine work. Track each source revision by hash and keep slot roles and the rig stable where the art permits. Face shape changes call for a new eye, lash, hairline, and neck fit review. New garment geometry calls for a fresh coverage, pin, and collision pass. A new skeleton changes the animation qualification, and a switch from cards to strands changes the hair renderer milestone.
 
-## Current scope on 11 December 2026
+## Current scope on 12 December 2026
 
 Pokémon Cyberpunk uses the V004 send-out model for both the player
 and the ally trainer in the authored station. The Colosseum reference
@@ -13,8 +13,9 @@ for the private package and override rules. The results below span several
 earlier revisions. The field-only clip indices, eight-section comparisons
 and 85-group guide tests describe their respective inputs.
 
-The latest backlit checks used the existing Anim22 send-out at native
-1080p and 1440p. The sharp recoil was a private test clip. Neither the
+The latest [motion review](#moving-silhouette-and-collar-clearance) used
+the existing Anim22 send-out at native 1080p after earlier backlit tests
+at 1080p and 1440p. The sharp recoil was a private test clip. Neither the
 clip nor its camera is part of the regular game. Use existing clips for
 further checks and keep new content separate from renderer qualification.
 
@@ -507,6 +508,42 @@ and 0.46% on Vulkan still differed by more than 12 steps in at least one
 channel. The region includes shading and temporal history. The measurement
 cannot isolate hair motion or establish whether a viewer notices a change
 in the silhouette.
+
+### Moving silhouette and collar clearance
+
+On 12 December the 1080p sunset review followed the hair at 60 Hz from
+tick 1006 through 1110. The scripted camera lets us see the return from
+gameplay to close detail. In the normal battle view the hair stayed at
+gameplay detail and the camera cut to the ball at tick 1043.
+
+A diagnostic matched the visible object IDs in the motion pass to the
+85 hair groups. For each mask pair we measured the fraction of their union
+where a hair pixel had no hair within one pixel horizontally, vertically
+or diagonally in the other image. This isolates the rendered outline and
+internal gaps from lighting changes.
+
+* **Detail switch.** With the original profile, the gust and its forced
+  close-detail replay differed by at most 0.44% on D3D12 and 0.43% on
+  Vulkan before tick 1024. Their masks matched exactly from 1024 onward.
+* **Gust and recovery.** The crown and front lock bend as the wind turns.
+  With the revised collar, the largest difference from steady wind occurred
+  at tick 1041 on both APIs (20.58% and 20.48%, respectively). By tick 1110
+  it had fallen to 0.12% and 0.10%. The switch and settling look continuous
+  in this shot. Keep the current distance band and damping.
+* **Contact.** Sampling every pose caught 11 frames of nape ribbons
+  crossing the collar during recovery. All fell between the earlier nine
+  samples. Two additional garment contacts cleared the tested crossings at
+  both detail levels. The eight guide trajectories stayed unchanged. See
+  the [game's fit results](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#hair-contact-in-motion)
+  for the coverage and field tests.
+
+One thin patch on the upper left of the crown still needs inspection.
+On D3D12, a strand on draw 42 covered 11 samples at x = 817, y = 68–79
+on tick 1110 after missing those samples on 1107–1109. This occurred with
+both profiles and at forced close detail. The revised steady run covered
+nine samples there and the Vulkan gust covered none. Compare coverage and
+reconstructed color across consecutive frames before changing cutout
+sampling. The cause remains open.
 
 ## Pass 1 capture protocol
 
