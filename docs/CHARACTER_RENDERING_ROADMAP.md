@@ -6,19 +6,21 @@ A face or outfit revision can proceed during engine work. Track each source revi
 
 ## Current scope on 11 December 2026
 
-The ordinary game still uses the recovered player and battle cast. V004
-is an opt-in review with separate field and battle bindings. The results
-below span several model revisions. The early eight-section comparisons
-and later 85-group guide tests use different prepared assets.
+Pokémon Cyberpunk uses the V004 send-out model for both the player
+and the ally trainer in the authored station. The Colosseum reference
+keeps its recovered characters. See the game’s [active bindings](../../../Games/PokemonCyberpunk/docs/EDITOR_SCENE_MODEL.md#character-review)
+for the private package and override rules. The results below span several
+earlier revisions. The field-only clip indices, eight-section comparisons
+and 85-group guide tests describe their respective inputs.
 
 The latest backlit checks used the existing Anim22 send-out at native
 1080p and 1440p. The sharp recoil was a private test clip. Neither the
 clip nor its camera is part of the regular game. Use existing clips for
 further checks and keep new content separate from renderer qualification.
 
-The remaining rollout gates include a repeatable skeletal publish and
-reimport workflow, matched field and battle budgets, the final costume
-fit, and a relocated package using the approved default revision.
+Production sign-off still requires a repeatable skeletal publish and
+reimport workflow, matched field and battle budgets and final costume
+fit. Test each new default revision in a relocated game package.
 The standard renderer retains the [deterministic hair mask](#hair-edge-reconstruction).
 
 See the [remaining work](ROADMAP.md#character-review) for the next visual

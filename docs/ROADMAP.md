@@ -188,8 +188,8 @@ switch at tick 1024, peak image difference at 1041 and recovery at
 1091–1110 at normal speed. Inspect the hair against the moving head and
 collar. Record either a visible defect with a reproducible view or acceptance
 for this shot. A numerical difference alone is insufficient reason to tune
-damping. Skeletal publication, performance in field and battle, costume fit
-and selection of the default model remain separate decisions.
+damping. The game has selected V004 for its authored station. Skeletal
+publication, performance in field and battle, and costume fit remain open.
 
 ## Editor milestones
 
