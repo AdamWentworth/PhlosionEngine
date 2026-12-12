@@ -190,6 +190,16 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         }
         surface.endWorldSurfaceComposition();
         check(!surface.worldSurfaceCompositionLighting(),"Composition query survived end");
+        if(mode=="depth-reset") {
+            check(!surface.bindWorldSurfaceDepthSnapshot(mismatch),"Wrong depth snapshot extent accepted");
+            mismatch=view;mismatch[0][0]+=.01f;
+            check(!surface.bindWorldSurfaceDepthSnapshot(mismatch),"Wrong depth snapshot camera accepted");
+            check(surface.bindWorldSurfaceDepthSnapshot(view)==reuse,"Primary depth snapshot after layer reset");
+            if(reuse) {
+                surface.clearWorldSurfaceBuffer();
+                check(!surface.bindWorldSurfaceDepthSnapshot(view),"Stale primary depth snapshot accepted");
+            }
+        }
         if(mode=="late") {
             if(!reuse)surface.clearWorldSurfaceBuffer();
             quad(.3f,.9f,{.15f,.4f,.1f});

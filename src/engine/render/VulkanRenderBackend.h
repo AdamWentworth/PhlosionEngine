@@ -137,6 +137,7 @@ public:
     void clearWorldSurfaceBuffer() override;
     bool resolveWorldSurfaceContact(const engine::render::WorldContactUniforms&) override;
     bool restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms&) override;
+    bool bindWorldSurfaceDepthSnapshot(const engine::render::WorldContactUniforms&) override;
     bool beginWorldSurfaceCompositionCapture(const float*,int,int,const engine::render::WorldClusteredLightingView&) override;
     bool beginWorldSurfaceComposition(const engine::render::WorldContactUniforms&,const engine::render::WorldClusteredLightingView&) override;
     void endWorldSurfaceComposition() override;
@@ -370,6 +371,7 @@ public:
         VkImageView& outImageView) const;
 
 private:
+    bool worldSurfaceDepthMatches(const engine::render::WorldContactUniforms&) const;
     VulkanRenderBackend(SDL_Window* window,
                         engine::render::Win32RenderWindow nativeWindow,
                         int width,

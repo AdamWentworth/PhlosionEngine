@@ -674,10 +674,10 @@ return impl_ && impl_->endWorldSurfaceBuffer();}
 void VulkanRenderBackend::clearWorldSurfaceBuffer() {
     engine::render::WorldPreparedViewBoundary preparedViewBoundary([&] { if (impl_) { impl_->flushWorldDrawPackets(); impl_->preparedWorldViews.invalidate(); } });
 if(impl_)impl_->clearWorldSurfaceBuffer();}
-bool VulkanRenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms& view) {
+bool VulkanRenderBackend::worldSurfaceDepthMatches(const engine::render::WorldContactUniforms& view) const {
     if(impl_ && impl_->worldSurfaceTarget && impl_->worldSurfaceTarget->probeScratch)return false;
     if(!impl_)return false;
-    auto& s=*impl_;
+    const auto& s=*impl_;
     const auto extent=s.activeEditorSurface?VkExtent2D{std::uint32_t(s.editorSurfaces.at(s.activeEditorSurface).width),
         std::uint32_t(s.editorSurfaces.at(s.activeEditorSurface).height)}:s.swapchainExtent;
     const bool planar=s.worldPlanarReflection[4][3]<0;
@@ -688,6 +688,18 @@ bool VulkanRenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldCo
        s.worldShadowActive || s.worldHazeActive || !s.worldProbeSurfaceKey.empty() ||
        s.worldLocalReflection[0][3]<0 ||
        !engine::render::surfaceContactViewMatches(s.worldSurfaceView,view))return false;
+    return true;
+}
+bool VulkanRenderBackend::bindWorldSurfaceDepthSnapshot(const engine::render::WorldContactUniforms& view) {
+    if (!impl_ || !impl_->worldSurfaceCompositionFinished || impl_->worldSurfacePlanar ||
+        !worldSurfaceDepthMatches(view)) return false;
+    engine::render::WorldPreparedViewBoundary boundary([&] { impl_->flushWorldDrawPackets(); impl_->preparedWorldViews.invalidate(); });
+    impl_->worldDepthSnapshot = impl_->worldSurfaceDepth;
+    return true;
+}
+bool VulkanRenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms& view) {
+    if (!worldSurfaceDepthMatches(view)) return false;
+    auto& s=*impl_;
     engine::render::RenderPhaseScope phase(*this,"surface-depth-reuse");
     const auto previous=s.worldDepthSnapshot;s.worldDepthSnapshot=s.worldSurfaceDepth;
     try {

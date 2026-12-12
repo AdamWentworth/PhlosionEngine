@@ -1402,7 +1402,7 @@ bool D3D12RenderBackend::resolveWorldSurfaceContact(const engine::render::WorldC
     return false;
 #endif
 }
-bool D3D12RenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms& view) {
+bool D3D12RenderBackend::worldSurfaceDepthMatches(const engine::render::WorldContactUniforms& view) const {
 #if defined(_WIN32)
     if(worldSurfaceTarget_ && worldSurfaceTarget_->probeScratch)return false;
     const bool planar=worldPlanarReflection_[4][3]<0;
@@ -1413,6 +1413,24 @@ bool D3D12RenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldCon
        worldShadowActive_ || worldHazeActive_ || !worldProbeSurfaceKey_.empty() ||
        worldLocalReflection_[0][3]<0 ||
        !engine::render::surfaceContactViewMatches(worldSurfaceView_,view))return false;
+    return true;
+#else
+    return false;
+#endif
+}
+bool D3D12RenderBackend::bindWorldSurfaceDepthSnapshot(const engine::render::WorldContactUniforms& view) {
+#if defined(_WIN32)
+    if (!worldSurfaceCompositionFinished_ || worldSurfacePlanar_ || !worldSurfaceDepthMatches(view)) return false;
+    engine::render::WorldPreparedViewBoundary boundary([&] { invalidatePreparedWorldViews(); });
+    worldDepthSnapshotDescriptor_ = worldSurfaceDepth_;
+    return true;
+#else
+    return false;
+#endif
+}
+bool D3D12RenderBackend::restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms& view) {
+#if defined(_WIN32)
+    if (!worldSurfaceDepthMatches(view)) return false;
     engine::render::RenderPhaseScope phase(*this,"surface-depth-reuse");
     const auto previous=worldDepthSnapshotDescriptor_;
     worldDepthSnapshotDescriptor_=worldSurfaceDepth_;

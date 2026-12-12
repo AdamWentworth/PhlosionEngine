@@ -165,6 +165,7 @@ public:
     void clearWorldSurfaceBuffer() override;
     bool resolveWorldSurfaceContact(const engine::render::WorldContactUniforms&) override;
     bool restoreWorldSurfaceDepth(const engine::render::WorldContactUniforms&) override;
+    bool bindWorldSurfaceDepthSnapshot(const engine::render::WorldContactUniforms&) override;
     bool beginWorldSurfaceCompositionCapture(const float*,int,int,const engine::render::WorldClusteredLightingView&) override;
     bool beginWorldSurfaceComposition(const engine::render::WorldContactUniforms&,const engine::render::WorldClusteredLightingView&) override;
     void endWorldSurfaceComposition() override;
@@ -383,6 +384,7 @@ public:
 #endif
 
 private:
+    bool worldSurfaceDepthMatches(const engine::render::WorldContactUniforms&) const;
     bool captureWorldDepthSnapshotFor(const char* purpose);
     bool restoreWorldDepthSnapshot();
     engine::render::WorldResourceScopeState worldScopes_;

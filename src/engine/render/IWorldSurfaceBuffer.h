@@ -73,6 +73,9 @@ public:
     virtual bool resolveWorldSurfaceScreenReflection() = 0;
     // Diagnostic copy into scene radiance; normal scene presentation still applies.
     virtual bool showWorldSurfaceBuffer(unsigned plane) = 0;
+    // Sample the completed primary view through IWorldDepthControl::snapshotTextureKey.
+    // Does not replace the active depth attachment or disturb an effects layer.
+    virtual bool bindWorldSurfaceDepthSnapshot(const WorldContactUniforms&) {return false;}
 };
 
 
