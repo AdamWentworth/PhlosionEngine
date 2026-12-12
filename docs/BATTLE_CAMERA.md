@@ -1,4 +1,4 @@
-# M3 battle camera foundation
+# Battle camera
 
 `Phlosion::Camera` now includes `BattleCamera.h`, a renderer-neutral camera rig
 for authored battle shots. A shot specifies yaw, pitch, focus offset, vertical
@@ -37,8 +37,8 @@ the aspect range is 0.25–8, and frame delta is 0–0.25 seconds.
 check analytic framing at wide and narrow aspects, sphere-radius padding,
 distance/clip rejection, target tracking, eased and interrupted blends,
 opposite-side shots, bounded deterministic shake, reduced motion, reset,
-transactional failures and thread ownership. The API is CPU-only in this
-pass. No runtime or editor presentation was changed, so there is no new native
-camera image claim. The M3 battle fixture and actual roster/environment shots
-must still run on OpenGL, Vulkan and Direct3D 12 before the double-battle gate
-can close.
+transactional failures and thread ownership. The rig is CPU-only.
+For visible framing changes, check the
+consumer’s runtime and editor with the actual roster and environment on
+each [enrolled renderer](RENDERER_POLICY.md). The original M3 evidence
+is in the [verification history](VERIFICATION_HISTORY.md#m3-audio-ui-and-animation).

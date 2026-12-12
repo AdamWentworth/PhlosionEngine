@@ -1,5 +1,13 @@
 # Building and using Phlosion Engine
 
+[Build](#build-configurations) · [Qt editor](#qt-widgets-editor) ·
+[Import](#import-a-static-model) · [Validation](#validate-cooked-assets) ·
+[Cook and play](#cook-and-run-the-fixture) · [Engine integration](#consume-the-engine) ·
+[Checks](#verify-a-change)
+
+For design decisions see [architecture](README.md#architecture).
+For the supported renderer set see [renderer enrollment](RENDERER_POLICY.md).
+
 ## Requirements
 
 For Windows x64 development, install the following.
@@ -14,7 +22,7 @@ For Windows x64 development, install the following.
 manifest to restore SDL2, font support, Vulkan headers/loader, glslang and the
 other libraries. The `legacy-editor` manifest feature supplies Dear ImGui when
 building the legacy editor. Vulkan is a required build dependency in the current
-CMake graph, even if you intend to run OpenGL. A separate Vulkan SDK install
+CMake graph, even for a D3D12-only project. A separate Vulkan SDK install
 is not required when these manifest dependencies are available.
 
 The standalone engine includes reusable VFX and needs no game, optional tool
@@ -104,14 +112,14 @@ executable.
 ```
 
 On Ubuntu x64, use a shared Qt 6.8 or newer kit with the xcb and offscreen
-platform plugins. Build with the Ubuntu toolchain above and add
-`-DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON` and
-`-DCMAKE_PREFIX_PATH=<Qt-kit>` at configure time. Install the X11 and xcb
+platform plugins. Configure `build-linux` with the Ubuntu
+toolchain above, set `Qt6_ROOT` to the shared kit, then enable the Qt target. Install the X11 and xcb
 development libraries and the Qt kit's platform runtime dependencies.
 
 ```bash
-cmake --build build-linux-qt --target PhlosionQtEditor
-QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux-qt/qt-editor/PhlosionQtEditor
+cmake -S . -B build-linux -DPHLOSION_BUILD_QT_EDITOR_PROTOTYPE=ON -DQt6_ROOT="$Qt6_ROOT"
+cmake --build build-linux --target PhlosionQtEditor
+QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ./build-linux/qt-editor/PhlosionQtEditor
 ```
 
 The Linux editor uses Vulkan on X11. When you open `phlosion.project.json`

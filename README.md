@@ -192,8 +192,8 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-[CI](.github/workflows/ci.yml) builds the engine, editor and tests on Windows,
-then runs the asset-independent contracts. Warning-policy coverage and its
+[CI](.github/workflows/ci.yml) builds and tests on Windows and Ubuntu.
+Ubuntu also exercises selected Qt paths with software Vulkan. Warning-policy coverage and its
 legacy test-target exception are documented in [verification](docs/VERIFICATION.md). Tests
 cover resources/scenes, material profiles, editor descriptors and ABI, preview
 routing, reload, camera behavior and semantic boundaries.
@@ -217,8 +217,9 @@ Start a code review with [engine boundaries](docs/ENGINE_BOUNDARIES.md),
 [the material interface](src/engine/render/WorldMaterialProfile.h),
 [editor extensions](docs/EDITOR_PROJECT_EXTENSIONS.md) and
 [the test entry point](tests/TestMain.cpp).
-The [documentation index](docs/README.md) distinguishes implemented contracts
-from longer-term architecture plans.
+The [documentation index](docs/README.md) separates [current guidance](docs/README.md#current-guidance),
+[architecture](docs/README.md#architecture), [future plans](docs/ROADMAP.md)
+and [historical evidence](docs/README.md#historical-evidence).
 
 ## Licence
 

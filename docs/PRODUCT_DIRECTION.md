@@ -1,10 +1,8 @@
 # Phlosion Engine: Product Direction and Technology Evaluation Roadmap
 
-**Status:** Exploratory / proposed  
-**Discussion date:** 2026-11-23  
-**Intended repository path:** `docs/PRODUCT_DIRECTION.md`
-
-This document captures the long-term product vision, technology candidates and sequencing discussed for Phlosion Engine. It is not a committed implementation plan. Existing contracts, repository ownership boundaries and dated qualification evidence remain authoritative. Revalidate repository state and dependency versions before acting. Do not start speculative work simply because a technology is listed here.
+This is the November 2026 design discussion. It records proposals, priorities
+and technology options at that time. Use the [roadmap](ROADMAP.md) for open
+goals and the [documentation index](README.md) for supported workflows.
 
 ## 1. Product vision
 

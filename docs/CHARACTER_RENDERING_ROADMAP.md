@@ -21,6 +21,11 @@ reimport workflow, matched field and battle budgets, the final costume
 fit, and a relocated package using the approved default revision.
 The standard renderer retains the [deterministic hair mask](#hair-edge-reconstruction).
 
+See the [remaining work](ROADMAP.md#character-review) for the next visual
+check. The [capture protocol](#pass-1-capture-protocol) uses prepared project
+inputs. The sections following the milestones record individual experiments
+and the limitations of each pass.
+
 ## Milestones
 
 | Pass | Engine work | Acceptance |

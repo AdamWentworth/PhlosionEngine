@@ -1,10 +1,14 @@
-# M2 handoff when game assets arrive
+# Original M2 asset handoff
 
-The public exploration course is the integration/verification vehicle while
-character and environment assets are unavailable. Its current status is in the
-[readiness roadmap](CYBERPUNK_ENGINE_READINESS.md) and
-[M2-F checkpoint](agent-work/cyberpunk-m2-exploration/CHECKPOINT.md). Passing that
-course qualifies the tested engine path, not the eventual Outskirt Stand scene.
+This checklist predates the game’s prepared station. The
+[M2 run record](VERIFICATION_HISTORY.md#m2-movement-and-exploration)
+covers the provisional assets and the [original checkpoint](agent-work/cyberpunk-m2-exploration/CHECKPOINT.md)
+covers the public course. For current work follow [exploration ownership](EXPLORATION_FIXTURE.md)
+and the [game test plan](../../../Games/PokemonCyberpunk/docs/TEST_PLAN.md).
+
+The checks below describe the handoff from the public course to the first
+game-owned assets. Apply the original assumptions only when reproducing
+that milestone.
 
 ## Character fitting
 
@@ -49,10 +53,11 @@ ceilings, narrow passages and transitions with that limitation in mind.
 
 Repeat the tested host scenarios with the actual assets: walk/run, walls, slopes,
 stairs/ledges, sensor events, camera obstruction/recovery, reset, controller
-selection/hotplug, focus loss/resume and editor play/pause/stop. Capture matching
-simulation states on native OpenGL, Vulkan and Direct3D 12 at 16:9 and 21:9 in
-the runtime and editor, using expected scene/player content checks as well as
-cross-API comparisons. Preserve exact asset and binary provenance.
+selection/hotplug, focus loss/resume and editor play/pause/stop. The original matrix used
+OpenGL, Vulkan and Direct3D 12 at 16:9 and 21:9. For a current check,
+capture matching states in the runtime and editor on the
+[enrolled renderers](RENDERER_POLICY.md). Compare expected scene and
+player content as well as images across APIs. Record asset and binary revisions.
 
 Record physical-controller observations separately from SDL virtual-device and
 scripted host evidence. Only the actual game scene passing these checks closes

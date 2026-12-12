@@ -1,12 +1,9 @@
 # Phlosion Asset Architecture
 
-Status: Active
-Type: Architecture
-Last updated: 2026-09-20
-
-This document defines the long-term asset pipeline shared by Pokemon
-Autochess and future games built with Phlosion Engine. It replaces the idea
-of inventing a separate runtime format for each game or source ecosystem.
+Start with the implemented subset for available readers and tools.
+[Decision](#decision) onward describes the proposed pipeline, including
+formats and migration goals that remain open. See [future plans](ROADMAP.md)
+for the boundary between today's tools and planned work.
 
 ## Implemented subset
 
@@ -24,7 +21,7 @@ migrations need a demonstrated consumer benefit and their own qualification.
 M1-E adds [static `.phmesh` v1](MESH_ASSETS.md) in engine_core: indexed triangles,
 position/normal/tangent/UV/color attributes, submesh ranges, material slot labels
 and exact bounds. Its first consumer is the public archive fixture, verified in
-runtime and editor on all three native graphics APIs. Static v1 has one geometry
+runtime and editor on the three APIs enabled at the time. Static v1 has one geometry
 level and no skinning, LODs, compression, material payloads or dependencies.
 Slots are labels that consumers bind. Importers, a cook CLI, production
 Model/cache migration and the remaining typed formats are still separate work.
@@ -103,7 +100,7 @@ Runtime resources
 Loose development assets or mounted .phv vaults
                     |
                     v
-Phlosion Engine on OpenGL, Vulkan, and D3D12
+Phlosion Engine on the project’s enrolled renderers
 ```
 
 The canonical asset IR is the importer boundary, not necessarily a public
@@ -265,7 +262,7 @@ data remains attached to canonical provenance until understood.
 - Each schema has independent evolution and a testable compatibility policy.
 - A failed or incompatible cook produces a clear diagnostic; it does not fall
   back silently to guessed behavior.
-- OpenGL, Vulkan, and D3D12 consume the same engine semantics.
+- Enrolled renderers consume the same engine semantics. See [renderer policy](RENDERER_POLICY.md).
 - A new custom format or field requires a demonstrated engine-owned semantic,
   loading/streaming need, or measured runtime benefit.
 
@@ -293,9 +290,10 @@ Migration is incremental and preserves working restore points:
 8. Remove compatibility readers only after qualification and documented
    migration.
 
-## Current Milestone
+## Original Route 1 migration target
 
-The active vertical-slice target is:
+The original Autochess proposal used the following acceptance target.
+This example describes that consumer’s migration criteria.
 
 > All configured Pokemon and the complete canonical Route 1 environment are
 > cooked into the Phlosion format family and rendered together in the gameplay

@@ -1,7 +1,10 @@
 # Environment Authoring
 
-Status: Active design and implementation contract
-Last updated: 2026-07-31
+The July 2026 design below uses Route 1 as its first example. The delivery
+sequence records that project's progress at the time. For implemented Qt
+and command-line tools see [scene transactions](EDITOR_ARCHITECTURE.md#scene-transactions)
+and [Landscape plans and palettes](EDITOR_ARCHITECTURE.md#landscape-plans-and-palettes).
+Projects decide which edits and cook operations their adapters expose.
 
 ## Goal
 
@@ -189,7 +192,7 @@ Private source dumps remain outside public repositories. Their imported/cooked
 outputs follow the owning game's asset policy; provenance hashes and conversion
 recipes remain tracked.
 
-## Delivery Sequence
+## Original delivery sequence
 
 1. Smooth transform preview and organized hierarchy folders.
 2. Expose every stable imported prefab placement and honest source mesh group.

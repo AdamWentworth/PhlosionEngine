@@ -1,7 +1,7 @@
 # Engine Extraction Status
 
-Status: Active
-Last updated: 2026-09-20
+This is the September 2026 extraction record. Use [engine boundaries](ENGINE_BOUNDARIES.md)
+for current ownership and [verification](VERIFICATION.md) for current checks.
 
 Phlosion Engine now has an independent repository and build graph. Its source
 history was retained from the `src/engine` subtree of Pokemon Autochess.
@@ -45,7 +45,7 @@ scene adaptation, specialized editor semantics and game presentation remain
 game/research responsibilities. [Engine boundaries](ENGINE_BOUNDARIES.md)
 describes the enforced ownership contract.
 
-## Current delivery limits
+## Delivery limits at extraction
 
 - The engine has an independent Windows build and asset-independent contract
   suite. [Verification](VERIFICATION.md) records what CI and local checks cover.
@@ -59,6 +59,6 @@ describes the enforced ownership contract.
   by this presentation cleanup. Original engine code is now [Apache 2.0 licensed](../LICENSE);
   [the README](../README.md#licence) explains dependency and media exclusions.
 
-Renderer changes still require native OpenGL, Vulkan and Direct3D 12 parity
-checks, including affected editor surfaces. Separation is not a claim that every
-model, project, operating system or GPU has been qualified.
+The extraction checks covered OpenGL, Vulkan and Direct3D 12. Current
+verification follows [project enrollment](RENDERER_POLICY.md), including
+the affected editor surfaces. OpenGL is now a legacy opt-in.

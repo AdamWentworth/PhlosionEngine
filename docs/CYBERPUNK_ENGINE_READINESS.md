@@ -7,7 +7,9 @@ PokemonCyberpunk repository. Current ownership and commands are in
 [engine boundaries](ENGINE_BOUNDARIES.md) and the game's
 [preview qualification guide](../../../Games/PokemonCyberpunk/docs/PREVIEW_QUALIFICATION.md).
 
-Status: Engine-facing M1 complete; M2 walkable Outskirt Stand gate qualified with provisional recovered content; M3 in progress
+At the September checkpoint, engine-facing M1 was complete, M2 had passed
+with provisional assets and M3 was in progress. See the [current roadmap](ROADMAP.md)
+for the engine's remaining work.
 Date: 2026-09-26 (original audit 2026-09-20)
 Owner: Astra (scope, architecture, acceptance)
 Audited engine baseline: `c17d2122bd36b3c3bb49c4e703900f40cccfbd76` (`main`)

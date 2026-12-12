@@ -330,8 +330,12 @@ preference or multi-GPU rendering feature. Linux retains its existing selection.
 The worker's two-card comparison and unchanged-visual checks are recorded in
 [the GPU selection/performance follow-up](agent-work/lighting-foundation/GPU_SELECTION_PERFORMANCE.md).
 
-Opaque-depth reuse is opt-in for matching contact/source/final geometry. PokemonCyberpunk
-uses it outside battle arrivals/active effects; PHLOSION_DISABLE_DEPTH_REUSE=1
-selects the original game path for diagnosis. See
+## Historical depth reuse measurements
+
+The [screen reflection interface](../src/engine/render/IWorldScreenReflection.h)
+allows depth reuse only where geometry, poses and clipping agree across
+passes. The consumer removed the `PHLOSION_DISABLE_DEPTH_REUSE` switch
+when temporal reflections became the default in October 2026. Its old A/B
+commands apply only to that earlier revision. See the
 [depth reuse qualification](agent-work/lighting-foundation/DEPTH_REUSE_PERFORMANCE.md)
 for worker timings, visual checks and thermal limitations.
