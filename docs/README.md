@@ -4,6 +4,13 @@ Start with the [main README](../README.md) for the engine's scope and public
 showcase. These documents describe this repository's build and contracts;
 game-specific authoring and visual qualification stay with the consuming project.
 
+For current work, start with [editor architecture](EDITOR_ARCHITECTURE.md),
+[character rendering](CHARACTER_RENDERING_ROADMAP.md) and
+[renderer enrollment](RENDERER_POLICY.md). Windows checks cover D3D12 and
+Vulkan. Older reports also record OpenGL runs from before it was shelved.
+The dated reports under `agent-work/` describe individual experiments and
+their acceptance limits.
+
 ## Build, review and verify
 
 | Document | Purpose |
@@ -14,7 +21,7 @@ game-specific authoring and visual qualification stay with the consuming project
 | [glTF texture decoding verification](GLTF_TEXTURE_VERIFICATION.md) | Real PNG/JPEG loader-to-decoder evidence for five material roles, sampler metadata, alpha integration and remaining rendering gaps |
 | [Material verification](MATERIAL_VERIFICATION.md) | Five decoded material maps and corrected empty-image fallbacks in native runtime/editor previews on all three APIs, with content and parity guards |
 | [Integrated scene verification](SCENE_FIXTURE.md) | Imported animated character/environment, replacement, unload and independent color-factor checks in both hosts on all three APIs |
-| [Public exploration course](EXPLORATION_FIXTURE.md) | Playable collision/action/camera sample, runtime and editor Game input, exact aspect ratios, replay and native evidence guards |
+| [Exploration integration](EXPLORATION_FIXTURE.md) | Engine contracts and the game-owned course, runtime, editor plugin and capture tools |
 | [Animation verification](ANIMATION_VERIFICATION.md) | LINEAR/STEP/CUBICSPLINE pose sampling, cache fidelity and public weighted skeletal deformation in native runtime/editor previews on all three APIs |
 | [Engine boundaries](ENGINE_BOUNDARIES.md) | What belongs to the engine, a game or an optional feature package |
 | [Extraction status](EXTRACTION_STATUS.md) | Completed separation work and remaining delivery limits |
@@ -24,6 +31,9 @@ game-specific authoring and visual qualification stay with the consuming project
 
 | Document | Purpose |
 | --- | --- |
+| [Narrative sequences](NARRATIVE_SEQUENCES.md) | Sequence playback and host responsibilities |
+| [Rectangular lights](RECT_LIGHTS.md) | Area light inputs and rendering limits |
+| [Screen feedback](SCREEN_FEEDBACK.md) | Presentation effects and their runtime contract |
 | [Material profiles](MATERIAL_PROFILES.md) | Versioned project shader programs and parameter packing |
 | [Asynchronous asset loading](ASYNC_ASSET_LOADING.md) | Background byte reads, request lifetime, cancellation and retained-payload limits |
 | [Asset dependency loading](ASSET_DEPENDENCY_LOADING.md) | Required asset graphs, PHRC integrity, dependency hashes and session ownership |
@@ -48,6 +58,8 @@ game-specific authoring and visual qualification stay with the consuming project
 
 | Document | How to read it |
 | --- | --- |
+| [Product direction](PRODUCT_DIRECTION.md) | Long-term proposals and dated checks of the import-to-play workflow |
+| [Character rendering](CHARACTER_RENDERING_ROADMAP.md) | Skinned detail selection, masked surfaces, cloth and hair review evidence, and remaining rollout gates |
 | [Editor architecture](EDITOR_ARCHITECTURE.md) | Current host and implemented interaction slices, followed by future milestones |
 | [Asset architecture](PHLOSION_ASSET_ARCHITECTURE.md) | Shared resource design and long-term Forge/Vault plans; game examples are consumer evidence |
 | [Environment authoring](ENVIRONMENT_AUTHORING.md) | Generic authoring contracts and the original consumer integration; source-specific behavior belongs outside the engine |

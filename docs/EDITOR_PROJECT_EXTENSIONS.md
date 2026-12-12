@@ -1,7 +1,7 @@
 # Editor Project Extension Boundary
 
 Status: Active
-Last updated: 2026-10-13
+Last updated: 2026-12-11
 
 The editor accepts `--scene=SCENE_ID` to override the initial catalog location
 for the first project opened. The selected ID is provided in the runtime's
@@ -59,7 +59,7 @@ Context includes window and viewport focus, hover, text editing, Play/Pause and
 the actual image rectangle. Games retain action names, bindings, fixed-tick
 publication and controller selection. `--game-aspect=16:9` or `21:9` optionally
 fits that image to an exact ratio; other layouts keep their existing behavior.
-The [exploration course](EXPLORATION_FIXTURE.md#sdl-editor-extension-and-scheduling)
+The [game?s exploration course](../../../Games/PokemonCyberpunk/docs/PREVIEW_QUALIFICATION.md#sdl-editor-extension-and-scheduling)
 demonstrates gate/rearm policy and once-per-tick input delivery.
 
 Qt translates keyboard and pointer events to the extension's SDL event format
