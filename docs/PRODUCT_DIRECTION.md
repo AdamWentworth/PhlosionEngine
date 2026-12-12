@@ -1,8 +1,10 @@
 # Phlosion Engine: Product Direction and Technology Evaluation Roadmap
 
-This is the November 2026 design discussion. It records proposals, priorities
-and technology options at that time. Use the [roadmap](ROADMAP.md) for open
-goals and the [documentation index](README.md) for supported workflows.
+This page preserves the November 2026 design discussion and subsequent
+December checkpoints. Some early proposals, including the Qt prototype,
+have since been tried or adopted. Use the [engine roadmap](ROADMAP.md)
+for recommended priorities and the [documentation index](README.md) for
+supported workflows.
 
 ## 1. Product vision
 
@@ -506,7 +508,7 @@ A successful solo engine does not need to rival Unreal or Unity across every cat
 ## Related repository documents
 
 - [Engine boundaries](ENGINE_BOUNDARIES.md) and [extraction status](EXTRACTION_STATUS.md)
-- [Editor architecture and M0–M6 roadmap](EDITOR_ARCHITECTURE.md), [extensions](EDITOR_PROJECT_EXTENSIONS.md) and [packages](EDITOR_PACKAGES.md)
+- [Editor architecture](EDITOR_ARCHITECTURE.md), [M0–M6 milestones](ROADMAP.md#editor-milestones), [extensions](EDITOR_PROJECT_EXTENSIONS.md) and [packages](EDITOR_PACKAGES.md)
 - [Editor performance](EDITOR_PERFORMANCE.md)
 - [Asset architecture](PHLOSION_ASSET_ARCHITECTURE.md) and [environment authoring](ENVIRONMENT_AUTHORING.md)
 - [Cyberpunk engine readiness audit](CYBERPUNK_ENGINE_READINESS.md)

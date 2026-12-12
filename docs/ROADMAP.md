@@ -1,70 +1,235 @@
-# Future plans
+# Phlosion Engine roadmap
 
-This page separates proposals from features that can be used today.
-The [documentation index](README.md) lists supported workflows and
-[product direction](PRODUCT_DIRECTION.md) preserves the broader options
-discussed in November. The milestone numbers below belong to the editor.
-The historical game readiness audit used its own numbering.
+Phlosion aims to give independent developers and small teams a lightweight,
+cross-platform C++ engine and a professional, local-first studio. The first
+product goal is to **ship an original 3D game and then ship an update**.
+The longer-term ambition includes larger worlds and high-end character
+and rendering work where games need them.
 
-## Editor and authoring
+Designers direct the game, compose scenes and correct assets in Qt and
+specialist tools. Optional agents can propose, test and explain changes.
+People approve what ships. A player needs only the runtime modules and
+content the game uses. The editor, model weights and generation services
+stay on the development side.
 
-| Area | Available today | Work still to prove |
+**Start with [one new prop, one revision and a playable export](#first-task).**
+Static import, editing and standalone playback have each been demonstrated.
+A designer also needs a revision to reach every placed copy safely.
+
+This proposal reflects the evidence available on 11 December 2026.
+See [current guidance](README.md#current-guidance) for supported workflows
+and [product direction](PRODUCT_DIRECTION.md) for the original proposals.
+The November scores were estimates. Use repeatable results and releases
+to judge progress.
+
+[Sequence](#order-of-work) · [First task](#first-task) · [Work areas](#work-areas) ·
+[Character review](#character-review) · [Editor milestones](#editor-milestones) ·
+[History](#what-the-history-tells-us) · [Completion checks](#how-to-finish-a-change)
+
+## Order of work
+
+Each step adds one thing that must survive a change. First an object
+must survive reimport, then a location must survive a round trip, then a
+player's progress must survive a restart. Finally a project must survive
+an engine upgrade. This order exposes missing connections between systems
+while each test is still small.
+
+| Order | Deliverable | Evidence to move on |
 | --- | --- | --- |
-| Project editing | [Scene transactions](EDITOR_ARCHITECTURE.md#scene-transactions), undo, transforms, Landscape plans and portable palettes in supporting adapters | Complete the same workflow in an independent project with different game rules |
-| Static assets | [Import glTF](DEVELOPMENT.md#import-a-static-model), check a cooked asset, run the public fixture | General reimport, dependency updates and equivalent packaged playback |
-| Character assets | [Model import and pose sampling](GLTF_SCENE_ASSETS.md), skinned detail, animated material inspection and opt-in motion tests | Repeatable skeletal publication and reimport with measured field and battle budgets |
-| Automation | [Scene tools](../tools/scene_mcp/README.md) use project-owned validation and revision checks | Agent proposals, review and reproducible generation records |
+| 1 | **One editable prop** | A revised source appears in both saved instances and the relocated build. A failed revision is recoverable. |
+| 2 | **One playable location** built from a small kit | A designer can create terrain, collision, a player start, lighting, a door and an exit. Walk the route, change locations and return. A failed load preserves the old scene. Repeated transitions release resources. |
+| 3 | **One character and one interaction** | Publish and reimport a rig with named clips. Time a camera cut, a line of dialogue, a prompt, a sound and an effect. Test skip, cancel and normal completion. Save, quit and resume across a transition. Exercise an older save and a damaged one. |
+| 4 | **One independently maintained original game** | Start the project during steps 1–3 to catch assumptions. Build it from pinned dependencies in a clean checkout. Complete the playable loop from a relocated package. Update the game and engine without losing existing saves or forking the editor. |
+| 5 | **Larger games and wider delivery** | Increase scene density, animation load and resident content against measured budgets. Test long sessions, recovery and upgrades. Consider multiplayer, prediction, more platforms and advanced graphics when a named product needs them. |
 
-M0 delivered a viewer and M1 introduced safe scene edits. The following
-goals describe the scope of later milestones. Some components already
-exist. Use the linked contracts above to check the supported subset.
+**Start automation alongside the manual workflow.** Once the prop edit works,
+ask an agent to propose the same edit. Compare the result, reject a stale
+proposal and undo an accepted one. Then review a generated texture through
+the same import process. A failed or cancelled job should leave the scene
+usable.
 
-### M2: Forge and asset registry
+**Defer large investments until there is a specific need.** A loose build
+can ship before Vault. A stable SDK, a full visual programming language,
+wholesale shader migration, ray tracing and additional targets such as
+macOS, mobile and consoles each need a product case and a cost comparison.
 
-Expose import state, dependencies, deterministic cook results, thumbnails,
-provenance, validation, hot reload, and visual baselines through reusable
-Engine services. Source-specific import recipes remain game or plugin owned.
+## First task
 
-### M3: Vault packaging
+**Can a designer change the source of a prop tomorrow without rebuilding
+the scene by hand?** Start with one original opaque glTF prop, one texture
+and two instances. The key uncertainty is the handoff from a published
+asset to a placeable, persistent instance. The [import guide](DEVELOPMENT.md#import-a-static-model)
+leaves placement to the project. The December 5 authoring audit in
+`PokemonCyberpunk` flagged this handoff. Its December 11 update describes
+new Rebuild tools. Test the current adapter before adding code. The
+consumer records are `docs/EDITOR_AUTHORING_AUDIT.md` and
+`docs/EDITOR_SCENE_MODEL.md` at game commit `1ba4c8d`.
 
-Build `.phv` vaults and prove that loose and vault-mounted resources produce
-identical asset hashes and fixed editor/game captures.
+1. **Establish the baseline.** Use a disposable project copy. In the
+   Cyberpunk trial, keep the Colosseum reference for comparison, the main
+   station for regression checks and Rebuild for Qt experiments. Preserve
+   any saved work and start from the empty grid in the copy. Record the
+   initial revisions. Add a walkable surface and a player for the Play check.
+2. **Import and place.** Review and publish the prop in Forge. Place it
+   twice in Qt at different transforms without adding a source-specific
+   entry for this prop. Undo and redo one placement. Save, reopen and
+   check both instances in Scene and Game.
+3. **Revise the source.** Make one obvious texture change. Reimport under
+   the same asset ID. Both instances should update and retain their own
+   transforms, material slot identities and references. A stale reimport
+   or a missing dependency should leave the last usable revision intact.
+4. **Ship the edit.** Cook the same inputs twice and compare the cooked
+   payload hashes. Relocate the export and launch without access to the
+   source workspace. Verify the revised texture and both transforms at
+   matching views. Check that the other two locations are unchanged.
 
-### M4: Local agent
+Record the first failing step and its owner. If placement policy is the
+only gap, fix the adapter in the game. If a shared service loses an ID or
+dependency, reproduce it with a public engine fixture. If everything works,
+retain the regression check and move on to the location.
 
-Run a local language model out of process. The agent queries editor state and
-submits typed transaction proposals through the same command bus used by human
-editing. All changes remain inspectable, rejectable, and undoable.
+## Work areas
 
-A proposed agent would submit reviewable transactions and record its
-inputs, tool calls, model identity, hashes, validation and undo operation.
-Provider choices in the product evaluation remain open.
+These eight areas group the work by the outcome a developer needs. A
+single feature usually needs several of them. Use the [order of work](#order-of-work)
+to choose what to build.
 
-### M5: Local asset studio
+### Runtime and project boundaries
 
-Add provider-neutral adapters for local ComfyUI, Blender, audio, and later 3D
-generation workflows. Generated candidates retain model, workflow, prompt,
-seed, input, license, and output provenance before Forge accepts them.
+The [engine](ENGINE_BOUNDARIES.md) supplies platform services, lifecycle,
+ECS, events, input, scripting hooks and resource lifetimes. Games supply
+simulation, content, bindings and save semantics. Keep a game-free build
+and public fixtures. Exercise module reload, cancellation, job scheduling,
+memory limits and error recovery against real project transitions.
+Use [optional packages](EDITOR_PACKAGES.md) for specialized shared tools.
+The existing package UI uses the legacy host. A Qt integration needs its
+own consumer and compatibility check.
 
-### M6: Generic-engine proof
+### Editor and authoring
 
-Open a second small original project and complete the same import, edit, cook,
-package, and play loop without adding a game-specific runtime format or
-forking the editor.
+[Qt and EditorCore](EDITOR_ARCHITECTURE.md) already support project browsing,
+Scene and Game views, inspectors, transforms and guarded edits. Adapters
+determine which operations a project can save. Make a second location
+practical to build with prefabs, blockout, terrain, material painting,
+foliage, collision, lighting, weather and spawn points. Test docking, keyboard
+access, DPI, undo, reopening and recovery during that work. Give artists
+direct controls for material parameters, effect timing and UI bindings.
+Keep Blender and other specialist tools in the workflow for source editing.
 
-## Assets and distribution
+### Assets and distribution
 
-The [asset architecture](PHLOSION_ASSET_ARCHITECTURE.md#implemented-subset)
-identifies shipped containers and readers. Its proposed format families
-and Vault packaging each need a working consumer and validation against
-loose assets. The original Route 1 goals are a migration example.
+[Forge](DEVELOPMENT.md#import-a-static-model) reviews, cooks and reimports
+supported static glTF assets. [PHRC, prefabs and scenes](PHLOSION_ASSET_ARCHITECTURE.md#implemented-subset)
+have readers, dependency loading and staged activation. Extend the catalog
+into a registry that can answer which scenes use an asset, what changed,
+what needs recooking and whether a replacement is safe. Preserve IDs,
+provenance and prior usable revisions. Prove deterministic loose builds
+before testing Vault mounts against the same content.
+
+### Rendering, worlds and performance
+
+The [renderer records](agent-work/lighting-foundation/COMPLETE_TECHNIQUE.md)
+cover materials, lights, shadows, reflections, atmospheric effects,
+wet surfaces, vegetation and motion history. Run the same route by day,
+at night and in rain. Measure image quality, shader preparation, frame
+pacing, memory and residency.
+Prioritize measured stalls, culling, detail selection and resource release.
+Introduce streaming when a larger location demonstrates the need.
+Keep a capable path for older GPUs. Compare new shader tools or optional
+rendering paths against the [existing timings](EDITOR_PERFORMANCE.md).
+
+### Characters, animation and cinematics
+
+[Model loading](GLTF_SCENE_ASSETS.md), [animation state](ANIMATION_STATE_MACHINE.md)
+and [character trials](CHARACTER_RENDERING_ROADMAP.md#milestones) cover
+different parts of the workflow. Publish and revise one rig, its clips,
+sockets, materials and detail levels. Check attachment fit, skinning,
+cloth and hair under motion. Give artists tools to inspect and correct
+the result. Add retargeting, constraints, morphs or compression as characters
+require them. Connect poses, cameras and timed events in a scrubbable sequence.
+
+### Playable systems and presentation
+
+Build on [movement](EXPLORATION_FIXTURE.md), [narrative steps](NARRATIVE_SEQUENCES.md),
+[cameras](BATTLE_CAMERA.md), [UI focus](UI_FOCUS_NAVIGATION.md),
+[text layout](UI_TEXT_LAYOUT.md), [audio](AUDIO_MIXER.md) and [VFX](VFX.md).
+A developer should be able to author an interaction with a readable prompt,
+a camera cue, sound and an effect, interrupt it, and return to play.
+Use that interaction to test controller and keyboard input, localization,
+accessibility, audio streaming, debugging and persistence. Expand physics,
+navigation and actor AI when a game needs a behavior it cannot express.
+
+### Local agents and media tools
+
+The [scene MCP bridge](../tools/scene_mcp/README.md) exposes inspection,
+guarded edits and capture. The [studio proposal](PRODUCT_DIRECTION.md#5-local-first-ai-development-architecture)
+extends this to C++ and Lua editing, builds, tests and media generation.
+Use the same typed editor commands for manual and assisted work. Show the
+diff, validation and capture before acceptance. Support rejection and undo.
+Start with a texture candidate, then explore mesh, motion and audio providers.
+Schedule local or optional LAN jobs with cancellation and viewport headroom.
+Keep providers replaceable and outside the game.
+
+### Platforms, delivery and maintenance
+
+[Windows D3D12 and Vulkan](RENDERER_POLICY.md) are the main native comparison
+paths. [Ubuntu CPU and software Vulkan checks](VERIFICATION.md#native-rendering-and-editor-changes)
+cover specific workflows. Verify hardware drivers, input, installation and
+recovery on Linux and Steam Deck before promising wider support. Maintain
+reproducible source pins, plugin compatibility, schema upgrades, diagnostics,
+dependency notices and clean-machine startup. A versioned SDK becomes
+valuable once separate consumers can demonstrate a reliable upgrade path.
 
 ## Character review
 
-Review the [rendered gust](CHARACTER_RENDERING_ROADMAP.md#rendered-gust-and-recovery)
-during the existing send-out at normal speed. Compare the silhouette at
-the detail switch (tick 1024), peak image difference (1041) and recovery
-(1091–1110). The numerical comparison still shows a small difference
-after the guide tips settle. Check the hair edges against the moving head
-and collar before changing damping or promoting the trial.
-The game owns asset selection, costume fit and the approved default model.
+The next decision in the existing [rendered gust trial](CHARACTER_RENDERING_ROADMAP.md#rendered-gust-and-recovery)
+is whether the moving silhouette needs correction. Review the detail
+switch at tick 1024, peak image difference at 1041 and recovery at
+1091–1110 at normal speed. Inspect the hair against the moving head and
+collar. Record either a visible defect with a reproducible view or acceptance
+for this shot. A numerical difference alone is insufficient reason to tune
+damping. Skeletal publication, performance in field and battle, costume fit
+and selection of the default model remain separate decisions.
+
+## Editor milestones
+
+These editor milestones describe capabilities. The
+[historical Cyberpunk audit](CYBERPUNK_ENGINE_READINESS.md#milestones)
+used the same numbers for a different plan.
+
+| Editor milestone | What remains |
+| --- | --- |
+| M0 viewer and M1 editing | Preserve inspection and reversible edits in every new workflow. |
+| M2 Forge and registry | Track dependencies, validation, thumbnails, origin, affected scenes, deterministic cooks and safe reload through revisions. |
+| M3 Vault | Mount a `.phv` archive and compare IDs, payload hashes and fixed editor and runtime captures with loose resources. Test damaged content. |
+| M4 local agent | Run a local model out of process. Submit a typed proposal for human review. Record model, inputs, tool calls, diff, validation and undo. |
+| M5 asset studio | Try a Blender or ComfyUI workflow. Retain workflow, model, prompt, seed when available, rights, input and output hashes, and acceptance history. |
+| M6 generic engine | Repeat the whole workflow in an independent project using the same editor and runtime formats. Include an upgrade. |
+
+## What the history tells us
+
+| Period | Evidence | Implication for the plan |
+| --- | --- | --- |
+| July–August | Route 1, reusable prefabs and [environment authoring](ENVIRONMENT_AUTHORING.md) grew alongside work on faithful model and material playback. See `ded3833` and `99ef678`. | Keep imported sources intact. Save the designer's changes separately so a source revision can preserve the scene. |
+| September | [Extraction from Autochess](EXTRACTION_STATUS.md), the [Cyberpunk exploration and encounter trials](CYBERPUNK_ENGINE_READINESS.md) and the [move back into the game](ENGINE_GAME_BOUNDARY_AUDIT.md) established the ownership split. See `5e42d01` and `6d2637d`. | Let games expose missing capabilities. Keep the reusable service and a public test in the engine. Keep the actual rules, art and adapters in the game. |
+| October–November | [Lighting, weather, temporal rendering and resource lifetime](agent-work/lighting-foundation/COMPLETE_TECHNIQUE.md) expanded substantially. Renderer enrollment changed in `98f80c1`. The [studio vision](PRODUCT_DIRECTION.md#1-product-vision) was recorded in `c22de8f`. | Budget the whole scene and the time it takes to iterate. Treat expensive rendering features as choices a project can make. |
+| December | Qt became the main editor. The [original Beacon Relay trial](PRODUCT_DIRECTION.md#windows-import-to-play-verification) ran an edited route in a relocated Windows build at `4900c98`. The next commit, `ad43701`, removed the sample. Shared static import and guarded reimport followed in `c8d7540` and `b63cfe9`. | A complete route has worked once with a sample-specific cooker. The open question is whether a maintained project can use the shared tools, replace content and release again. |
+
+## How to finish a change
+
+- **Start with a user action.** Name the project, what a person should be
+  able to do, what happens today and what would count as success. Pick one
+  outcome at a time. Reuse an existing tool before building a new subsystem.
+- **Prove the boundary.** Keep generic tests runnable without private
+  assets. Check the real adapter separately. For a visual change, compare
+  expected content at matching frames in each affected editor and runtime
+  view on the [enrolled APIs](VERIFICATION.md#native-rendering-and-editor-changes).
+- **Measure the cost.** Record the device, resolution, quality and revision.
+  Compare cold and warm startup, first Play, edit-to-preview time, cook
+  time, package size, memory, VRAM and frame times at p50, p95 and p99 as applicable.
+  Set budgets from representative runs before claiming an improvement.
+- **Leave a usable result.** Record the tested revisions, recovery path and
+  limits. Update the [guide or contract](README.md), keep dated measurements
+  with the evidence and move the next unresolved decision here. Publish
+  reproducible examples with original assets where possible so the public
+  project also demonstrates the engineering behind the result.

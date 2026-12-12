@@ -40,7 +40,12 @@ Start with the subsystem that owns the change.
 
 ## Future plans
 
-The [roadmap](ROADMAP.md) separates working capabilities from open work.
+The [engine roadmap](ROADMAP.md) groups the [work areas](ROADMAP.md#work-areas)
+and recommends an [order of work](ROADMAP.md#order-of-work). The
+[first task](ROADMAP.md#first-task) follows a prop from import through a
+source revision to a playable export. See the [editor milestones](ROADMAP.md#editor-milestones)
+to map the earlier M0–M6 plan to these goals.
+
 Use [product direction](PRODUCT_DIRECTION.md) for longer-term options,
 the [asset design](PHLOSION_ASSET_ARCHITECTURE.md#decision) for resource and packaging
 proposals, and the [character milestones](CHARACTER_RENDERING_ROADMAP.md#milestones)

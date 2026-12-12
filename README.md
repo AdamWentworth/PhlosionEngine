@@ -39,7 +39,8 @@
   <a href="docs/DEVELOPMENT.md">Build and Run</a> &middot;
   <a href="docs/ENGINE_BOUNDARIES.md">Engine Boundaries</a> &middot;
   <a href="docs/VERIFICATION.md">Verification</a> &middot;
-  <a href="docs/README.md">Documentation</a>
+  <a href="docs/README.md">Documentation</a> &middot;
+  <a href="docs/ROADMAP.md">Roadmap</a>
 </p>
 
 Phlosion Engine is a game-engine and systems portfolio project by
@@ -83,9 +84,12 @@ engine content. [Capture provenance](docs/SHOWCASE_MEDIA.md).*
   animation, skinning, attachments and ordinary preview. Source adapters are
   optional; see [model ownership and APIs](docs/MODELS.md).
 
-The engine API is still evolving. Windows is the documented build and CI target;
-other operating systems are not qualified by that workflow. An installed
-`find_package` SDK, a prebuilt game distribution and an API freeze are not provided.
+The engine API is still evolving. Windows is the primary desktop target.
+Ubuntu CI covers CPU contracts and selected workflows with software Vulkan.
+See [verification](docs/VERIFICATION.md#native-rendering-and-editor-changes)
+for the limits of that coverage. Consumers build from a source checkout.
+An installed `find_package` SDK, a prebuilt game distribution and an API
+freeze remain outside the current release.
 
 ## Architecture and Ownership
 
