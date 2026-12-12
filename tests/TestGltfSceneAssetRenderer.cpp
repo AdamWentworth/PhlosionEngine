@@ -1175,6 +1175,38 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                 b.batchDepth==0, label);
         };
         if (!expectDraws(1,"inside box culled")) return false;
+        // An opaque part crossing the viewport edge can retain both its previous
+        // transform and image ID without issuing the invisible draw.
+        for (bool retain : {false, true}) {
+            auto moving = culledOptions;
+            auto rigid = boxAsset;
+            rigid.materials[box.materialIndex].alphaMode = 0;
+            engine::render::WorldMotionHistory history;
+            engine::render::WorldMotionView view{1, 1, 1, 320, 180};
+            moving.motionHistory = &history;
+            moving.motionObject = 42;
+            moving.retainCulledMotion = retain;
+            std::vector<std::uint32_t> initial;
+            for (float x : {0.f, 3.f, 0.f}) {
+                setMatrix(moving.instanceTransform, glm::translate(glm::mat4(1), glm::vec3(x, 0, 0)));
+                RecordingBackend backend;
+                GltfSceneDrawStats result;
+                engine::render::WorldMotionCapture frame(history, view);
+                if (!check(drawGltfSceneAsset(backend, rigid, boxPose, moving, result, &error), error)) return false;
+                frame.commit();
+                const auto ids = history.imageIdentities(1, 42);
+                const bool hidden = x != 0.f;
+                if (!check(backend.submissions.size() == (hidden ? 0u : 1u) &&
+                           result.culledDraws == (hidden ? 1u : 0u) &&
+                           ids.size() == (hidden && !retain ? 0u : 1u),
+                           "Rigid culling changed the wrong draw or motion count")) return false;
+                if (view.frame == 1) initial = ids;
+                else if (!check((ids == initial) == retain && history.stats().valid == (retain ? 1u : 0u) &&
+                                history.stats().rigidChanged == (retain ? 1u : 0u),
+                                "Rigid culling lost the previous placement or reused an expired image ID")) return false;
+                ++view.frame;
+            }
+        }
         for (int axis=0;axis<3;++axis) for (float sign : {-1.f,1.f}) {
             glm::vec3 offset(0); offset[axis]=sign*2;
             setMatrix(culledOptions.instanceTransform,glm::translate(glm::mat4(1),offset));

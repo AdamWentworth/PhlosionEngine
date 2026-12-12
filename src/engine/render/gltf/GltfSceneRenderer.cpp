@@ -242,8 +242,11 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         const std::vector<glm::mat4>& palette = instance->palettes[index];
 
         const auto& modelMatrix=instance->models[primitive.nodeIndex];
-        if(selected.culled) {
-            ++collected.culledDraws;collected.culledTriangles+=primitive.indices.size()/3u;continue;
+        if (selected.culled) {
+            ++collected.culledDraws;
+            collected.culledTriangles += primitive.indices.size() / 3u;
+            if (!options.retainCulledMotion || !options.motionHistory || transparent || primitive.skinIndex >= 0)
+                continue;
         }
         const auto materialSlot=prepareMaterial(materialIndex);
         WorldTextureData texture=materialStates[materialSlot];
@@ -252,7 +255,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             texture.materialFlags = static_cast<float>(static_cast<std::uint32_t>(texture.materialFlags) |
                                                        backend::kWorldMirroredMaterialFacing);
         }
-        if (!options.prewarmOnly) {
+        if (!options.prewarmOnly && !selected.culled) {
             auto& view = preparedViews[materialIndex];
             if (!view) view = renderer.prepareWorldViewData(texture);
             texture.preparedView = view;
@@ -291,6 +294,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
                 texture.materialRect1U,texture.materialRect1V,texture.materialRect1W,texture.materialRect1H};
             motionSample=options.motionHistory->submit(motion);
         }
+        if (selected.culled) continue;
         WorldSurfaceMotionDraw motionDraw(renderer, motionSample.previous?options.motionHistory:nullptr,
             motionSample.previous?std::span<const WorldMotionSample>(&motionSample,1):std::span<const WorldMotionSample>{});
         if (options.prewarmOnly) {

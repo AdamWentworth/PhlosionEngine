@@ -61,6 +61,9 @@ struct GltfSceneDrawOptions {
     // Skinning and custom vertex materials bypass it; prewarm always uploads.
     std::optional<std::array<float, 16>> cullingViewProjection;
     bool cullSkinnedShadow=false;
+    // Keep rigid parts in the primary motion history when outside the frustum.
+    // They count against the view's motion budget but need no GPU submission.
+    bool retainCulledMotion = false;
     // World-space reference camera shared by passes that must agree on detail.
     // Empty selects the highest detail for skinned groups; prewarm admits all levels.
     std::optional<std::array<float, 3>> skinnedLodCamera;
