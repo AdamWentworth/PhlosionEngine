@@ -25,7 +25,10 @@ counts or material quality. All measured views still exceed 16.67 ms.
 Windows, ADAM-PC, GTX 1070, RelWithDebInfo, 1920 × 1080. We compared
 the prior [surface reuse build](../character-rendering/2026-12-12-frame-time.md)
 (engine `0a290d4`, game `abb7faa`) with the two changes above, in the
-same loose review content. The field used the game's hair contact replay
+same loose review content. This first comparison used `CyberpunkRuntime.exe`
+for the earlier build and `Isolate.exe` for the experimental build.
+The name affected Vulkan's slowest frames. Use the [matched executable
+names](#executable-name-control) below when assessing that tail. The field used the game's hair contact replay
 at noon, frames 61–330. The regular battle opening used sunset, frames
 961–1160 after fast-forward through the approach. Both used 12 m/s wind.
 The field rain case used overcast, heavy rain and full intensity.
@@ -50,8 +53,34 @@ No measured window lost frames or spans. No thermal slowdown was reported.
 
 GPU p95 improved in all 24 pairs. The smallest reduction in Vulkan
 rain was 0.12 ms. CPU frame time includes waits. The D3D12 opening
-showed variable composition cost and a worse CPU p95. Repeat with a
-CPU trace across the handoff before attributing that tail to a pass.
+had a worse CPU p95. Pooling the 800 frames on each side, the slowest
+5% averaged 39.25 → 42.77 ms of CPU frame time. The wait at the start
+of the frame rose from 4.39 to 7.80 ms. CPU time in the battle view
+changed from 33.51 to 33.60 ms. Investigate scheduling and GPU pacing
+before changing simulation or animation.
+
+## Executable name control
+
+Keep the basename `CyberpunkRuntime.exe` for both builds. Renaming a
+byte-identical copy of the earlier runtime to `Isolate.exe` reproduced
+a cluster of slow Vulkan frames around the turn at frame 109. Field
+culling on and off in the same diagnostic executable also reproduced
+it. We did not identify the driver or system mechanism.
+
+Two runs per row repeated the clear High Vulkan field window with
+matching DLLs, inputs and shader paths. Values are medians of each
+run's statistics in ms. The pinned build uses engine `bb8fd1f` and
+game `480c1ac`. These runs use nearest-rank percentiles.
+
+| Runtime | Basename | Median | p95 | p99 |
+| --- | --- | ---: | ---: | ---: |
+| Earlier copy | CyberpunkRuntime.exe | 39.98 | 41.79 | 42.47 |
+| Pinned copy | CyberpunkRuntime.exe | 38.17 | 40.02 | 40.55 |
+| Same pinned copy | Isolate.exe | 38.48 | 40.81 | 50.04 |
+
+Two direct launches from the pinned build directory also stayed below
+42 ms across the measured frames. The maximum for the earlier copy
+under the diagnostic name in a separate run was 54.24 ms.
 
 ## Which work disappeared
 
@@ -91,6 +120,15 @@ pixel samples by at least 8 levels on the 8-bit scale, with a peak of 16.
 A clear D3D12 field control comparison peaked at 16 as well. Adding the
 shadow policy after culling peaked at 6 across the eight views. These
 comparisons do not establish bitwise equality of the shadow maps.
+
+The recovered field reference has a separate exact-match check. Two of
+its 20 runtime/editor pairs initially differed on Vulkan. At 16:9 by the
+NPC, 98 RGB samples in 95 pixels differed by one level. At 21:9 before
+the approach, one sample differed by one. Five repeats with the same
+diagnostic binary at the first camera produced three different RGB
+results with identical gameplay and camera state. One result also
+recurred with both culling changes and the new shadow mode disabled.
+Track this variation separately from the authored station timings.
 
 `PhlosionEngineContracts` checks off-screen exit and re-entry with and
 without history retention, face winding, default behavior, special material
