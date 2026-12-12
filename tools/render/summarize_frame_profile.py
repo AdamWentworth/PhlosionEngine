@@ -17,7 +17,11 @@ def distribution(values):
                 p95=percentile(.95), p99=percentile(.99), maximum=max(ordered))
 
 
-def summarize(data, view=None, warmup=30, samples=200):
+def summarize(data, view=None, warmup=30, samples=200, *, require_view=None):
+    if view and require_view:
+        raise ValueError("Choose a filtered view or a fixed frame window")
+    if warmup < 0 or samples < 1:
+        raise ValueError("Expected a nonnegative warmup and positive sample count")
     if data.get("schema") != "phlosion-render-phases-v1":
         raise ValueError("Unsupported profile schema")
     if data["invalid_frames"] or data["dropped_frames"]:
@@ -25,9 +29,23 @@ def summarize(data, view=None, warmup=30, samples=200):
     frames = sorted(data["frames"], key=lambda frame: frame["frame"])
     if len({frame["frame"] for frame in frames}) != len(frames):
         raise ValueError("Duplicate frame identities")
-    if view:
-        frames = [frame for frame in frames if any(span["name"] == view for span in frame["spans"])]
-    frames = frames[warmup:warmup + samples]
+
+    def has_view(frame, name):
+        return any(span["name"] == name for span in frame["spans"])
+
+    if require_view:
+        # Filtered warmup counts only active views. Replay comparisons instead
+        # need the same one-based serials, even across fast-forward and cuts.
+        frames = [frame for frame in frames if warmup < frame["frame"] <= warmup + samples]
+        if len(frames) != samples:
+            raise ValueError(f"Incomplete frame window {warmup + 1} to {warmup + samples}")
+        for serial, frame in enumerate(frames, start=warmup + 1):
+            if frame["frame"] != serial or not has_view(frame, require_view):
+                raise ValueError(f"Expected {require_view} at frame {serial}")
+    else:
+        if view:
+            frames = [frame for frame in frames if has_view(frame, view)]
+        frames = frames[warmup:warmup + samples]
     if not frames:
         raise ValueError("No samples remain after view selection and warmup")
     buckets = []
@@ -52,7 +70,7 @@ def summarize(data, view=None, warmup=30, samples=200):
         phases[key] = dict(active_frames=sum(key in bucket for bucket in buckets),
                            gpu_ms=distribution([bucket.get(key, [0., 0.])[0] for bucket in buckets]),
                            cpu_ms=distribution([bucket.get(key, [0., 0.])[1] for bucket in buckets]))
-    return dict(api=data["api"], view=view, samples=len(frames), first_frame=frames[0]["frame"],
+    return dict(api=data["api"], view=view or require_view, samples=len(frames), first_frame=frames[0]["frame"],
                 last_frame=frames[-1]["frame"], inclusive=True,
                 gpu_ms=distribution([frame["gpu_ms"] for frame in frames]),
                 cpu_frame_ms=distribution([frame["cpu_frame_ms"] for frame in frames]),
@@ -63,7 +81,11 @@ def summarize(data, view=None, warmup=30, samples=200):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
-    parser.add_argument("--view", choices=("field-view", "battle-view"))
+    views = parser.add_mutually_exclusive_group()
+    views.add_argument("--view", choices=("field-view", "battle-view"),
+                       help="Filter to this view before counting warmup frames and samples")
+    views.add_argument("--require-view", choices=("field-view", "battle-view"),
+                       help="Require this view on every frame from warmup+1 through warmup+samples")
     parser.add_argument("--warmup", type=int, default=30)
     parser.add_argument("--samples", type=int, default=200)
     parser.add_argument("--output", type=Path, required=True)
@@ -72,7 +94,7 @@ def main():
     if args.warmup < 0 or args.samples < 1:
         parser.error("warmup must be nonnegative and samples positive")
     report = summarize(json.loads(args.capture.read_text(encoding="utf-8-sig")),
-                       args.view, args.warmup, args.samples)
+                       args.view, args.warmup, args.samples, require_view=args.require_view)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if args.csv:
         with args.csv.open("w", newline="", encoding="utf-8") as stream:
