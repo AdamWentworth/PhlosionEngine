@@ -15,7 +15,7 @@ struct Settings {
     WorldTemporalMaterial category=WorldTemporalMaterial::Geometry;
     bool sky=false,motionValid=true,reset=false;
     float yaw=0,translation=0,jitter=0,transparent=0;
-    int pattern=0,boundary=0;
+    int pattern=0,boundary=0,cutoutWidth=0;
     float foregroundMotion=0;
 };
 }
@@ -63,7 +63,13 @@ int main(int argc,char** argv)try {
         WorldMotionSample sample{&pose,0x11223344u,settings.motionValid};
         renderer->beginFrame(0,0,0,0);renderer->beginWorldSceneColorPass(W,H);
         check(surface.beginWorldSurfaceBuffer(worldMotionIdentity.data(),W,H),"surface begin");
-        if(!settings.sky) {
+        if(settings.cutoutWidth>0) {
+            material.alphaMode=1;
+            check(surface.setWorldSurfaceMotion(worldMotionIdentity,{&sample,1}),"cutout motion bind");
+            renderer->drawWorldIndexedMeshTextured(vertices.data()+W/2*4,settings.cutoutWidth*4,
+                indices.data(),settings.cutoutWidth*6,&material,worldMotionIdentity.data(),W,H);
+            material.alphaMode=0;
+        } else if(!settings.sky) {
             if(settings.boundary>0)for(int x=0;x<W;++x) {
                 pose.temporalMaterial=x<settings.boundary?WorldTemporalMaterial::Character:WorldTemporalMaterial::Geometry;
                 pose.model[12]=x<settings.boundary?settings.foregroundMotion:0;
@@ -149,6 +155,28 @@ int main(int argc,char** argv)try {
     s.reset=true;s.pattern=1;
     auto cut=frame(id,4,s);check(mask(cut)[2]>.999f && color(cut)<.001f,"camera cut retained sky history");
     surface.releaseWorldTemporalView(id++);
+    // A black, one-pixel character cutout between two white sky samples.
+    // Only a new, motion-valid sample in previously open sky is attenuated.
+    const auto cutout=[&](Settings before,Settings current) {
+        frame(id,1,before);
+        auto image=frame(id,2,current);
+        surface.releaseWorldTemporalView(id++);
+        std::cout<<"cutout width "<<current.cutoutWidth<<" color "<<color(image)<<" mask "<<mask(image)[2]<<'\n';
+        return color(image);
+    };
+    Settings empty;empty.sky=true;
+    Settings strand;strand.category=WorldTemporalMaterial::Character;strand.cutoutWidth=1;strand.pattern=1;
+    constexpr float edge=2*.055f;
+    check(std::abs(cutout(empty,strand)-(.5f+.5f*edge))<.004f,"isolated character cutout flashed against sky");
+    check(std::abs(cutout(strand,strand)-edge)<.004f,"persistent strand lost contrast");
+    auto wide=strand;wide.cutoutWidth=2;
+    check(std::abs(cutout(empty,wide)-.055f)<.004f,"solid character edge lost contrast");
+    auto resetStrand=strand;resetStrand.reset=true;
+    check(std::abs(cutout(empty,resetStrand)-edge)<.004f,"reset used stale sky support");
+    auto invalidStrand=strand;invalidStrand.motionValid=false;
+    check(std::abs(cutout(empty,invalidStrand)-edge)<.004f,"invalid motion used sky support");
+    auto geometry=strand;geometry.category=WorldTemporalMaterial::Geometry;
+    check(cutout(empty,geometry)<.004f,"ordinary geometry used character cutout filtering");
     s={};s.sky=true;frame(id,1,s);s.sky=false;s.motionValid=false;
     auto appearing=frame(id,2,s);check(mask(appearing)[2]>.999f,"geometry appearance borrowed sky history");
     surface.releaseWorldTemporalView(id++);

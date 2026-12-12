@@ -187,11 +187,12 @@ supports keeping the current detail switch and damping. The game corrected
 contact at the left temple, collar and shoulder. Repeat those checks when
 the mesh, hair or costume changes.
 
-Next, isolate the thin strand at the upper left of the crown during
-recovery. Compare the coverage mask with the final color on D3D12 and
-Vulkan at the same resolution, pose and camera. Check whether it flickers
-in normal playback before considering a renderer change. Skeletal reimport,
-field and battle costs and fit across the remaining clips are still open.
+The [crown review](CHARACTER_RENDERING_ROADMAP.md#crown-strand-during-recovery)
+found a one-frame dark flash on D3D12. The shared temporal filter reduced
+its peak by 62% in this shot. Check another moving silhouette against a
+bright sky and a detailed background before extending the filter. Measure
+the field and battle frame costs, including the temporal pass. Skeletal
+reimport and costume fit across the remaining clips are still open.
 
 ## Editor milestones
 

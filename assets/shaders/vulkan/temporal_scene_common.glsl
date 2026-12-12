@@ -35,6 +35,17 @@ bool isCharacterCutout(ivec2 pixel) {
     return surfaceClass>=.5&&surfaceClass<=.84;
 }
 
+// The previous half-resolution metadata keeps the nearest surface. Require
+// sky throughout the footprint so a moving or continuous strand stays solid.
+bool wasOpenSky(vec2 uv) {
+    vec2 size=max(floor(p0.xy*.5),vec2(1.,1.));
+    ivec2 center=ivec2(floor(uv*size));
+    if(center.x<1||center.y<1||center.x+1>=int(size.x)||center.y+1>=int(size.y))return false;
+    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
+        if(CLASS9(center+ivec2(x,y))!=4u)return false;
+    return true;
+}
+
 void temporalScene(ivec2 pixel) {
     if(pixel.x>=int(p0.x)||pixel.y>=int(p0.y))return;
     int stage=int(p1.w);
@@ -117,7 +128,8 @@ void temporalScene(ivec2 pixel) {
         // boundaries only. Filter both sides to preserve thin lock coverage.
         bool centerCutout=isCharacterCutout(pixel);
         float centerDepth=LOAD2(pixel).x;
-        vec3 cutoutDelta=vec3(0,0,0);
+        vec3 cutoutDelta=vec3(0,0,0),skySum=vec3(0,0,0);
+        int skyX=0,skyY=0;
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x) {
             ivec2 q=boundCoord(pixel+ivec2(x,y),p0.xy);
             vec3 color=LOAD0(q).rgb;
@@ -126,6 +138,10 @@ void temporalScene(ivec2 pixel) {
                 float otherDepth=LOAD2(q).x;
                 bool hairInFront=centerCutout?centerDepth<=otherDepth+1e-6:otherDepth<=centerDepth+1e-6;
                 if(hairInFront)cutoutDelta+=color-now.rgb;
+                if(centerCutout && temporalSky(q)) {
+                    skySum+=color;
+                    if(x!=0)++skyX;else ++skyY;
+                }
             }
             boxMin=min(boxMin,c);boxMax=max(boxMax,c);
             if(x==0||y==0){crossMin=min(crossMin,c);crossMax=max(crossMax,c);}
@@ -133,7 +149,12 @@ void temporalScene(ivec2 pixel) {
         vec3 low=.5*(crossMin+boxMin),high=.5*(crossMax+boxMax);
         vec4 old=historyCubic(previousUV);
         vec3 history=clamp(toTemporalColor(max(old.rgb*p1.z,vec3(0,0,0))),low,high);
-        vec3 current=toTemporalColor(max(now.rgb+cutoutDelta*.055,vec3(0,0,0)));
+        vec3 filtered=now.rgb+cutoutDelta*.055;
+        // A lone cutout sample can blink against sky as the camera jitters.
+        // Use the surface's own motion and only current-frame radiance.
+        if((skyX==2||skyY==2)&&p1.x>.5&&rawMotion.w>.5&&now.a==0.)
+            if(wasOpenSky(uv+rawMotion.xy))filtered=mix(filtered,skySum/float(skyX+skyY),.5);
+        vec3 current=toTemporalColor(max(filtered,vec3(0,0,0)));
         float edges=max(high.x-low.x,0.);
         float distanceToEdge=max(min(abs(history.x-high.x),abs(history.x-low.x)),0.);
         float motionPixels=min(.5,length(motion.xy*p0.xy));

@@ -537,13 +537,41 @@ internal gaps from lighting changes.
   the [game's fit results](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#hair-contact-in-motion)
   for the coverage and field tests.
 
-One thin patch on the upper left of the crown still needs inspection.
-On D3D12, a strand on draw 42 covered 11 samples at x = 817, y = 68–79
-on tick 1110 after missing those samples on 1107–1109. This occurred with
-both profiles and at forced close detail. The revised steady run covered
-nine samples there and the Vulkan gust covered none. Compare coverage and
-reconstructed color across consecutive frames before changing cutout
-sampling. The cause remains open.
+### Crown strand during recovery
+
+At 1080p on ADAM-PC a thin strand flickered against the sky. On D3D12 it
+appeared at x = 817, y = 68–79 on 21 of 67 ticks (1084–1150), including
+11 of the 12 pixels on tick 1110. Both adjacent frames showed sky. This
+survived the final display pass. Vulkan and the D3D12 capture at twice
+the resolution showed sky at the same location on tick 1110. Passing
+unwrapped UVs to the D3D12 sampler left the captured mask unchanged.
+
+The shared temporal resolve now checks a one-pixel-wide character cutout
+with sky on opposite sides. It follows that pixel's motion back to the
+previous half-resolution surface IDs. If the entire 3 × 3 neighborhood
+was sky, it averages the filtered pixel with the current neighboring sky
+color. The test requires valid history and motion and skips reactive
+pixels. A previous surface in the neighborhood preserves the ordinary
+edge filter. No old sky color is carried forward. The before and after
+runs had identical motion vectors, surface IDs and hair simulation.
+
+| Measurement | D3D12 before → after | Vulkan before → after |
+| --- | ---: | ---: |
+| Largest change in the strip's mean RGB between frames | 43.61 → 16.72 | 0.19 → 0.19 |
+| Mean absolute RGB error at edges in the crown crop | 35.46 → 35.39 | 40.59 → 40.56 |
+
+Values are on a 0–255 scale. The first row covers all 67 frames. For the
+second, each API used its own 3840 × 2160 reference over ticks 1084–1134,
+averaged over 2 × 2 pixels. The 440 × 246 crop starts at (680, 0).
+The edge sample includes both sides of a character-to-background change
+along either axis. The improvement is concentrated at isolated pixels.
+The strand still varies, and the reason for the original difference in
+raster coverage between APIs remains open.
+
+[Native policy tests](../tests/TestWorldTemporalPolicyNative.cpp) cover
+an isolated cutout, a persistent strand, a wider edge, a reset, missing
+motion and ordinary geometry. Check other backgrounds, shots and frame
+costs before expanding this treatment.
 
 ## Pass 1 capture protocol
 
