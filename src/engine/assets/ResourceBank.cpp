@@ -171,7 +171,12 @@ struct ResourceBankCore {
             trim(false,bytes);
             const auto used=counters.residentBytes+counters.retiredBytes;
             if(bytes>options.maxResidentBytes-std::min(used,options.maxResidentBytes)){
-                try{throw std::runtime_error("Resource resident byte budget exceeded: "+e->key);}
+                try {
+                    throw std::runtime_error("Resource resident byte budget exceeded (requested " +
+                        std::to_string(bytes) + " bytes, " + std::to_string(used) +
+                        " bytes in use, " + std::to_string(options.maxResidentBytes) +
+                        " byte limit): " + e->key);
+                }
                 catch(...){e->failure=std::current_exception();}
                 e->state=ResourceState::Failed;++counters.failures;erase(e);
             }else{

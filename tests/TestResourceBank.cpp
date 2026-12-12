@@ -40,7 +40,11 @@ void identity(){
 void pressure(){
     ResourceBank b({1,8,32,std::chrono::milliseconds(30000)});
     auto a=b.acquire<int>("a",loader(1)),c=b.acquire<int>("c",loader(2));
-    rejects([&]{b.acquire<int>("full",loader(3));});
+    std::string message;
+    try { b.acquire<int>("full", loader(3)); }
+    catch (const std::exception& error) { message = error.what(); }
+    check(message.find("requested 16 bytes, 32 bytes in use, 32 byte limit") != std::string::npos,
+          "Resource budget rejection did not identify the request and available budget");
     check(*a==1&&*c==2&&b.stats().residentBytes==32,"Pressure harmed consumers");
     a.reset();auto d=b.acquire<int>("d",loader(4));
     check(*d==4&&b.stats().residentBytes==32&&b.stats().evictions==1,"LRU admission failed");
