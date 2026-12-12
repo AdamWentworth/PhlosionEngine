@@ -1,5 +1,5 @@
 #pragma once
-#include "GltfSceneAsset.h"
+#include "GltfSceneRenderer.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -19,9 +19,43 @@ class GltfSkinnedLodState {
 public:
     std::span<const std::uint8_t> update(const GltfSceneAsset& asset, const GltfScenePose& pose,
         const glm::mat4& placement, std::array<float, 3> camera, float hysteresis = .08f) {
+        return resolve(asset, pose, placement, camera, hysteresis, nullptr);
+    }
+
+    std::span<const std::uint8_t> updateForView(const GltfSceneAsset& asset, const GltfScenePose& pose,
+        const glm::mat4& placement, const GltfSceneDrawOptions& view, float hysteresis = .08f) {
+        return resolve(asset, pose, placement, view.cameraPosition, hysteresis, &view);
+    }
+
+    void reset() { levels_.clear(); generation_ = 0; }
+
+private:
+    // Dot with a world point to get the model units per vertical pixel at
+    // the anchor. Remove the projection shift (including temporal jitter).
+    static glm::vec4 unitsPerPixel(const GltfSceneDrawOptions& view, const glm::mat4& placement) {
+        const auto& m = view.viewProjectionMatrix;
+        const glm::vec4 depth(m[3], m[7], m[11], m[15]);
+        const glm::vec3 forward(depth);
+        glm::vec3 vertical(m[1], m[5], m[9]);
+        const float squared = glm::dot(forward, forward);
+        if (squared > 0.f) vertical -= forward * (glm::dot(vertical, forward) / squared);
+        const float scale = std::max({glm::length(glm::vec3(placement[0])),
+            glm::length(glm::vec3(placement[1])), glm::length(glm::vec3(placement[2]))});
+        const float pixels = .5f * static_cast<float>(view.surfaceHeight) * glm::length(vertical) * scale;
+        if (!(pixels > 0.f) || !std::isfinite(pixels) || !std::isfinite(squared) ||
+            !std::isfinite(depth.w) || (squared == 0.f && depth.w <= 0.f))
+            throw std::invalid_argument("glTF skinned LOD projection");
+        return depth / pixels;
+    }
+
+    std::span<const std::uint8_t> resolve(const GltfSceneAsset& asset, const GltfScenePose& pose,
+        const glm::mat4& placement, std::array<float, 3> camera, float hysteresis, const GltfSceneDrawOptions* view) {
         if (!gltfScenePoseMatchesAsset(asset, pose)) throw std::invalid_argument("glTF LOD pose generation");
         if (!std::isfinite(hysteresis) || hysteresis < 0.f || hysteresis > .5f)
             throw std::invalid_argument("glTF skinned LOD hysteresis");
+        glm::vec4 projection(0.f);
+        if (view && std::ranges::any_of(asset.lodGroups, [](const auto& group) { return group.referenceFocalPixels > 0.f; }))
+            projection = unitsPerPixel(*view, placement);
         const bool carry = generation_ == asset.generation && levels_.size() == asset.lodGroups.size();
         if (!carry) levels_.assign(asset.lodGroups.size(), kAutomaticSkinnedLod);
         generation_ = asset.generation;
@@ -30,7 +64,11 @@ public:
             const auto& group = asset.lodGroups[i];
             if (group.skinnedPrimitives.empty() || group.distanceAnchor < 0) continue;
             const auto point = glm::vec3(placement * pose.global.at(group.distanceAnchor)[3]);
-            const auto distance = glm::distance(eye, point);
+            // An anchor on or behind the eye plane has no projected size.
+            // Keep distance selection for those draws, including shadow casters.
+            const float projected = view && group.referenceFocalPixels > 0.f
+                ? glm::dot(projection, glm::vec4(point, 1.f)) * group.referenceFocalPixels : 0.f;
+            const float distance = projected > 0.f ? projected : glm::distance(eye, point);
             if (!std::isfinite(distance)) {
                 levels_[i] = kAutomaticSkinnedLod;
                 continue;
@@ -46,9 +84,6 @@ public:
         return levels_;
     }
 
-    void reset() { levels_.clear(); generation_ = 0; }
-
-private:
     std::vector<std::uint8_t> levels_;
     std::uint64_t generation_ = 0;
 };

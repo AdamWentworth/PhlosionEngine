@@ -288,6 +288,7 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
             engine::render::WorldMotionHistory history;
             engine::render::WorldMotionView motionView{1, 1, 1, 640, 360};
             GltfSceneDrawOptions capture = draw;
+            std::array<GltfSkinnedLodState, 2> owners;
             capture.motionHistory = &history;
             RecordingBackend recorder;
             std::vector<std::uint32_t> previous;
@@ -299,10 +300,21 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                 if (!check(sampleGltfScenePose(specimen, float(motionView.frame) * 0.12f, 0, sampled, &error), error))
                     return false;
                 const auto posed = glm::vec3(sampled.global[AuthoredRig::kElbowNode][3]) + glm::vec3(10, 0, 0);
-                capture.skinnedLodCamera = std::array{posed.x, posed.y, posed.z + distance};
+                const auto selectView = [&](int owner, float depth) {
+                    const auto eye = posed + glm::vec3(0, 0, depth);
+                    capture.cameraPosition = {eye.x, eye.y, eye.z};
+                    capture.skinnedLodCamera = capture.cameraPosition;
+                    if (specimen->lodGroups[0].referenceFocalPixels == 0.f) return;
+                    const auto vp = glm::perspective(2.f * std::atan(.36f), 640.f / 360.f, .1f, 100.f) *
+                        glm::translate(glm::mat4(1.f), -eye);
+                    std::copy_n(glm::value_ptr(vp), 16, capture.viewProjectionMatrix.begin());
+                    capture.skinnedLodLevels = owners[owner].updateForView(*specimen, sampled,
+                        glm::make_mat4(capture.instanceTransform.data()), capture);
+                };
+                selectView(0, distance);
                 capture.motionObject = 44;
                 if (!check(drawGltfSceneAsset(recorder, *specimen, sampled, capture, stats, &error), error)) return false;
-                capture.skinnedLodCamera = std::array{posed.x, posed.y, posed.z + 1.25f};
+                selectView(1, 1.25f);
                 capture.motionObject = 45;
                 if (!check(drawGltfSceneAsset(recorder, *specimen, sampled, capture, stats, &error), error)) return false;
                 frame.commit();
@@ -406,6 +418,58 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
         if (!check(drawGltfSceneAsset(warm,*imported,animated,draw,stats,&error) &&
                    warm.preparedGeometry == 3 && warm.submissions.empty(), "Skinned LOD prewarm missed a level."))
             return false;
+        draw.prewarmOnly = false;
+        auto calibrated = continuousLoad;
+        calibrated.lodGroups[0].referenceFocalPixels = 500.f;
+        std::shared_ptr<const GltfSceneAsset> projected;
+        GltfScenePose projectedPose;
+        if (!check(loadGltfSceneAsset(path.string(), projected, &error, calibrated) &&
+                   sampleGltfScenePose(projected, AuthoredRig::kAnimatedTimeSec, 0, projectedPose, &error) &&
+                   projected->lodGroups[0].referenceFocalPixels == 500.f, "Projected LOD import. " + error) ||
+            !verifyMotion(projected, true)) return false;
+        GltfSkinnedLodState viewLod;
+        GltfSceneDrawOptions view = draw;
+        const auto levelAt = [&](float depth, int height, float fov = 90.f, float lateral = 0.f,
+                                 float scale = 1.f, float offset = 0.f) {
+            const auto model = glm::scale(world, glm::vec3(scale));
+            const auto target = glm::vec3(model * projectedPose.global[AuthoredRig::kElbowNode][3]);
+            const auto eye = target + glm::vec3(lateral, 0, depth);
+            view.cameraPosition = {eye.x, eye.y, eye.z};
+            const auto projection = fov > 0.f ? glm::perspective(glm::radians(fov), 1.f, .1f, 100.f)
+                                                : glm::ortho(-3.f, 3.f, -3.f, 3.f, .1f, 100.f);
+            auto vp = projection * glm::translate(glm::mat4(1.f), -eye);
+            vp[2][1] += offset;
+            std::copy_n(glm::value_ptr(vp), 16, view.viewProjectionMatrix.begin());
+            view.surfaceHeight = height;
+            return viewLod.updateForView(*projected, projectedPose, model, view)[0];
+        };
+        if (!check(levelAt(3.f, 1000) == 1 && levelAt(3.f, 2000) == 0 && levelAt(3.f, 1000) == 1 &&
+                   levelAt(3.f, 1000, 45.f) == 0 && levelAt(3.f, 1000, 90.f, 0.f, 2.f) == 0 &&
+                   levelAt(1.8f, 1000, 90.f, 1.5f) == 0 && levelAt(2.1f, 1000) == 0 &&
+                   levelAt(2.18f, 1000, 90.f, 0.f, 1.f, .4f) == 1 && levelAt(1.9f, 1000) == 1 &&
+                   levelAt(1.8f, 1000) == 0, "Projected detail lost zoom, scale, depth, jitter or hysteresis."))
+            return false;
+        if (!check(levelAt(-3.f, 2000, 45.f) == 1 && levelAt(0.f, 2000, 45.f, 3.f) == 1 &&
+                   levelAt(-1.f, 1000) == 0, "Anchors behind the camera lost distance selection."))
+            return false;
+        if (!check(levelAt(1.f, 1000, 0.f) == 1 && levelAt(90.f, 1000, 0.f) == 1 &&
+                   levelAt(90.f, 2000, 0.f) == 0 &&
+                   viewLod.updateForView(*imported, animated, world, view)[0] == 1,
+                   "Ortho zoom or legacy distance selection changed.")) return false;
+        try {
+            (void)levelAt(3.f, 0);
+            return check(false, "Invalid projected viewport accepted.");
+        } catch (const std::invalid_argument&) {}
+        for (float focal : {-1.f, std::numeric_limits<float>::infinity()}) {
+            calibrated.lodGroups[0].referenceFocalPixels = focal;
+            if (!check(!loadGltfSceneAsset(path.string(), projected, &error, calibrated),
+                       "Invalid projected focal length accepted.")) return false;
+        }
+        calibrated.lodGroups[0].referenceFocalPixels = 500.f;
+        calibrated.lodGroups[0].distanceAnchor.clear();
+        if (!check(!loadGltfSceneAsset(path.string(), projected, &error, calibrated),
+                   "Projected LOD accepted a missing anchor.")) return false;
+
         const auto original = imported;
         load.lodGroups[0].distanceAnchor = "Missing";
         if (!check(!loadGltfSceneAsset(path.string(),imported,&error,load) && imported==original,

@@ -2577,6 +2577,12 @@ bool loadSceneImpl(const engine::IAssetStore* store, const std::string& path,
             if (group.skinnedPrimitives.empty() || group.distanceAnchor < 0)
                 return fail("glTF skinned LOD needs a unique distance anchor: " + source.distanceAnchor);
         }
+        if (source.referenceFocalPixels != 0.f) {
+            if (group.distanceAnchor < 0 || !std::isfinite(source.referenceFocalPixels) ||
+                source.referenceFocalPixels < 0.f)
+                return fail("Projected glTF LOD needs an animated anchor and a positive reference focal length");
+            group.referenceFocalPixels = source.referenceFocalPixels;
+        }
         if (source.preserveMotionHistory) {
             const auto& label = source.nodes.front();
             if (group.nodes.size() < 2 || group.skinnedPrimitives.size() != group.nodes.size())
@@ -2647,7 +2653,7 @@ engine::assets::ResourceRequest requestGltfSceneAsset(engine::assets::ResourceBa
             {"vertices",options.maxVertices},{"indices",options.maxIndices},{"textures",options.maxTextureBytes},
             {"texture_dimension",options.maxTextureDimension}};
         for(const auto& lod:options.lodGroups)
-            variant["lod"].push_back({lod.nodes,lod.distances,lod.distanceAnchor,lod.preserveMotionHistory});
+            variant["lod"].push_back({lod.nodes,lod.distances,lod.distanceAnchor,lod.preserveMotionHistory,lod.referenceFocalPixels});
         if(options.layeredMaterials){
             // The shared immutable set stays alive in the resulting scene;
             // pointer identity cannot be recycled while this cache entry lives.

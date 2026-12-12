@@ -49,6 +49,8 @@ struct GltfSceneLodSource {
     std::string distanceAnchor;
     // The author identifies these levels as approximations of the same surface.
     bool preserveMotionHistory = false;
+    // Nonzero calibrates anchored distances to the focal length of a reference view.
+    float referenceFocalPixels = 0.f;
 };
 struct GltfSceneLodGroup {
     std::vector<int> nodes;
@@ -58,6 +60,7 @@ struct GltfSceneLodGroup {
     std::vector<std::size_t> skinnedPrimitives;
     int distanceAnchor = -1;
     bool preserveMotionHistory = false;
+    float referenceFocalPixels = 0.f;
 };
 struct GltfSceneLoadOptions {
     std::shared_ptr<const WorldLayerMaterialPackage> layeredMaterials;
