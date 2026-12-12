@@ -104,14 +104,21 @@ int main(int argc,char** argv)try {
         std::shared_ptr<const WorldLayerMaterialPackage> original;
         std::string error;
         if (!loadWorldLayerMaterialPackage(argv[1],original,&error)) throw std::runtime_error(error);
-        const auto index=original->bindings.at("Ground | ochre hardpan sand and gravel")-1;
+        const auto& materials=original->materials->materials;
+        std::size_t index=materials.size();
+        for (std::size_t i=0;i<materials.size();++i) {
+            if (!materials[i].terrain) continue;
+            require(index==materials.size(),"Expected a single reference terrain material");
+            index=i;
+        }
+        require(index<materials.size(),"Missing reference terrain material");
         const auto palette=readLandscapePalette(argv[2]);
-        require(palette.paint.layers.size()==8,"Approved Outskirt palette has eight layers");
+        require(palette.paint.layers.size()==8,"Reference terrain palette has eight layers");
         std::vector<LandscapeSurfaceSource> sources;
         for (std::size_t i=0;i<palette.paint.layers.size();++i) sources.push_back({original->materials,index,i});
         const auto expected=assembleLandscapeSurfaces(sources);
         const auto bytes=compareSurfaces(expected,*palette.surfaces);
-        std::cout<<"PASS approved Outskirt palette: 8 matching layers, "<<expected.textures.size()
+        std::cout<<"PASS reference terrain palette: 8 matching layers, "<<expected.textures.size()
             <<" matching textures, "<<bytes<<" matching mip bytes\n";
         return 0;
     }

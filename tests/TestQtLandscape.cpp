@@ -145,14 +145,14 @@ int main(int argc, char** argv) try {
     surface->activated(surface->findData(QStringLiteral("pebbles")));
     CHECK(last.operation==EditorLandscapePaintOperation::ProjectMaterial&&last.layer==2&&assigned=="pebbles");
 
-    const std::array recipes{engine::scene::LandscapeMaterialChoice{"outskirt-terrain","Outskirt Terrain"}};
+    const std::array recipes{engine::scene::LandscapeMaterialChoice{"sample-terrain","Sample Terrain"}};
     std::array<EditorLandscapeTarget,8> stack{};
     for(auto& target:stack) target={"target","Base","sand"};
     stack[7]={"asphalt-patches","Asphalt Patches","soil",engine::scene::LandscapeBlend::Height,true};
-    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="outskirt-terrain"});
-    CHECK(choice->currentText()==QStringLiteral("Outskirt Terrain")&&paint->count()==8);
+    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="sample-terrain"});
+    CHECK(choice->currentText()==QStringLiteral("Sample Terrain")&&paint->count()==8);
     choice->activated(choice->currentIndex());
-    CHECK(last.operation==EditorLandscapePaintOperation::AssignRecipe&&assigned=="outskirt-terrain");
+    CHECK(last.operation==EditorLandscapePaintOperation::AssignRecipe&&assigned=="sample-terrain");
     paint->setCurrentIndex(7);
     CHECK(paint->currentText()==QStringLiteral("Asphalt Patches"));
     CHECK(panel.brush()->tool==engine::scene::landscapeTargetTool(engine::scene::LandscapeTool::ProjectPaint,7));
@@ -172,7 +172,7 @@ int main(int argc, char** argv) try {
     const std::array<EditorLandscapeTarget,1> unassigned{{{"base","Base",""}}};
     panel.refreshPaint(material,{}, {.targets=unassigned},true);
     CHECK(paint->count()==1&&!panel.brush()&&!exportPalette->isEnabled());
-    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="outskirt-terrain"},true);
+    panel.refreshPaint(material,{}, {.catalog=library,.recipes=recipes,.targets=stack,.recipe="sample-terrain"},true);
     CHECK(exportPalette->isVisible()&&exportPalette->isEnabled());
 
     QTemporaryDir tmp;

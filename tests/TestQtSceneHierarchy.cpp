@@ -129,8 +129,8 @@ bool groupingAndFilter() {
 bool actorIconsAndTypeFilter() {
     SceneRuntime runtime;
     runtime.objects = {
-        {.stableId = "start", .displayName = "Wes", .typeName = "Player Start", .categoryPath = "Gameplay/Starts"},
-        {.stableId = "character", .displayName = "Willie", .typeName = "Skeletal Mesh"},
+        {.stableId = "start", .displayName = "Scout", .typeName = "Player Start", .categoryPath = "Gameplay/Starts"},
+        {.stableId = "character", .displayName = "Guide", .typeName = "Skeletal Mesh"},
         {.stableId = "mesh", .displayName = "Stand", .typeName = "Static Mesh"},
         {.stableId = "sun", .displayName = "Sun", .typeName = "Directional Light"},
         {.stableId = "point", .displayName = "Bulb", .typeName = "Point Light"},
@@ -147,13 +147,13 @@ bool actorIconsAndTypeFilter() {
         {.stableId = "door", .displayName = "Entrance", .typeName = "Hinged Door"},
         {.stableId = "plant", .displayName = "Scrub", .typeName = "Vegetation"},
         {.stableId = "unknown", .displayName = "Custom", .typeName = "Game Script"},
-        {.stableId = "wes", .displayName = "Wes", .typeName = "Character", .targetKind = "player-character"},
-        {.stableId = "willie", .displayName = "Willie", .typeName = "Character"},
-        {.stableId = "willie-start", .displayName = "Willie Start", .typeName = "Character Start"},
+        {.stableId = "scout", .displayName = "Scout", .typeName = "Character", .targetKind = "player-character"},
+        {.stableId = "guide", .displayName = "Guide", .typeName = "Character"},
+        {.stableId = "guide-start", .displayName = "Guide Start", .typeName = "Character Start"},
         {.stableId = "approach", .displayName = "Field approach", .typeName = "Overworld spawns"},
         {.stableId = "battlefield", .displayName = "Battle arena", .typeName = "Battle area"},
         {.stableId = "anchor", .displayName = "Player Trainer", .typeName = "Battle Marker"},
-        {.stableId = "cast", .displayName = "Umbreon", .typeName = "Battle Character"},
+        {.stableId = "cast", .displayName = "Companion", .typeName = "Battle Character"},
         {.stableId = "manager", .displayName = "Battle Manager", .typeName = "Battle Controller"},
         {.stableId = "exit", .displayName = "East Road North", .typeName = "Boundary point"},
         {.stableId = "marker", .displayName = "Station Marker Post", .typeName = "Marker post"},
@@ -168,7 +168,7 @@ bool actorIconsAndTypeFilter() {
         {.stableId = "rock", .displayName = "Terrain Rock 2", .typeName = "Static Mesh", .targetKind = "rock"},
         {.stableId = "ground", .displayName = "Forecourt Ground", .typeName = "Static Mesh", .targetKind = "terrain"},
         {.stableId = "road", .displayName = "Worn Asphalt Road", .typeName = "Static Mesh", .targetKind = "road"},
-        {.stableId = "building", .displayName = "Outskirt Stand", .typeName = "Static Mesh", .targetKind = "building"},
+        {.stableId = "building", .displayName = "Market Square", .typeName = "Static Mesh", .targetKind = "building"},
         {.stableId = "pump", .displayName = "Fuel Pump 2", .typeName = "Static Mesh", .targetKind = "fuel-pump"},
         {.stableId = "sign", .displayName = "Open Sign", .typeName = "Static Mesh", .targetKind = "sign"},
         {.stableId = "window", .displayName = "Sealed Window 2", .typeName = "Static Mesh", .targetKind = "window"},
@@ -176,7 +176,7 @@ bool actorIconsAndTypeFilter() {
     };
     qt::SceneHierarchy hierarchy(runtime);
     hierarchy.setParentLookup([](const char* id) { return QByteArrayView(id) == "character" ? QByteArray("start") : QByteArray{}; });
-    hierarchy.setScene(QStringLiteral("Outskirt actor roles"));
+    hierarchy.setScene(QStringLiteral("Sample actor roles"));
     auto& tree = hierarchy.tree();
     QList<QImage> glyphs;
     for (const auto& actor : runtime.objects) {
@@ -258,19 +258,19 @@ bool naturalBranchOrdering() {
 bool collapsedSceneOverview() {
     SceneRuntime runtime;
     runtime.objects = {
-        {.stableId = "wes", .displayName = "Wes", .typeName = "Character"},
+        {.stableId = "scout", .displayName = "Scout", .typeName = "Character"},
         {.stableId = "trigger", .displayName = "Trigger", .typeName = "Trigger", .categoryPath = "Weather"},
         {.stableId = "court", .displayName = "Forecourt Ground", .typeName = "Static Mesh"},
-        {.stableId = "willie", .displayName = "Willie", .typeName = "Character", .categoryPath = "Characters"},
+        {.stableId = "guide", .displayName = "Guide", .typeName = "Character", .categoryPath = "Characters"},
         {.stableId = "start", .displayName = "Player Start", .typeName = "Player Start"}
     };
     qt::SceneHierarchy hierarchy(runtime);
-    hierarchy.setScene(QStringLiteral("Outskirt Stand"));
+    hierarchy.setScene(QStringLiteral("Market Square"));
     auto* root = hierarchy.tree().topLevelItem(0);
     auto* actions = hierarchy.findChild<QToolButton*>();
     if (!actions || !actions->menu() || root->childCount() != 5 || root->text(1) != QStringLiteral("World")) return false;
     const QStringList expected{QStringLiteral("Characters"), QStringLiteral("Weather"),
-        QStringLiteral("Forecourt Ground"), QStringLiteral("Player Start"), QStringLiteral("Wes")};
+        QStringLiteral("Forecourt Ground"), QStringLiteral("Player Start"), QStringLiteral("Scout")};
     for (int i = 0; i < expected.size(); ++i) {
         if (root->child(i)->text(0) != expected[i]) return false;
     }
@@ -280,10 +280,10 @@ bool collapsedSceneOverview() {
     actions->menu()->actions().last()->trigger();
     if (!root->isExpanded() || root->child(0)->isExpanded() || root->child(1)->isExpanded()
         || root->child(0)->text(1) != QStringLiteral("Folder")) return false;
-    hierarchy.selectObject("willie");
+    hierarchy.selectObject("guide");
     if (!root->child(0)->isExpanded() || root->child(1)->isExpanded()) return false;
     actions->menu()->actions().first()->trigger();
-    return root->child(1)->isExpanded() && hierarchy.selectedObjectIds() == QList<QByteArray>{"willie"};
+    return root->child(1)->isExpanded() && hierarchy.selectedObjectIds() == QList<QByteArray>{"guide"};
 }
 
 bool multiSelection() {
