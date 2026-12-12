@@ -4,7 +4,7 @@ Wes V004 is the first production character used to qualify this work. The engine
 
 A face or outfit revision can proceed during engine work. Track each source revision by hash and keep slot roles and the rig stable where the art permits. Face shape changes call for a new eye, lash, hairline, and neck fit review. New garment geometry calls for a fresh coverage, pin, and collision pass. A new skeleton changes the animation qualification, and a switch from cards to strands changes the hair renderer milestone.
 
-## Current scope ? 11 December 2026
+## Current scope on 11 December 2026
 
 The ordinary game still uses the recovered player and battle cast. V004
 is an opt-in review with separate field and battle bindings. The results
@@ -464,19 +464,20 @@ close frames is 0.17%.
 On 11 December, a local diagnostic replayed the same 1080p Anim22 shot on
 ADAM-PC with D3D12 and Vulkan. For each sampled pose it advanced a second
 copy of the hair solver. The reference kept the normal 12 m/s wind. The
-second input turned 90 degrees and rose to 16 m/s over ticks 1009?1024,
+second input turned 90 degrees and rose to 16 m/s from tick 1009 to 1024,
 held through 1034, then returned by 1050. Both ramps used smoothstep at
 60 Hz. Only the reference pose was submitted for drawing.
 
-All 166 paired samples (965?1130) matched between APIs. The reference
+All 166 paired samples (ticks 965–1130) matched between APIs. The reference
 also reproduced all 146 overlapping hair states from the original shot.
 The largest tip displacement relative to the reference was 106.44 mm
 at the left crown on tick 1039. By tick 1091 all eight tips were within
 1 mm of the moving reference and stayed there through the end of the run.
 Minimum guide clearance from the authored capsules fell from 2.33 mm to
-0.27 mm. This measures guide response. Check the posed, alpha-tested hair
-triangles against the head and collar near the closest approaches before
-drawing conclusions about visible clipping.
+0.27 mm. Check the left nape at tick 1025 (0.32 mm) and left temple at
+tick 1028 (0.27 mm) first. To assess visible clipping, compare the posed,
+alpha-tested hair triangles with the head and collar at those poses.
+The guide measurements alone cannot establish surface clearance.
 
 ## Pass 1 capture protocol
 
