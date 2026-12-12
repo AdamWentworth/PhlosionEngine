@@ -255,6 +255,7 @@ VkPipeline createGraphicsPipeline(
     bool dualSourceBlend,
     bool depthTestEnabled,
     bool depthWriteEnabled, bool depthOnly = false, bool volumeOnly = false, unsigned colorCount = 1, bool preserveAlpha = false, bool sceneColor = false, bool clusteredComposition = false, std::uint32_t hazeMode = 0, bool hazeStencil = false, std::int32_t materialMode = -1,
+    VkCullModeFlags shadowCull = VK_CULL_MODE_NONE,
     std::source_location source = std::source_location::current()) {
     const std::array<std::uint32_t,2> specializationValues{hazeMode ? hazeMode : VK_TRUE, static_cast<std::uint32_t>(materialMode)};
     std::array<VkSpecializationMapEntry,2> specializationEntries{};
@@ -306,6 +307,7 @@ VkPipeline createGraphicsPipeline(
     rasterizer.cullMode = engine::render::parity_contract::kWorldCullEnabled
         ? VK_CULL_MODE_BACK_BIT
         : VK_CULL_MODE_NONE;
+    if (depthOnly && fragmentShader == VK_NULL_HANDLE) rasterizer.cullMode = shadowCull;
     rasterizer.frontFace = engine::render::parity_contract::kWorldFrontFaceClockwise
         ? VK_FRONT_FACE_CLOCKWISE
         : VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -401,7 +403,7 @@ VkPipeline createGraphicsPipeline(
 
     VkGraphicsPipelineCreateInfo createInfo{
         VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    createInfo.stageCount = 2u;
+    createInfo.stageCount = depthOnly && fragmentShader == VK_NULL_HANDLE ? 1u : 2u;
     createInfo.pStages = stages;
     createInfo.pVertexInputState = &vertexInput;
     createInfo.pInputAssemblyState = &inputAssembly;
@@ -506,7 +508,7 @@ void VulkanRenderBackendImpl::initialize(SDL_Window* sdlWindow,
         if (!recreateSwapchain()) {
             throw std::runtime_error("Vulkan swapchain cannot be created for a zero-sized window.");
         }
-        if (worldShadowPipeline) prewarmWorldDirectionalShadow(2048);
+        if (worldShadowPipelines.front()) prewarmWorldDirectionalShadow(2048);
         configureScreenshotCapture();
 
         engine::render::parity_contract::RuntimeConfig parityConfig =
@@ -1762,9 +1764,24 @@ void VulkanRenderBackendImpl::createPipelines() {
             worldVs,worldFs,worldBinding,worldAttributes,true,1u,false,false,false,false,false,1,true,false,false,248u); });
         preparation.add([=, &output = worldContactFilterPipeline] { output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries,worldSceneColorRenderPass,texturedPipelineLayout,
             worldVs,contactFs,worldBinding,worldAttributes,false,0u,false,false,false); });
-        if (shadowFs != VK_NULL_HANDLE)
-            preparation.add([=, &output = worldShadowPipeline] { output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries, worldShadowRenderPass, texturedPipelineLayout,
+        if (shadowFs != VK_NULL_HANDLE) {
+            preparation.add([=, &output = worldShadowPipelines.front()] { output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries, worldShadowRenderPass, texturedPipelineLayout,
                 worldVs, shadowFs, worldBinding, worldAttributes, false, 0, false, true, true, true); });
+            if (worldMaterialProfile.usesOpaqueShadowDepthOnly()) {
+                for (const auto raster : engine::render::solidShadowRasters) {
+                    using engine::render::WorldShadowRaster;
+                    const auto cull = raster == WorldShadowRaster::CullBack ? VK_CULL_MODE_BACK_BIT :
+                        raster == WorldShadowRaster::CullFront ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
+                    auto& output = worldShadowPipelines[static_cast<std::size_t>(raster)];
+                    preparation.add([=, &output] {
+                        output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries,
+                            worldShadowRenderPass, texturedPipelineLayout, worldVs, VK_NULL_HANDLE,
+                            worldBinding, worldAttributes, false, 0, false, true, true, true, false,
+                            1, false, false, false, 0, false, -1, cull);
+                    });
+                }
+            }
+        }
         preparation.add([=, &output = worldClusteredCompositionPipeline] { output = createGraphicsPipeline(device, pipelineCache, pipelineLibraries,worldSceneColorRenderPass,texturedPipelineLayout,
             worldVs,worldFs,worldBinding,worldAttributes,false,0u,false,true,true,false,false,1,false,true,true); });
         if(indirectWorldBatchingSupported)
@@ -1985,8 +2002,10 @@ void VulkanRenderBackendImpl::destroyPipelines() {
     if (worldSceneColorPipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, worldSceneColorPipeline, nullptr);
     }
-    if (worldShadowPipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, worldShadowPipeline, nullptr);
-    worldShadowPipeline = VK_NULL_HANDLE;
+    for (auto& pipeline : worldShadowPipelines) {
+        if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+    }
     if(worldHazePipeline)vkDestroyPipeline(device,worldHazePipeline,nullptr);
     worldHazePipeline=VK_NULL_HANDLE;
     if(worldHazeEdgePipeline)vkDestroyPipeline(device,worldHazeEdgePipeline,nullptr);

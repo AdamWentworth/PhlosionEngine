@@ -576,7 +576,10 @@ ID3D12PipelineState* D3D12RenderBackend::selectWorldPipelineState(
     if (worldSurfaceComposing_) return ensureWorldPointLightPipeline(2.f,1024u|(worldSurfaceFoliageComposing_?256u:0u));
     if (worldSurfaceActive_) return ensureWorldPointLightPipeline(materialMode,0);
     if (worldScreenReflection_[8][3]==2.f) return ensureWorldPointLightPipeline(2.f,128u | (worldScreenReflection_[10][3]==8.f?512u:0u));
-    if (worldShadowActive_) return worldShadowPipelineState_.Get();
+    if (worldShadowActive_) {
+        const auto raster = engine::render::worldShadowRaster(textureData, worldMaterialProfile_);
+        return worldShadowPipelines_[static_cast<std::size_t>(raster)].Get();
+    }
     if (worldContact_[8][3]>1.5f) return worldContactFilterPipelineState_.Get();
     if (textureData && textureData->environment.enabled && textureData->environment.skyDraw &&
         packet.environment[0][3] > 0.5f)

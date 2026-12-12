@@ -43,7 +43,7 @@ void temporalReactiveAlpha(D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
 #endif
 void D3D12RenderBackend::createWorldPipeline(bool createBuffers) {
 #if defined(_WIN32)
-    worldShadowPipelineState_.Reset();
+    for (auto& pipeline : worldShadowPipelines_) pipeline.Reset();
     worldPointLightPipelines_.clear();
     screenSourceSpecialization_ = !engine::env::flagEnabled("PHLOSION_DISABLE_SOURCE_SPECIALIZATION");
     worldPointLightPipelineFactory_ = {};
@@ -1544,8 +1544,21 @@ float3 applyCharacterInking(PSIn i, float3 linearColor, float3 n, float3 cameraP
     shadowPso.NumRenderTargets = 0;
     shadowPso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
     if (FAILED(engine::render::prepareGraphicsPipeline(device_.Get(), &shadowPso,
-        IID_PPV_ARGS(worldShadowPipelineState_.ReleaseAndGetAddressOf()))))
+        IID_PPV_ARGS(worldShadowPipelines_.front().ReleaseAndGetAddressOf()))))
         throw std::runtime_error("CreateGraphicsPipelineState failed for world shadow pipeline.");
+    if (worldMaterialProfile_.usesOpaqueShadowDepthOnly()) {
+        // Keep the exact skinning and projection of the ordinary shadow vertex shader.
+        shadowPso.PS = {};
+        for (const auto rasterMode : engine::render::solidShadowRasters) {
+            using engine::render::WorldShadowRaster;
+            shadowPso.RasterizerState.CullMode = rasterMode == WorldShadowRaster::CullBack ? D3D12_CULL_MODE_BACK :
+                rasterMode == WorldShadowRaster::CullFront ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_NONE;
+            auto& pipeline = worldShadowPipelines_[static_cast<std::size_t>(rasterMode)];
+            if (FAILED(engine::render::prepareGraphicsPipeline(device_.Get(), &shadowPso,
+                    IID_PPV_ARGS(pipeline.ReleaseAndGetAddressOf()))))
+                throw std::runtime_error("CreateGraphicsPipelineState failed for opaque shadows.");
+        }
+    }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC skyPso = pso;
     skyPso.PS = {skyPsBlob->GetBufferPointer(), skyPsBlob->GetBufferSize()};
     skyPso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;

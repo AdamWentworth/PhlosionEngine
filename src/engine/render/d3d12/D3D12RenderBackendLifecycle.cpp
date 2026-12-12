@@ -588,7 +588,7 @@ void D3D12RenderBackend::shutdown() {
     worldSkyPipelineState_.Reset();
     worldSceneSkyPipelineState_.Reset();
     for (auto& pipeline : worldScenePipelines_) pipeline.Reset();
-    worldShadowPipelineState_.Reset();
+    for (auto& pipeline : worldShadowPipelines_) pipeline.Reset();
     worldContactFilterPipelineState_.Reset();
     worldSunDepth_.Reset();worldSunDsv_.Reset();worldSunDescriptor_=0xffffffffu;worldSunQuality_=~0u;worldSunPlan_={};
     worldShadowDepth_.Reset(); worldShadowDsvHeap_.Reset();

@@ -1,5 +1,6 @@
 #include "engine/render/WorldMaterialProfile.h"
 #include "engine/render/WorldSurfaceComposition.h"
+#include "engine/render/WorldDirectionalShadowPolicy.h"
 #include "engine/render/d3d12/D3D12RenderBackendInternal.h"
 
 #include <fstream>
@@ -52,6 +53,48 @@ bool test_world_material_profile_contract(std::string &outFail) {
     const auto write = [&] { std::ofstream(root / "profile.json") << json.dump(); };
     write();
     const auto profile = loadWorldMaterialProfile(root, "profile.json");
+    {
+        json["modes"]["2"] = {{"opaque_shadow_depth_only", true}};
+        write();
+        const auto enrolled = loadWorldMaterialProfile(root, "profile.json");
+        backend::WorldTextureData opaque;
+        opaque.materialMode = 2;
+        using Path = WorldShadowRaster;
+        if (profile.usesOpaqueShadowDepthOnly() || !enrolled.usesOpaqueShadowDepthOnly() ||
+            worldShadowRaster(nullptr, enrolled) != Path::Material ||
+            worldShadowRaster(&opaque, profile) != Path::Material ||
+            worldShadowRaster(&opaque, enrolled) != Path::TwoSided)
+            throw std::runtime_error("Opaque shadow coverage must be explicitly enrolled");
+        opaque.materialFlags = float(backend::kWorldCullMaterialBackFaces);
+        if (worldShadowRaster(&opaque, enrolled) != Path::CullBack)
+            throw std::runtime_error("Opaque shadows kept back faces");
+        opaque.materialFlags += float(backend::kWorldMirroredMaterialFacing);
+        if (worldShadowRaster(&opaque, enrolled) != Path::CullFront)
+            throw std::runtime_error("Mirrored opaque shadows lost the visible face");
+        const auto fallback = [&](auto field, auto value) {
+            auto t = opaque;
+            t.*field = value;
+            if (worldShadowRaster(&t, enrolled) != Path::Material)
+                throw std::runtime_error("Special shadow coverage bypassed the material");
+        };
+        using Texture = backend::WorldTextureData;
+        fallback(&Texture::materialMode, std::uint8_t{238});
+        fallback(&Texture::alphaMode, std::uint8_t{1});
+        fallback(&Texture::alphaMode, std::uint8_t{2});
+        fallback(&Texture::alphaWindowMin, .1f);
+        fallback(&Texture::alphaWindowMax, .9f);
+        fallback(&Texture::vertexColorMulA, .5f);
+        fallback(&Texture::blendMode, std::uint8_t{1});
+        fallback(&Texture::directionalShadowCaster, std::uint8_t{0});
+        fallback(&Texture::clipSpaceDepthBias, .01f);
+        fallback(&Texture::materialFlags, 1.5f);
+        fallback(&Texture::materialFlags, std::numeric_limits<float>::quiet_NaN());
+        json["modes"]["2"]["opaque_shadow_depth_only"] = "true";
+        write();
+        if (!rejects([&] { loadWorldMaterialProfile(root, "profile.json"); }))
+            throw std::runtime_error("Non-boolean opaque shadow enrollment accepted");
+        json["modes"].erase("2");
+    }
     {
         json["modes"]["238"]={{"shared_local_lighting",true},{"foliage_composition",true}};write();
         const auto shared=loadWorldMaterialProfile(root,"profile.json");

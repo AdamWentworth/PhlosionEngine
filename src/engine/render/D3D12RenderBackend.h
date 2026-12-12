@@ -3,6 +3,7 @@
 #include "engine/render/WorldPlacedProbeCache.h"
 #pragma once
 #include "engine/render/WorldSunShadows.h"
+#include "engine/render/WorldDirectionalShadowPolicy.h"
 #include "engine/render/IWorldDeformationPreparation.h"
 #include "engine/render/WorldPreparedResources.h"
 #include "engine/render/WorldPreparedView.h"
@@ -710,7 +711,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> worldSkyPipelineState_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> worldSceneSkyPipelineState_;
     std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 11> worldScenePipelines_;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> worldShadowPipelineState_;
+    engine::render::WorldShadowPipelines<Microsoft::WRL::ComPtr<ID3D12PipelineState>> worldShadowPipelines_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> worldContactFilterPipelineState_;
     Microsoft::WRL::ComPtr<ID3D12Resource> worldShadowDepth_;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,3> worldMomentTargets_;

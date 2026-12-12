@@ -77,8 +77,8 @@ void VulkanRenderBackendImpl::prewarmWorldDirectionalShadow(std::uint32_t resolu
     if (worldLocalShadows_.enabled) resolution = engine::render::localShadowAtlasResolution;
     if (resolution < 128 || resolution > 4096 || (resolution & (resolution - 1)))
         throw std::invalid_argument("Invalid directional-shadow resolution.");
-    if (worldShadowResolution == resolution && worldShadowPipeline && !worldShadowActive) return;
-    if (!device || frameActive || !worldShadowPipeline)
+    if (worldShadowResolution == resolution && worldShadowPipelines.front() && !worldShadowActive) return;
+    if (!device || frameActive || !worldShadowPipelines.front())
         throw std::runtime_error("Directional-shadow prewarm needs an idle renderer and matched material profile.");
     shadowVk(vkDeviceWaitIdle(device), "directional-shadow idle");
     // Keep the independent render pass and pipeline while replacing size-specific resources.
@@ -143,7 +143,7 @@ bool VulkanRenderBackendImpl::beginWorldDirectionalShadow(const engine::render::
     if (!frameActive || !worldSceneColorPassActive || !engine::render::validWorldDirectionalShadowView(view) ||
         (view.sunTile!=~0u ? (!worldSunImage || view.sunTile>=9 || !(worldSunPending&(1u<<view.sunTile)) ||
             view.resolution!=(view.sunTile<4?worldSunPlan.budget.resolution:worldSunPlan.budget.distantResolution)) :
-            view.resolution != (worldLocalShadows_.enabled ? (worldLocalShadows_.activeLight >= 0 ? view.resolution : 2048u) : worldShadowResolution)) || !worldShadowPipeline) return false;
+            view.resolution != (worldLocalShadows_.enabled ? (worldLocalShadows_.activeLight >= 0 ? view.resolution : 2048u) : worldShadowResolution)) || !worldShadowPipelines.front()) return false;
     if(view.sunTile!=~0u){worldSunSavedView=worldShadowView;worldSunSavedReady=worldShadowReady;}
     worldShadowView = view;
     if (view.sunTile==~0u && worldLocalShadows_.activeLight < 0) worldLocalShadows_.directionalView = view;
@@ -454,7 +454,7 @@ unsigned VulkanRenderBackend::worldShadowScheduleBank() const {
 void VulkanRenderBackendImpl::prewarmWorldSunShadows(unsigned quality) {
     const auto budget=engine::render::worldSunShadowBudget(quality);
     if(worldSunImage&&worldSunQuality==quality)return;
-    if(frameActive||!device||!worldShadowPipeline)throw std::runtime_error("Sun shadows need idle prepared renderer");
+    if(frameActive||!device||!worldShadowPipelines.front())throw std::runtime_error("Sun shadows need idle prepared renderer");
     shadowVk(vkDeviceWaitIdle(device),"Sun shadow idle");
     destroyWorldSunShadows();
         VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};

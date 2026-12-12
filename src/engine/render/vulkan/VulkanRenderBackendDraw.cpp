@@ -519,7 +519,8 @@ void VulkanRenderBackendImpl::drawWorldIndexedMeshBuffers(
         const auto key=static_cast<std::uint32_t>(textureData->materialMode)*32+8192u+16384u;
         if(auto it=worldMaterialPipelines.find(key);it!=worldMaterialPipelines.end())clusteredPipeline=it->second;
     }
-    packet.surfacePipeline = worldSurfaceComposing ? worldSurfaceCompositionPipeline : worldScreenReflection[8][3]==2.f ? (worldScreenReflection[10][3]==8.f ? worldProbeRelightPipeline : worldSurfaceReflectionPipeline) : worldSurfaceActive ? worldSurfacePipeline : worldShadowActive ? worldShadowPipeline :
+    packet.surfacePipeline = worldSurfaceComposing ? worldSurfaceCompositionPipeline : worldScreenReflection[8][3]==2.f ? (worldScreenReflection[10][3]==8.f ? worldProbeRelightPipeline : worldSurfaceReflectionPipeline) : worldSurfaceActive ? worldSurfacePipeline : worldShadowActive ?
+        worldShadowPipelines[static_cast<std::size_t>(engine::render::worldShadowRaster(textureData, worldMaterialProfile))] :
         textureData && textureData->materialMode==239 ? worldFogComposePipeline :
         worldContact[8][3]>1.5f ? worldContactFilterPipeline :
         worldHazeStencilActive && textureData && textureData->materialMode==248 ? worldHazeStencilComposePipeline :

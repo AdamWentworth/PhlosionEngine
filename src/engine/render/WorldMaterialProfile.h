@@ -54,6 +54,8 @@ struct WorldMaterialModeOptions {
     bool foliageComposition = false;
     bool openglDebugParameter = true;
     bool d3d12DebugParameter = true;
+    // Opaque shadow coverage is determined entirely by geometry and face winding.
+    bool opaqueShadowDepthOnly = false;
     float occlusionMaximum = 1.0f;
     bool operator==(const WorldMaterialModeOptions &) const = default;
 };
@@ -99,6 +101,7 @@ struct WorldMaterialProfile {
     int transparentFamilyIndex(std::uint32_t mode) const noexcept;
     bool operator==(const WorldMaterialProfile &) const = default;
     bool empty() const noexcept { return id.empty(); }
+    bool usesOpaqueShadowDepthOnly() const noexcept;
     void validate() const;
 };
 

@@ -190,6 +190,10 @@ int WorldMaterialProfile::transparentFamilyIndex(std::uint32_t mode) const noexc
     return -1;
 }
 
+bool WorldMaterialProfile::usesOpaqueShadowDepthOnly() const noexcept {
+    return std::any_of(modes.begin(), modes.end(), [](const auto& mode) { return mode.opaqueShadowDepthOnly; });
+}
+
 void WorldMaterialProfile::validate() const {
     if(textureMipDrop>2 || (maxAnisotropy!=1&&maxAnisotropy!=4&&maxAnisotropy!=8&&maxAnisotropy!=16))
         throw std::runtime_error("Invalid material texture quality");
@@ -350,6 +354,7 @@ WorldMaterialProfile loadWorldMaterialProfile(
             mode.pbrPacking = values.value("pbr_packing", true);
             mode.sharedLocalLighting = values.value("shared_local_lighting", false);
             mode.foliageComposition = values.value("foliage_composition", false);
+            mode.opaqueShadowDepthOnly = values.value("opaque_shadow_depth_only", false);
             mode.openglDebugParameter = values.value("opengl_debug_parameter", true);
             mode.d3d12DebugParameter = values.value("d3d12_debug_parameter", true);
             mode.occlusionMaximum = values.value("occlusion_maximum", 1.0f);

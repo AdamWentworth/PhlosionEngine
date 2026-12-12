@@ -13,6 +13,7 @@
 #include "engine/render/WorldPlacedProbeCache.h"
 #include "engine/render/WorldProbeResidency.h"
 #pragma once
+#include "engine/render/WorldDirectionalShadowPolicy.h"
 
 #include "engine/render/FrameCapture.h"
 #include "engine/render/WorldDisplay.h"
@@ -259,7 +260,7 @@ struct VulkanRenderBackendImpl {
     VkRenderPass worldSceneColorRenderPass = VK_NULL_HANDLE;
     VkRenderPass worldSceneColorLoadRenderPass = VK_NULL_HANDLE;
     VkRenderPass worldShadowRenderPass = VK_NULL_HANDLE;
-    VkPipeline worldShadowPipeline = VK_NULL_HANDLE;
+    engine::render::WorldShadowPipelines<VkPipeline> worldShadowPipelines{};
     VkPipeline worldContactFilterPipeline = VK_NULL_HANDLE;
     VkImage worldSunFallbackImage=VK_NULL_HANDLE;
     VkDeviceMemory worldSunFallbackMemory=VK_NULL_HANDLE;
