@@ -137,6 +137,8 @@ namespace detail { struct GltfCollectedView; }
 struct GltfSceneViewRequest {
     std::size_t object = 0;
     GltfSceneDrawOptions options;
+    // The caller permits reordering opaque primitives across these placements.
+    bool allowRigidInstancing = false;
 };
 struct GltfSceneCollectionStats {
     std::uint64_t objects=0, views=0, requests=0;
@@ -146,6 +148,10 @@ class GltfSceneCollectedView {
 public:
     bool draw(IRenderBackend&,std::size_t request,GltfSceneDrawStats&,std::string* error=nullptr) const;
     bool drawWithMotion(IRenderBackend&,std::size_t request,WorldMotionHistory*,
+        GltfSceneDrawStats&,std::string* error=nullptr) const;
+    // Consume one request or a compatible consecutive run. The cursor advances
+    // on success. Each rigid instance keeps its own motion identity.
+    bool drawNextWithMotion(IRenderBackend&,std::size_t& cursor,WorldMotionHistory*,
         GltfSceneDrawStats&,std::string* error=nullptr) const;
     // Resume an immutable selection in bounded ordered batches. At least one
     // visible primitive advances even when it alone exceeds the triangle budget.

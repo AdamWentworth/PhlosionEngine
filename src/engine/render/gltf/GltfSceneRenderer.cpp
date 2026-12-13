@@ -155,6 +155,48 @@ std::shared_ptr<const PreparedMaterialView> prepareMaterialView(const GltfSceneA
     }
     return result;
 }
+} // namespace
+namespace detail {
+struct GltfCollectedObject {
+    std::shared_ptr<const GltfSceneAsset> asset;
+    std::shared_ptr<GltfSceneDrawPlan> plan;
+    std::shared_ptr<const GltfPreparedInstance> instance;
+};
+struct GltfCollectedView {
+    struct Draw {
+        GltfCollectedObject object;
+        GltfSceneDrawOptions options;
+        bool rigid = false;
+        std::vector<int> excluded;
+        std::vector<std::uint8_t> lodLevels;
+        std::shared_ptr<const GltfPreparedMaterials> materials;
+        std::shared_ptr<const GltfPreparedSelection> selection;
+        std::shared_ptr<const PreparedMaterialView> preparedMaterials;
+    };
+    std::vector<Draw> draws;
+};
+}
+namespace {
+WorldMotionSample submitMotion(WorldMotionHistory& history,const GltfSceneDrawOptions& options,
+    const GltfSceneAsset& asset,const detail::GltfSceneDrawPlan& plan,std::size_t index,
+    const std::array<float,16>& modelMatrix,const WorldTextureData& texture) {
+    WorldMotionObject motion;
+    const auto part = plan.motionParts.empty() ? index : plan.motionParts[index];
+    motion.identity = {options.motionObject, part};
+    motion.revision = asset.generation;
+    motion.temporalMaterial=options.temporalMaterial;
+    motion.model = modelMatrix;
+    motion.deformationVersion=texture.deformation;
+    motion.materialMode = options.materialMode;
+    motion.matrixCount = texture.skinMatrixCount;
+    if (motion.matrixCount) motion.deformation = {texture.skinMatrices,
+        static_cast<std::size_t>(motion.matrixCount) * 16};
+    motion.materialParameters={texture.materialTimeSec,texture.materialFlags,0,0,
+        texture.materialRect0U,texture.materialRect0V,texture.materialRect0W,texture.materialRect0H,
+        texture.materialRect1U,texture.materialRect1V,texture.materialRect1W,texture.materialRect1H};
+    return history.submit(motion);
+}
+
 bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
     const GltfSceneDrawOptions& options,
     const std::shared_ptr<detail::GltfSceneDrawPlan>& plan,
@@ -163,7 +205,8 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
     const std::shared_ptr<const detail::GltfPreparedSelection>& selection,
     GltfSceneDrawStats& stats,std::string* error,
     std::shared_ptr<const PreparedMaterialView> preparedMaterials={},
-    std::size_t first=0,std::size_t last=std::numeric_limits<std::size_t>::max()) {
+    std::size_t first=0,std::size_t last=std::numeric_limits<std::size_t>::max(),
+    std::span<const detail::GltfCollectedView::Draw> group={}) {
     const auto fail=[&](std::string message){if(error)*error=std::move(message);return false;};
     if (!options.prewarmOnly && options.motionHistory &&
         (!options.motionHistory->active() || !options.motionObject))
@@ -224,6 +267,9 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             material=resources->prepareWorldMaterial(texture);
     };
     std::vector<backend::WorldPreparedViewToken> preparedViews(asset.materials.size());
+    std::vector<backend::WorldMeshInstance> instances(group.size());
+    std::vector<WorldMotionSample> samples(group.size() && options.motionHistory ? group.size() : 0);
+    const auto copies = group.empty() ? 1u : static_cast<std::uint32_t>(group.size());
     GltfSceneDrawStats collected;
     // Establish opaque depth before drawing transparent surface overlays.
     // Preserve authored primitive order within each pass.
@@ -235,16 +281,16 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         const bool transparent=options.translucent || asset.materials[materialIndex].alphaMode==2u;
         const auto composedSlot=composedLighting?prepareMaterial(materialIndex):missing;
         if (composedSlot!=missing && composedMaterials[composedSlot]) {
-            ++collected.composedDraws;
-            collected.composedTriangles += primitive.indices.size() / 3u;
+            collected.composedDraws += copies;
+            collected.composedTriangles += primitive.indices.size() / 3u * copies;
             continue;
         }
         const std::vector<glm::mat4>& palette = instance->palettes[index];
 
         const auto& modelMatrix=instance->models[primitive.nodeIndex];
         if (selected.culled) {
-            ++collected.culledDraws;
-            collected.culledTriangles += primitive.indices.size() / 3u;
+            collected.culledDraws += copies;
+            collected.culledTriangles += primitive.indices.size() / 3u * copies;
             if (!options.retainCulledMotion || !options.motionHistory || transparent || primitive.skinIndex >= 0)
                 continue;
         }
@@ -276,23 +322,30 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
                 static_cast<std::uint32_t>(palette.size());
         }
 
+        if (!group.empty()) {
+            for (std::size_t i=0;i<group.size();++i) {
+                const auto& draw=group[i];
+                const auto& model=draw.object.instance->models[primitive.nodeIndex];
+                instances[i].modelMatrix=model;
+                if (options.motionHistory)
+                    samples[i]=submitMotion(*options.motionHistory,draw.options,asset,*plan,index,model,texture);
+            }
+            if (selected.culled) continue;
+            texture.modelMatrix=worldMotionIdentity;
+            WorldSurfaceMotionDraw motionDraw(renderer,options.motionHistory,samples);
+            renderer.drawWorldIndexedMeshTexturedCachedInstanced(primitive.geometryKey.c_str(),
+                primitive.vertices.data(),primitive.vertices.size(),primitive.indices.data(),primitive.indices.size(),
+                &texture,instances.data(),instances.size(),options.viewProjectionMatrix.data(),
+                options.surfaceWidth,options.surfaceHeight);
+            ++collected.drawCalls;
+            collected.triangles += primitive.indices.size()/3u * copies;
+            ++collected.materialBinds;
+            collected.textureRoles += 5u;
+            continue;
+        }
         WorldMotionSample motionSample;
         if (!options.prewarmOnly && !transparent && options.motionHistory) {
-            WorldMotionObject motion;
-            const auto part = plan->motionParts.empty() ? index : plan->motionParts[index];
-            motion.identity = {options.motionObject, part};
-            motion.revision = asset.generation;
-            motion.temporalMaterial=options.temporalMaterial;
-            motion.model = modelMatrix;
-            motion.deformationVersion=texture.deformation;
-            motion.materialMode = options.materialMode;
-            motion.matrixCount = texture.skinMatrixCount;
-            if (motion.matrixCount) motion.deformation = {texture.skinMatrices,
-                static_cast<std::size_t>(motion.matrixCount) * 16};
-            motion.materialParameters={texture.materialTimeSec,texture.materialFlags,0,0,
-                texture.materialRect0U,texture.materialRect0V,texture.materialRect0W,texture.materialRect0H,
-                texture.materialRect1U,texture.materialRect1V,texture.materialRect1W,texture.materialRect1H};
-            motionSample=options.motionHistory->submit(motion);
+            motionSample=submitMotion(*options.motionHistory,options,asset,*plan,index,modelMatrix,texture);
         }
         if (selected.culled) continue;
         WorldSurfaceMotionDraw motionDraw(renderer, motionSample.previous?options.motionHistory:nullptr,
@@ -369,25 +422,6 @@ bool drawGltfSceneAsset(IRenderBackend& renderer,const GltfSceneAsset& asset,
     return submitPrepared(renderer,asset,options,plan,instance,materials,
         plan->select(asset,*instance,options),stats,error);
 }
-namespace detail {
-struct GltfCollectedObject {
-    std::shared_ptr<const GltfSceneAsset> asset;
-    std::shared_ptr<GltfSceneDrawPlan> plan;
-    std::shared_ptr<const GltfPreparedInstance> instance;
-};
-struct GltfCollectedView {
-    struct Draw {
-        GltfCollectedObject object;
-        GltfSceneDrawOptions options;
-        std::vector<int> excluded;
-        std::vector<std::uint8_t> lodLevels;
-        std::shared_ptr<const GltfPreparedMaterials> materials;
-        std::shared_ptr<const GltfPreparedSelection> selection;
-        std::shared_ptr<const PreparedMaterialView> preparedMaterials;
-    };
-    std::vector<Draw> draws;
-};
-}
 struct GltfSceneCollectionScheduler::Impl { std::unique_ptr<WorldRecordingWorkers> workers; };
 GltfSceneCollectionScheduler::GltfSceneCollectionScheduler():impl_(std::make_unique<Impl>()){}
 GltfSceneCollectionScheduler::~GltfSceneCollectionScheduler()=default;
@@ -449,6 +483,12 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
         draw.options.skinnedLodLevels=draw.lodLevels;
         // Material records now own all authored spans; no caller scratch survives.
         draw.options.baseColorFactors={};draw.options.emissiveFactors={};draw.options.probeEmissionChannels={};
+        draw.rigid=r.allowRigidInstancing && !r.options.prewarmOnly && !r.options.translucent &&
+            r.options.materialMode==2 && !object.asset->layeredMaterials &&
+            std::ranges::all_of(object.asset->primitives,[&](const auto& p) {
+                return p.skinIndex<0 && object.asset->materials[boundMaterial(*object.asset,p,r.options)].alphaMode!=2 &&
+                    glm::determinant(glm::mat3(glm::make_mat4(object.instance->models[p.nodeIndex].data())))>0.f;
+            });
         view->draws.push_back(std::move(draw));
     }
     id=impl_->views.size();impl_->views.push_back(std::move(view));
@@ -504,7 +544,11 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
     std::vector<std::pair<Draw*,Draw*>> materialAliases;
     const auto sameMaterials=[](const Draw& a,const Draw& b) {
         const auto& x=a.options;const auto& y=b.options;
-        return a.object.plan==b.object.plan && a.materials==b.materials && a.selection==b.selection &&
+        return a.object.plan==b.object.plan && a.materials==b.materials &&
+            (a.selection==b.selection || (a.rigid && b.rigid &&
+                std::ranges::equal(a.selection->draws,b.selection->draws,[](const auto& l,const auto& r){
+                    return l.primitive==r.primitive && l.culled==r.culled;
+                }))) &&
             x.materialMode==y.materialMode && x.translucent==y.translucent &&
             x.opaqueMaterialOverride==y.opaqueMaterialOverride &&
             x.cameraPosition==y.cameraPosition && x.cameraForward==y.cameraForward && x.cameraTarget==y.cameraTarget &&
@@ -600,6 +644,41 @@ bool GltfSceneCollectedView::drawWithMotion(IRenderBackend& renderer,std::size_t
     }
     return submitPrepared(renderer,*d.object.asset,options,d.object.plan,d.object.instance,
         d.materials,d.selection,stats,error,d.preparedMaterials);
+}
+
+bool GltfSceneCollectedView::drawNextWithMotion(IRenderBackend& renderer,std::size_t& cursor,
+    WorldMotionHistory* motion,GltfSceneDrawStats& stats,std::string* error)const {
+    if (!data_ || cursor>=data_->draws.size()) {
+        if (error) *error="Scene draw references an unknown collected request";
+        return false;
+    }
+    const auto& first=data_->draws[cursor];
+    auto end=cursor+1;
+    if (first.rigid) {
+        // A shared material view implies identical asset, selected primitives,
+        // visibility, material factors, camera and environment for rigid draws.
+        const auto& a=first.options;
+        while (end<data_->draws.size() && end-cursor<256) {
+            const auto& next=data_->draws[end];
+            const auto& b=next.options;
+            if (!next.rigid || first.preparedMaterials!=next.preparedMaterials ||
+                a.viewProjectionMatrix!=b.viewProjectionMatrix || a.surfaceWidth!=b.surfaceWidth ||
+                a.surfaceHeight!=b.surfaceHeight || a.resourceScope!=b.resourceScope ||
+                a.retainCulledMotion!=b.retainCulledMotion || (motion && !b.motionObject)) break;
+            ++end;
+        }
+    }
+    if (end==cursor+1) {
+        if (!drawWithMotion(renderer,cursor,motion,stats,error)) return false;
+    } else {
+        auto options=first.options;
+        options.motionHistory=motion;
+        if (!submitPrepared(renderer,*first.object.asset,options,first.object.plan,first.object.instance,
+            first.materials,first.selection,stats,error,first.preparedMaterials,0,first.selection->draws.size(),
+            std::span(data_->draws).subspan(cursor,end-cursor))) return false;
+    }
+    cursor=end;
+    return true;
 }
 
 }  // namespace engine::render::gltf::scene

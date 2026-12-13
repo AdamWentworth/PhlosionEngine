@@ -13,6 +13,7 @@
 #include "engine/render/gltf/GltfSceneRenderer.h"
 #include "engine/render/gltf/GltfSceneLod.h"
 #include "engine/render/gltf/GltfSceneDrawPlan.h"
+#include "engine/render/gltf/PrimitiveSceneAssets.h"
 #include <cstring>
 #include "engine/render/IWorldSurfaceBuffer.h"
 
@@ -142,6 +143,14 @@ public:
 
 class ComposedRecordingBackend final : public RecordingBackend, public engine::render::IWorldSurfaceBuffer {
 public:
+    std::vector<std::vector<float>> previousX;
+    bool setWorldSurfaceMotion(const engine::render::WorldMotionMatrix&,
+        std::span<const engine::render::WorldMotionSample> samples) override {
+        if (samples.empty()) return false;
+        auto& row=previousX.emplace_back();
+        for (const auto& sample:samples) row.push_back(sample.previous->model[12]);
+        return true;
+    }
     engine::render::WorldClusteredLightingView lighting;
     bool composed=true;
     const engine::render::WorldClusteredLightingView* worldSurfaceCompositionLighting() const override {
@@ -221,6 +230,57 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
 
     std::shared_ptr<const GltfSceneAsset> asset;
     std::string error;
+    {
+        using namespace engine::render::gltf::scene;
+        const auto cube=primitiveSceneAsset("primitive/cube");
+        GltfScenePose bind;
+        if (!check(sampleGltfScenePose(cube,0,kBindPoseClip,bind,&error),"rigid pose")) return false;
+        engine::render::WorldMotionHistory history;
+        for (unsigned frame=1;frame<=2;++frame) {
+            GltfSceneViewFamily family;
+            std::array<GltfSceneViewRequest,8> requests{};
+            for (std::size_t i=0;i<requests.size();++i) {
+                auto& r=requests[i];
+                r.allowRigidInstancing=i!=4;
+                auto& o=r.options;
+                o.surfaceWidth=800;
+                o.surfaceHeight=600;
+                o.instanceTransform[12]=static_cast<float>(i+frame);
+                o.motionObject=frame==2 && i<3 ? 3-i : i+1;
+                if (i==3) o.tint[0]=.25f;
+                if (i==5) o.instanceTransform[0]=-1;
+                if (i==7) o.cullingViewProjection=engine::render::worldMotionIdentity;
+                if (!check(family.collect(cube,bind,o.instanceTransform,r.object,&error),"rigid collect")) return false;
+            }
+            GltfSceneCollectedView view;
+            if (!check(family.prepareView(requests,view,&error),"rigid view")) return false;
+            ComposedRecordingBackend recorder;
+            recorder.composed=false;
+            std::size_t cursor=0;
+            GltfSceneDrawStats stats;
+            if (!check(!view.drawNextWithMotion(recorder,cursor,&history,stats,&error) &&
+                !cursor && recorder.submissions.empty(),"inactive motion advanced a rigid group")) return false;
+            history.begin({1,1,frame,800,600});
+            if (!check(view.drawNextWithMotion(recorder,cursor,&history,stats,&error) &&
+                cursor==3 && stats.drawCalls==1 && stats.triangles==36 && recorder.submissions.size()==3 &&
+                recorder.batchBegins==1 && recorder.batchDepth==0 &&
+                recorder.previousX.front()==(frame==1?std::vector<float>{1,2,3}:std::vector<float>{3,2,1}),
+                "repeated placements lost batching, transforms or per-object history")) return false;
+            for (std::size_t i=cursor;i<requests.size();++i) {
+                if (!check(view.drawNextWithMotion(recorder,cursor,&history,stats,&error) && cursor==i+1,
+                    "tint, opt-out, mirrored facing or visibility boundary merged")) return false;
+            }
+            history.commit();
+            if (!check(recorder.submissions.size()==7 && stats.culledDraws==1 && history.stats().objects==7 &&
+                history.stats().valid==(frame==2?7u:0u),"rigid visibility or motion count")) return false;
+            for (std::size_t i=0;i<recorder.submissions.size();++i) {
+                if (!check(recorder.submissions[i].texture.modelMatrix==requests[i].options.instanceTransform,
+                    "rigid fallback changed a model matrix")) return false;
+            }
+            if (!check(!view.drawNextWithMotion(recorder,cursor,nullptr,stats,&error) && cursor==requests.size(),
+                "out-of-bounds rigid cursor accepted")) return false;
+        }
+    }
     const bool loaded = loadGltfSceneAsset(document.string(), asset, &error);
     if (!check(loaded,
                "the authored glTF scene did not load: " + error)) {
