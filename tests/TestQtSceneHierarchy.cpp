@@ -349,6 +349,43 @@ bool multiSelection() {
     return true;
 }
 
+bool selectBranchAndFilterResults() {
+    SceneRuntime runtime;
+    runtime.objects.push_back({.stableId = "post", .displayName = "Post", .typeName = "Mesh",
+                               .categoryPath = "Props"});
+    qt::SceneHierarchy hierarchy(runtime);
+    hierarchy.setParentLookup([](const char* id) {
+        return QByteArrayView(id) == "prop-torch" ? QByteArray("prop-lamp") : QByteArray{};
+    });
+    hierarchy.setScene(QStringLiteral("Courtyard"));
+    auto& tree = hierarchy.tree();
+    auto* post = objectRow(tree, QStringLiteral("post"));
+    auto* filter = hierarchy.findChild<QLineEdit*>();
+    if (!post || !filter || post->parent()->isExpanded()) return false;
+    hierarchy.selectObject("yard");
+    int changes = 0;
+    QObject::connect(&tree, &QTreeWidget::itemSelectionChanged, &tree, [&] { ++changes; });
+    QMenu all;
+    hierarchy.addBranchSelectionAction(all, *post->parent());
+    if (all.actions().size() != 1 || !all.actions().first()->text().contains(QStringLiteral("(3)"))) return false;
+    all.actions().first()->trigger();
+    if (changes != 1 || hierarchy.selectedObjectIds() != QList<QByteArray>{"post", "prop-lamp", "prop-torch"}) return false;
+
+    filter->setText(QStringLiteral("type:VFX"));
+    QMenu filtered;
+    hierarchy.addBranchSelectionAction(filtered, *post->parent());
+    filtered.actions().first()->trigger();
+    if (changes != 2 || hierarchy.selectedObjectIds() != QList<QByteArray>{"prop-torch"}) return false;
+    filter->setText(QStringLiteral("type:Mesh"));
+    Q_EMIT filter->returnPressed();
+    if (changes != 3 || hierarchy.selectedObjectIds() != QList<QByteArray>{"post", "prop-lamp"}) return false;
+    filter->setText(QStringLiteral("missing"));
+    Q_EMIT filter->returnPressed();
+    if (changes != 3) return false;
+    filter->clear();
+    return !post->parent()->isExpanded() && hierarchy.selectedObjectIds() == QList<QByteArray>{"post", "prop-lamp"};
+}
+
 bool actorAttachments() {
     SceneRuntime runtime;
     std::swap(runtime.objects.front(), runtime.objects.back());
@@ -407,6 +444,10 @@ int main(int argc, char** argv) {
     }
     if (!multiSelection()) {
         std::cerr << "Qt scene hierarchy lost a multi-selection across filtering or refresh.\n";
+        return 1;
+    }
+    if (!selectBranchAndFilterResults()) {
+        std::cerr << "Qt Outliner branch or filter selection failed.\n";
         return 1;
     }
     if (!actorAttachments()) {

@@ -8,6 +8,7 @@
 #include <functional>
 
 class QLineEdit;
+class QMenu;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -26,6 +27,7 @@ public:
     QList<QByteArray> refresh(const QList<QByteArray>& selectedIds, bool reveal = false);
     QList<QByteArray> selectedObjectIds() const;
     void selectObject(const QByteArray& id, bool toggle = false);
+    void addBranchSelectionAction(QMenu& menu, const QTreeWidgetItem& branch);
     void setParentLookup(std::function<QByteArray(const char*)> lookup);
     void setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler);
 
@@ -33,6 +35,8 @@ private:
     void rebuildObjects();
     QTreeWidgetItem* folder(const QString& path);
     void applyFilter();
+    QList<QByteArray> matchingObjects(const QTreeWidgetItem& branch) const;
+    void selectMatches(const QList<QByteArray>& ids);
     bool filterBranch(QTreeWidgetItem& item, const QString& query, bool ancestorMatches, bool typeOnly);
     void revealItem(QTreeWidgetItem& item);
     void rememberExpansion(QTreeWidgetItem& item, bool expanded);

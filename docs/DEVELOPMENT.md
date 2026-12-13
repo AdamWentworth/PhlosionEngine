@@ -417,7 +417,18 @@ Use the scene selector above **Hierarchy** to switch between project scenes.
 The viewport, hierarchy, asset catalog, and Game scenarios follow the open
 scene. The fixture includes two scenes with separate saved marker placements.
 
-Select multiple objects in **Hierarchy**, then use **Edit > Translate Selected
+In the **Outliner**, right-click a folder and choose **Select Contents** to
+include nested folders, even if they are collapsed. A filter narrows the
+command to **Select Matching Contents**. Press Enter in a nonempty filter to
+select matches across the scene. For example, `type:Mesh` picks matching
+objects without including parents shown only for context.
+
+For projects that start with placement guides, **View > Show Scene Guides**
+or **G** in the Scene viewport hides or restores the project overlay. Selection
+and transform tools remain available. Use `--hide-scene-guides` for an
+unobstructed capture. This affects the editor view only.
+
+Select multiple objects in the Outliner, then use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
 and the project supports saving a batch. Projects with batch preview show the

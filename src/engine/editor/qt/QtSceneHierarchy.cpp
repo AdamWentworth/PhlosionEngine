@@ -27,6 +27,7 @@ constexpr int kSearchTextRole = Qt::UserRole + 2;
 constexpr int kLayoutIndexRole = Qt::UserRole + 3;
 constexpr int kParentIdRole = Qt::UserRole + 4;
 constexpr int kSortNameRole = Qt::UserRole + 5;
+constexpr int kMatchesFilterRole = Qt::UserRole + 6;
 constexpr auto kHierarchyDrag = "application/x-phlosion-hierarchy-object";
 
 bool isNameDigit(QChar character) {
@@ -193,7 +194,7 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     filter_->setPlaceholderText(QStringLiteral("Filter scene objects"));
     filter_->setAccessibleName(filter_->placeholderText());
     filter_->setClearButtonEnabled(true);
-    filter_->setToolTip(QStringLiteral("Search by actor name or folder. Use type: to search actor types only."));
+    filter_->setToolTip(QStringLiteral("Search by name or folder, or use type: for actor types. Press Enter to select all matches."));
     auto* searchRow = new QHBoxLayout;
     searchRow->addWidget(filter_, 1);
     auto* branches = new QToolButton(this);
@@ -224,6 +225,9 @@ SceneHierarchy::SceneHierarchy(const IEditorProjectRuntime& runtime, QWidget* pa
     tree_->setMinimumWidth(200);
     layout->addWidget(tree_, 1);
     connect(filter_, &QLineEdit::textChanged, this, &SceneHierarchy::applyFilter);
+    connect(filter_, &QLineEdit::returnPressed, this, [this] {
+        if (root_ && !filter_->text().trimmed().isEmpty()) selectMatches(matchingObjects(*root_));
+    });
     connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) { rememberExpansion(*item, true); });
     connect(tree_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) { rememberExpansion(*item, false); });
 }
@@ -340,6 +344,40 @@ void SceneHierarchy::selectObject(const QByteArray& id, bool toggle) {
     tree_->scrollToItem(item);
 }
 
+QList<QByteArray> SceneHierarchy::matchingObjects(const QTreeWidgetItem& branch) const {
+    QList<QByteArray> ids;
+    const auto collect = [&](auto& self, const QTreeWidgetItem& item) -> void {
+        if (item.isHidden()) return;
+        const auto id = item.data(0, Qt::UserRole).toByteArray();
+        if (!id.isEmpty() && item.data(0, kMatchesFilterRole).toBool()) ids.push_back(id);
+        for (int i = 0; i < item.childCount(); ++i) self(self, *item.child(i));
+    };
+    collect(collect, branch);
+    return ids;
+}
+
+void SceneHierarchy::selectMatches(const QList<QByteArray>& ids) {
+    QItemSelection selection;
+    for (const auto& id : ids) {
+        const auto* item = objects_.value(id);
+        if (!item || !item->data(0, kMatchesFilterRole).toBool()) continue;
+        const auto index = tree_->indexFromItem(item);
+        selection.select(index, index.siblingAtColumn(tree_->columnCount() - 1));
+    }
+    if (selection.empty()) return;
+    auto* model = tree_->selectionModel();
+    model->setCurrentIndex(selection.first().topLeft(), QItemSelectionModel::NoUpdate);
+    model->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+}
+
+void SceneHierarchy::addBranchSelectionAction(QMenu& menu, const QTreeWidgetItem& branch) {
+    const auto ids = matchingObjects(branch);
+    const auto label = filter_->text().trimmed().isEmpty()
+        ? QStringLiteral("Select Contents (%1)") : QStringLiteral("Select Matching Contents (%1)");
+    auto* action = menu.addAction(label.arg(ids.size()), this, [this, ids] { selectMatches(ids); });
+    action->setEnabled(!ids.isEmpty());
+}
+
 void SceneHierarchy::rebuildObjects() {
     objects_.clear();
     folders_.clear();
@@ -415,6 +453,8 @@ bool SceneHierarchy::filterBranch(QTreeWidgetItem& item, const QString& query, b
     const auto searchText = typeOnly ? item.text(1) : item.data(0, kSearchTextRole).toString();
     const bool matches = ancestorMatches || query.isEmpty()
         || (&item != root_ && searchText.contains(query, Qt::CaseInsensitive));
+    // A parent may be visible solely to give a matching child context.
+    item.setData(0, kMatchesFilterRole, matches);
     bool childMatches = false;
     for (int index = 0; index < item.childCount(); ++index) {
         childMatches |= filterBranch(*item.child(index), query, !typeOnly && matches, typeOnly);

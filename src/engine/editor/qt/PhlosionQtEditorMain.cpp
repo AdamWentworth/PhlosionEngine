@@ -161,6 +161,7 @@ struct LaunchOptions {
     QList<QByteArray> sceneSelection;
     bool frameSceneSelection = false;
     bool scenePlanView = false;
+    bool hideSceneGuides = false;
     QString gamePreview;
     bool playGamePreview = false;
     QSize gameAspect;
@@ -1315,6 +1316,20 @@ public:
         releaseRenderer();
     }
 
+    void addSceneGuideAction(QMenu& view, bool hide) {
+        // Projects without an overlay use the runtime's default false/no-op hooks.
+        if (!runtime_.layoutOverlayVisible()) return;
+        sceneGuides_ = view.addAction(QStringLiteral("Show Scene Guides\tG"));
+        sceneGuides_->setCheckable(true);
+        sceneGuides_->setChecked(true);
+        sceneGuides_->setStatusTip(QStringLiteral("Toggle the project's grid and placement guides in the Scene viewport."));
+        connect(sceneGuides_, &QAction::triggered, this, [this](bool visible) {
+            runtime_.setLayoutOverlayVisible(visible);
+            sceneGuides_->setChecked(runtime_.layoutOverlayVisible());
+        });
+        if (hide) sceneGuides_->trigger();
+    }
+
     void bindHierarchy(qt::SceneHierarchy& hierarchy) {
         hierarchy_ = &hierarchy;
         hierarchy.setFolderMoveHandler([this](const QByteArray& id, const QString& path) {
@@ -1346,9 +1361,14 @@ public:
         tree.setContextMenuPolicy(Qt::CustomContextMenu);
         connect(&tree, &QTreeWidget::customContextMenuRequested, this, [this, &tree](const QPoint& at) {
             auto* row = tree.itemAt(at);
-            if (!row || row->data(0, Qt::UserRole).toByteArray().isEmpty()) return;
-            if (!row->isSelected()) tree.setCurrentItem(row);
+            if (!row) return;
             QMenu menu(&tree);
+            if (row->data(0, Qt::UserRole).toByteArray().isEmpty()) {
+                hierarchy_->addBranchSelectionAction(menu, *row);
+                menu.exec(tree.viewport()->mapToGlobal(at));
+                return;
+            }
+            if (!row->isSelected()) tree.setCurrentItem(row);
             auto* frame = menu.addAction(QStringLiteral("Frame Selection"));
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
@@ -2484,7 +2504,10 @@ private:
             event->accept();
         } else if (editingScene() && !cameraDrag_ && event->modifiers() == Qt::NoModifier) {
             const auto tool = std::ranges::find(kTransformTools, static_cast<Qt::Key>(event->key()), &TransformToolControl::key);
-            if (event->key() == Qt::Key_F) {
+            if (event->key() == Qt::Key_G && sceneGuides_) {
+                if (!event->isAutoRepeat()) sceneGuides_->trigger();
+                event->accept();
+            } else if (event->key() == Qt::Key_F) {
                 frameSelection();
                 event->accept();
             } else if (event->key() == Qt::Key_Home) {
@@ -3620,6 +3643,10 @@ private:
         if (reviewPlacement_) {
             reviewPlacement_->setEnabled(editing && assets_);
         }
+        if (sceneGuides_) {
+            sceneGuides_->setEnabled(editing);
+            sceneGuides_->setChecked(runtime_.layoutOverlayVisible());
+        }
         if (sceneCameraMenu_) {
             sceneCameraMenu_->menuAction()->setEnabled(editing);
         }
@@ -4424,6 +4451,7 @@ private:
     QPointer<QAction> reviewPlacement_;
     QPointer<QAction> browseSource_;
     QPointer<QMenu> sceneCameraMenu_;
+    QPointer<QAction> sceneGuides_;
     QPointer<QMenu> selectionSetsMenu_;
     QPointer<QAction> saveSelectionSet_;
     QPointer<QDockWidget> assets_;
@@ -4655,6 +4683,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     layout->addLayout(headingRow);
     auto surface = std::make_unique<SceneViewport>(project, *status, window, *undo, *redo, launch, showOpenError);
     auto* sceneWindow = surface.get();
+    sceneWindow->addSceneGuideAction(*view, launch.hideSceneGuides);
     if (launch.frameLimit == 0 && launch.hiddenViewport.isEmpty()) {
         auto* reloadChangedScene = new QPushButton(QStringLiteral("Reload Changed Scene"), statusBar);
         reloadChangedScene->setToolTip(QStringLiteral("The authored scene file changed on disk. Reload it to see the saved changes."));
@@ -5318,6 +5347,7 @@ int main(int argc, char** argv) {
     const QCommandLineOption selectObjectOption(QStringLiteral("select-object"), QStringLiteral("Select a Scene object by stable ID. Repeat for a group."), QStringLiteral("id"));
     const QCommandLineOption frameSelectionOption(QStringLiteral("frame-selection"), QStringLiteral("Start with the requested Scene selection framed"));
     const QCommandLineOption planViewOption(QStringLiteral("scene-plan-view"), QStringLiteral("Start in the project's optional overhead Plan view"));
+    const QCommandLineOption hideGuidesOption(QStringLiteral("hide-scene-guides"), QStringLiteral("Hide project placement guides in the Scene viewport"));
     const QCommandLineOption sceneTransformScriptOption(QStringLiteral("scene-transform-script"),
         QStringLiteral("Run scene transform commands during a hidden launch"), QStringLiteral("path"));
     const QCommandLineOption placementPlanOption(QStringLiteral("apply-asset-placement"),
@@ -5387,7 +5417,7 @@ int main(int argc, char** argv) {
     QCommandLineOption showOpenErrorOption(QStringLiteral("show-open-error"));
     showOpenErrorOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({projectOption, rendererOption, sceneOption, cameraPositionOption, cameraTargetOption, cameraFileOption,
-                       selectObjectOption, frameSelectionOption, planViewOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
+                       selectObjectOption, frameSelectionOption, planViewOption, hideGuidesOption, sceneTransformScriptOption, placementPlanOption, previewOption, playOption,
                        aspectOption, deltaOption, replayOption, realTimeReplayOption, metricsOption, metricsWarmupOption,
                        viewportCaptureOption, viewportSequenceOption, viewportCaptureFrameOption,
                        statsOption, recordAtOption, durationOption, warmupOption, performanceOutputOption, exitAfterRecordingOption,
@@ -5441,6 +5471,7 @@ int main(int argc, char** argv) {
         }
         launch.frameSceneSelection = parser.isSet(frameSelectionOption);
         launch.scenePlanView = parser.isSet(planViewOption);
+        launch.hideSceneGuides = parser.isSet(hideGuidesOption);
         if (launch.frameSceneSelection && (launch.sceneSelection.isEmpty() || launch.sceneCameraPosition ||
                                            launch.sceneCameraTarget)) {
             throw std::runtime_error("Use --frame-selection with --select-object to choose the starting Scene camera.");
