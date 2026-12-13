@@ -71,6 +71,44 @@ bool testPlanarMove() {
         near(edit.translation[2], 1.84f);
 }
 
+bool testGroupMove() {
+    std::array objects{kObject, kObject};
+    objects[0].coordinateSystem = objects[1].coordinateSystem = "World";
+    objects[0].viewportPosition[0] -= 60;
+    objects[1].viewportPosition[0] += 60;
+    objects[1].stableId = "second";
+    objects[1].capabilities |= EditorProjectLayoutLockTranslationY;
+    const auto handle = groupMoveHandle(objects, kPixels, kScale);
+    const auto gizmo = TransformGizmo::project(handle, TransformTool::Move, kPixels, kScale);
+    if (!gizmo || gizmo->hit(kCenter) != TransformHandle::Center || gizmo->hit(kCenter + QPointF(0, -40)) ||
+        TransformGizmo::project(handle, TransformTool::Rotate, kPixels, kScale)) return false;
+
+    const auto onX = kCenter + QPointF(39, 0);
+    auto drag = gizmo->beginDrag(TransformHandle::X, onX);
+    SceneTransform offset;
+    gizmo->apply(drag, onX + QPointF(23, 30), true, handle, offset);
+    std::array<SceneTransformEdit, 2> edits{};
+    edits[0].before.transform = originalEdit();
+    edits[1].before.transform.translation = {-1.87f, 1, 2};
+    edits[1].before.transform.suppressed = true;
+    for (auto& edit : edits) edit.after = edit.before.transform;
+    if (!offsetSelection(edits, offset.translation) || offsetSelection(edits, offset.translation) ||
+        !near(edits[0].after.translation[0], .63f) || !near(edits[1].after.translation[0], -1.37f)) return false;
+    if (!offsetSelection(edits, {}) || edits[0].after != edits[0].before.transform ||
+        edits[1].after != edits[1].before.transform) return false;
+
+    objects[0].viewportVisible = false;
+    if (groupMoveHandle(objects, kPixels, kScale).viewportPosition != objects[1].viewportPosition) return false;
+    objects[1].coordinateSystem = "Other";
+    if (groupMoveHandle(objects, kPixels, kScale).viewportVisible) return false;
+    objects[1].coordinateSystem = "World";
+    objects[1].translationSnap[0] = 1;
+    if (groupMoveHandle(objects, kPixels, kScale).viewportVisible) return false;
+    objects[1].translationSnap[0] = .5f;
+    objects[1].useGridTranslationEditor = true;
+    return !groupMoveHandle(objects, kPixels, kScale).viewportVisible;
+}
+
 bool testRotate() {
     const auto gizmo = TransformGizmo::project(kObject, TransformTool::Rotate, kPixels, kScale);
     const auto onRing = [](qreal degrees) {
@@ -128,6 +166,10 @@ int main() {
     }
     if (!testPlanarMove()) {
         std::cerr << "Center drag must use the allowed X/Z plane when Y is locked.\n";
+        return 1;
+    }
+    if (!testGroupMove()) {
+        std::cerr << "Group moves must preserve spacing, shared axes and the starting transform.\n";
         return 1;
     }
     if (!testRotate()) {

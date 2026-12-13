@@ -2074,6 +2074,7 @@ private:
         qt::TransformGizmo gizmo;
         qt::TransformGizmo::Drag gesture;
         SceneTransformTarget target;
+        std::vector<SceneTransformEdit> group;
     };
 
     void refreshGameScenarios(std::string_view sceneId) {
@@ -2428,7 +2429,7 @@ private:
             const bool hit = dispatchBrush(EditorLandscapeStrokePhase::Hover, event->position(), *brush);
             setCursor(hit ? Qt::CrossCursor : Qt::ArrowCursor);
         } else if (!previewRuntime_) {
-            const auto gizmo = transformGizmo(selectedObject());
+            const auto gizmo = transformGizmo(gizmoObject());
             hoveredHandle_ = gizmo ? gizmo->hit(event->position()) : std::nullopt;
             if (hoveredHandle_) {
                 setCursor(Qt::OpenHandCursor);
@@ -2767,9 +2768,9 @@ private:
     }
 
     void selectTransformTool(const TransformToolControl& control) {
-        const auto object = selectedObject();
-        if (!editingScene() || brushModeActive() || selectedIds_.size() > 1
-            || (object.stableId && !(object.capabilities & qt::transformCapability(control.tool)))) {
+        const auto object = gizmoObject();
+        if (!editingScene() || brushModeActive() ||
+            (!selectedIds_.isEmpty() && !(object.capabilities & qt::transformCapability(control.tool)))) {
             return;
         }
         cancelDrag();
@@ -2779,6 +2780,29 @@ private:
         showMessage(QString::fromLatin1(control.hint), 5000);
     }
 
+    EditorProjectLayoutObject gizmoObject() const {
+        if (selectedIds_.size() <= 1) return selectedObject();
+        if (!project_.applySceneTransforms || !sceneTransforms_.supportsBatchPreview()) return {.capabilities = 0};
+        std::vector<EditorProjectLayoutObject> objects;
+        objects.reserve(static_cast<std::size_t>(selectedIds_.size()));
+        std::string coordinates;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t i = 0; i < count; ++i) {
+            auto object = runtime_.layoutObject(i);
+            if (!object.stableId) continue;
+            const auto id = std::ranges::lower_bound(selectedIds_, QByteArray(object.stableId));
+            if (id == selectedIds_.end() || *id != object.stableId) continue;
+            if (!object.coordinateSystem || !*object.coordinateSystem) return {.capabilities = 0};
+            if (objects.empty()) coordinates = object.coordinateSystem;
+            if (coordinates != object.coordinateSystem) return {.capabilities = 0};
+            object.stableId = id->constData();
+            object.coordinateSystem = coordinates.c_str();
+            objects.push_back(object);
+        }
+        if (objects.size() != static_cast<std::size_t>(selectedIds_.size())) return {.capabilities = 0};
+        return qt::groupMoveHandle(objects, pixelSize_, pixelRatio_);
+    }
+
     std::optional<qt::TransformGizmo> transformGizmo(const EditorProjectLayoutObject& object) const {
         if (brushModeActive()) return std::nullopt;
         return qt::TransformGizmo::project(object, transformTool_, pixelSize_, pixelRatio_);
@@ -2786,15 +2810,23 @@ private:
 
     bool beginDrag(QPointF position) {
         cancelDrag();
-        const auto object = selectedObject();
+        const auto object = gizmoObject();
         const auto gizmo = transformGizmo(object);
         const auto handle = gizmo ? gizmo->hit(position) : std::nullopt;
         if (!handle) {
             return false;
         }
-        auto target = sceneTransforms_.inspect(object.stableId);
-        if (target && setMouseGrabEnabled(true)) {
-            drag_ = PlacementDrag{object, *gizmo, gizmo->beginDrag(*handle, position), std::move(*target)};
+        PlacementDrag drag{object, *gizmo, gizmo->beginDrag(*handle, position), {}, {}};
+        if (selectedIds_.size() > 1) {
+            drag.group = selectedEdits();
+            if (drag.group.empty()) return true;
+        } else {
+            auto target = sceneTransforms_.inspect(object.stableId);
+            if (!target) return true;
+            drag.target = std::move(*target);
+        }
+        if (setMouseGrabEnabled(true)) {
+            drag_ = std::move(drag);
             setCursor(Qt::ClosedHandCursor);
         }
         return true;
@@ -2806,6 +2838,14 @@ private:
         drag.gizmo.apply(drag.gesture, position, snap_->isChecked() || modifiers.testFlag(Qt::ControlModifier),
                          drag.object, transform);
         std::string error;
+        if (!drag.group.empty()) {
+            if (!qt::offsetSelection(drag.group, transform.translation)) return true;
+            sceneTransforms_.cancel();
+            if (sceneTransforms_.previewBatch(drag.group, error)) return true;
+            cancelDrag();
+            showMessage(QString::fromStdString(error), 8000);
+            return false;
+        }
         const auto preview = sceneTransforms_.preview(drag.target, transform, error);
         if (preview == SceneTransformPreview::Rejected) {
             cancelDrag();
@@ -2827,12 +2867,15 @@ private:
             return;
         }
         std::string error;
-        if (!sceneSaved(sceneTransforms_.commit(error))) {
+        const bool group = !drag_->group.empty();
+        if (group) sceneTransforms_.cancel();
+        if (!sceneSaved(group ? sceneTransforms_.applyBatch(drag_->group, error) : sceneTransforms_.commit(error))) {
             cancelDrag();
             showMessage(QString::fromStdString(error), 8000);
             return;
         }
         releaseDrag();
+        if (group) refreshHierarchy();
         refreshPlacementControls();
         showMessage(QStringLiteral("Transform saved."), 5000);
     }
@@ -3173,23 +3216,27 @@ private:
         return selection;
     }
 
-    void editSelectedPositions(bool arrange) {
-        cancelDrag();
-        const auto selection = positionSelection();
-        if (!editingScene() || !selection) {
-            return;
-        }
+    std::vector<SceneTransformEdit> selectedEdits() {
         auto selected = inspectSelectedTransforms();
         std::vector<SceneTransformEdit> edits;
         edits.reserve(selected.size());
         for (auto& target : selected) {
             if (!target) {
                 showMessage(QStringLiteral("An object in the selection is no longer available."), 5000);
-                return;
+                return {};
             }
             const auto transform = target->transform;
             edits.push_back({std::move(*target), transform});
         }
+        return edits;
+    }
+
+    void editSelectedPositions(bool arrange) {
+        cancelDrag();
+        const auto selection = positionSelection();
+        if (!editingScene() || !selection) return;
+        auto edits = selectedEdits();
+        if (edits.empty()) return;
 
         const auto showDialog = arrange ? qt::showArrangeSelectionDialog : qt::showTranslateSelectionDialog;
         if (sceneSaved(showDialog(*workspace_, selection->coordinateSystem, selection->editableAxes, edits, sceneTransforms_))) {
@@ -3632,8 +3679,8 @@ private:
                                                     : QStringLiteral("De&lete Object"));
             remove_->setEnabled(editing && canDeleteSelection());
         }
+        const bool editablePositions = editing && positionSelection().has_value();
         if (translateSelection_ && arrangeSelection_) {
-            const bool editablePositions = editing && positionSelection().has_value();
             translateSelection_->setEnabled(editablePositions);
             arrangeSelection_->setEnabled(editablePositions);
         }
@@ -3666,7 +3713,10 @@ private:
             refreshProjectionChoice();
             selectionControls_->setVisible(!brushModeActive());
             const auto supports = [&](const TransformToolControl& control) {
-                return selectedIds_.size() <= 1 && (!object.stableId || (object.capabilities & qt::transformCapability(control.tool)));
+                if (selectedIds_.size() > 1) {
+                    return control.tool == qt::TransformTool::Move && editablePositions && sceneTransforms_.supportsBatchPreview();
+                }
+                return !object.stableId || (object.capabilities & qt::transformCapability(control.tool));
             };
             const auto first = std::ranges::find_if(kTransformTools, supports);
             if (first != kTransformTools.end() && !supports(kTransformTools[static_cast<std::size_t>(transformTool_)])) {
@@ -4279,7 +4329,7 @@ private:
                 }
                 renderer_->endWorldSceneColorPass();
                 if (!previewRuntime_) {
-                    if (const auto gizmo = transformGizmo(selectedObject())) {
+                    if (const auto gizmo = transformGizmo(gizmoObject())) {
                         gizmo->draw(*renderer_, drag_ ? std::optional{drag_->gesture.handle} : hoveredHandle_);
                     }
                 }

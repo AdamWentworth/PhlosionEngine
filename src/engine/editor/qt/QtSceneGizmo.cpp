@@ -69,6 +69,61 @@ std::optional<QPointF> sceneObjectCenter(const EditorProjectLayoutObject& object
     return QPointF(x / scale, y / scale);
 }
 
+EditorProjectLayoutObject groupMoveHandle(std::span<const EditorProjectLayoutObject> objects, QSize pixels, qreal scale) {
+    EditorProjectLayoutObject handle{.capabilities = 0};
+    if (objects.size() < 2) return handle;
+    const auto& first = objects.front();
+    constexpr auto locks = EditorProjectLayoutLockTranslationX | EditorProjectLayoutLockTranslationY |
+                           EditorProjectLayoutLockTranslationZ;
+    std::uint32_t capabilities = EditorProjectLayoutTranslate;
+    QPointF sum;
+    int visible = 0;
+    for (const auto& object : objects) {
+        if (!(object.capabilities & EditorProjectLayoutTranslate) || object.useGridTranslationEditor ||
+            !object.coordinateSystem || !*object.coordinateSystem || std::string_view(object.coordinateSystem) != first.coordinateSystem ||
+            object.translationSnap != first.translationSnap || object.fineTranslationSnap != first.fineTranslationSnap) return handle;
+        capabilities |= object.capabilities & locks;
+        if (const auto center = sceneObjectCenter(object, pixels, scale)) {
+            sum += *center;
+            ++visible;
+        }
+    }
+    if (!visible || (capabilities & locks) == locks) return handle;
+    const auto center = sum / visible;
+    // Use the projection of the nearest member rather than averaging axis directions across depths.
+    auto nearest = std::numeric_limits<qreal>::max();
+    for (const auto& object : objects) {
+        if (const auto point = sceneObjectCenter(object, pixels, scale)) {
+            const auto delta = *point - center;
+            const auto distance = QPointF::dotProduct(delta, delta);
+            if (distance < nearest) {
+                nearest = distance;
+                handle.viewportAxisDirections = object.viewportAxisDirections;
+                handle.viewportSourceUnitsPerPixel = object.viewportSourceUnitsPerPixel;
+            }
+        }
+    }
+    handle.stableId = "selection";
+    handle.capabilities = capabilities;
+    handle.translationSnap = first.translationSnap;
+    handle.fineTranslationSnap = first.fineTranslationSnap;
+    handle.viewportPosition = {static_cast<float>(center.x() * scale), static_cast<float>(center.y() * scale)};
+    handle.viewportVisible = true;
+    return handle;
+}
+
+bool offsetSelection(std::span<SceneTransformEdit> edits, const std::array<float, 3>& offset) {
+    bool changed = false;
+    for (auto& edit : edits) {
+        for (std::size_t axis = 0; axis < offset.size(); ++axis) {
+            const float position = edit.before.transform.translation[axis] + offset[axis];
+            changed |= edit.after.translation[axis] != position;
+            edit.after.translation[axis] = position;
+        }
+    }
+    return changed;
+}
+
 std::uint32_t transformCapability(TransformTool tool) {
     switch (tool) {
     case TransformTool::Move: return EditorProjectLayoutTranslate;

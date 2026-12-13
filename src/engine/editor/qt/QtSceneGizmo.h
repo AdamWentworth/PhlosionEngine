@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 class IRenderBackend;
 
@@ -13,12 +14,17 @@ namespace engine::editor {
 
 struct EditorProjectLayoutObject;
 struct SceneTransform;
+struct SceneTransformEdit;
 
 namespace qt {
 
 inline constexpr qreal kScenePickRadius = 24.0;
 
 std::optional<QPointF> sceneObjectCenter(const EditorProjectLayoutObject& object, QSize pixels, qreal scale);
+
+// The group gizmo edits an offset, never an individual object's grid position.
+EditorProjectLayoutObject groupMoveHandle(std::span<const EditorProjectLayoutObject> objects, QSize pixels, qreal scale);
+bool offsetSelection(std::span<SceneTransformEdit> edits, const std::array<float, 3>& offset);
 
 enum class TransformTool { Move, Rotate, Scale };
 enum class TransformHandle { X, Y, Z, Center };

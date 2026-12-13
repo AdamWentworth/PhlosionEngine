@@ -428,7 +428,15 @@ or **G** in the Scene viewport hides or restores the project overlay. Selection
 and transform tools remain available. Use `--hide-scene-guides` for an
 unobstructed capture. This affects the editor view only.
 
-Select multiple objects in the Outliner, then use **Edit > Translate Selected
+For projects with batch preview and save, the **Move** handle appears over
+the visible members of a compatible selection. Drag to move all selected
+objects, including those outside the viewport. **Snap** or holding Ctrl
+after starting the drag snaps the shared offset, preserving the spacing.
+Escape cancels the preview. Release to save one edit. The handle requires
+a common coordinate system, matching snap settings and at least one shared
+translation axis.
+
+To enter an exact offset, select multiple objects in the Outliner and use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
 and the project supports saving a batch. Projects with batch preview show the
