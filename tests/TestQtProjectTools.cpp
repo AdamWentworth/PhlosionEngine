@@ -57,6 +57,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QSpinBox>
 #include <QTreeWidget>
 
 #include <array>
@@ -170,8 +171,67 @@ public:
 
     Positions saved = original;
     std::optional<Positions> draft;
+    std::optional<EditorSceneRepeat> repeat;
     unsigned saves = 0;
 };
+
+bool groupRepeat(bool save) {
+    GroupRuntime runtime;
+    const char* ids[]{"first", "second"};
+    const EditorSceneRepeatTools tools{
+        [](const IEditorProjectRuntime*, const char* const*, std::size_t count) { return count == 2 ? 4u : 0u; },
+        [](IEditorProjectRuntime* instance, const EditorSceneRepeat* request, std::string* error) {
+            auto& group = *static_cast<GroupRuntime*>(instance);
+            if (!request) {
+                group.repeat.reset();
+                return true;
+            }
+            if (group.repeat || request->offset[0] > 10) {
+                *error = "Invalid preview.";
+                return false;
+            }
+            group.repeat = *request;
+            return true;
+        },
+        [](IEditorProjectRuntime* instance, const EditorSceneRepeat& request, std::vector<std::string>* created, std::string*) {
+            auto& group = *static_cast<GroupRuntime*>(instance);
+            if (group.repeat || request.count != 2 || request.copies != 3 || request.offset[0] != -.125f) return false;
+            ++group.saves;
+            for (std::uint32_t i = 0; i < request.copies; ++i) {
+                for (auto* id : std::span(request.objects, request.count)) created->push_back(id + std::to_string(i));
+            }
+            return true;
+        }};
+    QWidget window;
+    bool inspected = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        const auto fields = dialog->findChildren<QDoubleSpinBox*>();
+        auto* copies = dialog->findChild<QSpinBox*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!runtime.repeat || fields.size() != 3 || !copies || copies->maximum() != 4 || !buttons) {
+            dialog->reject();
+            return;
+        }
+        fields[0]->setValue(11);
+        if (runtime.repeat || buttons->button(QDialogButtonBox::Ok)->isEnabled()) {
+            dialog->reject();
+            return;
+        }
+        copies->setValue(3);
+        fields[0]->setValue(-.125);
+        inspected = runtime.repeat && runtime.repeat->copies == 3 && runtime.repeat->offset[0] == -.125f;
+        buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    std::vector<std::string> created;
+    const bool saved = qt::showRepeatSelectionDialog(window, QStringLiteral("Fixture metres"), ids, runtime, tools, created);
+    return inspected && saved == save && !runtime.repeat && runtime.saves == static_cast<unsigned>(save)
+        && (save ? created.size() == 6 && created.back() == "second2" : created.empty());
+}
 
 bool groupTranslation(bool save, bool previewSupport) {
     GroupRuntime runtime;
@@ -2139,6 +2199,10 @@ int main(int argc, char** argv) {
     }
     if (!viewportImageComparison(app.arguments().value(3))) {
         std::cerr << "Qt viewport image comparison lost a pixel or channel difference.\n";
+        return 1;
+    }
+    if (!groupRepeat(false) || !groupRepeat(true)) {
+        std::cerr << "Repeat selection did not validate, release the preview or save the copies together.\n";
         return 1;
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {

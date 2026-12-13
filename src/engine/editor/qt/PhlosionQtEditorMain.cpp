@@ -299,6 +299,10 @@ public:
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
+        if (const auto repeat = library_.function<EditorSceneRepeatToolsFn>(kEditorSceneRepeatToolsSymbol)) {
+            const auto* tools = repeat();
+            if (tools && tools->maxCopies && tools->preview && tools->apply) repeatTools = tools;
+        }
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
         if (const auto meshPaint = library_.function<EditorMeshPaintToolsFn>(kEditorMeshPaintToolsSymbol)) {
@@ -504,6 +508,7 @@ public:
     qt::SceneSourceVersion loadedSceneSource;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
+    const EditorSceneRepeatTools* repeatTools = nullptr;
     DropEditorSceneAssetFn dropSceneAsset = nullptr;
     EditorPlaceActorCatalogFn placeActorCatalog = nullptr;
     const EditorLandscapeTools* landscapeTools = nullptr;
@@ -1388,6 +1393,7 @@ public:
                     });
                 }
             }
+            if (repeat_ && repeat_->isEnabled()) menu.addAction(repeat_);
             if (remove_) menu.addAction(remove_);
             if (browseSource_ && browseSource_->isEnabled()) menu.addAction(browseSource_);
             if (editingScene() && assets_ && object.prefabAssetId && qt::canInspectAssetParts(*assets_, object.prefabAssetId)) {
@@ -1440,9 +1446,11 @@ public:
         refreshPlacementControls();
     }
 
-    void bindObjectActions(QAction& duplicate, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
+    void bindObjectActions(QAction& duplicate, QAction& repeat, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
                            QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
         duplicate_ = &duplicate;
+        repeat_ = &repeat;
+        repeat.setVisible(project_.repeatTools != nullptr);
         remove_ = &remove;
         translateSelection_ = &translateSelection;
         arrangeSelection_ = &arrangeSelection;
@@ -1450,6 +1458,7 @@ public:
         reviewPlacement_ = &reviewPlacement;
         browseSource_ = &browseSource;
         connect(&duplicate, &QAction::triggered, this, &SceneViewport::duplicateSelectedObject);
+        connect(&repeat, &QAction::triggered, this, &SceneViewport::repeatSelectedObjects);
         connect(&remove, &QAction::triggered, this, &SceneViewport::deleteSelectedObjects);
         connect(&translateSelection, &QAction::triggered, this, [this] { editSelectedPositions(false); });
         connect(&arrangeSelection, &QAction::triggered, this, [this] { editSelectedPositions(true); });
@@ -3157,6 +3166,39 @@ private:
         return saved;
     }
 
+    static std::vector<const char*> objectIds(const QList<QByteArray>& selection) {
+        std::vector<const char*> ids;
+        ids.reserve(static_cast<std::size_t>(selection.size()));
+        for (const auto& id : selection) ids.push_back(id.constData());
+        return ids;
+    }
+
+    bool canRepeatSelection() const {
+        if (!project_.repeatTools || selectedIds_.isEmpty()) return false;
+        const auto ids = objectIds(selectedIds_);
+        return project_.repeatTools->maxCopies(&runtime_, ids.data(), ids.size()) > 0;
+    }
+
+    void repeatSelectedObjects() {
+        cancelDrag();
+        if (!editingScene() || !canRepeatSelection()) return;
+        const auto selection = selectedIds_;
+        const auto ids = objectIds(selection);
+        const auto first = sceneTransforms_.inspect(ids.front());
+        if (!first) return;
+        std::vector<std::string> created;
+        const bool saved = qt::showRepeatSelectionDialog(*workspace_, QString::fromStdString(first->coordinateSystem),
+            ids, runtime_, *project_.repeatTools, created);
+        if (sceneSaved(saved)) {
+            QList<QByteArray> copies;
+            for (const auto& id : created) copies.push_back(QByteArray::fromStdString(id));
+            std::ranges::sort(copies);
+            refreshHierarchy(copies, true);
+            showMessage(QStringLiteral("Created %1 objects in one scene edit.").arg(copies.size()), 5000);
+        }
+        refreshPlacementControls();
+    }
+
     void duplicateSelectedObject() {
         cancelDrag();
         if (!editingScene() || !(selectedObject().capabilities & EditorProjectLayoutDuplicate)) {
@@ -3345,11 +3387,7 @@ private:
         if (count == 1) {
             saved = runtime_.deleteLayoutObject(singleSelectedId(), &error);
         } else {
-            std::vector<const char*> ids;
-            ids.reserve(static_cast<std::size_t>(count));
-            for (const auto& id : selectedIds_) {
-                ids.push_back(id.constData());
-            }
+            const auto ids = objectIds(selectedIds_);
             saved = runtime_.deleteLayoutObjects(ids.data(), ids.size(), &error);
         }
         refreshHierarchy();
@@ -3675,6 +3713,7 @@ private:
         if (browseSource_) browseSource_->setEnabled(canBrowse);
         if (duplicate_ && remove_) {
             duplicate_->setEnabled(editing && (object.capabilities & EditorProjectLayoutDuplicate));
+            repeat_->setEnabled(editing && canRepeatSelection());
             remove_->setText(selectedIds_.size() > 1 ? QStringLiteral("De&lete %1 Selected Objects").arg(selectedIds_.size())
                                                     : QStringLiteral("De&lete Object"));
             remove_->setEnabled(editing && canDeleteSelection());
@@ -4494,6 +4533,7 @@ private:
     QPointer<QAction> undo_;
     QPointer<QAction> redo_;
     QPointer<QAction> duplicate_;
+    QPointer<QAction> repeat_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
     QPointer<QAction> arrangeSelection_;
@@ -4700,6 +4740,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     redo->setShortcuts(QKeySequence::Redo);
     edit->addSeparator();
     auto* duplicate = edit->addAction(QStringLiteral("&Duplicate Object"));
+    auto* repeat = edit->addAction(QStringLiteral("Repeat Selection…"));
+    repeat->setStatusTip(QStringLiteral("Create copies at regular offsets and save them as one edit."));
     auto* remove = edit->addAction(QStringLiteral("De&lete Object"));
     auto* translateSelection = edit->addAction(QStringLiteral("&Translate Selected Objects…"));
     auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
@@ -4764,7 +4806,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement, *browseSource);
+    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);

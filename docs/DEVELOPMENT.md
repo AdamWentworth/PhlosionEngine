@@ -436,6 +436,14 @@ Escape cancels the preview. Release to save one edit. The handle requires
 a common coordinate system, matching snap settings and at least one shared
 translation axis.
 
+If the project supports **Edit > Repeat Selection…**, select one object or
+a group, then enter the number of extra copies and the offset between them.
+For example, three copies at X = 0.2 and Y = Z = 0 give four positions in a
+row, including the original. Preview the spacing, then cancel or create all
+the copies in one undoable edit. The Outliner selects the new objects.
+The optional `phlosionEditorSceneRepeatToolsV1` project export determines
+eligible selections and copy limits, stages previews and assigns stable IDs.
+
 To enter an exact offset, select multiple objects in the Outliner and use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system

@@ -9,6 +9,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSpinBox>
 
 #include <algorithm>
 #include <functional>
@@ -90,26 +91,94 @@ private:
     QLabel* error_ = nullptr;
 };
 
-} // namespace
-
-bool showTranslateSelectionDialog(QWidget& owner, const QString& coordinateSystem,
-    const std::array<bool, 3>& editableAxes, std::span<SceneTransformEdit> edits, EditorSceneTransforms& commands) {
-    GroupTransformDialog dialog(owner, QStringLiteral("Translate Selected Objects"), coordinateSystem, edits, commands);
-
+std::array<QDoubleSpinBox*, 3> offsetFields(QFormLayout& form, const std::array<bool, 3>& editableAxes) {
     constexpr auto limit = static_cast<double>(std::numeric_limits<float>::max());
     std::array<QDoubleSpinBox*, 3> fields{};
     const std::array axes{QStringLiteral("X offset"), QStringLiteral("Y offset"), QStringLiteral("Z offset")};
     for (std::size_t axis = 0; axis < fields.size(); ++axis) {
-        auto* field = new QDoubleSpinBox(&dialog);
+        auto* field = new QDoubleSpinBox(form.parentWidget());
         field->setDecimals(6);
         field->setRange(-limit, limit);
         field->setSingleStep(0.1);
         field->setKeyboardTracking(false);
         field->setAccessibleName(axes[axis]);
         field->setEnabled(editableAxes[axis]);
-        dialog.form.addRow(axes[axis], field);
+        form.addRow(axes[axis], field);
         fields[axis] = field;
     }
+    return fields;
+}
+
+} // namespace
+
+bool showRepeatSelectionDialog(QWidget& owner, const QString& coordinateSystem, std::span<const char* const> ids,
+    IEditorProjectRuntime& runtime, const EditorSceneRepeatTools& tools, std::vector<std::string>& created) {
+    created.clear();
+    const auto limit = tools.maxCopies(&runtime, ids.data(), ids.size());
+    if (!limit) return false;
+    QDialog dialog(&owner);
+    dialog.setWindowTitle(QStringLiteral("Repeat Selection"));
+    QFormLayout form(&dialog);
+    auto* context = new QLabel(QStringLiteral("Offset per copy · %1").arg(coordinateSystem), &dialog);
+    context->setTextFormat(Qt::PlainText);
+    form.addRow(context);
+    auto* copies = new QSpinBox(&dialog);
+    copies->setRange(1, static_cast<int>(std::min<std::uint32_t>(limit, std::numeric_limits<int>::max())));
+    copies->setAccessibleName(QStringLiteral("Copies"));
+    copies->setKeyboardTracking(false);
+    form.addRow(QStringLiteral("Copies"), copies);
+    const auto fields = offsetFields(form, {true, true, true});
+    fields[0]->setValue(1);
+    auto* message = new QLabel(&dialog);
+    message->setTextFormat(Qt::PlainText);
+    message->setWordWrap(true);
+    form.addRow(message);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    auto* save = buttons->button(QDialogButtonBox::Ok);
+    form.addRow(buttons);
+    bool staged = false;
+    const auto cancel = [&] {
+        if (staged) tools.preview(&runtime, nullptr, nullptr);
+        staged = false;
+    };
+    const auto request = [&] {
+        return EditorSceneRepeat{ids.data(), ids.size(), static_cast<std::uint32_t>(copies->value()),
+            {static_cast<float>(fields[0]->value()), static_cast<float>(fields[1]->value()), static_cast<float>(fields[2]->value())}};
+    };
+    const auto preview = [&] {
+        cancel();
+        const auto repeat = request();
+        std::string error;
+        staged = tools.preview(&runtime, &repeat, &error);
+        save->setEnabled(staged);
+        save->setText(QStringLiteral("Create %1").arg(repeat.count * repeat.copies));
+        message->setText(QString::fromStdString(error));
+        message->setVisible(!error.empty());
+    };
+    for (auto* field : fields) QObject::connect(field, &QDoubleSpinBox::valueChanged, &dialog, preview);
+    QObject::connect(copies, &QSpinBox::valueChanged, &dialog, preview);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        copies->interpretText();
+        for (auto* field : fields) field->interpretText();
+        cancel();
+        std::string error;
+        if (tools.apply(&runtime, request(), &created, &error)) dialog.accept();
+        else {
+            message->setText(QString::fromStdString(error));
+            message->show();
+        }
+    });
+    preview();
+    const bool saved = dialog.exec() == QDialog::Accepted;
+    cancel();
+    return saved;
+}
+
+bool showTranslateSelectionDialog(QWidget& owner, const QString& coordinateSystem,
+    const std::array<bool, 3>& editableAxes, std::span<SceneTransformEdit> edits, EditorSceneTransforms& commands) {
+    GroupTransformDialog dialog(owner, QStringLiteral("Translate Selected Objects"), coordinateSystem, edits, commands);
+    const auto fields = offsetFields(dialog.form, editableAxes);
 
     dialog.edit(QStringLiteral("Move Objects"), [&](std::string&) {
         for (auto& edit : edits) {

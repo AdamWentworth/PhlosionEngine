@@ -27,6 +27,23 @@ inline constexpr char kPreviewEditorSceneTransformsSymbol[] = "phlosionPreviewEd
 using PreviewEditorSceneTransformsFn = bool (*)(IEditorProjectRuntime*, const EditorProjectLayoutEdit*,
                                                std::size_t, std::string*);
 
+// Optional project tools for copying a selection at regular intervals. Offsets
+// are in the selection's coordinate system. A null preview request cancels it.
+// Apply creates all copies in one history entry and returns their stable IDs.
+struct EditorSceneRepeat {
+    const char* const* objects;
+    std::size_t count;
+    std::uint32_t copies;
+    std::array<float, 3> offset;
+};
+struct EditorSceneRepeatTools {
+    std::uint32_t (*maxCopies)(const IEditorProjectRuntime*, const char* const*, std::size_t);
+    bool (*preview)(IEditorProjectRuntime*, const EditorSceneRepeat*, std::string*);
+    bool (*apply)(IEditorProjectRuntime*, const EditorSceneRepeat&, std::vector<std::string>*, std::string*);
+};
+inline constexpr char kEditorSceneRepeatToolsSymbol[] = "phlosionEditorSceneRepeatToolsV1";
+using EditorSceneRepeatToolsFn = const EditorSceneRepeatTools* (*)();
+
 struct SceneTransform {
     std::array<float, 3> translation{};
     std::array<float, 3> rotationDegrees{};
