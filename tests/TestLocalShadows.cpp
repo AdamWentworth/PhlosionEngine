@@ -189,6 +189,40 @@ int main() try {
         const auto input = prepareGltfSceneSkinBounds(primitive, palette.size());
         const auto bounds = gltfSceneSkinnedBounds(input, model, palette);
         check(bounds.valid && input.joints.size() == 2, "Animated bounds included an unused joint");
+        // Compare the per-axis extrema against every transformed corner,
+        // including non-uniform scale, reflection, shear and joint rotation.
+        for (int i = 0; i < 64; ++i) {
+            const float angle = i * .137f;
+            auto transform = glm::rotate(model, angle, glm::normalize(glm::vec3(1, -2, 3)));
+            transform = glm::scale(transform, glm::vec3(i % 2 ? -.5f : 2.f, .4f + angle, 1.2f));
+            transform[2][0] += .25f;
+            GltfSceneBounds expected;
+            for (const auto& joint : input.joints) {
+                const auto matrix = transform * palette[joint.index];
+                const auto& box = joint.bounds;
+                for (unsigned corner = 0; corner < 8; ++corner) {
+                    const auto position = matrix * glm::vec4(
+                        (corner & 1) ? box.boundsMax[0] : box.boundsMin[0],
+                        (corner & 2) ? box.boundsMax[1] : box.boundsMin[1],
+                        (corner & 4) ? box.boundsMax[2] : box.boundsMin[2], 1);
+                    extendGltfSceneBounds(expected, {position.x, position.y, position.z});
+                }
+            }
+            const auto actual = gltfSceneSkinnedBounds(input, transform, palette);
+            check(actual.valid, "Valid joint transform discarded");
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                const auto pad = 1e-4f * std::max({1.f, std::abs(expected.boundsMin[axis]), std::abs(expected.boundsMax[axis])});
+                check(std::abs(actual.boundsMin[axis] - (expected.boundsMin[axis] - pad)) < 1e-5f &&
+                      std::abs(actual.boundsMax[axis] - (expected.boundsMax[axis] + pad)) < 1e-5f,
+                      "Joint extrema diverged from the eight-corner reference");
+            }
+        }
+        auto projective = model;
+        projective[1][3] = .02f;
+        check(!gltfSceneSkinnedBounds(input, projective, palette).valid, "Projective joint bounds accepted");
+        auto invalidTransform = model;
+        invalidTransform[2][0] = std::numeric_limits<float>::infinity();
+        check(!gltfSceneSkinnedBounds(input, invalidTransform, palette).valid, "Non-finite joint bounds accepted");
         for (const auto& vertex : primitive.vertices) {
             const glm::vec4 position(vertex.x, vertex.y, vertex.z, 1);
             const auto actual = model * (palette[0] * position * vertex.weight0 + palette[1] * position * vertex.weight1);

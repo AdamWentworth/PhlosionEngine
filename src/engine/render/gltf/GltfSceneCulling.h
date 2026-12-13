@@ -136,15 +136,22 @@ inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfSceneSkinBounds& skin,
     for (const auto& joint : skin.joints) {
         const auto matrix = joint.index == skin.jointCount ? model : model * palette[joint.index];
         const auto& bounds = joint.bounds;
-        for (unsigned corner = 0; corner < 8; ++corner) {
-            const auto position = matrix * glm::vec4(
-                (corner & 1) ? bounds.boundsMax[0] : bounds.boundsMin[0],
-                (corner & 2) ? bounds.boundsMax[1] : bounds.boundsMin[1],
-                (corner & 4) ? bounds.boundsMax[2] : bounds.boundsMin[2], 1.0f);
-            if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
-                !std::isfinite(position.w) || std::abs(position.w - 1.0f) > 1e-5f) return {};
-            extendGltfSceneBounds(result, {position.x, position.y, position.z});
+        // Each output axis is linear in the three input coordinates. Its
+        // extrema use the low or high endpoint according to each coefficient.
+        // Keep the same pairwise sums as mat4 * vec4, including the W check.
+        glm::vec4 low, high;
+        for (unsigned axis = 0; axis < 4; ++axis) {
+            const auto x = matrix[0][axis], y = matrix[1][axis], z = matrix[2][axis], w = matrix[3][axis];
+            const auto x0 = x * bounds.boundsMin[0], x1 = x * bounds.boundsMax[0];
+            const auto y0 = y * bounds.boundsMin[1], y1 = y * bounds.boundsMax[1];
+            const auto z0 = z * bounds.boundsMin[2], z1 = z * bounds.boundsMax[2];
+            low[axis] = (std::min(x0, x1) + std::min(y0, y1)) + (std::min(z0, z1) + w);
+            high[axis] = (std::max(x0, x1) + std::max(y0, y1)) + (std::max(z0, z1) + w);
+            if (!std::isfinite(low[axis]) || !std::isfinite(high[axis])) return {};
         }
+        if (std::abs(low.w - 1.0f) > 1e-5f || std::abs(high.w - 1.0f) > 1e-5f) return {};
+        extendGltfSceneBounds(result, {low.x, low.y, low.z});
+        extendGltfSceneBounds(result, {high.x, high.y, high.z});
     }
     if (!result.valid) return {};
     for (unsigned axis = 0; axis < 3; ++axis) {
