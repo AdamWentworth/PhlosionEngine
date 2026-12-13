@@ -91,22 +91,29 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-**Build and revise part of a furnished interior through everyday Qt
+**Finish a shelf and revise its shared materials through everyday Qt
 controls.** The [prop trial](#first-task) proved static reimport. The
 [room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
 proved movement and collision in two layouts using prepared prefabs and
 scripted placements. A designer still needs to be able to do that work
 directly in a busy scene.
 
-1. **Compare the source and the tools.** Use the game's
-   [interior plan](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#manual-authoring-priorities)
-   to select a small section. Check scale, pivots, repeated meshes and
-   material assignments. Identify what is editable, inspectable or missing.
-2. **Follow a designer's workflow.** In a disposable Rebuild copy, use the
-   Content Browser, viewport, Outliner and Inspector to assemble and light
-   the section. Move a group, replace a shared asset, undo and reopen.
-   Record the first awkward or impossible operation, improve it and repeat.
-   Keep project content in the game and test reusable tools with public fixtures.
+The [market island trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#manual-authoring-priorities)
+used a script to bring in the layout and 114 items. Automated Qt checks
+exercised the [Outliner, group Move and Repeat Selection](DEVELOPMENT.md#place-a-cooked-static-mesh)
+on that fixture. Repeated static objects can share draws while retaining
+their own editable transforms and motion histories. This leaves two practical
+questions for a designer working from an empty shelf.
+
+1. **Can I stock the shelf myself?** Place the first prop from the Content
+   Browser, create a row, adjust individual angles and spacing, then move
+   the whole fixture and reopen it in Play. Check selection through clutter,
+   pivots and collision. Record the first operation that needs a script.
+2. **Can I change one finish or all of them?** The trial baked seven
+   appearances for three source meshes. Exercise shared material assignments
+   and per-instance changes, including undo, source reimport and reopen.
+   Check the result under editable indoor lighting. Keep project content in
+   the game and use original public fixtures for reusable engine tools.
 3. **Measure while building.** Use the [editor performance tools](EDITOR_PERFORMANCE.md)
    to compare an empty view and the furnished view. Time selection, editing,
    first Play and return to editing. Compare median and p95 frame times and
