@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,8 +29,16 @@ struct StaticMesh {
     bool solid=true;
     glm::vec3 tint{1,1,1};
     std::string material;
+    float pitch=0, roll=0;
     bool operator==(const StaticMesh&) const = default;
 };
+// Yaw about world Y, then pitch about local X and roll about local Z.
+inline glm::quat staticMeshRotation(const StaticMesh& mesh,float extraYaw=0) {
+    auto rotation=glm::angleAxis(glm::radians(mesh.yaw+extraYaw),glm::vec3(0,1,0));
+    if(mesh.pitch!=0) rotation*=glm::angleAxis(glm::radians(mesh.pitch),glm::vec3(1,0,0));
+    if(mesh.roll!=0) rotation*=glm::angleAxis(glm::radians(mesh.roll),glm::vec3(0,0,1));
+    return rotation;
+}
 inline bool isPrimitiveMesh(const StaticMesh& mesh) {
     return mesh.asset.starts_with("primitive/");
 }
@@ -145,6 +154,8 @@ void actorProperties(Components& c,Number number,Toggle toggle) {
         const auto& section="Static Mesh";
         number(section,"mesh-scale","Uniform scale",c.mesh->scale,.05f,20.f,.05f);
         number(section,"mesh-yaw","Yaw (degrees)",c.mesh->yaw,-360.f,360.f,1.f);
+        number(section,"mesh-pitch","Pitch (degrees)",c.mesh->pitch,-360.f,360.f,1.f);
+        number(section,"mesh-roll","Roll (degrees)",c.mesh->roll,-360.f,360.f,1.f);
         const auto primitive=isPrimitiveMesh(*c.mesh);
         number(section,"collision-half-width",primitive?"Half width (m)":"Collision half width",c.mesh->half.x,.01f,30.f,.05f);
         number(section,"collision-half-height",primitive?"Half height (m)":"Collision half height",c.mesh->half.y,.01f,30.f,.05f);
@@ -320,7 +331,11 @@ inline nlohmann::json encodeActorComponents(const ActorComponents& c) {
     if(c.character) json["character"]={{"model",c.character->model},{"pawn",c.character->pawn}};
     auto& props=json["properties"];
     props=nlohmann::json::object();
-    actorProperties(c,[&](auto,auto id,auto,float v,auto,auto,auto){props[id]=v;},
+    actorProperties(c,[&](auto,auto id,auto,float v,auto,auto,auto){
+        // Preserve existing yaw-only documents when an unrelated field is edited.
+        if(v==0 && (std::string_view(id)=="mesh-pitch" || std::string_view(id)=="mesh-roll")) return;
+        props[id]=v;
+    },
         [&](auto,auto id,auto,bool v){props[id]=v;});
     return json;
 }

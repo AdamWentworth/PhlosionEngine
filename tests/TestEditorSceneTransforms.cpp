@@ -4,6 +4,7 @@
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorProjectPluginContract.h"
 #include "engine/editor/EditorSceneTransforms.h"
+#include "engine/scene/ActorComponents.h"
 
 #include <nlohmann/json.hpp>
 
@@ -23,6 +24,33 @@ using namespace engine::editor;
 void check(bool passed, const char* message) {
     if (!passed) {
         throw std::runtime_error(message);
+    }
+}
+
+void testStaticMeshOrientation() {
+    using namespace engine::scene;
+    ActorComponents components;
+    auto& mesh = components.mesh.emplace();
+    mesh.asset = "primitive/cube";
+    mesh.yaw = 90;
+    const auto original = encodeActorComponents(components);
+    check(!original["properties"].contains("mesh-pitch") && !original["properties"].contains("mesh-roll")
+              && decodeActorComponents(original) == components, "yaw-only mesh properties changed");
+    mesh.pitch = 90;
+    mesh.roll = 90;
+    const auto saved = encodeActorComponents(components);
+    check(decodeActorComponents(saved) == components, "static mesh lost pitch or roll");
+    const auto rotation = staticMeshRotation(mesh);
+    const glm::vec3 x(1, 0, 0), y(0, 1, 0), z(0, 0, 1);
+    check(glm::distance(rotation * x, x) < 1.e-5f && glm::distance(rotation * y, z) < 1.e-5f
+              && glm::distance(staticMeshRotation(mesh, -90) * x, z) < 1.e-5f,
+          "static mesh rotation axes or hinge order changed");
+    for (const auto* key : {"mesh-pitch", "mesh-roll"}) {
+        auto invalid = saved;
+        invalid["properties"][key] = 361;
+        bool rejected = false;
+        try { decodeActorComponents(invalid); } catch (const std::runtime_error&) { rejected = true; }
+        check(rejected, "out-of-range static mesh tilt was accepted");
     }
 }
 
@@ -348,6 +376,7 @@ int main(int argc, char** argv) {
         if (argc == 3) {
             testFixture(argv[1], argv[2]);
         } else {
+            testStaticMeshOrientation();
             testValidation();
             testPositionArrangement();
         }
