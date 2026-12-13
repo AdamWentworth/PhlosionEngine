@@ -2448,7 +2448,7 @@ if (PHLOSION_BUILD_TESTS)
             set_tests_properties(PhlosionTemporalReflection-${api}-secondary PROPERTIES RUN_SERIAL TRUE TIMEOUT 300
                 FAIL_REGULAR_EXPRESSION "Validation Error;D3D12 validation.*severity=[01]"
                 LABELS "gpu;${api}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-            foreach(mode opaque masked transparent forward motion extent authority late reset mixed neutral-masked neutral-no-local depth-reset cached wet wet-emission probe-switch planar-opaque planar-masked planar-transparent planar-motion planar-extent planar-cached planar-wet-emission planar-coplanar)
+            foreach(mode opaque masked transparent forward motion extent authority late reset mixed close neutral-masked neutral-no-local depth-reset cached wet wet-emission probe-switch planar-opaque planar-masked planar-transparent planar-motion planar-extent planar-cached planar-wet-emission planar-coplanar)
                 add_test(NAME PhlosionSurfaceComposition-${api}-${mode} COMMAND PhlosionSurfaceCompositionTests ${api} ${mode}
                     "${CMAKE_CURRENT_BINARY_DIR}/surface-composition-tests/${api}-${mode}")
                 set_tests_properties(PhlosionSurfaceComposition-${api}-${mode} PROPERTIES RUN_SERIAL TRUE TIMEOUT 300

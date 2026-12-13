@@ -283,7 +283,8 @@ Texture2D<float4> gWorldIndirectReceiver : register(t27);
 #define WORLD_GI_RECEIVER(p) gWorldIndirectReceiver.Load(int3(p,0))
 #ifdef PHLOSION_WORLD_SURFACE_COMPOSITION
 static float2 worldGiReceiverPixel;
-#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(int2(worldGiReceiverPixel))
+#define WORLD_COMPOSITION_PIXEL int2(worldGiReceiverPixel)
+#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(WORLD_COMPOSITION_PIXEL)
 #define WORLD_GI_PREPARED gWorldIndirectReceiver.Load(int3(int2(worldGiReceiverPixel),0))
 #define WORLD_GI_PREPARED_REVERSE gWorldIndirectReceiver.Load(int3(int2(worldGiReceiverPixel)+int2(0,int(CLUSTER_VIEW(4).y)),0))
 #define WORLD_GI_PREPARED_NORMAL (STORED_NORMAL(int2(worldGiReceiverPixel)).xyz*2.0-1.0)

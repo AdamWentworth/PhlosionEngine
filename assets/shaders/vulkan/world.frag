@@ -255,7 +255,8 @@ layout(std430,set=6,binding=11) readonly buffer WorldIndirectRadiance { vec4 wor
 layout(set=6,binding=12) uniform sampler2D worldIndirectReceiver;
 #define WORLD_GI_RECEIVER(p) texelFetch(worldIndirectReceiver,p,0)
 #ifdef PHLOSION_WORLD_SURFACE_COMPOSITION
-#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(ivec2(gl_FragCoord.xy))
+#define WORLD_COMPOSITION_PIXEL ivec2(gl_FragCoord.xy)
+#define WORLD_COMPOSITION_DIFFUSE CLUSTER_DIFFUSE(WORLD_COMPOSITION_PIXEL)
 #define WORLD_GI_PREPARED texelFetch(worldIndirectReceiver,ivec2(gl_FragCoord.xy),0)
 #define WORLD_GI_PREPARED_REVERSE texelFetch(worldIndirectReceiver,ivec2(gl_FragCoord.xy)+ivec2(0,int(CLUSTER_VIEW(4).y)),0)
 #define WORLD_GI_PREPARED_NORMAL (STORED_NORMAL(ivec2(gl_FragCoord.xy)).xyz*2.0-1.0)

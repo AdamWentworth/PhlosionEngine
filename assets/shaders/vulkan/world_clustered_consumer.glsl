@@ -3,6 +3,11 @@ bool worldClusteredDirectWeighted(vec3 position,vec3 diffuseFactor,float specula
     result=vec3(0.0,0.0,0.0);
 #ifdef CLUSTER_VIEW
     if(CLUSTER_VIEW(4).w<.5)return false;
+#ifdef WORLD_COMPOSITION_PIXEL
+    // The full-screen pass already owns this exact stored depth sample.
+    // Reprojecting its reconstructed world point can reject nearby pixels.
+    ivec2 pixel=WORLD_COMPOSITION_PIXEL;
+#else
     vec4 p=vec4(position,1.0);
     vec4 clip=vec4(dot(CLUSTER_VIEW(0),p),dot(CLUSTER_VIEW(1),p),dot(CLUSTER_VIEW(2),p),dot(CLUSTER_VIEW(3),p));
     if(clip.w<=0.0)return false;
@@ -10,11 +15,12 @@ bool worldClusteredDirectWeighted(vec3 position,vec3 diffuseFactor,float specula
     vec2 uv=ndc.xy*vec2(.5,-.5)+vec2(.5,.5);
     if(min(uv.x,uv.y)<0.0||max(uv.x,uv.y)>=1.0)return false;
     ivec2 pixel=ivec2(uv*CLUSTER_VIEW(4).xy);
-    vec4 diffuse=CLUSTER_DIFFUSE(pixel);
-    if(diffuse.a<.5)return false;
     // Reject overdraw, transparent additions and a different scene/view.
     float depth=ndc.z*.5+.5;
     if(abs(CLUSTER_DEPTH(pixel)-depth)>0.000002)return false;
+#endif
+    vec4 diffuse=CLUSTER_DIFFUSE(pixel);
+    if(diffuse.a<.5)return false;
     result=diffuse.rgb*diffuseFactor+CLUSTER_SPECULAR(pixel).rgb*specularFactor;
     return true;
 #else

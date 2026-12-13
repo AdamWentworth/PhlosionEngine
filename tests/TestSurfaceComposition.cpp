@@ -67,7 +67,16 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         light.position={0,0,.5f};light.halfU={.5f,0,0};light.halfV={0,.1f,0};
         light.range=5;light.radiance={.1f,2.f,20.f};light.response=WorldRectLightResponse::FiniteLine;
     }
-    const float zShift=mode=="coplanar"?-23.137f:0.f;
+    // A close opaque receiver at an oblique angle. Translating this scene
+    // must not make a reconstructed position lose its own clustered light.
+    const bool close=mode=="close";
+    const float zShift=mode=="coplanar"?-23.137f:(close && reuse?16.62f:0.f);
+    if(close) {
+        lighting.camera[2]=.87f;
+        lighting.forward={glm::sin(.12f),0,-glm::cos(.12f)};
+        lighting.environment.sunRadiance=lighting.environment.ambientRadiance={};
+        lighting.environment.pointLights[0]={{0,0,1.65f+zShift},4,{1.8f,2.f,2.2f}};
+    }
     if(mode=="coplanar") {
         lighting.environment.rectLights[1]=lighting.environment.rectLights[0];
         lighting.environment.rectLights[1].halfV[1]*=-1;
@@ -88,7 +97,9 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         IRenderBackend::WorldTextureData t;t.key=t.cacheKey=alpha==1?"reuse-mask":"reuse-white";
         t.rgba=alpha==1?mask.data():white.data();t.width=t.height=alpha==1?16:1;
         t.materialMode=unlit?0:2;t.textureSrgb=0;t.alphaMode=static_cast<std::uint8_t>(alpha);t.alphaCutoff=.5f;t.depthTestEnabled=depth?1:0;
-        t.environment=lighting.environment;t.cameraPosX=lighting.camera[0];t.cameraPosY=lighting.camera[1];t.cameraPosZ=lighting.camera[2];t.cameraForwardX=t.cameraForwardY=0;t.cameraForwardZ=-1;t.metallicFactor=0;t.roughnessFactor=.8f;
+        t.environment=lighting.environment;t.cameraPosX=lighting.camera[0];t.cameraPosY=lighting.camera[1];t.cameraPosZ=lighting.camera[2];
+        t.cameraForwardX=lighting.forward[0];t.cameraForwardY=lighting.forward[1];t.cameraForwardZ=lighting.forward[2];
+        t.metallicFactor=0;t.roughnessFactor=.8f;
         t.vertexColorMulR=color.r;t.vertexColorMulG=color.g;t.vertexColorMulB=color.b;
         t.emissiveFactorR=color.r;t.emissiveFactorG=color.g;t.emissiveFactorB=color.b;
         if(mode=="wet-emission" && !unlit) {
@@ -122,6 +133,11 @@ Capture capture(const std::string& api,const std::string& variant,bool reuse,con
         }
         vp=glm::perspective(glm::radians(60.f),float(width)/height,.1f,20.f)*
             glm::lookAt(glm::vec3(mode=="motion"?frame*.01f:0,0,3+zShift),glm::vec3(0,0,zShift),glm::vec3(0,1,0));
+        if(close) {
+            const auto eye=glm::make_vec3(lighting.camera.data());
+            vp=glm::perspective(glm::radians(60.f),float(width)/height,.1f,20.f)*
+                glm::lookAt(eye,eye+glm::make_vec3(lighting.forward.data()),glm::vec3(0,1,0));
+        }
         finalSubmission=false;lighting.camera[0]=mode=="motion"?frame*.01f:0;
         const auto primaryVp=vp;const auto primaryLights=lighting;
         renderer->beginFrame(0,0,0,1);renderer->beginWorldSceneColorPass(width,height);
@@ -262,7 +278,7 @@ int main(int argc,char** argv)try {
     check(argc==4,"Expected API case directory");const std::string api=argv[1],variant=argv[2];
     const std::string mode=variant.starts_with("planar-")?variant.substr(7):variant;
     check(api=="d3d12"||api=="vulkan","Invalid API");
-    check(mode=="opaque"||mode=="masked"||mode=="transparent"||mode=="forward"||mode=="motion"||mode=="extent"||mode=="authority"||mode=="late"||mode=="mixed"||mode=="neutral-masked"||mode=="neutral-no-local"||mode=="depth-reset"||mode=="cached"||mode=="wet"||mode=="wet-emission"||mode=="coplanar"||mode=="probe-switch"||mode=="reset","Invalid case");
+    check(mode=="opaque"||mode=="masked"||mode=="transparent"||mode=="forward"||mode=="motion"||mode=="extent"||mode=="authority"||mode=="late"||mode=="mixed"||mode=="neutral-masked"||mode=="neutral-no-local"||mode=="depth-reset"||mode=="cached"||mode=="wet"||mode=="wet-emission"||mode=="coplanar"||mode=="close"||mode=="probe-switch"||mode=="reset","Invalid case");
     SDL_SetMainReady();struct Quit{~Quit(){SDL_Quit();}}quit;
     std::filesystem::path root=argv[3];std::filesystem::create_directories(root);
     auto reference=capture(api,variant,false,root/"reference.png"),result=capture(api,variant,true,root/"composed.png");
