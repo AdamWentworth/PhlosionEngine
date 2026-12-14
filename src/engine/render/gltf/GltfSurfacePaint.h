@@ -24,6 +24,13 @@ struct PaintSurfaceHit {
 std::optional<PaintSurfaceHit> pickPaintSurface(
     const PaintMeshView&, glm::vec3 start, glm::vec3 end);
 
+// Evaluate several picks on one mesh. Each output is replaced, including misses.
+struct PaintSurfaceRay {
+    glm::vec3 start, end;
+    std::optional<PaintSurfaceHit> hit{};
+};
+void pickPaintSurfaces(const PaintMeshView&, std::span<PaintSurfaceRay> rays);
+
 // Test the box against rigid triangles, including transparent surfaces.
 // This detects clipped faces. A box inside a closed solid may miss every face.
 bool meshSurfaceIntersectsBox(const PaintMeshView&, glm::vec3 low, glm::vec3 high);

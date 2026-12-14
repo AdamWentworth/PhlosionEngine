@@ -172,6 +172,32 @@ void verify() {
             !scene::meshSurfaceIntersectsBox(view, {5.8f, 2.8f, .9f}, {5.9f, 2.9f, 1.1f}) &&
             !scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, 1.f}, {5.2f, 2.2f, 1.f}),
             "Placement check confused the triangle bounds with the surface.");
+    std::array<scene::PaintSurfaceRay, 5> rays{{
+        {{5.1f, 2.1f, 4}, {5.1f, 2.1f, 0}}, {{5.9f, 2.9f, 3}, {5.9f, 2.9f, 0}},
+        {{2, 2.1f, -1}, {2, 2.1f, 2}}, {{5, 2, 1}, {5, 2, 1}}, {{4, 2, 3}, {6.2f, 2.2f, 0}}
+    }};
+    const auto compareRays = [&](const scene::PaintMeshView& target) {
+        scene::pickPaintSurfaces(target, rays);
+        for (const auto& ray : rays) {
+            const auto single = scene::pickPaintSurface(target, ray.start, ray.end);
+            require(ray.hit.has_value() == single.has_value() && (!single ||
+                (ray.hit->position == single->position && ray.hit->normal == single->normal &&
+                 ray.hit->fraction == single->fraction && ray.hit->nodeIndex == single->nodeIndex)),
+                "Batch and single picks disagree.");
+        }
+    };
+    compareRays(view);
+    require(rays[0].hit && !rays[1].hit && rays[2].hit && !rays[3].hit, "Invalid test pick geometry.");
+    scene::GltfSceneAsset mixedBounds;
+    mixedBounds.primitives = original->primitives;
+    mixedBounds.materials.resize(original->materials.size());
+    mixedBounds.primitives.back().boundsValid = false;
+    compareRays({&mixedBounds, pose.global, glm::mat4(1), {}});
+    require(rays[0].hit && rays[2].hit, "A primitive without bounds inherited the previous ray filter.");
+    compareRays({});
+    require(!rays[0].hit && !rays[2].hit, "A miss reused the previous hit.");
+    scene::pickPaintSurfaces(view, std::span(rays).first(1));
+    require(rays[0].hit.has_value(), "Lost a single ray.");
     auto crossing = view;
     crossing.placement[1] = {0, 0, 1, 0};
     crossing.placement[2] = {0, -1, 0, 0};
@@ -183,6 +209,7 @@ void verify() {
     require(!scene::meshSurfacesCross(view, crossing), "Separated triangle tips counted as a crossing.");
     crossing.placement[3] = {0, 3.f, -1.f, 1};
     require(!scene::meshSurfacesCross(view, crossing), "Touching triangle edges counted as a crossing.");
+    compareRays(crossing);
     view.placement[3].y = 1.f;
     require(!scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, .9f}, {5.2f, 2.2f, 1.1f}) &&
             scene::meshSurfaceIntersectsBox(view, {5.1f, 3.1f, .9f}, {5.2f, 3.2f, 1.1f}),

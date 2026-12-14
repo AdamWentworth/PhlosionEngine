@@ -55,7 +55,10 @@ void visitPaintTriangles(const PaintMeshView& view, BoundsFilter include, Visit 
             (opaqueOnly && view.asset->materials[primitive.materialIndex].alphaMode != 0) ||
             std::ranges::find(view.excludedNodes, primitive.nodeIndex) != view.excludedNodes.end()) continue;
         const auto transform = view.placement * view.global[primitive.nodeIndex];
-        if (primitive.boundsValid && !include(transformedBounds(primitive, transform))) continue;
+        // Batch queries rebuild the active ray list on every primitive.
+        constexpr float limit = std::numeric_limits<float>::max();
+        if (!include(primitive.boundsValid ? transformedBounds(primitive, transform)
+                                           : Bounds{glm::vec3(-limit), glm::vec3(limit)})) continue;
         const auto normalTransform = glm::inverseTranspose(glm::mat3(transform));
         for (std::size_t i = 0; i + 2 < primitive.indices.size(); i += 3) {
             std::array<glm::vec3,3> triangle;
@@ -132,31 +135,55 @@ void clip(std::vector<PaintVertex>& polygon, std::vector<PaintVertex>& scratch, 
     scratch.swap(polygon);
 }
 
+float closest(const PaintSurfaceRay& ray) {
+    return ray.hit ? ray.hit->fraction : 1.f;
+}
+
+void intersect(const Triangle& triangle, int node, PaintSurfaceRay& ray) {
+    const auto delta = ray.end - ray.start;
+    const auto a = triangle[1] - triangle[0], b = triangle[2] - triangle[0];
+    const auto cross = glm::cross(delta, b);
+    const float determinant = glm::dot(a, cross);
+    if (std::abs(determinant) < 1e-7f) return;
+    const auto relative = ray.start - triangle[0];
+    const float u = glm::dot(relative, cross) / determinant;
+    if (u < 0.f || u > 1.f) return;
+    const auto orthogonal = glm::cross(relative, a);
+    const float v = glm::dot(delta, orthogonal) / determinant;
+    if (v < 0.f || u + v > 1.f) return;
+    const float t = glm::dot(b, orthogonal) / determinant;
+    if (t < 0.f || t >= closest(ray)) return;
+    const auto normal = glm::normalize(glm::cross(a, b));
+    ray.hit = PaintSurfaceHit{ray.start + t * delta, glm::dot(normal, delta) < 0 ? normal : -normal, t, node};
+}
+
 } // namespace
 
 std::optional<PaintSurfaceHit> pickPaintSurface(const PaintMeshView& view, glm::vec3 start, glm::vec3 end) {
-    const auto delta = end - start;
-    float closest = 1.f;
-    std::optional<PaintSurfaceHit> result;
-    visitPaintTriangles(view, [&](const Bounds& bounds) { return rayBounds(bounds, start, delta, closest); },
-        [&](const auto& triangle, int node, glm::vec3) {
-            const auto a = triangle[1] - triangle[0], b = triangle[2] - triangle[0];
-            const auto cross = glm::cross(delta, b);
-            const float determinant = glm::dot(a, cross);
-            if (std::abs(determinant) < 1e-7f) return;
-            const auto relative = start - triangle[0];
-            const float u = glm::dot(relative, cross) / determinant;
-            if (u < 0.f || u > 1.f) return;
-            const auto orthogonal = glm::cross(relative, a);
-            const float v = glm::dot(delta, orthogonal) / determinant;
-            if (v < 0.f || u + v > 1.f) return;
-            const float t = glm::dot(b, orthogonal) / determinant;
-            if (t < 0.f || t >= closest) return;
-            closest = t;
-            const auto normal = glm::normalize(glm::cross(a, b));
-            result = PaintSurfaceHit{start + t * delta, glm::dot(normal, delta) < 0 ? normal : -normal, t, node};
-        });
-    return result;
+    PaintSurfaceRay ray{start, end};
+    visitPaintTriangles(view, [&](const Bounds& bounds) { return rayBounds(bounds, start, end - start, closest(ray)); },
+        [&](const auto& triangle, int node, glm::vec3) { intersect(triangle, node, ray); });
+    return ray.hit;
+}
+
+void pickPaintSurfaces(const PaintMeshView& view, std::span<PaintSurfaceRay> rays) {
+    if (rays.empty()) return;
+    if (rays.size() == 1) {
+        auto& ray = rays.front();
+        ray.hit = pickPaintSurface(view, ray.start, ray.end);
+        return;
+    }
+    for (auto& ray : rays) ray.hit.reset();
+    std::vector<PaintSurfaceRay*> active;
+    visitPaintTriangles(view, [&](const Bounds& bounds) {
+        active.clear();
+        for (auto& ray : rays) {
+            if (rayBounds(bounds, ray.start, ray.end - ray.start, closest(ray))) active.push_back(&ray);
+        }
+        return !active.empty();
+    }, [&](const auto& triangle, int node, glm::vec3) {
+        for (auto* ray : active) intersect(triangle, node, *ray);
+    });
 }
 
 bool meshSurfaceIntersectsBox(const PaintMeshView& view, glm::vec3 low, glm::vec3 high) {
