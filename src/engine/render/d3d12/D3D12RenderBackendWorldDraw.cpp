@@ -1234,7 +1234,7 @@ void D3D12RenderBackend::drawWorldIndexedMeshTexturedCachedInternal(
     (void)vertexCount;
     (void)indices;
     (void)indexCount;
-    if (!mesh.valid || !mesh.vertexBuffer || !mesh.indexBuffer || mesh.indexCount < 3u) return;
+    if (!mesh.valid || !mesh.geometry || mesh.indexCount < 3u) return;
     if (instanceCount == 0u || instanceDataGpuAddress == 0u) return;
     if (surfaceWidth <= 0 || surfaceHeight <= 0) return;
     if (!worldPipelineState_ ||

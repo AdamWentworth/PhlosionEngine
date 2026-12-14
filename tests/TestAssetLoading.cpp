@@ -154,7 +154,10 @@ void capture(const std::string& api,const std::string& path,const std::string& d
     renderer->beginFrame(0,0,0,1);renderer->endFrame();
     const auto end=scopes.getWorldResourceStats();
     check(!end.liveScopes&&!end.retained.payloadBytes&&!end.pendingReleaseScopes&&
-        end.allocated.payloadBytes==end.reclaimed.payloadBytes,"GPU resources did not retire after completion");
+        end.allocated.payloadBytes==end.reclaimed.payloadBytes&&
+        end.allocated.geometryBuffers==end.reclaimed.geometryBuffers&&
+        end.allocated.apiAllocationBytes==end.reclaimed.apiAllocationBytes,
+        "GPU resources did not retire after completion");
     check(end.allocationFailures==expectedFailures,"Unexpected GPU admission failures");
     std::cout<<(share?"shared":"isolated")<<" initial_payload_bytes="<<initialBytes
         <<" allocated_textures="<<end.allocated.textures<<" reclaimed_bytes="<<end.reclaimed.payloadBytes<<'\n';

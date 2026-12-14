@@ -517,8 +517,7 @@ private:
     };
     struct CachedWorldMesh {
         engine::render::WorldResourceScopeId scope = 0;
-        Microsoft::WRL::ComPtr<ID3D12Resource> vertexBuffer;
-        Microsoft::WRL::ComPtr<ID3D12Resource> indexBuffer;
+        Microsoft::WRL::ComPtr<ID3D12Resource> geometry;
         std::uint64_t vertexGpuAddress = 0;
         std::uint64_t indexGpuAddress = 0;
         std::size_t vertexCount = 0u;

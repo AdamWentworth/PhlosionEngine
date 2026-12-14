@@ -4,6 +4,7 @@
 #include "engine/core/Environment.h"
 
 #include <cstring>
+#include <limits>
 #include <string>
 
 #if defined(_WIN32)
@@ -129,9 +130,7 @@ void D3D12RenderBackend::prewarmWorldTextureData(const WorldTextureData* texture
 #endif
 }
 
-// Cache immutable world meshes in dedicated upload buffers so repeated draws
-// (e.g. D3D12 shared capture pokeball shake phases) avoid re-memcpying the
-// same large vertex/index data through the per-frame dynamic world buffers.
+// Keep static vertices and indices out of the per-frame dynamic buffers.
 #if defined(_WIN32)
 D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
     const char* geometryKey,
@@ -152,7 +151,9 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
     const std::string key = worldScopes_.key(geometryKey);
     const std::size_t vertexBytes = vertexCount * sizeof(WorldVertex);
     const std::size_t indexBytes = indexCount * sizeof(std::uint32_t);
-    if (vertexBytes == 0 || indexBytes == 0) return nullptr;
+    constexpr auto maxView = (std::numeric_limits<UINT>::max)();
+    if (vertexBytes > maxView || indexBytes > maxView || payloadBytes > (std::numeric_limits<std::size_t>::max)())
+        return nullptr;
 
     auto existing = cachedWorldMeshes_.find(key);
     if (existing != cachedWorldMeshes_.end()) {
@@ -213,55 +214,22 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
         worldMeshCacheUseDefaultHeap() &&
         device_ && commandQueue_ && fence_ && fenceEvent_;
 
+    // Both ranges are immutable for the same lifetime, use the same
+    // resource state, and can share one allocation and one upload.
+    static_assert(sizeof(WorldVertex) % sizeof(std::uint32_t) == 0);
+    const auto bytes = static_cast<std::size_t>(payloadBytes);
+    Microsoft::WRL::ComPtr<ID3D12Resource> upload;
+    if (!createBuffer(D3D12_HEAP_TYPE_UPLOAD, bytes, D3D12_RESOURCE_STATE_GENERIC_READ, upload)) return nullptr;
+    void* mapped = nullptr;
+    D3D12_RANGE readRange{0, 0};
+    if (FAILED(upload->Map(0, &readRange, &mapped)) || !mapped) return nullptr;
+    std::memcpy(mapped, vertices, vertexBytes);
+    std::memcpy(static_cast<unsigned char*>(mapped) + vertexBytes, indices, indexBytes);
+    D3D12_RANGE written{0, bytes};
+    upload->Unmap(0, &written);
+
     if (canUseDefaultHeapCache) {
-        Microsoft::WRL::ComPtr<ID3D12Resource> vertexUpload;
-        Microsoft::WRL::ComPtr<ID3D12Resource> indexUpload;
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_DEFAULT,
-                vertexBytes,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                mesh.vertexBuffer) ||
-            !mesh.vertexBuffer) {
-            return nullptr;
-        }
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_DEFAULT,
-                indexBytes,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                mesh.indexBuffer) ||
-            !mesh.indexBuffer) {
-            return nullptr;
-        }
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_UPLOAD,
-                vertexBytes,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-                vertexUpload) ||
-            !vertexUpload) {
-            return nullptr;
-        }
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_UPLOAD,
-                indexBytes,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-                indexUpload) ||
-            !indexUpload) {
-            return nullptr;
-        }
-
-        void* mapped = nullptr;
-        D3D12_RANGE readRange{0, 0};
-        if (FAILED(vertexUpload->Map(0, &readRange, &mapped)) || !mapped) return nullptr;
-        std::memcpy(mapped, vertices, vertexBytes);
-        D3D12_RANGE vertexWriteRange{0, static_cast<SIZE_T>(vertexBytes)};
-        vertexUpload->Unmap(0, &vertexWriteRange);
-
-        mapped = nullptr;
-        if (FAILED(indexUpload->Map(0, &readRange, &mapped)) || !mapped) return nullptr;
-        std::memcpy(mapped, indices, indexBytes);
-        D3D12_RANGE indexWriteRange{0, static_cast<SIZE_T>(indexBytes)};
-        indexUpload->Unmap(0, &indexWriteRange);
-
+        if (!createBuffer(D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COPY_DEST, mesh.geometry)) return nullptr;
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> copyAllocator;
         if (FAILED(device_->CreateCommandAllocator(
                 D3D12_COMMAND_LIST_TYPE_DIRECT,
@@ -280,21 +248,14 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
             return nullptr;
         }
 
-        copyList->CopyBufferRegion(mesh.vertexBuffer.Get(), 0, vertexUpload.Get(), 0, vertexBytes);
-        copyList->CopyBufferRegion(mesh.indexBuffer.Get(), 0, indexUpload.Get(), 0, indexBytes);
-
-        D3D12_RESOURCE_BARRIER barriers[2]{};
-        barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barriers[0].Transition.pResource = mesh.vertexBuffer.Get();
-        barriers[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        barriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-        barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
-        barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barriers[1].Transition.pResource = mesh.indexBuffer.Get();
-        barriers[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        barriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-        barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
-        copyList->ResourceBarrier(2, barriers);
+        copyList->CopyBufferRegion(mesh.geometry.Get(), 0, upload.Get(), 0, bytes);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = mesh.geometry.Get();
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
+        copyList->ResourceBarrier(1, &barrier);
 
         if (FAILED(copyList->Close())) return nullptr;
         ID3D12CommandList* lists[] = {copyList.Get()};
@@ -309,37 +270,11 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
             WaitForSingleObject(static_cast<HANDLE>(fenceEvent_), INFINITE);
         }
     } else {
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_UPLOAD,
-                vertexBytes,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-                mesh.vertexBuffer) ||
-            !mesh.vertexBuffer) {
-            return nullptr;
-        }
-        if (!createBuffer(
-                D3D12_HEAP_TYPE_UPLOAD,
-                indexBytes,
-                D3D12_RESOURCE_STATE_GENERIC_READ,
-                mesh.indexBuffer) ||
-            !mesh.indexBuffer) {
-            return nullptr;
-        }
-
-        void* mapped = nullptr;
-        D3D12_RANGE readRange{0, 0};
-        if (FAILED(mesh.vertexBuffer->Map(0, &readRange, &mapped)) || !mapped) return nullptr;
-        std::memcpy(mapped, vertices, vertexBytes);
-        mesh.vertexBuffer->Unmap(0, nullptr);
-
-        mapped = nullptr;
-        if (FAILED(mesh.indexBuffer->Map(0, &readRange, &mapped)) || !mapped) return nullptr;
-        std::memcpy(mapped, indices, indexBytes);
-        mesh.indexBuffer->Unmap(0, nullptr);
+        mesh.geometry = std::move(upload);
     }
 
-    mesh.vertexGpuAddress = mesh.vertexBuffer->GetGPUVirtualAddress();
-    mesh.indexGpuAddress = mesh.indexBuffer->GetGPUVirtualAddress();
+    mesh.vertexGpuAddress = mesh.geometry->GetGPUVirtualAddress();
+    mesh.indexGpuAddress = mesh.vertexGpuAddress + vertexBytes;
     mesh.vertexCount = vertexCount;
     mesh.indexCount = indexCount;
     mesh.vertexBytes = vertexBytes;
@@ -348,12 +283,10 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
 
     auto [it, _] = cachedWorldMeshes_.emplace(key, std::move(mesh));
     engine::render::WorldResourceCounts counts;
-    counts.geometryBuffers = 2;
+    counts.geometryBuffers = 1;
     counts.payloadBytes = payloadBytes;
-    const auto vertexDesc = it->second.vertexBuffer->GetDesc();
-    const auto indexDesc = it->second.indexBuffer->GetDesc();
-    counts.apiAllocationBytes = device_->GetResourceAllocationInfo(0, 1, &vertexDesc).SizeInBytes +
-        device_->GetResourceAllocationInfo(0, 1, &indexDesc).SizeInBytes;
+    const auto geometryDesc = it->second.geometry->GetDesc();
+    counts.apiAllocationBytes = device_->GetResourceAllocationInfo(0, 1, &geometryDesc).SizeInBytes;
     worldScopes_.commit(counts);
     attempt.success();
     return &it->second;
@@ -371,7 +304,7 @@ void D3D12RenderBackend::drawWorldIndexedMeshCachedInternal(const CachedWorldMes
         surfaceWidth=worldPlanarReflectionView_.width; surfaceHeight=worldPlanarReflectionView_.heightPixels;
     }
     if (!recording_ || !viewProjectionMatrix4x4) return;
-    if (!mesh.valid || !mesh.vertexBuffer || !mesh.indexBuffer || mesh.indexCount < 3u) return;
+    if (!mesh.valid || !mesh.geometry || mesh.indexCount < 3u) return;
     if (surfaceWidth <= 0 || surfaceHeight <= 0) return;
     if (!worldPipelineState_ ||
         !worldRootSignature_ ||
