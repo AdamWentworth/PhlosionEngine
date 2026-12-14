@@ -18,7 +18,7 @@ what a designer still needs to build and revise a real space in Phlosion.
 Measure how responsive the editor feels and how smoothly the game runs
 as the scene fills out.
 
-This proposal reflects the evidence available on 13 December 2026.
+This proposal reflects the evidence available on 14 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
 and [product direction](PRODUCT_DIRECTION.md) for the original proposals.
 The November scores were estimates. Use repeatable results and releases
@@ -91,46 +91,46 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-**Stock a shelf in Qt and check reach, clearance and edit time.**
-The [prop trial](#first-task) proved static reimport. The
+**Rearrange a working aisle and test it from the player's point of view.**
+Use the Unreal interior to decide which objects, properties and
+relationships need to be visible in Qt. Keep batching, collision
+preparation and GPU allocation internal.
+
+The [prop trial](#first-task) covered static reimport. The
 [room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
-proved movement and collision in two layouts using prepared prefabs and
-scripted placements. A designer still needs to be able to do that work
-directly in a busy scene.
+tested movement and collision across two layouts. The
+[fixture trial](../../../Games/PokemonCyberpunk/docs/agent-work/outskirt-station/2026-12-14-fixture-editing.md)
+used instrumented Qt commands to stock an empty bay, inspect support,
+move a shelf with its stock, change materials from an unused source
+and adjust cabinet lighting. It also exercised the Inspector, undo and
+reopening. A person still needs to judge picking, reach, visibility
+and how quickly they can make a correction with a mouse and keyboard.
 
-The [market island trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#manual-authoring-priorities)
-used a script to bring in the layout and 114 items. Automated Qt checks
-exercised the [Outliner, group Move and Repeat Selection](DEVELOPMENT.md#place-a-cooked-static-mesh)
-on that fixture. Repeated static objects can share draws while retaining
-their own editable transforms and motion histories. You can now repeat
-and arrange by mesh edges, snap a group onto a support and
-[assign a material or a color map](DEVELOPMENT.md#assign-a-different-material-to-a-slot)
-from another imported surface. Assignments keep the original UVs and
-local tints. The station checks the geometry of both slots on reimport.
-
-Use the Unreal room to identify the decisions a designer needs to make.
-Expose ordinary objects, their source assets, links and editable properties.
-Keep batching, collision preparation and GPU resources internal. A future
-assistant should propose changes against the same stable IDs, show the
-affected objects, then use the same validated commands and undo history.
-The manual tools must work with no inference service running.
-
-1. **Build the next row by hand.** Start in an empty bay. Place, repeat,
-   fit to the shelf and lower the stock. Move the fixture, reopen and
-   walk up to it in Play. Check for overhangs, intersections, blocked
-   doors and hard-to-select items. A center ray alone cannot answer
-   whether the entire item fits. Record which check needs a better tool.
-2. **Find a finish without placing its source.** Make compatible published
-   assets discoverable in the picker, with a thumbnail, the affected
-   placements and an explicit way to restore the import. Exercise a
-   texture update and a slot reorder in the same editing session.
-   Preserve the project's ownership of compatibility and dependencies.
-3. **Measure while building.** Use the [performance dock](EDITOR_PERFORMANCE.md)
-   and time the selection, preview, save, Play and return to editing.
-   Compare empty and stocked views. Trace the slow D3D12 frames in the
-   [interior study](agent-work/lighting-foundation/2026-12-13-interior-costs.md)
-   on the same hardware. Increase visible props and animated residents
-   separately. Keep the original station for regression checks.
+1. **Move a stocked fixture beside a door.** Start in a disposable copy.
+   Pick through glass, change a row, rotate a cabinet, inspect the
+   affected children, then undo and redo. Check that the stock, glass,
+   emitting parts, collision and gameplay connections stay together.
+   Verify the saved result from the aisle in Walkthrough and full Play.
+   Record every trip out of the viewport and any surprising selection.
+2. **Check the space a player uses.** Compare today's support samples
+   and collision outlines with actual movement near an open door.
+   Test a clear route, one blocked by a cabinet corner and one with
+   a blocked door sweep. Use the first missed obstruction to guide
+   an actionable warning. Identify the two actors and show the problem
+   in Scene. Keep artistic overrides explicit.
+3. **Keep edits reviewable.** Exercise the same change by hand and as a
+   proposed list of stable IDs and before/after values. Include indirect
+   movement, validate the current scene again and make an accepted
+   change undoable as one operation. These checks need no inference
+   service.
+4. **Measure the complete loop.** Use the [performance dock](EDITOR_PERFORMANCE.md)
+   for startup, selection, preview, save and Play. Repeat the
+   [frame interval tests](agent-work/lighting-foundation/2026-12-14-frame-pacing.md)
+   after the scene is warm, keeping the early samples visible too.
+   Vary [stock and residents](agent-work/lighting-foundation/2026-12-14-scene-scaling.md)
+   independently. Include independently timed characters and a camera
+   turn that brings hidden meshes back into view. Verify the untouched
+   station on both renderers.
 
 ## Work areas
 
