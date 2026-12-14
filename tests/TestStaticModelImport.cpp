@@ -172,6 +172,17 @@ void verify() {
             !scene::meshSurfaceIntersectsBox(view, {5.8f, 2.8f, .9f}, {5.9f, 2.9f, 1.1f}) &&
             !scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, 1.f}, {5.2f, 2.2f, 1.f}),
             "Placement check confused the triangle bounds with the surface.");
+    auto crossing = view;
+    crossing.placement[1] = {0, 0, 1, 0};
+    crossing.placement[2] = {0, -1, 0, 0};
+    crossing.placement[3] = {0, 3.25f, -1.25f, 1};
+    require(scene::meshSurfacesCross(view, crossing) && scene::meshSurfacesCross(crossing, view) &&
+            !scene::meshSurfacesCross(view, view) && !scene::meshSurfacesCross({}, view),
+            "Surface check lost a crossing or counted a coplanar triangle.");
+    crossing.placement[3].x = 1.65f;
+    require(!scene::meshSurfacesCross(view, crossing), "Separated triangle tips counted as a crossing.");
+    crossing.placement[3] = {0, 3.f, -1.f, 1};
+    require(!scene::meshSurfacesCross(view, crossing), "Touching triangle edges counted as a crossing.");
     view.placement[3].y = 1.f;
     require(!scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, .9f}, {5.2f, 2.2f, 1.1f}) &&
             scene::meshSurfaceIntersectsBox(view, {5.1f, 3.1f, .9f}, {5.2f, 3.2f, 1.1f}),

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <limits>
 #include <utility>
 
 namespace engine::render::gltf::scene {
@@ -69,6 +70,48 @@ void visitPaintTriangles(const PaintMeshView& view, BoundsFilter include, Visit 
     }
 }
 
+using Triangle = std::array<glm::vec3, 3>;
+
+Bounds triangleBounds(const Triangle& t) {
+    return {glm::min(glm::min(t[0], t[1]), t[2]), glm::max(glm::max(t[0], t[1]), t[2])};
+}
+
+// The planes intersect along a line. Each triangle must straddle the other
+// plane and the two segments on that line must share a positive length.
+bool trianglesCross(const Triangle& a, const Triangle& b) {
+    constexpr float tolerance = .00001f;
+    const auto plane = [](const Triangle& t) {
+        const auto n = glm::cross(t[1] - t[0], t[2] - t[0]);
+        const auto size = glm::length(n);
+        return size > 1.e-11f ? n / size : glm::vec3(0);
+    };
+    const auto first = plane(a), second = plane(b);
+    const auto axis = glm::cross(first, second);
+    const auto length = glm::length(axis);
+    if (length < 1.e-5f) return false;
+    const auto direction = axis / length;
+    const auto segment = [&](const Triangle& t, glm::vec3 origin, glm::vec3 normal, float& start, float& end) {
+        start = std::numeric_limits<float>::max();
+        end = std::numeric_limits<float>::lowest();
+        std::array<float, 3> distances{};
+        for (int i = 0; i < 3; ++i) distances[i] = glm::dot(t[i] - origin, normal);
+        const auto [low, high] = std::ranges::minmax(distances);
+        if (low >= -tolerance || high <= tolerance) return false;
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i + 1) % 3;
+            if ((distances[i] >= 0) == (distances[j] >= 0)) continue;
+            const auto f = distances[i] / (distances[i] - distances[j]);
+            const auto offset = glm::dot(glm::mix(t[i], t[j], f) - a[0], direction);
+            start = std::min(start, offset);
+            end = std::max(end, offset);
+        }
+        return true;
+    };
+    float a0, a1, b0, b1;
+    return segment(a, b[0], second, a0, a1) && segment(b, a[0], first, b0, b1) &&
+           std::max(a0, b0) + tolerance < std::min(a1, b1);
+}
+
 struct PaintVertex { glm::vec3 position, coordinate; };
 
 void clip(std::vector<PaintVertex>& polygon, std::vector<PaintVertex>& scratch, int axis, float sign) {
@@ -126,14 +169,36 @@ bool meshSurfaceIntersectsBox(const PaintMeshView& view, glm::vec3 low, glm::vec
     visitPaintTriangles(view, [&](const Bounds& bounds) { return !hit && overlaps(bounds, volume); },
         [&](const auto& triangle, int, const glm::vec3&) {
             if (hit) return;
-            const auto a = glm::min(glm::min(triangle[0], triangle[1]), triangle[2]);
-            const auto b = glm::max(glm::max(triangle[0], triangle[1]), triangle[2]);
-            if (!overlaps({a, b}, volume)) return;
+            if (!overlaps(triangleBounds(triangle), volume)) return;
             polygon.clear();
             for (const auto& p : triangle) polygon.push_back({p, (p-center)/half});
             for (int axis = 0; axis < 3 && !polygon.empty(); ++axis)
                 for (float sign : {-1.f, 1.f}) clip(polygon, scratch, axis, sign);
             hit = !polygon.empty();
+        }, false);
+    return hit;
+}
+
+bool meshSurfacesCross(const PaintMeshView& item, const PaintMeshView& obstacle) {
+    struct Face { Triangle points; Bounds bounds; };
+    std::vector<Face> faces;
+    Bounds volume{};
+    visitPaintTriangles(item, [](const Bounds&) { return true; }, [&](const Triangle& t, int, glm::vec3) {
+        const auto bounds = triangleBounds(t);
+        if (faces.empty()) volume = bounds;
+        else volume = {glm::min(volume.low, bounds.low), glm::max(volume.high, bounds.high)};
+        faces.push_back({t, bounds});
+    }, false);
+    if (faces.empty()) return false;
+    bool hit = false;
+    visitPaintTriangles(obstacle, [&](const Bounds& bounds) { return !hit && overlaps(volume, bounds); },
+        [&](const Triangle& t, int, glm::vec3) {
+            if (hit) return;
+            const auto bounds = triangleBounds(t);
+            if (!overlaps(volume, bounds)) return;
+            hit = std::ranges::any_of(faces, [&](const auto& face) {
+                return overlaps(face.bounds, bounds) && trianglesCross(face.points, t);
+            });
         }, false);
     return hit;
 }

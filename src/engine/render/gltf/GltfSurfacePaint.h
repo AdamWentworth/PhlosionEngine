@@ -25,8 +25,12 @@ std::optional<PaintSurfaceHit> pickPaintSurface(
     const PaintMeshView&, glm::vec3 start, glm::vec3 end);
 
 // Test the box against rigid triangles, including transparent surfaces.
-// This finds surface crossings, not containment inside a closed solid.
+// This detects clipped faces. A box inside a closed solid may miss every face.
 bool meshSurfaceIntersectsBox(const PaintMeshView&, glm::vec3 low, glm::vec3 high);
+
+// Narrow phase after a box hit. The smaller mesh should come first.
+// Touching, coplanar faces and full containment do not count as crossings.
+bool meshSurfacesCross(const PaintMeshView& item, const PaintMeshView& obstacle);
 
 engine::scene::MeshPaintStamp makePaintStamp(const PaintSurfaceHit&, const glm::mat4& placement,
     std::string target, std::string source, float radius, float opacity, engine::scene::MeshPaintPigment);
