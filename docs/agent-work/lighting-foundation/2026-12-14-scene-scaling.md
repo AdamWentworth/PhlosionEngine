@@ -99,3 +99,115 @@ different placements take the independent path. A new rig should use
 these paths without a model-specific name, triangle count or version.
 Retest a changed export. The amount of reuse depends on its actual
 skin data and authored detail groups.
+
+## Turning back toward animated people
+
+On a disposable copy with 24 synchronized extras, walk through the door
+from frame 7 to 181. Hold the camera button, send 35 horizontal movements
+of 15 units from frame 185 and reverse them from frame 230. Release at
+266. Compare each renderer with its own earlier build on the same path.
+
+Both builds agreed on player state, camera and animation samples for
+all 28 residents. The number of pose evaluations across the view fell
+from 30 to 6. At frame 225, facing away, four D3D12 pixels and seven
+Vulkan pixels differed by one 8-bit step. At frame 267, looking back,
+both matched exactly. The separate control without the turn also matched
+its earlier build. Turning back produced the same yaw as that control,
+but the camera was still 0.554 m from its position on the straight route.
+Those two views need separate references.
+
+## Synchronized and staggered idles
+
+A later run used the uninstrumented project executable with detailed
+frame profiling. The [density tool](../../../../../Games/PokemonCyberpunk/tools/review_station_density.py)
+held the actor IDs and placements constant within each crowd size.
+One walk used the four original idle clips at matching times. The other
+gave the added residents offsets of 1/16 s, 2/16 s and so on. The
+original four did not change. All 20 runs on the two APIs passed the
+player, doorway, actor count and pose checks. At frame 180 we checked
+each resident's sample time.
+
+Medians in ms for the **D3D12 / Vulkan** pair. Each run rendered 181
+frames. Exclude the first 30 and keep all 151 remaining samples. These
+runs had no image readback. Pose samples count the whole view.
+
+| Added actors | Poses | Actor preparation | CPU interval | GPU time |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 6 | 2.95 / 3.15 | 17.05 / 18.25 | 15.36 / 16.38 |
+| 24 chairs | 6 | 2.98 / 3.10 | 17.39 / 18.64 | 15.44 / 16.49 |
+| 48 chairs | 6 | 2.95 / 3.14 | 17.78 / 19.05 | 15.45 / 16.62 |
+| 4 in sync | 6 | 2.97 / 3.20 | 17.78 / 18.49 | 15.19 / 16.43 |
+| 4 staggered | 10 | 3.08 / 3.23 | 18.17 / 18.65 | 15.22 / 16.50 |
+| 12 in sync | 6 | 2.98 / 3.22 | 18.68 / 19.59 | 15.42 / 16.43 |
+| 12 staggered | 18 | 3.15 / 3.42 | 18.94 / 19.66 | 15.42 / 16.53 |
+| 24 in sync | 6 | 3.05 / 3.22 | 20.75 / 21.06 | 15.37 / 16.47 |
+| 24 staggered | 30 | 3.35 / 3.57 | 21.36 / 21.44 | 15.17 / 16.56 |
+
+At 24 extras, staggering the clips added roughly 0.3 ms of median
+actor preparation. Each copy still needs a placement, its own bounds
+and draws even at the same animation time. Compare the 24 chairs
+with 24 residents to see why the object count alone is insufficient.
+The two workloads had 187 collected objects each.
+
+Each cell represents one walk per API. Software thermal limiting
+was active in 2 of 280 samples on the rendering GPU. No hardware
+thermal slowdown was sampled. Treat small differences as indicative.
+The next useful test would vary the rigs, animation controllers or
+behavior, keeping this population as a control.
+
+## Compare full Play and standalone
+
+The 720p trial used Medium on both hosts. Replay the doorway walk and
+turn from the [earlier test](#turning-back-toward-animated-people).
+Keep the focus event at frame 1. Offset the remaining input events by
+three frames in full Play to account for startup. Check the session at
+tick 333, frame 336 in Qt and frame 333 in the runtime.
+
+Each cell shows **Qt / standalone** in ms. Compare 300 samples at
+simulation ticks 31 through 330. The capture follows the timed window.
+There was one process per case, with no thermal slowdown sampled.
+These are observations of the two launch paths. The launches did
+different amounts of rendering during startup.
+
+| API | Added residents | Median CPU interval | p95 CPU interval | Median GPU time |
+| --- | --- | ---: | ---: | ---: |
+| D3D12 | Original | 16.69 / 16.45 | 18.15 / 18.09 | 9.44 / 9.41 |
+| D3D12 | 24 synchronized | 20.31 / 19.86 | 22.71 / 22.22 | 9.53 / 9.57 |
+| D3D12 | 24 staggered | 20.84 / 20.46 | 23.06 / 22.38 | 9.56 / 9.57 |
+| Vulkan | Original | 16.85 / 16.63 | 18.37 / 18.30 | 10.12 / 10.17 |
+| Vulkan | 24 synchronized | 20.04 / 19.48 | 21.43 / 21.31 | 10.24 / 10.29 |
+| Vulkan | 24 staggered | 21.04 / 19.95 | 22.93 / 21.64 | 10.31 / 10.30 |
+
+All six pairs matched player, camera, resident samples, story actors
+and base animation at tick 333. Input frame and reset counts differed.
+Qt had drawn 334 world views and standalone had drawn 331. At capture
+the probe update stages differed. In D3D12 the editor reported two
+fewer posed draws. The cloth reported two contacts in the editor and
+one in standalone. Peak offsets were 27.70 and 21.44 mm. The largest
+hair guide point difference was below 0.003 mm.
+Mean absolute RGB differences ranged from 0.375 to 0.394 on the
+0 to 255 scale. The largest single channel difference was 140.
+Treat this as a route and cost comparison. A matched gameplay tick
+alone is insufficient for a pixel comparison.
+
+### Match the first world view
+
+Repeat all six Qt launches with the same replay. In automation only,
+set `PHLOSION_EXPLORATION_CAPTURE_DRAW_FROM=4` for the Qt process.
+This skips three draws before encounter preparation. The two hosts
+then reported 331 world views at tick 333.
+
+The hair guides, cloth state, resident samples and motion history
+matched in every pair. The only remaining difference in the animation
+report was the reset counter. The cloth now reported one contact
+and a peak offset of 21.44 mm on both hosts. Probe scheduling and
+the number of posed draws matched as well. Only the wind generation
+counter differed within the environment report.
+
+The images still differed. Mean absolute RGB differences ranged
+from 0.352 to 0.368 and the largest single channel difference was
+109. The first view matters for reproducing simulation history. It
+does not explain the remaining pixel differences. The next comparison
+should isolate the world surface before viewport composition. Keep
+startup as shipped for performance testing. The extra run is a
+diagnostic, and normal Play still draws its original frames.

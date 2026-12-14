@@ -132,3 +132,25 @@ The D3D12 debug layer initially warned that it ignored the requested
 copy destination state for buffers. Starting a default buffer in
 `COMMON` removed that warning. Both GPU-local and upload paths then
 matched the first output exactly with no D3D12 validation messages.
+
+## Check the integrated build
+
+These are separate launches with all the changes together, including the
+pipeline cache correction. The Qt host and plugin matched the hashes of
+the installed binaries. Same station and Medium preset, 1280 × 720 with
+warm shader caches. Each cell gives one time to first presentation.
+
+| View | D3D12 | Vulkan |
+| --- | ---: | ---: |
+| Scene | 8.60 s | 7.26 s |
+| Walkthrough | 8.51 s | 7.62 s |
+| Full Play | 15.44 s | 14.16 s |
+
+D3D12 opened Walkthrough, full Play and then Walkthrough again. Both
+Walkthrough frames matched the corrected reference exactly. The repeated
+Walkthrough launch took 9.08 s. Full Play also matched its own reference. Mean
+absolute channel differences from the corresponding Vulkan frames were
+0.207 for Walkthrough and 0.188 for full Play on the 0 to 255 scale.
+These comparisons use the same view in the same scenario. They do not
+establish identical output between APIs. The test used the editor CLI
+on the benchmark host and excludes local launcher preparation.

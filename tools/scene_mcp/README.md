@@ -109,10 +109,13 @@ terminal's `--plan` report includes the same pairs in
 `scene_transform_dependents`. A project without batch preview cannot supply
 this check. Plans prepared without the map still work.
 
-A successful save returns the actual transforms and a `reverse` plan. Apply
-that plan through the same tool to restore the previous transforms if they are
-still current. Keep the reverse plan if you want a record after the server
-closes.
+A successful save returns the actual transforms and a `reverse` plan. Keep
+the plan to reverse the change after the server closes. Apply it through
+the same tool while the saved transforms are still current. The project
+recomputes indirect movement when a parent rotates back. Rounding and
+equivalent angles such as 180° and −180° can change the stored values.
+Inspect again before reusing an older plan. Use the project's undo
+history or a saved copy when exact file restoration matters.
 
 `--allow-write` also enables `apply_actor_field_edit` for projects that supply
 an Inspector setter. Pass the plan returned by `prepare_actor_field_edit`.

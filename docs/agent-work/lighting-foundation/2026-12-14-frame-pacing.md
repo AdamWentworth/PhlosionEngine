@@ -92,3 +92,78 @@ pairs were pixel identical. D3D12 freezer and shelf and Vulkan shelf
 differed by at most one 8-bit step per channel. Reports agreed outside
 the asset loading section. These checks cover selected frames and scene
 state. They leave other moments and temporal histories untested.
+
+## Integrated visual check
+
+Repeat the seven standalone cases above on each renderer with the
+integrated runtime and the same content. Compare against the control
+from before the draw order change. Player, camera, animation, active
+graphics settings and encounter state agreed for every pair. Eleven
+of fourteen images matched exactly. At the D3D12 freezer and Vulkan
+shelf the maximum channel difference was one. At the D3D12 shelf
+it was three, with a mean absolute difference of 0.033 on the
+0 to 255 scale. Both 1,716-frame replays returned to the field after
+one cancelled encounter. The editor's
+[starting view](2026-12-14-editor-startup.md#check-the-integrated-build)
+was checked separately.
+
+## Long intervals with the integrated runtime
+
+The [station tool](../../../../../Games/PokemonCyberpunk/tools/review_station_pacing.py)
+compared an instrumented control from before the draw order change
+with the integrated executable. This covers several changes together.
+Both used the same scene, character, settings, shaders and fixed input
+at 1920 × 1080 Medium on ADAM-GPU. The tool checked the device,
+camera, collected objects, visible stock and player geometry. Each
+build rendered 810 frames twice per view with the order reversed
+on the second round. Discard the first 30 frames from each process.
+The tables pool 1,560 samples per cell.
+
+Read earlier → integrated in ms. The last two columns count CPU
+completion intervals strictly over the threshold, in ms. CPU p95 is
+the 95th percentile of completion intervals. Median GPU measures
+work on one frame. GPU interval includes time between frames.
+
+### Back to back
+
+| View | Median GPU | CPU p95 | GPU interval p95 | Over 30 | Over 33⅓ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| D3D12 Shelf | 17.31 → 16.43 | 31.47 → 30.36 | 29.16 → 27.89 | 112 → 80 | 7 → 1 |
+| D3D12 Freezer | 19.44 → 18.60 | 33.41 → 32.56 | 29.60 → 29.33 | 343 → 356 | 82 → 37 |
+| Vulkan Shelf | 18.30 → 17.48 | 21.22 → 20.52 | 21.26 → 20.53 | 2 → 2 | 0 → 0 |
+| Vulkan Freezer | 20.66 → 19.54 | 23.37 → 28.17 | 23.38 → 28.30 | 2 → 16 | 0 → 6 |
+
+Telemetry sampled software thermal limiting on the rendering GPU
+45 times in 303 two-second readings. Its peak temperature was 84 °C.
+The earlier draw order comparison also saw software limiting in 90
+of 479 readings. These runs describe sustained use under those
+conditions. They confound the rendering changes with changes in clocks.
+
+### One minute of idle time before each launch
+
+Repeat the same comparison with `--cooldown-seconds 60`. The
+rendering GPU reached 79 °C. None of the 759 readings reported
+software thermal limiting. Neither series recorded hardware thermal
+slowdown at a sample point.
+
+| View | Median GPU | CPU p95 | GPU interval p95 | Over 30 | Over 33⅓ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| D3D12 Shelf | 17.06 → 16.16 | 30.45 → 22.33 | 28.12 → 21.06 | 80 → 70 | 2 → 1 |
+| D3D12 Freezer | 18.96 → 18.06 | 32.51 → 32.35 | 29.22 → 29.46 | 302 → 331 | 34 → 10 |
+| Vulkan Shelf | 17.84 → 17.02 | 20.50 → 28.56 | 20.50 → 28.61 | 2 → 6 | 0 → 4 |
+| Vulkan Freezer | 19.72 → 18.94 | 22.10 → 21.25 | 22.08 → 21.28 | 0 → 0 | 0 → 0 |
+
+The lower median GPU cost held across both series. The D3D12 freezer
+still spent more than 30 ms between CPU completions for 331 of 1,560
+intervals in the cooled test, up from 302. Fewer went over 33⅓ ms.
+A single cutoff would hide one side of that change.
+
+On the Vulkan shelf, the revised build had 261 intervals over 25 ms
+in the first cooled run and one in the second. The first run had a
+median GPU duration of 16.93 ms for those long intervals and 16.97 ms
+for the others. Median present time was 1.78 and 4.10 ms respectively.
+On the Vulkan freezer the unusual run was the second sustained one.
+It had 328 intervals over 25 ms, versus one in the first run. Keep
+the outliers. The next trace should separate CPU submission, scheduling
+and waits on both APIs while reproducing the same camera and input.
+Nothing here establishes which of them caused the interruptions.

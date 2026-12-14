@@ -91,46 +91,45 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-**Rearrange a working aisle and test it from the player's point of view.**
-Use the Unreal interior to decide which objects, properties and
-relationships need to be visible in Qt. Keep batching, collision
-preparation and GPU allocation internal.
+**Make the first real aisle edit easier to finish.** A designer should be
+able to find one bottle behind glass, rotate a stocked cabinet, diagnose
+an obstruction and walk through the result without leaving the editor.
+Use the Unreal interior to choose which controls belong on the objects.
+Keep batching, collision preparation and GPU allocation internal.
 
 The [prop trial](#first-task) covered static reimport. The
 [room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
-tested movement and collision across two layouts. The
-[fixture trial](../../../Games/PokemonCyberpunk/docs/agent-work/outskirt-station/2026-12-14-fixture-editing.md)
-used instrumented Qt commands to stock an empty bay, inspect support,
-move a shelf with its stock, change materials from an unused source
-and adjust cabinet lighting. It also exercised the Inspector, undo and
-reopening. A person still needs to judge picking, reach, visibility
-and how quickly they can make a correction with a mouse and keyboard.
+checked collision across two layouts. In the furnished station the
+[doorway trial](../../../Games/PokemonCyberpunk/docs/agent-work/outskirt-station/2026-12-14-fixture-editing.md#move-a-stocked-freezer-beside-the-door)
+moved a cabinet with 132 attachments. It compared the warnings with
+actual entry, framed both objects through the wall and reopened the
+result. A cabinet that cleared the door still intersected a sign. These
+were scripted tests. They leave picking, reach and ease of correction
+for someone working with a mouse and keyboard to judge.
 
-1. **Move a stocked fixture beside a door.** Start in a disposable copy.
-   Pick through glass, change a row, rotate a cabinet, inspect the
-   affected children, then undo and redo. Check that the stock, glass,
-   emitting parts, collision and gameplay connections stay together.
-   Verify the saved result from the aisle in Walkthrough and full Play.
-   Record every trip out of the viewport and any surprising selection.
-2. **Check the space a player uses.** Compare today's support samples
-   and collision outlines with actual movement near an open door.
-   Test a clear route, one blocked by a cabinet corner and one with
-   a blocked door sweep. Use the first missed obstruction to guide
-   an actionable warning. Identify the two actors and show the problem
-   in Scene. Keep artistic overrides explicit.
-3. **Keep edits reviewable.** Exercise the same change by hand and as a
-   proposed list of stable IDs and before/after values. Include indirect
-   movement, validate the current scene again and make an accepted
-   change undoable as one operation. These checks need no inference
-   service.
-4. **Measure the complete loop.** Use the [performance dock](EDITOR_PERFORMANCE.md)
-   for startup, selection, preview, save and Play. Repeat the
-   [frame interval tests](agent-work/lighting-foundation/2026-12-14-frame-pacing.md)
-   after the scene is warm, keeping the early samples visible too.
-   Vary [stock and residents](agent-work/lighting-foundation/2026-12-14-scene-scaling.md)
-   independently. Include independently timed characters and a camera
-   turn that brings hidden meshes back into view. Verify the untouched
-   station on both renderers.
+1. **Watch one person rearrange the aisle.** Use a disposable copy.
+   Pick through glass, adjust one row and the cabinet lights, rotate
+   the cabinet and inspect its children. Reverse a mistake, reopen and
+   use Walk From Here. Count surprising selections, trips out of the
+   viewport and steps that require help. Fix the first repeated obstacle
+   before adding a new panel.
+2. **Check the whole path.** Enter, approach the display, turn and walk
+   out. Try a narrow corner and an obstructed door. Compare the actual
+   movement with the solid and swing outlines. Identify which pair
+   needs attention. Distinguish designed contacts such as surface decals
+   from a blocked walkway. Preserve the ability to accept a deliberate
+   placement.
+3. **Keep changes reviewable.** Compare the same move through Qt and a
+   proposed list of stable IDs and transforms. Check nested attachments
+   and try a stale proposal. Include what happens after reversing a
+   rotation and preparing the next proposal. This needs no inference.
+4. **Measure the full loop.** Use the [performance dock](EDITOR_PERFORMANCE.md)
+   to check startup, selection, save and Play. Keep
+   [long intervals](agent-work/lighting-foundation/2026-12-14-frame-pacing.md)
+   visible beside median GPU time. Repeat the
+   [population tests](agent-work/lighting-foundation/2026-12-14-scene-scaling.md)
+   when adding a different rig, independent animation or behavior.
+   Check the untouched station on both renderers.
 
 ## Work areas
 
