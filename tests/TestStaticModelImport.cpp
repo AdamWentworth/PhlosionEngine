@@ -241,6 +241,15 @@ void verify() {
         probe.placement[3].x = 12.f * i;
         require(!index.crosses(probe), "Indexed coplanar triangles reported a crossing.");
     }
+    // With no primitive bounds, every face is a candidate. A crossing on
+    // the far side of the tree must survive the small-list fallback.
+    for (auto& part : mixedBounds.primitives) part.boundsValid = false;
+    auto unbounded = crossing;
+    unbounded.asset = &mixedBounds;
+    unbounded.placement[3].x = 216.f;
+    require(index.crosses(unbounded), "Crowded query discarded later faces.");
+    unbounded.placement[3].x -= 6.f;
+    require(!index.crosses(unbounded), "Unbounded primitive skipped exact crossing tests.");
     require(!index.crosses({}) && !scene::MeshSurfaceIndex(scene::PaintMeshView{}).crosses(view), "Empty surface index reported a crossing.");
     crossing.placement[3].x = 1.65f;
     require(!scene::meshSurfacesCross(view, crossing), "Separated triangle tips counted as a crossing.");

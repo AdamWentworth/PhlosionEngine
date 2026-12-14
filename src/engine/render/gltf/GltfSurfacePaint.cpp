@@ -281,8 +281,8 @@ struct MeshSurfaceIndex::Data {
         nodes[index].next = nodes.size();
     }
 
-    bool crosses(const Triangle& t) const {
-        const auto bounds = triangleBounds(t);
+    template<class Test>
+    bool anyFace(const Bounds& bounds, Test test) const {
         for (std::size_t i = 0; i < nodes.size();) {
             const auto& node = nodes[i];
             if (!overlaps(node.bounds, bounds)) {
@@ -291,7 +291,7 @@ struct MeshSurfaceIndex::Data {
             }
             for (std::size_t j = node.first; j < node.first + node.count; ++j) {
                 const auto& face = faces[j];
-                if (overlaps(face.bounds, bounds) && trianglesCross(face.points, t)) return true;
+                if (overlaps(face.bounds, bounds) && test(face)) return true;
             }
             ++i;
         }
@@ -303,10 +303,33 @@ MeshSurfaceIndex::MeshSurfaceIndex(const PaintMeshView& item) : data_(std::make_
 
 bool MeshSurfaceIndex::crosses(const PaintMeshView& obstacle) const {
     if (!data_ || data_->nodes.empty()) return false;
-    bool hit = false;
-    visitPaintTriangles(obstacle, [&](const Bounds& b) { return !hit && overlaps(data_->nodes.front().bounds, b); },
+    // Most small objects inside an assembly are in empty space. Query the
+    // whole primitive once and only descend per triangle in crowded regions.
+    std::array<const Data::Face*, 8> nearby;
+    std::size_t count = 0;
+    bool crowded = false, hit = false;
+    visitPaintTriangles(obstacle, [&](const Bounds& b) {
+            if (hit) return false;
+            count = 0;
+            crowded = data_->anyFace(b, [&](const Data::Face& f) {
+                if (count == nearby.size()) return true;
+                nearby[count++] = &f;
+                return false;
+            });
+            return count != 0;
+        },
         [&](const Triangle& t, int, glm::vec3) {
-            if (!hit) hit = data_->crosses(t);
+            if (hit) return;
+            const auto bounds = triangleBounds(t);
+            const auto crosses = [&](const Data::Face& f) { return trianglesCross(f.points, t); };
+            if (crowded) {
+                hit = data_->anyFace(bounds, crosses);
+                return;
+            }
+            for (std::size_t i = 0; !hit && i < count; ++i) {
+                const auto& face = *nearby[i];
+                hit = overlaps(face.bounds, bounds) && crosses(face);
+            }
         }, false);
     return hit;
 }
