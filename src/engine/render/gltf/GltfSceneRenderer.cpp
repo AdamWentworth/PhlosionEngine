@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::render::gltf::scene {
@@ -528,7 +529,7 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
         if(!r.options.prewarmOnly && r.options.motionHistory &&
            (!r.options.motionHistory->active() || !r.options.motionObject))
             return fail("glTF motion capture requires an active view and owner identity");
-        detail::GltfCollectedView::Draw draw;draw.object=object;draw.options=r.options;
+        auto& draw=view->draws.emplace_back(object,r.options);
         if(!object.plan->prepareMaterials(*object.asset,r.options,draw.materials,error))return false;
         draw.excluded.assign(r.options.excludedNodes.begin(),r.options.excludedNodes.end());
         draw.options.excludedNodes=draw.excluded;
@@ -544,7 +545,6 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
                 return p.skinIndex<0 && object.asset->materials[boundMaterial(*object.asset,p,r.options)].alphaMode!=2 &&
                     glm::determinant(glm::mat3(glm::make_mat4(object.instance->models[p.nodeIndex].data())))>0.f;
             });
-        view->draws.push_back(std::move(draw));
     }
     id=impl_->views.size();impl_->views.push_back(std::move(view));
     if(error)error->clear();return true;
@@ -552,6 +552,9 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
 bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::function<void()>& independent) {
     using Draw=detail::GltfCollectedView::Draw;
     std::vector<Draw*> pending;
+    // Index candidates by the shared record already required for a match.
+    // The complete predicates still distinguish cameras, overrides and visibility.
+    std::unordered_multimap<const detail::GltfPreparedInstance*,Draw*> selectionIndex;
     std::vector<std::pair<Draw*,Draw*>> aliases;
     std::size_t primitives=0,requests=0;
     const auto same=[](const Draw& a,const Draw& b) {
@@ -565,9 +568,14 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
     for(std::size_t v=impl_->ready;v<impl_->views.size();++v)for(auto& d:impl_->views[v]->draws) {
         ++requests;d.selection=d.object.plan->findSelection(*d.object.instance,d.options);
         if(d.selection)continue;
-        const auto found=std::find_if(pending.begin(),pending.end(),[&](const auto* prior){return same(d,*prior);});
-        if(found!=pending.end())aliases.emplace_back(&d,*found);
-        else {pending.push_back(&d);primitives+=d.object.asset->primitives.size();}
+        const auto [first,last]=selectionIndex.equal_range(d.object.instance.get());
+        const auto found=std::find_if(first,last,[&](const auto& item){return same(d,*item.second);});
+        if(found!=last)aliases.emplace_back(&d,found->second);
+        else {
+            selectionIndex.emplace(d.object.instance.get(),&d);
+            pending.push_back(&d);
+            primitives+=d.object.asset->primitives.size();
+        }
     }
     const auto build=[&](std::size_t n) {
         auto& d=*pending[n];d.selection=d.object.plan->buildSelection(*d.object.asset,*d.object.instance,d.options);
@@ -609,10 +617,13 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
             x.cameraPosition==y.cameraPosition && x.cameraForward==y.cameraForward && x.cameraTarget==y.cameraTarget &&
             std::memcmp(&x.environment,&y.environment,sizeof(x.environment))==0;
     };
+    std::unordered_multimap<const detail::GltfPreparedMaterials*,Draw*> materialIndex;
     std::size_t materialBytes=0;
     for(std::size_t v=impl_->ready;v<impl_->views.size();++v)for(auto& d:impl_->views[v]->draws) {
-        const auto prior=std::find_if(materialJobs.begin(),materialJobs.end(),[&](const auto* p){return sameMaterials(d,*p);});
-        if(prior!=materialJobs.end()){materialAliases.emplace_back(&d,*prior);continue;}
+        const auto [first,last]=materialIndex.equal_range(d.materials.get());
+        const auto prior=std::find_if(first,last,[&](const auto& item){return sameMaterials(d,*item.second);});
+        if(prior!=last){materialAliases.emplace_back(&d,prior->second);continue;}
+        materialIndex.emplace(d.materials.get(),&d);
         // Conservative upper bound before scheduling any material work.
         materialBytes+=std::min(d.object.asset->materials.size(),d.selection->draws.size())*sizeof(WorldTextureData);
         if(materialBytes>32u*1024u*1024u)throw std::runtime_error("Collected view material budget exhausted");

@@ -441,8 +441,11 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
         if (!check(family.prepareView(requests, selected, &error), error)) return false;
         RecordingBackend primary, alternate;
         if (!check(selected.draw(primary,0,stats,&error) && selected.draw(alternate,1,stats,&error) &&
+                   !primary.submissions.empty() && !alternate.submissions.empty() &&
                    primary.submissions[0].indexCount == alternate.submissions[0].indexCount &&
-                   family.stats().selectionReuses == 1, "View-local camera changed shared skinned LOD selection."))
+                   primary.submissions[0].texture.cameraPosZ == draw.cameraPosition[2] &&
+                   alternate.submissions[0].texture.cameraPosZ == -900.f &&
+                   family.stats().selectionReuses == 1, "Shared LOD selection lost view-local camera state."))
             return false;
         requests[0].options.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+1.25f};
         requests[1].options.skinnedLodCamera = std::array{anchor.x,anchor.y,anchor.z+3.25f};
