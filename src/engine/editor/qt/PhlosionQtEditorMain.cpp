@@ -1408,6 +1408,11 @@ public:
             collisionPreview_->setStatusTip(QStringLiteral(
                 "Select one or two objects. Cyan shows solids, purple shows triggers and amber shows travel."));
         }
+        cutaway_ = view.addAction(QStringLiteral("Clip Foreground to Selection"));
+        cutaway_->setCheckable(true);
+        cutaway_->setToolTip(QStringLiteral("In Perspective, cut away geometry in front of one or two selected objects. "
+                                           "Changing the selection clears the cutaway."));
+        cutaway_->setStatusTip(cutaway_->toolTip());
         // Projects without an overlay use the runtime's default false/no-op hooks.
         if (!runtime_.layoutOverlayVisible()) return;
         sceneGuides_ = view.addAction(QStringLiteral("Show Scene Guides\tG"));
@@ -1464,6 +1469,7 @@ public:
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             hierarchy_->addAttachmentSelectionActions(menu, *row);
+            if (cutaway_ && cutaway_->isEnabled()) menu.addAction(cutaway_);
             if (collisionPreview_ && editingScene() && !selectedIds_.isEmpty() && selectedIds_.size() <= 2)
                 menu.addAction(collisionPreview_);
             if (editingScene() && project_.sharedProperties && selectedIds_.size() > 1)
@@ -1782,7 +1788,7 @@ public:
         layout->addWidget(projectionChoice_);
         connect(projectionChoice_, &QComboBox::activated, this, [this](int index) {
             setProjection(index == 0 ? EditorSceneProjection::Perspective : EditorSceneProjection::Plan);
-            refreshProjectionChoice();
+            refreshPlacementControls();
             requestActivate();
         });
         auto* speed = new QDoubleSpinBox(transformControls_);
@@ -1824,6 +1830,13 @@ public:
         frameSelection_->setToolTip(QStringLiteral("Frame the selection (F)"));
         layout->addWidget(frameSelection_);
         connect(frameSelection_, &QToolButton::clicked, this, &SceneViewport::frameSelection);
+        auto* cutaway = new QToolButton(transformControls_);
+        cutaway->setText(QStringLiteral("Exit Cutaway"));
+        cutaway->setToolTip(QStringLiteral("Restore the foreground and keep this camera angle."));
+        connect(cutaway, &QToolButton::clicked, this, [this] { cutaway_->setChecked(false); });
+        cutaway->setVisible(cutaway_->isChecked());
+        connect(cutaway_, &QAction::toggled, cutaway, &QWidget::setVisible);
+        layout->addWidget(cutaway);
         auto* resetView = new QToolButton(transformControls_);
         resetView->setText(QStringLiteral("Reset View"));
         resetView->setToolTip(QStringLiteral("Return to the scene's starting camera (Home)"));
@@ -2166,6 +2179,7 @@ public:
         }
         cancelDrag();
         hoveredHandle_.reset();
+        if (cutaway_) cutaway_->setChecked(false);
         selectedIds_ = std::move(ids);
         runtime_.selectLayoutObject(singleSelectedId());
         refreshPlacementControls();
@@ -2860,6 +2874,7 @@ private:
     }
 
     void beginSceneView() {
+        if (cutaway_) cutaway_->setChecked(false);
         if (!camera_.setHome(project_.beginSceneView())) {
             std::cerr << "[Qt Scene] Invalid project camera pose. Using the default camera.\n";
         }
@@ -2911,6 +2926,7 @@ private:
         }
         cancelDrag();
         releasePointer();
+        if (cutaway_) cutaway_->setChecked(false);
         camera_.reset();
         hoveredHandle_.reset();
         requestActivate();
@@ -3439,6 +3455,10 @@ private:
                 if (selectedIds_ == ids) {
                     if (collisionPreview_) collisionPreview_->setChecked(true);
                     frameSelection();
+                    if (cutaway_ && cutaway_->isEnabled()) {
+                        cutaway_->setChecked(true);
+                        showMessage(QStringLiteral("Framed pair. Click Exit Cutaway to restore the foreground."), 5500);
+                    }
                 } else {
                     showMessage(QStringLiteral("Cannot find both objects. Check placement again."), 5000);
                 }
@@ -3877,9 +3897,18 @@ private:
             camera && !editingPrefabDefaults_, !viewedCamera_.isEmpty());
     }
 
+    void refreshCutaway() {
+        if (!cutaway_) return;
+        const bool available = editingScene() && viewedCamera_.isEmpty() && selectedIds_.size() <= 2 &&
+            projection() != EditorSceneProjection::Plan && frameSelection_ && frameSelection_->isEnabled();
+        cutaway_->setEnabled(available);
+        if (!available) cutaway_->setChecked(false);
+    }
+
     void stopViewingCamera() {
         if (viewedCamera_.isEmpty()) return;
         viewedCamera_.clear();
+        refreshCutaway();
         if (project_.actorTools && project_.actorTools->setCameraViewing)
             project_.actorTools->setCameraViewing(&runtime_, false);
         if (heading_) heading_->setText(QStringLiteral("Scene"));
@@ -3897,6 +3926,7 @@ private:
         cancelDrag();
         releasePointer();
         viewedCamera_ = selectedIds_.front();
+        refreshCutaway();
         if (project_.actorTools->setCameraViewing) project_.actorTools->setCameraViewing(&runtime_, true);
         heading_->setText(QStringLiteral("Camera View — %1").arg(objectDisplayName(selectedObject())));
         refreshActorDetails();
@@ -4132,6 +4162,7 @@ private:
             toolButtons_[static_cast<std::size_t>(transformTool_)]->setChecked(true);
             snap_->setEnabled(first != kTransformTools.end());
             frameSelection_->setEnabled(editing && selectionBounds().has_value());
+            refreshCutaway();
         }
     }
 
@@ -4704,7 +4735,12 @@ private:
                 runtime_.update(0.0f);
             }
             runtime_.prepareFrame(*renderer_);
-            const auto viewProjection = activeCamera.getProjectionMatrix() * activeCamera.getViewMatrix();
+            auto lens = activeCamera.getProjectionMatrix();
+            if (cutaway_ && cutaway_->isChecked() && editingScene() && viewedCamera_.isEmpty() &&
+                projection() != EditorSceneProjection::Plan) {
+                if (const auto bounds = selectionBounds()) lens = camera_.cutawayProjection(*bounds);
+            }
+            const auto viewProjection = lens * activeCamera.getViewMatrix();
             const auto activePosition = activeCamera.getPosition();
             const auto activeDirection = activeCamera.getDirection();
             const auto activeTarget = activeCamera.getTarget();
@@ -4918,6 +4954,7 @@ private:
     QPointer<QAction> reviewPlacement_;
     QPointer<QAction> browseSource_;
     QPointer<QMenu> sceneCameraMenu_;
+    QPointer<QAction> cutaway_;
     QPointer<QAction> collisionPreview_;
     QPointer<QAction> sceneGuides_;
     QPointer<QMenu> selectionSetsMenu_;

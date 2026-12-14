@@ -180,6 +180,22 @@ void SceneCamera::zoom(float steps) {
     camera_.zoom(distance - next, minimum, maximum);
 }
 
+glm::mat4 SceneCamera::cutawayProjection(const EditorSceneWorldBounds& bounds) const {
+    const auto low = glm::make_vec3(bounds.minimum.data());
+    const auto high = glm::make_vec3(bounds.maximum.data());
+    if (!finite(low) || !finite(high) || glm::any(glm::greaterThan(low, high)))
+        return camera_.getProjectionMatrix();
+
+    // Move only the near plane. Leave a small margin before the closest
+    // corner so the selected surface stays visible when orbiting.
+    const auto forward = camera_.getDirection();
+    const auto closest = glm::mix(high, low, glm::greaterThan(forward, glm::vec3(0)));
+    const float depth = glm::dot(closest - camera_.getPosition(), forward) - home_.nearPlane;
+    if (!(depth > home_.nearPlane && depth < home_.farPlane - home_.nearPlane))
+        return camera_.getProjectionMatrix();
+    return glm::perspective(glm::radians(home_.verticalFovDegrees), aspect_, depth, home_.farPlane);
+}
+
 bool SceneCamera::frame(const EditorSceneWorldBounds& bounds) {
     const auto minimum = glm::make_vec3(bounds.minimum.data());
     const auto maximum = glm::make_vec3(bounds.maximum.data());

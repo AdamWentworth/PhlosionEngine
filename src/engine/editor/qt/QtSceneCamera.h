@@ -45,6 +45,7 @@ public:
     void fly(glm::vec3 input, float metres);
     void zoom(float steps);
     bool frame(const EditorSceneWorldBounds& bounds);
+    glm::mat4 cutawayProjection(const EditorSceneWorldBounds& bounds) const;
 
     const Camera3D& view() const { return camera_; }
     const EditorSceneCameraPose& home() const { return home_; }

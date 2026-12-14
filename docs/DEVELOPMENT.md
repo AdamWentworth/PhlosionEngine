@@ -571,6 +571,14 @@ the dialog, selects both objects in the Outliner and moves the camera
 to them. It also turns on **Show Selected Collision** when the project
 supports it. Framing a pair never saves a transform.
 
+In Perspective, framing a pair also clips foreground geometry up to
+the nearest corner of the selection bounds. This helps when the
+camera lands behind a wall. Use **View → Clip Foreground to Selection**
+to inspect any one or two objects this way. Orbit to change which
+surfaces are in front. **Exit Cutaway** restores the view at the same
+angle. Changing the selection or resetting the view clears the cutaway.
+This temporary lens adjustment leaves the scene and Game cameras intact.
+
 To support these tools, implement the optional
 [scene transform queries](../src/engine/editor/EditorSceneTransforms.h).
 `phlosionMeasureEditorSceneMeshV1` returns axis-aligned bounds in the

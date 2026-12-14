@@ -104,6 +104,30 @@ bool testPerspectiveNavigation() {
     return near(camera.view().getPosition(), beforePitch) && camera.view().getDirection().y > -1.0f;
 }
 
+bool testCutaway() {
+    SceneCamera camera;
+    if (!camera.setHome({.position = {0, 0, 6}, .target = {0, 0, 0}})) return false;
+    const EditorSceneWorldBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    for (float aspect : {1.75f, .8f}) {
+        camera.setAspectRatio(aspect);
+        camera.orbit(39.f, 21.f);
+        if (!camera.frame(bounds)) return false;
+        const auto before = camera.view().getProjectionMatrix();
+        const auto cut = camera.cutawayProjection(bounds);
+        const auto view = camera.view().getViewMatrix();
+        const auto wall = cut * glm::vec4(0, 0, -1, 1);
+        if (wall.z >= -wall.w || before != camera.view().getProjectionMatrix()) return false;
+        for (int i = 0; i < 8; ++i) {
+            const auto point = view * glm::vec4(i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, i & 4 ? 1.f : -1.f, 1);
+            const auto clip = cut * point;
+            if (clip.z <= -clip.w || clip.z >= clip.w || glm::vec2(clip) != glm::vec2(before * point)) return false;
+        }
+        if (camera.cutawayProjection({{-80, -80, -80}, {80, 80, 80}}) != before ||
+            camera.cutawayProjection({{1, 0, 0}, {-1, 0, 0}}) != before) return false;
+    }
+    return true;
+}
+
 bool testFrame() {
     SceneCamera camera;
     if (!camera.setHome(EditorSceneCameraPose{})) {
@@ -208,6 +232,10 @@ int main() {
     }
     if (!testPerspectiveNavigation()) {
         std::cerr << "Perspective controls must distinguish fly, orbit, dolly and pan and keep the eye fixed while looking.\n";
+        return 1;
+    }
+    if (!testCutaway()) {
+        std::cerr << "Cutaway must clip the foreground without moving the camera or cutting the selection.\n";
         return 1;
     }
     if (!testFrame()) {
