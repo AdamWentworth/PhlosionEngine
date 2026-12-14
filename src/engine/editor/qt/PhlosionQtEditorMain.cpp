@@ -25,6 +25,7 @@
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
 #include "QtScenePick.h"
+#include "QtSharedProperties.h"
 #include "QtFixtureLights.h"
 #include "QtSceneAttachments.h"
 #include "QtGroupTransform.h"
@@ -303,6 +304,10 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        if (const auto get = library_.function<EditorSharedPropertyToolsFn>(kEditorSharedPropertyToolsSymbol)) {
+            const auto* tools = get();
+            if (tools && tools->available && tools->preview && tools->save) sharedProperties = tools;
+        }
         if (const auto get = library_.function<EditorFixtureLightToolsFn>(kEditorFixtureLightToolsSymbol)) {
             const auto* tools = get();
             if (tools && tools->inspect && tools->preview && tools->apply) fixtureLightTools = tools;
@@ -538,6 +543,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    const EditorSharedPropertyTools* sharedProperties = nullptr;
     const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
     InspectCollisionFn inspectCollision = nullptr;
@@ -655,6 +661,10 @@ public:
         layout->addWidget(type_);
         summary_ = textLabel(this);
         layout->addWidget(summary_);
+        sharedProperties_ = new QPushButton(QStringLiteral("Edit Shared Properties…"), this);
+        sharedProperties_->setToolTip(QStringLiteral("Review one Inspector field across the selection."));
+        sharedProperties_->hide();
+        layout->addWidget(sharedProperties_);
 
         actor_ = addSection(*layout, QStringLiteral("Actor"));
         name_ = new QLineEdit(this);
@@ -762,6 +772,7 @@ public:
     }
 
     QDoubleSpinBox* field(std::size_t channel, std::size_t axis) const { return fields_[channel][axis]; }
+    QPushButton* sharedPropertiesButton() const { return sharedProperties_; }
     QPushButton* resetButton() const { return reset_; }
     QPushButton* browseAssetButton() const { return browseAsset_; }
     QLineEdit* nameField() const { return name_; }
@@ -1025,6 +1036,7 @@ private:
     std::vector<Section> detailSections_;
     QLabel* object_ = nullptr;
     QLabel* type_ = nullptr;
+    QPushButton* sharedProperties_ = nullptr;
     QLabel* summary_ = nullptr;
     QLineEdit* name_ = nullptr;
     QLineEdit* folder_ = nullptr;
@@ -1446,6 +1458,8 @@ public:
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             hierarchy_->addAttachmentSelectionActions(menu, *row);
             if (collisionPreview_ && editingScene() && singleSelectedId()) menu.addAction(collisionPreview_);
+            if (editingScene() && project_.sharedProperties && selectedIds_.size() > 1)
+                menu.addAction(QStringLiteral("Edit Shared Properties…"), this, &SceneViewport::editSharedProperties);
             if (fixtureLights_ && fixtureLights_->isEnabled()) menu.addAction(fixtureLights_);
             if (attachments_ && attachments_->isEnabled()) menu.addAction(attachments_);
             const auto object = selectedObject();
@@ -1479,6 +1493,7 @@ public:
 
     void bindInspector(SceneObjectInspector& inspector) {
         inspector_ = &inspector;
+        connect(inspector.sharedPropertiesButton(), &QPushButton::clicked, this, &SceneViewport::editSharedProperties);
         connect(inspector.resetButton(), &QPushButton::clicked, this, &SceneViewport::resetTransform);
         connect(inspector.browseAssetButton(), &QPushButton::clicked, this, &SceneViewport::browseSelectedAsset);
         connect(inspector.nameField(), &QLineEdit::returnPressed, this, &SceneViewport::renameSelectedObject);
@@ -3595,6 +3610,42 @@ private:
         }
     }
 
+    void editSharedProperties() {
+        cancelDrag();
+        const auto* tools = project_.sharedProperties;
+        if (!editingScene() || !tools || selectedIds_.size() < 2) return;
+        std::vector<qt::PropertyTarget> targets;
+        const auto count = runtime_.layoutObjectCount();
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto object = runtime_.layoutObject(index);
+            const QByteArray id(object.stableId);
+            if (id.isEmpty() || !std::ranges::binary_search(selectedIds_, id)) continue;
+            const auto name = objectDisplayName(object);
+            if ((object.capabilities & EditorProjectLayoutReadOnlyDetails) || !tools->available(&runtime_, id.constData())) {
+                showMessage(QStringLiteral("%1 does not support shared edits. Remove it from the selection.").arg(name), 6000);
+                return;
+            }
+            auto details = readActorDetails(runtime_, project_.actorTools, project_.actorInspector, id.constData());
+            if (!details) {
+                showMessage(QStringLiteral("Could not read the Inspector for %1.").arg(name), 5000);
+                return;
+            }
+            targets.push_back({id.toStdString(), name.toStdString(), std::move(*details)});
+        }
+        if (targets.size() != static_cast<std::size_t>(selectedIds_.size())) {
+            showMessage(QStringLiteral("The selection changed. Select the objects again."), 5000);
+            return;
+        }
+        std::string error;
+        if (sceneSaved(qt::editSharedProperties(*workspace_, runtime_, *tools, targets, error))) {
+            refreshHierarchy(selectedIds_, true);
+            showMessage(QStringLiteral("Saved the shared property."), 5000);
+        } else if (!error.empty()) {
+            showMessage(QString::fromStdString(error), 6000);
+        }
+        refreshPlacementControls();
+    }
+
     void editFixtureLights() {
         cancelDrag();
         const auto* tools = project_.fixtureLightTools;
@@ -3772,6 +3823,7 @@ private:
         const bool canSave=editingScene()&&actorTools&&actorTools->supports&&!selectedIds_.isEmpty()&&
             std::ranges::all_of(selectedIds_,[&](const auto& id){return actorTools->supports(&runtime_,id.constData());});
         const auto tint = inspectMeshTint();
+        inspector_->sharedPropertiesButton()->setVisible(editingScene() && project_.sharedProperties && selectedIds_.size() > 1);
         qt::showMeshTintButtons(*inspector_->meshTintButton(), *inspector_->sameMeshButton(),
                                 tint ? &*tint : nullptr, static_cast<int>(selectedIds_.size()));
         const auto* materials = project_.meshMaterialTools;

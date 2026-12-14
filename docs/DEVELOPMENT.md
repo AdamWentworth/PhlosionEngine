@@ -456,6 +456,20 @@ change parents. Search for a parent by name or ID and click **Attach**,
 or use **Detach** to remove the existing links. Objects stay in world
 space. Later moves follow the new hierarchy. Undo restores all links.
 
+Select two or more objects and choose **Edit Shared Properties** in the
+Inspector or the Outliner context menu. Pick a field that every object
+exposes for editing. **Set value** replaces mixed values, **Add** applies
+an offset and **Scale to (%)** scales each original (80 means 80% of its
+saved value). For switches, choose **On** or **Off**. Check the saved and
+proposed columns. A value outside any object's range blocks the whole edit.
+Click **Preview**, review the additional rows for attached objects, then
+**Save** for one undo step. Changing an input or cancelling clears the preview.
+
+Projects opt in through [shared property tools](../src/engine/editor/EditorSharedProperties.h).
+Publish stable field IDs and consistent Inspector sections, names and types.
+The project must validate the entire selection, including unchanged rows,
+check the saved values and report indirect changes before committing.
+
 With [fixture lights](../src/engine/editor/EditorFixtureLights.h), select
 a fixture or one of its light actors and open **Edit > Fixture Lights**.
 Use the filter or checkboxes to narrow the edit. Only visible, checked rows

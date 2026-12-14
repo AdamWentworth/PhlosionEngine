@@ -15,6 +15,7 @@
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
 #include "engine/editor/qt/QtScenePick.h"
+#include "engine/editor/qt/QtSharedProperties.h"
 #include "engine/editor/qt/QtFixtureLights.h"
 #include "engine/editor/qt/QtScenePlanReview.h"
 #include "engine/editor/qt/QtSceneSourceMonitor.h"
@@ -178,6 +179,7 @@ public:
     Positions saved = original;
     std::optional<Positions> draft;
     bool linked = false;
+    std::vector<SharedPropertyChange> propertyDraft;
     std::vector<SceneFixtureLight> lights;
     std::vector<SceneFixtureLightEdit> lightDraft;
     bool geometryChanged = false;
@@ -645,6 +647,100 @@ bool sceneSurfacePicks() {
     if (pick(true) != "window" || !ready) return false;
     QTimer::singleShot(0, &owner, [&] { if (auto* menu = owner.findChild<QMenu*>()) menu->close(); });
     return !pick(true);
+}
+
+enum class SharedAction { Cancel, Save, Stale };
+
+bool sharedProperties(SharedAction action) {
+    GroupRuntime runtime;
+    const EditorSharedPropertyTools tools{
+        [](const IEditorProjectRuntime*, const char*) { return true; },
+        [](IEditorProjectRuntime* r, const char* field, std::span<const SharedPropertyChange> edits,
+           std::vector<std::string>* affected, std::string*) {
+            auto& draft = static_cast<GroupRuntime*>(r)->propertyDraft;
+            if (!draft.empty() && !edits.empty()) return false;
+            draft.assign(edits.begin(), edits.end());
+            if (field && std::string_view(field) == "size") affected->push_back("attached");
+            return true;
+        },
+        [](IEditorProjectRuntime* r, const char*, std::span<const SharedPropertyChange> edits,
+           std::span<const std::string> affected, std::string* error) {
+            auto& group = *static_cast<GroupRuntime*>(r);
+            if (group.geometryChanged || edits.size() != 2 || group.propertyDraft.size() != 2 ||
+                !affected.empty()) {
+                *error = "Review the changed selection.";
+                return false;
+            }
+            group.propertyDraft.clear();
+            ++group.saves;
+            return true;
+        }};
+    using Kind = EditorProjectCommandFieldKind;
+    const ActorInspectorField size{{"size", "Size", {}, Kind::Float, false, 2, 1, 6, .5f}, "Mesh"};
+    const ActorInspectorField solid{{"solid", "Solid", {}, Kind::Boolean, false}, "Collision"};
+    const ActorInspectorField count{{"count", "Triangles", {}, Kind::Float}, "Stats", {}, true};
+    const ActorInspectorField color{{"color", "Color", {}, Kind::Float}, "Material"};
+    const ActorInspectorField note{{"label", "Name", {}, Kind::Boolean}, "Text", "demo"};
+    std::vector<qt::PropertyTarget> targets{
+        {"first", "Left", {{}, {size, solid, count, color, note}}},
+        {"second", "Right", {{}, {solid, size, color, count, note}}}};
+    auto& fields = targets.back().details.fields;
+    fields[0].defaultBoolean = true;
+    fields[1].defaultFloat = 4;
+    fields[1].maximum = 5;
+    fields[2].section = "Other";
+    QMainWindow window;
+    bool reviewed = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* property = dialog->findChild<QComboBox*>("sharedProperty");
+        auto* op = dialog->findChild<QComboBox*>("sharedOperation");
+        auto* input = dialog->findChild<QLineEdit*>("sharedNumber");
+        auto* toggle = dialog->findChild<QComboBox*>("sharedToggle");
+        auto* preview = dialog->findChild<QPushButton*>("sharedPreview");
+        auto* table = dialog->findChild<QTreeWidget*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!property || !op || !input || !toggle || !preview || !table || !buttons ||
+            property->count() != 2 || !input->text().isEmpty() || preview->isEnabled()) return dialog->reject();
+        auto* save = buttons->button(QDialogButtonBox::Save);
+        auto& draft = runtime.propertyDraft;
+        input->setText("5.25");
+        if (save->isEnabled() || preview->isEnabled() || !draft.empty() ||
+            !table->topLevelItem(1)->text(2).startsWith("Outside")) return dialog->reject();
+        op->setCurrentIndex(1);
+        input->setText("-0.5");
+        preview->click();
+        if (draft.size() != 2 || draft[0].after != ActorFieldValue(1.5f) || draft[1].after != ActorFieldValue(3.5f) ||
+            table->topLevelItemCount() != 3 || !save->isEnabled()) return dialog->reject();
+        op->setCurrentIndex(2);
+        input->setText("nan");
+        if (preview->isEnabled() || save->isEnabled() || !draft.empty() || table->topLevelItemCount() != 2)
+            return dialog->reject();
+        input->setText("50");
+        preview->click();
+        if (draft.size() != 2 || draft[0].after != ActorFieldValue(1.f) || draft[1].after != ActorFieldValue(2.f))
+            return dialog->reject();
+        property->setCurrentIndex(1);
+        if (preview->isEnabled() || save->isEnabled() || !draft.empty()) return dialog->reject();
+        toggle->setCurrentIndex(1);
+        preview->click();
+        if (draft.size() != 2 || draft[0].before != ActorFieldValue(false) || draft[0].after != ActorFieldValue(true) ||
+            draft[1].before != draft[1].after || !save->isEnabled()) return dialog->reject();
+        reviewed = true;
+        if (action == SharedAction::Cancel) return dialog->reject();
+        runtime.geometryChanged = action == SharedAction::Stale;
+        save->click();
+        if (action == SharedAction::Stale)
+            reviewed = !save->isEnabled() && preview->isEnabled() && draft.empty();
+        if (dialog->isVisible()) dialog->reject();
+    });
+    std::string reason;
+    const bool saved = qt::editSharedProperties(window, runtime, tools, targets, reason);
+    if (!reviewed || saved != (action == SharedAction::Save) || runtime.saves != static_cast<unsigned>(saved) ||
+        !runtime.propertyDraft.empty() || !reason.empty()) return false;
+    targets.back().details.fields.clear();
+    return !qt::editSharedProperties(window, runtime, tools, targets, reason) && !reason.empty();
 }
 
 enum class LightResult { Cancel, Save, Emitters, Stale };
@@ -2606,6 +2702,11 @@ int main(int argc, char** argv) {
     }
     if (!sceneSurfacePicks()) {
         std::cerr << "Qt surface selection or layer menu failed.\n";
+        return 1;
+    }
+    if (!sharedProperties(SharedAction::Cancel) || !sharedProperties(SharedAction::Save) ||
+        !sharedProperties(SharedAction::Stale)) {
+        std::cerr << "Qt shared property validation, preview, save or cancellation failed.\n";
         return 1;
     }
     if (!fixtureLights(LightResult::Cancel) || !fixtureLights(LightResult::Save) ||
