@@ -247,6 +247,12 @@ The [December frame pacing study](agent-work/lighting-foundation/2026-12-14-fram
 compares the host and GPU intervals when moving a wait and when
 reordering geometry. It includes the unsuccessful trials.
 
+For editor changes, time the first presentation in Scene, a lightweight
+scenario and full Game separately. Compare identical views on the same
+hardware and check startup images against the standalone renderer.
+See the [startup measurements](agent-work/lighting-foundation/2026-12-14-editor-startup.md)
+and [prop and resident tests](agent-work/lighting-foundation/2026-12-14-scene-scaling.md).
+
 ## Recorded evidence
 
 See the [milestone results](VERIFICATION_HISTORY.md) and
