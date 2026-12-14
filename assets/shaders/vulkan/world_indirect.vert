@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_ARB_shader_draw_parameters : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
@@ -42,45 +43,9 @@ layout(location = 6) out vec2 vertexSourceUv1;
 layout(location = 7) out vec2 vertexSourceUv2;
 layout(location = 8) flat out uint drawStateIndex;
 
-mat4 loadSkinMatrix(
-    int jointIndex,
-    int matrixCount,
-    int baseMatrixIndex,
-    float skinningMode) {
-    mat4 primary = worldSkin.matrices[baseMatrixIndex + jointIndex];
-    if (skinningMode > 0.5) {
-        mat4 secondary = worldSkin.matrices[
-            baseMatrixIndex + matrixCount + jointIndex];
-        return primary * secondary;
-    }
-    return primary;
-}
+mat4 vertexSkinMatrix(int index) { return worldSkin.matrices[index]; }
+#include "world_skinning.glsl"
 
-vec3 applySkinning(vec3 localValue, float homogeneousW, vec4 skinningParams) {
-    int matrixCount = int(skinningParams.z + 0.5);
-    int baseMatrixIndex = int(skinningParams.w + 0.5);
-    vec4 blended = vec4(0.0);
-    float totalWeight = 0.0;
-    for (int influence = 0; influence < 4; ++influence) {
-        float weight = inWeights[influence];
-        int jointIndex = int(inJoints[influence] + 0.5);
-        if (weight <= 0.00001 || jointIndex < 0 || jointIndex >= matrixCount) continue;
-        blended += loadSkinMatrix(
-                       jointIndex,
-                       matrixCount,
-                       baseMatrixIndex,
-                       skinningParams.y) *
-                   vec4(localValue, homogeneousW) * weight;
-        totalWeight += weight;
-    }
-    if (totalWeight <= 0.00001) return localValue;
-    if (totalWeight < 0.999) {
-        blended += vec4(localValue, homogeneousW) * (1.0 - totalWeight);
-    }
-    return blended.xyz;
-}
-
-mat4 vertexSkinMatrix(int index) {return worldSkin.matrices[index];}
 void main() {
     uint stateIndex = pushData.batchParams.x + uint(gl_DrawIDARB);
     WorldIndirectDrawState drawState = worldIndirectDraws.states[stateIndex];
@@ -106,9 +71,7 @@ void main() {
 #endif
 
     if (skinningParams.x > 0.5) {
-        localPosition = applySkinning(localPosition, 1.0, skinningParams);
-        localNormal = applySkinning(localNormal, 0.0, skinningParams);
-        localTangent = applySkinning(localTangent, 0.0, skinningParams);
+        applySkinning(localPosition, localNormal, localTangent, skinningParams);
     }
 
     vec4 transformedPosition = instanceModel * vec4(localPosition, 1.0);

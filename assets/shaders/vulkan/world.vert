@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_GOOGLE_include_directive : require
 #include "world_wind_vertex.glsl"
 #include "world_foliage_geometry.glsl"
@@ -79,42 +80,7 @@ mat4 vertexSkinMatrix(int index) {
     return worldSkin.matrices[index];
 }
 
-mat4 loadSkinMatrix(
-    int jointIndex,
-    int matrixCount,
-    int baseMatrixIndex,
-    float skinningMode) {
-    mat4 primary = vertexSkinMatrix(baseMatrixIndex + jointIndex);
-    if (skinningMode > 0.5) {
-        mat4 secondary = vertexSkinMatrix(baseMatrixIndex + matrixCount + jointIndex);
-        return primary * secondary;
-    }
-    return primary;
-}
-
-vec3 applySkinning(vec3 localValue, float homogeneousW, vec4 skinningParams) {
-    int matrixCount = int(skinningParams.z + 0.5);
-    int baseMatrixIndex = int(skinningParams.w + 0.5);
-    vec4 blended = vec4(0.0);
-    float totalWeight = 0.0;
-    for (int influence = 0; influence < 4; ++influence) {
-        float weight = inWeights[influence];
-        int jointIndex = int(inJoints[influence] + 0.5);
-        if (weight <= 0.00001 || jointIndex < 0 || jointIndex >= matrixCount) continue;
-        blended += loadSkinMatrix(
-                       jointIndex,
-                       matrixCount,
-                       baseMatrixIndex,
-                       skinningParams.y) *
-                   vec4(localValue, homogeneousW) * weight;
-        totalWeight += weight;
-    }
-    if (totalWeight <= 0.00001) return localValue;
-    if (totalWeight < 0.999) {
-        blended += vec4(localValue, homogeneousW) * (1.0 - totalWeight);
-    }
-    return blended.xyz;
-}
+#include "world_skinning.glsl"
 
 void evaluateVertex(bool previous) {
     VertexTransform evaluatedTransform=VertexTransform(worldTransform.modelMatrix,worldTransform.vertexColorMultiplier,
@@ -182,9 +148,7 @@ void evaluateVertex(bool previous) {
 #endif
 
     if (skinningParams.x > 0.5) {
-        localPosition = applySkinning(localPosition, 1.0, skinningParams);
-        localNormal = applySkinning(localNormal, 0.0, skinningParams);
-        localTangent = applySkinning(localTangent, 0.0, skinningParams);
+        applySkinning(localPosition, localNormal, localTangent, skinningParams);
     }
 
     vec4 transformedPosition =
