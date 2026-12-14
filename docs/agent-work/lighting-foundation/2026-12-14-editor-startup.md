@@ -68,3 +68,67 @@ All larger base image sizes and counts matched the controls.
 
 These counts measure physical uploads. A reduction in that count does
 not imply an equal reduction in asset entries or frame time.
+
+## Black ground in the D3D12 Game view
+
+The defect appeared in the editor before the mip change. Repeating
+textures outside the first tile could go black. Albedo, normal and
+roughness already differed before lighting. Standalone and Vulkan views
+helped expose an error that a comparison between two D3D12 builds missed.
+
+A cached graphics pipeline could be accepted and produce different
+pixels depending on which static samplers were created first. Changing
+a separate contact pass's sampler changed the ground. Creating a root
+with 14 unused border samplers before loading a warm cache changed it
+again. Starting with a new application cache worked until the order
+changed. Binding world samplers explicitly repaired the ground but left
+other parts of the image dependent on the order.
+
+Commit `a24176c` only persists D3D12 device pipeline blobs for roots
+without static samplers. Other roots use the compiled shaders to create
+their pipelines. Existing shader caches remain usable. No user needs to
+delete cache files. The driver may have additional work on a first use.
+The experiments identify the unsafe reuse on this device. They do not
+establish how a particular driver implements it.
+
+The check used a controlled station start at 21:00, clear weather, with
+frame 61 captured from the Game viewport. Compare every RGB channel to
+Vulkan in the same scenario. An error above eight counts toward the last
+column. The eight matching Walkthrough trials covered warm reuse,
+inserted roots, black and white borders, a new cache namespace, changed
+order and a run without persistent device blobs.
+
+| D3D12 view | Mean absolute error out of 255 | Channels over eight |
+| --- | ---: | ---: |
+| Walkthrough, original warm cache | 30.5760 | 57.6002% |
+| Walkthrough, new cache after changing order and border | 5.6746 | 20.3623% |
+| Walkthrough with cache guard, eight identical captures | 0.2067 | 0.1567% |
+| Full Game with cache guard | 0.1883 | 0.1389% |
+
+The guarded Walkthrough first frames took 9.23–9.70 s with warmed
+driver state. A control with new sampler bindings and no device blobs
+took 58.19 s on first use. Do not infer cold launch costs from the
+warm repeats. Use the normal first view before moving the camera, since
+an indoor or single-tile view can miss the defect.
+
+## Immutable mesh buffers
+
+Commits `f3b5579` and `9c9664c` keep separate vertex and index views
+of one immutable D3D12 buffer. One staging allocation and copy feed it.
+Only the physical buffer count and allocated space change. Logical bytes,
+index format, draw order and scope budgets stay the same. These figures
+sum the allocation sizes of the cached meshes in the instrumented
+trial, excluding textures, transient staging and other renderer memory.
+
+| View | Mesh payload in bytes | Buffers | Allocation in bytes |
+| --- | ---: | ---: | ---: |
+| Scene | 153,102,988 | 882 → 441 | 194,248,704 → 170,262,528 |
+| Full Game | 288,833,236 | 1,488 → 744 | 353,239,040 → 316,604,416 |
+
+The native residency test compared two isolated loads with two consumers
+of one asset group. Both APIs preserved the image when sharing. All
+geometry buffers, payload and allocation bytes retired after release.
+The D3D12 debug layer initially warned that it ignored the requested
+copy destination state for buffers. Starting a default buffer in
+`COMMON` removed that warning. Both GPU-local and upload paths then
+matched the first output exactly with no D3D12 validation messages.
