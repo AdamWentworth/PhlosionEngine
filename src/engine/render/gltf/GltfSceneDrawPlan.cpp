@@ -348,9 +348,31 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
     }
 
     prepared->skinnedBounds.resize(asset.primitives.size());
+    // Matching detail levels often use most of the same joints. Transform
+    // the shared palette once, then fit each level to its own bind bounds.
+    if(!motionParts.empty()) {
+        std::vector<glm::mat4> world;
+        for(std::size_t i=0;i<asset.primitives.size();++i) {
+            const auto& p=asset.primitives[i];
+            if(p.skinIndex<0 || sharedWith[i]>=i || sharedWith[i]!=motionParts[i])continue;
+            const auto partner=sharedWith[i];
+            const auto& model=prepared->models[p.nodeIndex];
+            if(prepared->skinnedBounds[partner].valid ||
+               model!=prepared->models[asset.primitives[partner].nodeIndex] ||
+               skinBounds_[i].jointCount!=pose.palettes[i].size() ||
+               skinBounds_[partner].jointCount!=pose.palettes[i].size())continue;
+            const auto matrix=glm::make_mat4(model.data());
+            world.clear();
+            world.reserve(pose.palettes[i].size());
+            for(const auto& joint:pose.palettes[i])world.push_back(matrix*joint);
+            for(const auto part:{i,partner})
+                prepared->skinnedBounds[part]=detail::skinnedBounds(skinBounds_[part],matrix,
+                    [&](std::size_t joint){return world[joint];});
+        }
+    }
     for(std::size_t i=0;i<asset.primitives.size();++i) {
         const auto& p=asset.primitives[i];
-        if(p.skinIndex>=0)prepared->skinnedBounds[i]=gltfSceneSkinnedBounds(skinBounds_[i],
+        if(p.skinIndex>=0 && !prepared->skinnedBounds[i].valid)prepared->skinnedBounds[i]=gltfSceneSkinnedBounds(skinBounds_[i],
             glm::make_mat4(prepared->models[p.nodeIndex].data()),pose.palettes[i]);
     }
     prepared->id=nextInstance_++;

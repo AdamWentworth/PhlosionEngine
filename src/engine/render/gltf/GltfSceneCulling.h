@@ -129,26 +129,24 @@ inline GltfSceneSkinBounds prepareGltfSceneSkinBounds(const GltfScenePrimitive& 
     return result;
 }
 
-inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfSceneSkinBounds& skin,
-        const glm::mat4& model, std::span<const glm::mat4> palette) {
-    if (skin.jointCount != palette.size()) return {};
+namespace detail {
+template<class JointTransform>
+inline GltfSceneBounds skinnedBounds(const GltfSceneSkinBounds& skin, const glm::mat4& model,
+                                     const JointTransform& toWorld) {
     GltfSceneBounds result;
     for (const auto& joint : skin.joints) {
-        const auto matrix = joint.index == skin.jointCount ? model : model * palette[joint.index];
+        const auto matrix = joint.index == skin.jointCount ? model : toWorld(joint.index);
         const auto& bounds = joint.bounds;
         // Each output axis is linear in the three input coordinates. Its
         // extrema use the low or high endpoint according to each coefficient.
         // Keep the same pairwise sums as mat4 * vec4, including the W check.
-        glm::vec4 low, high;
-        for (unsigned axis = 0; axis < 4; ++axis) {
-            const auto x = matrix[0][axis], y = matrix[1][axis], z = matrix[2][axis], w = matrix[3][axis];
-            const auto x0 = x * bounds.boundsMin[0], x1 = x * bounds.boundsMax[0];
-            const auto y0 = y * bounds.boundsMin[1], y1 = y * bounds.boundsMax[1];
-            const auto z0 = z * bounds.boundsMin[2], z1 = z * bounds.boundsMax[2];
-            low[axis] = (std::min(x0, x1) + std::min(y0, y1)) + (std::min(z0, z1) + w);
-            high[axis] = (std::max(x0, x1) + std::max(y0, y1)) + (std::max(z0, z1) + w);
+        const auto x0 = matrix[0] * bounds.boundsMin[0], x1 = matrix[0] * bounds.boundsMax[0];
+        const auto y0 = matrix[1] * bounds.boundsMin[1], y1 = matrix[1] * bounds.boundsMax[1];
+        const auto z0 = matrix[2] * bounds.boundsMin[2], z1 = matrix[2] * bounds.boundsMax[2];
+        const auto low = (glm::min(x0, x1) + glm::min(y0, y1)) + (glm::min(z0, z1) + matrix[3]);
+        const auto high = (glm::max(x0, x1) + glm::max(y0, y1)) + (glm::max(z0, z1) + matrix[3]);
+        for (unsigned axis = 0; axis < 4; ++axis)
             if (!std::isfinite(low[axis]) || !std::isfinite(high[axis])) return {};
-        }
         if (std::abs(low.w - 1.0f) > 1e-5f || std::abs(high.w - 1.0f) > 1e-5f) return {};
         extendGltfSceneBounds(result, {low.x, low.y, low.z});
         extendGltfSceneBounds(result, {high.x, high.y, high.z});
@@ -166,6 +164,13 @@ inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfSceneSkinBounds& skin,
         result.boundsMax[axis] += pad;
     }
     return result;
+}
+} // namespace detail
+
+inline GltfSceneBounds gltfSceneSkinnedBounds(const GltfSceneSkinBounds& skin,
+        const glm::mat4& model, std::span<const glm::mat4> palette) {
+    if (skin.jointCount != palette.size()) return {};
+    return detail::skinnedBounds(skin, model, [&](std::size_t i) { return model * palette[i]; });
 }
 
 }
