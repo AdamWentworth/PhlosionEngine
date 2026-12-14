@@ -3410,9 +3410,9 @@ private:
         }
         try {
             const auto plan = GuardedSceneTransformPlan::read(QFileInfo(path).filesystemFilePath());
-            const auto edits = plan.resolve(project_.descriptor.projectId, sceneId_, sceneTransforms_);
             QString error;
-            if (sceneSaved(qt::reviewSceneTransformPlan(*workspace_, edits, sceneTransforms_, error))) {
+            if (sceneSaved(qt::reviewSceneTransformPlan(*workspace_, plan, project_.descriptor.projectId, sceneId_,
+                                                       sceneTransforms_, error))) {
                 refreshHierarchy();
                 refreshPlacementControls();
                 showMessage(QStringLiteral("Scene transform plan saved."), 5000);

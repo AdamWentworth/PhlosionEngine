@@ -3,6 +3,7 @@
 #include "engine/editor/EditorDynamicLibrary.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorProjectPluginContract.h"
+#include "engine/editor/EditorSceneTransformScript.h"
 #include "engine/editor/EditorSceneTransforms.h"
 #include "engine/scene/ActorComponents.h"
 
@@ -145,6 +146,41 @@ void testValidation() {
     check(!ambiguous[0] && !ambiguous[1], "batch inspection returned an ambiguous stable ID");
     check(!commands.applyBatch(rejected, error) && error.find("unavailable") != std::string::npos,
           "a batch validated against an ambiguous stable ID");
+}
+
+void testMeasuredPlanFields() {
+    using nlohmann::json;
+    const auto document = json::parse(R"({
+        "project_id":"test", "scene_id":"floor",
+        "arrangement":{"coordinate_system":"metres","axis":"z","mode":"fixed_gap","gap":0},
+        "edits":[
+            {"object_id":"a","expected_bounds":{"minimum":[0,0,0],"maximum":[1,1,1]},
+             "expected":{"translation":[0,0,0],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}},
+            {"object_id":"b","expected_bounds":{"minimum":[0,0,2],"maximum":[1,2,4]},
+             "expected":{"translation":[0,0,3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}}
+        ]
+    })");
+    GuardedSceneTransformPlan::parse(document);
+    const auto reject = [&](auto change) {
+        auto copy = document;
+        change(copy["arrangement"], copy["edits"][1]);
+        try {
+            GuardedSceneTransformPlan::parse(copy);
+        } catch (const std::runtime_error&) {
+            return;
+        }
+        throw std::runtime_error("Accepted an invalid measured arrangement.");
+    };
+    reject([](json& mode, json&) { mode.erase("gap"); });
+    reject([](json& mode, json&) { mode["gap"] = -1; });
+    reject([](json& mode, json&) { mode["gap"] = true; });
+    reject([](json& mode, json&) { mode["gap"] = std::numeric_limits<double>::infinity(); });
+    reject([](json& mode, json&) { mode["mode"] = "equal_gaps"; });
+    reject([](json& mode, json&) { mode["unexpected"] = 0; });
+    reject([](json&, json& item) { item.erase("expected_bounds"); });
+    reject([](json&, json& item) { item["expected_bounds"]["minimum"] = {0, 1}; });
+    reject([](json&, json& item) { item["expected_bounds"]["maximum"] = {1, 2, 1.e100}; });
+    reject([](json&, json& item) { item["update"] = {{"suppressed", true}}; });
 }
 
 void testPositionArrangement() {
@@ -452,6 +488,7 @@ int main(int argc, char** argv) {
         } else {
             testStaticMeshOrientation();
             testValidation();
+            testMeasuredPlanFields();
             testPositionArrangement();
         }
     } catch (const std::exception& error) {

@@ -1,6 +1,6 @@
 #include "QtScenePlanReview.h"
 
-#include "engine/editor/EditorSceneTransforms.h"
+#include "engine/editor/EditorSceneTransformScript.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -42,9 +42,11 @@ void appendChange(QTreeWidget& tree, const SceneTransformEdit& edit) {
 
 } // namespace
 
-bool reviewSceneTransformPlan(QWidget& owner, std::span<const SceneTransformEdit> edits,
+bool reviewSceneTransformPlan(QWidget& owner, const GuardedSceneTransformPlan& plan,
+                              const std::string& projectId, const std::string& sceneId,
                               EditorSceneTransforms& commands, QString& error) {
     error.clear();
+    const auto edits = plan.resolve(projectId, sceneId, commands);
     std::size_t changed = 0;
     const SceneTransformEdit* single = nullptr;
     std::string reason;
@@ -64,9 +66,10 @@ bool reviewSceneTransformPlan(QWidget& owner, std::span<const SceneTransformEdit
     }
 
     const auto revert = qScopeGuard([&] { commands.cancel(); });
-    const bool canPreview = changed == 1 || commands.supportsBatchPreview();
-    if ((changed == 1 && commands.preview(single->before, single->after, reason) == SceneTransformPreview::Rejected) ||
-        (changed > 1 && canPreview && !commands.previewBatch(edits, reason))) {
+    const bool batch = commands.supportsBatchPreview();
+    const bool canPreview = batch || changed == 1;
+    if ((batch && !commands.previewBatch(edits, reason)) ||
+        (!batch && changed == 1 && commands.preview(single->before, single->after, reason) == SceneTransformPreview::Rejected)) {
         error = QString::fromStdString(reason);
         return false;
     }
@@ -100,8 +103,19 @@ bool reviewSceneTransformPlan(QWidget& owner, std::span<const SceneTransformEdit
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         commands.cancel();
+        status.hide();
+        try {
+            if (plan.resolve(projectId, sceneId, commands) != edits) {
+                failure.setText(QStringLiteral("The scene changed during review. Prepare the plan again."));
+                failure.show();
+                return;
+            }
+        } catch (const std::exception& e) {
+            failure.setText(QString::fromUtf8(e.what()));
+            failure.show();
+            return;
+        }
         if (!commands.applyBatch(edits, reason)) {
-            status.hide();
             failure.setText(QString::fromStdString(reason));
             failure.show();
             return;

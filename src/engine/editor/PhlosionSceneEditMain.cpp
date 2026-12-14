@@ -33,7 +33,7 @@ using nlohmann::json;
 constexpr auto kUsage = "Usage: PhlosionSceneEdit --project=<descriptor> [--scene=<id>] "
                         "[--assets [--asset-query=<text>] [--asset-category=<path>] "
                         "[--asset-origin=project|library|workspace] [--asset-source=cooked|project] [--asset-use=previewable|placeable]] "
-                        "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] "
+                        "[--asset=<id-or-path>] [--game-previews] [--project-commands] [--actor-details=<id>] [--measure-mesh=<id> ...] "
                         "[--landscape] [--script=<path> | --plan=<path> | --placement-plan=<path> "
                         "| --actor-field-plan=<path> | --landscape-plan=<path>\n"
                         " | --import-landscape-palette=<path> | --export-landscape-palette=<path>] [--write]\n"
@@ -53,6 +53,7 @@ struct Options {
     std::string asset;
     std::string assetQuery;
     std::string assetCategory;
+    std::unordered_set<std::string> measureMeshes;
     std::vector<std::string> cookedAssets;
     AssetBrowserFilters assetFilters;
     bool write = false;
@@ -103,6 +104,9 @@ Options parseOptions(int argc, char** argv) {
             options.script = value;
         } else if (name == "--plan" && options.plan.empty()) {
             options.plan = value;
+        } else if (name == "--measure-mesh") {
+            if (options.measureMeshes.size() >= 128 || !options.measureMeshes.emplace(value).second)
+                throw std::runtime_error("Choose at most 128 distinct object IDs for mesh measurement.");
         } else if (name == "--actor-field-plan" && options.actorFieldPlan.empty()) {
             options.actorFieldPlan = value;
         } else if (name == "--import-landscape-palette" && options.importPalette.empty()) {
@@ -164,6 +168,9 @@ Options parseOptions(int argc, char** argv) {
         options.assetFilters.origin || options.assetFilters.source != AssetBrowserSource::All ||
         options.assetFilters.use != AssetBrowserUse::All)) {
         throw std::runtime_error("Asset catalog filters require --assets.");
+    }
+    if (!options.measureMeshes.empty() && (editCount || options.validateCookedAssets || !options.cookedAssets.empty())) {
+        throw std::runtime_error("Request mesh measurements separately from edits or cooked asset inspection.");
     }
     if (options.validateCookedAssets && !options.cookedAssets.empty()) {
         throw std::runtime_error("Cooked asset validation cannot be combined with individual asset inspection.");
@@ -660,7 +667,8 @@ int editScene(const Options& options) {
     }
     EditorSceneTransforms commands(*runtime,
         module.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol),
-        module.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol));
+        module.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol),
+        module.function<MeasureEditorSceneMeshFn>(kMeasureEditorSceneMeshSymbol));
     if (script) {
         script->run(commands);
         commands.cancel();
@@ -682,6 +690,17 @@ int editScene(const Options& options) {
     json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
         {"scene_transform_inspections", script ? script->describeInspections() : json::array()}};
+    if (!options.measureMeshes.empty()) {
+        auto remaining = options.measureMeshes;
+        for (auto& object : report["layout_objects"]) {
+            const auto& id = object.at("id").get_ref<const std::string&>();
+            if (!remaining.erase(id)) continue;
+            const auto box = commands.measureMesh(id);
+            if (!box) throw std::runtime_error("Mesh measurements are unavailable for " + id + ".");
+            object["mesh_bounds"] = {{"minimum", box->minimum}, {"maximum", box->maximum}};
+        }
+        if (!remaining.empty()) throw std::runtime_error("Unknown scene object " + *remaining.begin() + ".");
+    }
     if (!paletteReport.is_null()) report["landscape_palette"] = std::move(paletteReport);
     if (!landscapeReport.is_null()) report["landscape"] = std::move(landscapeReport);
     if (!landscapePlanReport.is_null()) report["landscape_plan"] = std::move(landscapePlanReport);

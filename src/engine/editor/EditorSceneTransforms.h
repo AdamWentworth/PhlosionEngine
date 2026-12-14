@@ -108,6 +108,12 @@ enum class ScenePositionArrangement {
     AlignLowEdge, AlignBoundsCenter, AlignHighEdge, EqualGaps, FixedGap
 };
 
+constexpr bool needsMeshBounds(ScenePositionArrangement arrangement) {
+    using Mode = ScenePositionArrangement;
+    return arrangement == Mode::AlignLowEdge || arrangement == Mode::AlignBoundsCenter ||
+           arrangement == Mode::AlignHighEdge || arrangement == Mode::EqualGaps || arrangement == Mode::FixedGap;
+}
+
 // Build an arrangement from the original object positions in a shared coordinate system.
 // Edge modes take one measured bound per edit, in the same order. EqualGaps
 // preserves the outside span. FixedGap keeps the low edge and grows towards
@@ -135,6 +141,7 @@ public:
     // Snapshot requested objects in input order with one pass over the layout.
     // Empty, missing or ambiguous IDs have no snapshot.
     std::vector<std::optional<SceneTransformTarget>> inspectBatch(std::span<const std::string_view> stableIds) const;
+    std::optional<SceneMeshBounds> measureMesh(const std::string& stableId) const;
     std::vector<SceneMeshBounds> measure(std::span<const SceneTransformEdit> edits) const;
     bool validate(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) const;
     bool validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const;

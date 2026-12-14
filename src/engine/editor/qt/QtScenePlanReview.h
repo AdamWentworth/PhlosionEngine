@@ -1,18 +1,19 @@
 #pragma once
 
-#include <span>
+#include <string>
 
 class QString;
 class QWidget;
 
 namespace engine::editor {
 class EditorSceneTransforms;
-struct SceneTransformEdit;
+class GuardedSceneTransformPlan;
 }
 
 namespace engine::editor::qt {
 
-bool reviewSceneTransformPlan(QWidget& owner, std::span<const SceneTransformEdit> edits,
+bool reviewSceneTransformPlan(QWidget& owner, const GuardedSceneTransformPlan& plan,
+                              const std::string& projectId, const std::string& sceneId,
                               EditorSceneTransforms& commands, QString& error);
 
 } // namespace engine::editor::qt

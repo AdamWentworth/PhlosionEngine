@@ -30,7 +30,9 @@ Vector3 = tuple[Component, Component, Component]
 ObjectIds = Annotated[list[ObjectId], Field(min_length=1, max_length=128)]
 ArrangementObjectIds = Annotated[list[ObjectId], Field(min_length=2, max_length=128)]
 PositionAxis = Literal["x", "y", "z"]
-ArrangementMode = Literal["minimum", "midpoint", "maximum", "distribute"]
+ArrangementMode = Literal["minimum", "midpoint", "maximum", "distribute",
+                          "low_edge", "bounds_center", "high_edge", "equal_gaps", "fixed_gap"]
+Gap = Annotated[FiniteFloat, Field(strict=True, ge=0)]
 Renderer = Literal["auto", "d3d12", "vulkan"]
 GameRenderFrame = Annotated[int, Field(ge=2, le=9999)]
 RecordingSeconds = Annotated[FiniteFloat, Field(ge=1, le=30)]
@@ -158,11 +160,19 @@ class AppliedTransforms(BaseModel):
     reverse: EditPlan
 
 
+class MeshBounds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    minimum: Vector3
+    maximum: Vector3
+
+
 class ArrangementEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     object_id: ObjectId
     expected: Transform
+    expected_bounds: MeshBounds | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Arrangement(BaseModel):
@@ -171,6 +181,7 @@ class Arrangement(BaseModel):
     coordinate_system: ObjectId
     axis: PositionAxis
     mode: ArrangementMode
+    gap: Gap | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ArrangementPlan(BaseModel):
@@ -541,9 +552,12 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
             return report | {"workspace_path": source.relative_to(candidate_root).as_posix()}
 
     @server.tool(annotations=read_only)
-    def inspect_scene(object_ids: ObjectIds | None = None) -> dict[str, Any]:
-        """Read the saved scene's objects and their transform capabilities."""
-        report = scene.run()
+    def inspect_scene(object_ids: ObjectIds | None = None, measure_meshes: bool = False) -> dict[str, Any]:
+        """Read saved objects and capabilities. Request mesh_bounds for specific mesh IDs in translation units."""
+        if measure_meshes and not object_ids:
+            raise ToolError("Supply object IDs for mesh measurements.")
+        arguments = [f"--measure-mesh={item}" for item in object_ids] if measure_meshes and object_ids else []
+        report = scene.run(*arguments)
         if object_ids is not None:
             objects = {item["id"]: item for item in report["layout_objects"]}
             for object_id in object_ids:
@@ -651,16 +665,19 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
 
     @server.tool(annotations=read_only)
     def prepare_arrangement(object_ids: ArrangementObjectIds, axis: PositionAxis,
-                            mode: ArrangementMode) -> ArrangementPlan:
-        """Prepare and validate an alignment or distribution for the selected saved objects."""
-        objects = inspect_scene(object_ids)["layout_objects"]
+                            mode: ArrangementMode, gap: Gap | None = None) -> ArrangementPlan:
+        """Prepare a guarded pivot or mesh arrangement. Only fixed_gap takes a gap in translation units."""
+        if (mode == "fixed_gap") != (gap is not None):
+            raise ToolError("Supply gap for fixed_gap only.")
+        measured = mode in ("low_edge", "bounds_center", "high_edge", "equal_gaps", "fixed_gap")
+        objects = inspect_scene(object_ids, measure_meshes=measured)["layout_objects"]
         coordinate_system = objects[0]["coordinate_system"]
         if not coordinate_system:
             raise ToolError("Selected objects need a shared position coordinate system.")
         plan = ArrangementPlan(project_id=scene.project_id, scene_id=scene.scene_id,
-                               arrangement=Arrangement(coordinate_system=coordinate_system, axis=axis, mode=mode),
-                               edits=[ArrangementEdit(object_id=item["id"], expected=Transform.from_report(item))
-                                      for item in objects])
+                               arrangement=Arrangement(coordinate_system=coordinate_system, axis=axis, mode=mode, gap=gap),
+                               edits=[ArrangementEdit(object_id=item["id"], expected=Transform.from_report(item),
+                                                      expected_bounds=item.get("mesh_bounds")) for item in objects])
         scene.plan_report(plan)
         return plan
 

@@ -172,6 +172,7 @@ public:
 
     Positions saved = original;
     std::optional<Positions> draft;
+    bool geometryChanged = false;
     std::optional<EditorSceneRepeat> repeat;
     unsigned saves = 0;
 };
@@ -466,7 +467,6 @@ bool reviewTransformPlan(bool save, bool arrangement = false) {
     GroupRuntime runtime;
     EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage);
     const auto plan = GuardedSceneTransformPlan::read(QFileInfo(input).filesystemFilePath());
-    const auto edits = plan.resolve("fixture-project", "fixture/scene", commands);
     constexpr GroupRuntime::Positions translated{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
     constexpr GroupRuntime::Positions aligned{{{0.5f, 2.f, -3.f}, {0.5f, 2.f, 3.f}}};
     const auto& moved = arrangement ? aligned : translated;
@@ -492,7 +492,7 @@ bool reviewTransformPlan(bool save, bool arrangement = false) {
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
     });
     QString error;
-    const bool accepted = qt::reviewSceneTransformPlan(window, edits, commands, error);
+    const bool accepted = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
     if (!inspected || accepted != save || !error.isEmpty() || commands.hasPreview() || runtime.draft ||
         runtime.saved != (save ? moved : GroupRuntime::original) || runtime.saves != static_cast<unsigned>(save)) {
         return false;
@@ -506,6 +506,62 @@ bool reviewTransformPlan(bool save, bool arrangement = false) {
         return false;
     }
     return true;
+}
+
+bool reviewMeasuredArrangement(bool stale) {
+    QTemporaryDir folder;
+    if (!folder.isValid()) return false;
+    QFile input(folder.filePath(QStringLiteral("shelf.json")));
+    const QByteArray planJson = R"({
+        "project_id":"fixture-project", "scene_id":"fixture/scene",
+        "arrangement":{"coordinate_system":"Fixture metres","axis":"x","mode":"fixed_gap","gap":0.25},
+        "edits":[
+            {"object_id":"first", "expected_bounds":{"minimum":[-0.5,0,-4],"maximum":[0.5,2,-2]},
+             "expected":{"translation":[0,2,-3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}},
+            {"object_id":"second","expected_bounds":{"minimum":[0,0,2],"maximum":[2,2,4]},
+             "expected":{"translation":[1,2,3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}}
+        ]
+    })";
+    if (!input.open(QIODevice::WriteOnly) || input.write(planJson) != planJson.size()) return false;
+    input.close();
+
+    GroupRuntime runtime;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage,
+        [](const IEditorProjectRuntime* instance, const char* id, SceneMeshBounds* bounds) {
+            if (!measureFixture(instance, id, bounds)) return false;
+            if (static_cast<const GroupRuntime*>(instance)->geometryChanged && std::string_view(id) == "first")
+                bounds->maximum[2] += 1.f;
+            return true;
+        });
+    const auto plan = GuardedSceneTransformPlan::read(QFileInfo(input).filesystemFilePath());
+    constexpr GroupRuntime::Positions proposed{{{0.f, 2.f, -3.f}, {1.75f, 2.f, 3.f}}};
+    QMainWindow window;
+    bool reviewed = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!buttons || runtime.saved != GroupRuntime::original || runtime.draft != proposed)
+            return dialog->reject();
+        runtime.geometryChanged = stale;
+        buttons->button(QDialogButtonBox::Save)->click();
+        if (stale) {
+            reviewed = dialog->isVisible() && !runtime.draft &&
+                std::ranges::any_of(dialog->findChildren<QLabel*>(), [](const QLabel* label) {
+                    return label->isVisible() && label->text().contains(QStringLiteral("Mesh bounds changed for first"));
+                });
+            dialog->reject();
+        } else {
+            reviewed = true;
+        }
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    QString error;
+    const bool saved = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
+    return reviewed && saved == !stale && error.isEmpty() && !commands.hasPreview() && !runtime.draft &&
+        runtime.saved == (stale ? GroupRuntime::original : proposed) && runtime.saves == static_cast<unsigned>(!stale);
 }
 
 bool viewportImageComparison(const QString& editor) {
@@ -2351,7 +2407,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!reviewTransformPlan(false) || !reviewTransformPlan(true) ||
-        !reviewTransformPlan(false, true) || !reviewTransformPlan(true, true)) {
+        !reviewTransformPlan(false, true) || !reviewTransformPlan(true, true) ||
+        !reviewMeasuredArrangement(false) || !reviewMeasuredArrangement(true)) {
         std::cerr << "Qt failed to review, cancel, or save a guarded scene transform plan.\n";
         return 1;
     }

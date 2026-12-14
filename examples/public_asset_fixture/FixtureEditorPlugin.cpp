@@ -8,6 +8,7 @@
 #include "engine/core/Environment.h"
 #include "engine/editor/EditorAssetPlacement.h"
 #include "engine/editor/EditorProjectPlugin.h"
+#include "engine/editor/EditorSceneTransforms.h"
 #include "engine/editor/EditorSceneView.h"
 #include "engine/input/InputEvent.h"
 
@@ -180,19 +181,20 @@ public:
         return true;
     }
 
-    bool worldBounds(const char* stableId, EditorSceneWorldBounds& out) const {
+    bool worldBounds(const char* stableId, EditorSceneWorldBounds& out, bool authored = false) const {
         if (!session_ || !stableId) {
             return false;
         }
         const auto* marker = placement_.editable() ? placement_.find(stableId) : nullptr;
         const auto& objects = session_->activeContent().objects;
         const auto object = std::ranges::find(objects, marker ? kFixtureMarkerId : stableId, &FixtureObject::id);
-        if (object == objects.end() || object->mesh.vertices.empty() || !object->enabled
-            || (marker && !marker->enabled)) {
+        if (object == objects.end() || object->mesh.vertices.empty() ||
+            (authored ? !marker : !object->enabled || (marker && !marker->enabled))) {
             return false;
         }
         const auto* transform = marker ? &marker->transform : nullptr;
-        const auto model = glm::make_mat4(engine::fixture::fixtureModelMatrix(*object, logicalFrame_, transform).data());
+        const int frame = authored ? 0 : logicalFrame_;
+        const auto model = glm::make_mat4(engine::fixture::fixtureModelMatrix(*object, frame, transform).data());
         glm::vec3 minimum(std::numeric_limits<float>::max());
         glm::vec3 maximum(std::numeric_limits<float>::lowest());
         for (const auto& vertex : object->mesh.vertices) {
@@ -810,6 +812,14 @@ PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionDropEditorSceneAssetV1(
     engine::editor::IEditorProjectRuntime* runtime, const char* assetId,
     const engine::editor::EditorSceneAssetDrop* drop, std::string* createdId, std::string* error) {
     return drop && static_cast<FixtureEditorRuntime*>(runtime)->dropAsset(assetId, *drop, createdId, error);
+}
+
+PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionMeasureEditorSceneMeshV1(
+    const engine::editor::IEditorProjectRuntime* runtime, const char* id, engine::editor::SceneMeshBounds* bounds) {
+    engine::editor::EditorSceneWorldBounds box;
+    if (!runtime || !bounds || !static_cast<const FixtureEditorRuntime*>(runtime)->worldBounds(id, box, true)) return false;
+    *bounds = {box.minimum, box.maximum};
+    return true;
 }
 
 PHLOSION_EDITOR_PROJECT_EXPORT bool phlosionApplyEditorSceneTransformsV1(

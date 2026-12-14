@@ -270,6 +270,17 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
         assert [edit["object_id"] for edit in arrangement["edits"]] == ids
         await rejects(client, "prepare_arrangement", arrange | {"object_ids": [ids[0], ids[0]]}, "distinct object IDs")
         await rejects(client, "prepare_arrangement", arrange | {"mode": "distribute"}, "enough objects")
+        assert all("expected_bounds" not in edit for edit in arrangement["edits"])
+        measurements = {"object_ids": ids, "measure_meshes": True}
+        await rejects(client, "inspect_scene", {"measure_meshes": True}, "Supply object IDs")
+        await rejects(client, "prepare_arrangement", arrange | {"gap": 0}, "fixed_gap only")
+        await rejects(client, "prepare_arrangement", arrange | {"mode": "fixed_gap"}, "fixed_gap only")
+        await rejects(client, "prepare_arrangement", arrange | {"mode": "equal_gaps"}, "enough objects")
+        boxes = [entry["mesh_bounds"] for entry in (await call(client, "inspect_scene", measurements))["layout_objects"]]
+        for mode in ("low_edge", "bounds_center", "high_edge"):
+            edges = await call(client, "prepare_arrangement", arrange | {"mode": mode})
+            assert [item["expected_bounds"] for item in edges["edits"]] == boxes
+        assert authored.read_bytes() == original
         plan = await call(client, "prepare_transforms", {"edits": requested})
         plan_path = root / "prepared plan.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
@@ -444,6 +455,18 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
                        for object_id in ids)
         await rejects(client, "apply_transforms", {"plan": plan}, "transform changed")
         await rejects(client, "apply_transforms", {"plan": arrangement}, "transform changed")
+        assert authored.read_bytes() == saved
+
+        spaced = await call(client, "prepare_arrangement", arrange | {"mode": "fixed_gap", "gap": 0.125})
+        stale = copy.deepcopy(spaced)
+        stale["edits"][1]["expected_bounds"]["maximum"][2] += 1
+        await rejects(client, "apply_transforms", {"plan": stale}, "Mesh bounds changed")
+        assert authored.read_bytes() == saved
+        separated = await call(client, "apply_transforms", {"plan": spaced})
+        layout = (await call(client, "inspect_scene", measurements))["layout_objects"]
+        left, right = sorted((item["mesh_bounds"] for item in layout), key=lambda box: box["minimum"][0])
+        assert abs(right["minimum"][0] - left["maximum"][0] - 0.125) < 1.e-5
+        await call(client, "apply_transforms", {"plan": separated["reverse"]})
         assert authored.read_bytes() == saved
 
         visible_arrangement = await call(client, "prepare_arrangement", arrange)

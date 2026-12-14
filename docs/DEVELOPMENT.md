@@ -529,6 +529,18 @@ coordinate system and an editable axis on every object. A terminal dry run
 with `PhlosionSceneEdit --plan=<file>` reports the same positions. Add `--write`
 to save them.
 
+For measured arrangements, choose `low_edge`, `bounds_center`, `high_edge`,
+`equal_gaps` or `fixed_gap`. Only `fixed_gap` takes a nonnegative `gap` in
+the shared translation units. For example, on a metre grid a `gap` of
+`0.035` spaces the mesh bounds 3.5 cm apart. The first low edge stays put.
+For each object, copy `mesh_bounds` from a separate read with
+`PhlosionSceneEdit --project=<descriptor> --measure-mesh=<id>` into the
+edit's `expected_bounds`. Repeat the measurement option for up to 128
+distinct meshes. Use the full precision of both `minimum` and `maximum`.
+The bridge's `prepare_arrangement` does this automatically. Qt rechecks the
+plan when you save, including the measurements of any stationary anchors.
+A changed mesh with identical bounds still passes the measurement check.
+
 Use **Edit > Review Asset Placement…** to open a plan from
 `prepare_asset_placement`. Qt checks the project, scene, current object IDs,
 and asset reference. New plans also check the saved transforms and visibility

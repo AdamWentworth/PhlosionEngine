@@ -36,6 +36,8 @@ private:
         std::string coordinateSystem;
         std::size_t axis;
         ScenePositionArrangement mode;
+        double gap = 0;
+        std::vector<SceneMeshBounds> expectedBounds;
     };
 
     std::string projectId_;

@@ -41,6 +41,8 @@ project, plugin, and environment file you trust to run locally.
 
 - `inspect_scene` lists stable object IDs, transform values, coordinate systems,
   and editable fields. Pass `object_ids` to focus on particular objects.
+  Add `measure_meshes: true` to request each selected mesh's `mesh_bounds`
+  in its translation coordinates. All requested IDs must support measurements.
 - `inspect_actor_details` returns the saved Inspector fields for one actor.
   Projects can supply typed values and a camera pose through the same plugin
   contract used by Qt. An actor without custom settings has an empty field list.
@@ -66,10 +68,13 @@ project, plugin, and environment file you trust to run locally.
   contains an `object_id` and an `update` with any of `translation`,
   `rotation_degrees`, `scale`, or `suppressed`.
 - `prepare_arrangement` takes `object_ids`, an `axis` of `x`, `y`, or `z`, and
-  a `mode` of `minimum`, `midpoint`, `maximum`, or `distribute`. The engine
-  computes the aligned or spaced positions from guarded saved transforms.
-  Distribution needs at least three objects. All selected objects must share
-  a continuous position coordinate system and allow editing along the axis.
+  a `mode`. For pivots use `minimum`, `midpoint`, `maximum`, or `distribute`.
+  For mesh bounds use `low_edge`, `bounds_center`, `high_edge`, `equal_gaps`,
+  or `fixed_gap`. Only `fixed_gap` takes a `gap` of zero or more in translation
+  units. It keeps the low edge fixed. Both `distribute` and `equal_gaps` need
+  at least three objects. All selected objects must share a continuous
+  position coordinate system and allow editing along the axis. The engine
+  checks every expected transform and any captured bounds before saving.
 - `prepare_asset_placement` returns a plan for a placeable asset ID. It
   records the scene's existing object IDs and the asset reference.
 - `list_game_previews` returns the Game scenarios available in the selected

@@ -111,8 +111,9 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
     if (plan.projectId_.empty() || plan.sceneId_.empty()) {
         throw std::runtime_error("Scene transform plans require project_id and scene_id.");
     }
+    bool measured = false;
     if (const auto value = document.find("arrangement"); value != document.end()) {
-        if (!value->is_object() || value->size() != 3 || !value->contains("coordinate_system") ||
+        if (!value->is_object() || !value->contains("coordinate_system") ||
             !value->contains("axis") || !value->contains("mode")) {
             throw std::runtime_error("A scene arrangement requires coordinate_system, axis, and mode.");
         }
@@ -123,15 +124,32 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
             std::pair{"minimum", ScenePositionArrangement::AlignMinimum},
             std::pair{"midpoint", ScenePositionArrangement::AlignCenter},
             std::pair{"maximum", ScenePositionArrangement::AlignMaximum},
-            std::pair{"distribute", ScenePositionArrangement::Distribute}
+            std::pair{"distribute", ScenePositionArrangement::Distribute},
+            std::pair{"low_edge", ScenePositionArrangement::AlignLowEdge},
+            std::pair{"bounds_center", ScenePositionArrangement::AlignBoundsCenter},
+            std::pair{"high_edge", ScenePositionArrangement::AlignHighEdge},
+            std::pair{"equal_gaps", ScenePositionArrangement::EqualGaps},
+            std::pair{"fixed_gap", ScenePositionArrangement::FixedGap}
         };
         const auto arrangement = std::ranges::find(modes, mode, [](const auto& item) { return item.first; });
         constexpr std::string_view axes = "xyz";
         const auto index = axis.size() == 1 ? axes.find(axis.front()) : std::string_view::npos;
         if (coordinateSystem.empty() || index == std::string_view::npos || arrangement == modes.end()) {
-            throw std::runtime_error("Use a nonempty coordinate_system, axis x/y/z, and mode minimum/midpoint/maximum/distribute.");
+            throw std::runtime_error("Use a nonempty coordinate_system, axis x/y/z, and a supported arrangement mode.");
         }
-        plan.arrangement_ = Arrangement{std::move(coordinateSystem), index, arrangement->second};
+        double gap = 0;
+        if (arrangement->second == ScenePositionArrangement::FixedGap) {
+            const auto field = value->find("gap");
+            if (field != value->end() && field->is_number()) gap = field->get<double>();
+            else gap = -1;
+            if (value->size() != 4 || !std::isfinite(gap) || gap < 0) {
+                throw std::runtime_error("A fixed_gap arrangement requires a finite gap of zero or more.");
+            }
+        } else if (value->size() != 3) {
+            throw std::runtime_error("Only fixed_gap accepts a gap. Check for unexpected arrangement fields.");
+        }
+        measured = needsMeshBounds(arrangement->second);
+        plan.arrangement_ = Arrangement{std::move(coordinateSystem), index, arrangement->second, gap, {}};
     }
     const auto& edits = document.at("edits");
     if (!edits.is_array() || edits.empty() || edits.size() > 128) {
@@ -156,10 +174,19 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
     };
     std::unordered_set<std::string> objects;
     for (const auto& item : edits) {
-        if (!item.is_object() || item.size() != (plan.arrangement_ ? 2u : 3u) ||
-            !item.contains("object_id") || !item.contains("expected") || (!plan.arrangement_ && !item.contains("update"))) {
+        if (!item.is_object() || item.size() != (plan.arrangement_ && !measured ? 2u : 3u) ||
+            !item.contains("object_id") || !item.contains("expected") || (!plan.arrangement_ && !item.contains("update")) ||
+            (measured && !item.contains("expected_bounds"))) {
+            if (measured) throw std::runtime_error("Each measured arrangement edit requires object_id, expected and expected_bounds.");
             throw std::runtime_error(plan.arrangement_ ? "Each arrangement edit accepts only object_id and expected."
                                                       : "Each scene transform plan edit requires object_id, expected, and update.");
+        }
+        if (measured) {
+            const auto& box = item.at("expected_bounds");
+            if (!box.is_object() || box.size() != 2 || !box.contains("minimum") || !box.contains("maximum")) {
+                throw std::runtime_error("Expected mesh bounds require minimum and maximum vectors.");
+            }
+            plan.arrangement_->expectedBounds.push_back({*readVector(box, "minimum"), *readVector(box, "maximum")});
         }
         auto object = item.at("object_id").get<std::string>();
         if (object.empty() || !objects.insert(object).second) {
@@ -188,8 +215,20 @@ std::vector<SceneTransformEdit> GuardedSceneTransformPlan::resolve(std::string_v
             })) {
             throw std::runtime_error("The scene objects do not match the plan's expected coordinate system.");
         }
+        const auto& expected = arrangement_->expectedBounds;
+        if (!expected.empty()) {
+            const auto current = commands.measure(edits);
+            if (current.size() != expected.size()) {
+                throw std::runtime_error("Could not measure every mesh in the arrangement.");
+            }
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                if (current[i] != expected[i]) {
+                    throw std::runtime_error("Mesh bounds changed for " + edits[i].before.stableId + ". Prepare the plan again.");
+                }
+            }
+        }
         std::string error;
-        if (!arrangeScenePositions(edits, arrangement_->axis, arrangement_->mode, error)) {
+        if (!arrangeScenePositions(edits, arrangement_->axis, arrangement_->mode, error, expected, arrangement_->gap)) {
             throw std::runtime_error(error);
         }
     }

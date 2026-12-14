@@ -74,11 +74,19 @@ constexpr auto kStaleObject = "The scene object changed or is unavailable. Inspe
 
 } // namespace
 
+std::optional<SceneMeshBounds> EditorSceneTransforms::measureMesh(const std::string& stableId) const {
+    SceneMeshBounds bounds;
+    if (!measure_ || !measure_(&runtime_, stableId.c_str(), &bounds) || !validBounds(bounds)) return std::nullopt;
+    return bounds;
+}
+
 std::vector<SceneMeshBounds> EditorSceneTransforms::measure(std::span<const SceneTransformEdit> edits) const {
-    if (!measure_) return {};
-    std::vector<SceneMeshBounds> bounds(edits.size());
-    for (std::size_t i = 0; i < edits.size(); ++i) {
-        if (!measure_(&runtime_, edits[i].before.stableId.c_str(), &bounds[i]) || !validBounds(bounds[i])) return {};
+    std::vector<SceneMeshBounds> bounds;
+    bounds.reserve(edits.size());
+    for (const auto& edit : edits) {
+        const auto box = measureMesh(edit.before.stableId);
+        if (!box) return {};
+        bounds.push_back(*box);
     }
     return bounds;
 }
@@ -101,9 +109,7 @@ bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis
     using Mode = ScenePositionArrangement;
     const bool distribute = arrangement == Mode::Distribute;
     const bool equal = arrangement == Mode::EqualGaps;
-    const bool spacing = equal || arrangement == Mode::FixedGap;
-    const bool edges = spacing || arrangement == Mode::AlignLowEdge || arrangement == Mode::AlignBoundsCenter ||
-                       arrangement == Mode::AlignHighEdge;
+    const bool edges = needsMeshBounds(arrangement);
     if (axis >= 3 || edits.size() < (distribute || equal ? 3u : 2u)) {
         error = "Choose a position axis and enough objects for the arrangement.";
         return false;
