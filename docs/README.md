@@ -5,6 +5,16 @@ to change it, [future plans](#future-plans) to see what is proposed, and
 [historical evidence](#historical-evidence) to check what a particular run proved.
 The [project overview](../README.md) covers scope, licensing and the public showcase.
 
+## Start with an example
+
+- [Move a marker and cook the result](SAMPLE_WALKTHROUGH.md) using the public editor, CLI and standalone sample.
+- [Inspect a placement query](engineering/placement.md) from the first bounds check through a door obstruction in Play.
+- [Diagnose a D3D12 cache defect](engineering/pipeline-cache.md) that survived a same-renderer comparison.
+
+The two investigations use measurements from a separate game. Both link to
+public source and CPU tests. The [exploration guide](EXPLORATION_FIXTURE.md)
+explains which checks need a game project.
+
 ## Current guidance
 
 | Task | Start here |

@@ -5,7 +5,7 @@ have moved into the engine; see [current VFX ownership](VFX.md). The exploration
 runtime/editor plugin, and native capture tools have since moved to the
 PokemonCyberpunk repository. Current ownership and commands are in
 [engine boundaries](ENGINE_BOUNDARIES.md) and the game's
-[preview qualification guide](../../../Games/PokemonCyberpunk/docs/PREVIEW_QUALIFICATION.md).
+preview qualification guide (private game, `docs/PREVIEW_QUALIFICATION.md`).
 
 At the September checkpoint, engine-facing M1 was complete, M2 had passed
 with provisional assets and M3 was in progress. See the [current roadmap](ROADMAP.md)
@@ -688,11 +688,9 @@ source provenance and the machine-readable report.
 
 ## Read this first
 
-**Design provenance.** The product direction below comes from a user-supplied
-shared ChatGPT conversation, "Engine Gap Analysis":
-<https://chatgpt.com/share/6aaee44c-a1a0-83e8-8b4c-e827f3140144>. Astra
-recovered it by parsing the shared HTML on 2026-09-20; the local extraction read
-for this audit is recorded in
+**Design provenance.** The product direction came from a project discussion
+with ChatGPT titled “Engine Gap Analysis”. The audit used a transcript from
+20 September 2026 and recorded its limitations in
 [EVIDENCE.md](agent-work/cyberpunk-readiness/EVIDENCE.md). Some of that
 conversation is assistant restatement of the user's intent, and the user has
 said some gaps it lists were already worked on. Treat it as recovered context,
@@ -765,7 +763,7 @@ megacity, vehicles, multiplayer or other networking, destructive physics,
 procedural worlds, a generalized quest engine and visual scripting. The
 consumer's own graphics roadmap additionally keeps ray tracing, path tracing,
 DLSS and frame generation out of the near term
-([Autochess graphics roadmap](../../../Games/PokemonAutochess/docs/DISPLAY_GRAPHICS_ROADMAP.md)).
+([Autochess graphics roadmap](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/DISPLAY_GRAPHICS_ROADMAP.md)).
 
 Two recovered emphases shape the whole audit:
 
@@ -794,17 +792,17 @@ Inspected (read-only):
   [MATERIAL_PROFILES.md](MATERIAL_PROFILES.md),
   [PHLOSION_ASSET_ARCHITECTURE.md](PHLOSION_ASSET_ARCHITECTURE.md).
 - Consumer evidence: Pokemon Autochess docs
-  ([graphics roadmap](../../../Games/PokemonAutochess/docs/DISPLAY_GRAPHICS_ROADMAP.md),
-  [outstanding issues](../../../Games/PokemonAutochess/docs/OUTSTANDING_ISSUES.md),
-  [parity contract](../../../Games/PokemonAutochess/docs/RENDERER_PARITY_CONTRACT.md),
-  [tech debt](../../../Games/PokemonAutochess/docs/TECH_DEBT.md),
-  [test plan](../../../Games/PokemonAutochess/docs/TEST_PLAN.md)) plus targeted
+  ([graphics roadmap](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/DISPLAY_GRAPHICS_ROADMAP.md),
+  [outstanding issues](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/OUTSTANDING_ISSUES.md),
+  [parity contract](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/RENDERER_PARITY_CONTRACT.md),
+  [tech debt](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/TECH_DEBT.md),
+  [test plan](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/TEST_PLAN.md)) plus targeted
   source searches for audio, gamepad, save and scripting usage.
-- Sibling ownership: [package architecture](../../PhlosionPackages/docs/PACKAGE_ARCHITECTURE.md),
+- Sibling ownership: package architecture (external `PhlosionPackages/docs/PACKAGE_ARCHITECTURE.md`),
   [current engine VFX documentation](VFX.md).
 - Unreal project structure only: `PokemonCyberpunk.uproject` plus one native
   module
-  ([PokemonCyberpunk.Build.cs](../../../Games/PokemonCyberpunkUnreal/Source/PokemonCyberpunk/PokemonCyberpunk.Build.cs)).
+  (external `PokemonCyberpunkUnreal/Source/PokemonCyberpunk/PokemonCyberpunk.Build.cs`).
 - The recovered shared conversation, read as context only.
 
 Not inspected: the Unreal project's binary `Content/` payload, private asset
@@ -918,7 +916,7 @@ vehicle physics stay excluded.
 | Stylised material support (wet surfaces, cyberpunk looks) | Extension implemented; content Unverified | Project material profiles via [MATERIAL_PROFILES.md](MATERIAL_PROFILES.md) and [WorldMaterialProfile.h](../src/engine/render/WorldMaterialProfile.h) are implemented and tested (`world_material_profile_contract`) | No wet or cyberpunk material content exists or has been qualified; that is project authoring work with three-API visual checks |
 | Particles and VFX host | M3-H generic host; native effects partial | [ParticleSystem.h](../src/engine/vfx/ParticleSystem.h), [vfx_preview/](../src/engine/tools/vfx_preview), and PhlosionVFX's [effect host](VFX_EFFECT_HOST.md) with CPU spawn/attach/cleanup contracts | Game battle bindings and three-API native attack effects remain unqualified |
 | Post-processing and anti-aliasing | Partial | Tone mapping and exposure exist as shader constants (see above); [assets/shaders](../assets/shaders) contain no post-processing chain and no anti-aliasing | Missing: a configurable environment/post pipeline, render scale and AA. The Autochess roadmap lists AA and render scale as core roadmap items |
-| High-consumer qualification limits | Known, game-owned | [Autochess outstanding issues](../../../Games/PokemonAutochess/docs/OUTSTANDING_ISSUES.md) (`combat-target-focus` appearance guard, private content requirement, no controlled GPU CI gate), [tech debt](../../../Games/PokemonAutochess/docs/TECH_DEBT.md) (perf gate, preview smoke) | GPU qualification is local and manual today; expect the same for Cyberpunk until a runner exists |
+| High-consumer qualification limits | Known, game-owned | [Autochess outstanding issues](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/OUTSTANDING_ISSUES.md) (`combat-target-focus` appearance guard, private content requirement, no controlled GPU CI gate), [tech debt](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/TECH_DEBT.md) (perf gate, preview smoke) | GPU qualification is local and manual today; expect the same for Cyberpunk until a runner exists |
 
 ### Audio
 
@@ -935,7 +933,7 @@ vehicle physics stay excluded.
 | Immediate UI primitives | Partial; M3-D/E add CPU focus and text layout | [UI focus](UI_FOCUS_NAVIGATION.md) handles named actions, directional focus, repeats and modal rearm; [UI text](UI_TEXT_LAYOUT.md) computes glyph placement; [UIManager.h](../src/engine/ui/UIManager.h) still marks `drawCard` as a stub | No widget drawing or native battle/dialogue HUD; gameplay gating uses the caller's `blocksGameplay` result |
 | In-editor UI | Implemented | Dear ImGui docking in [EditorShell.h](../src/engine/editor/EditorShell.h), per [EDITOR_ARCHITECTURE.md](EDITOR_ARCHITECTURE.md) | Editor-only, not a shipping game UI stack |
 | Dialogue presentation hooks | Not found in inspected scope | No dialogue, typewriter or portrait API in engine source | Kept game-owned by the recovered plan; CPU text/focus foundations need native UI integration |
-| Accessibility (text scale, contrast, motion) | Planned-only | Listed as future menu items in the [Autochess graphics roadmap](../../../Games/PokemonAutochess/docs/DISPLAY_GRAPHICS_ROADMAP.md) | Not found in engine source |
+| Accessibility (text scale, contrast, motion) | Planned-only | Listed as future menu items in the [Autochess graphics roadmap](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/DISPLAY_GRAPHICS_ROADMAP.md) | Not found in engine source |
 | Localization | Generic string ID table in M3-E | [UI text](UI_TEXT_LAYOUT.md) atomically replaces project-supplied ID-to-UTF-8 text values | Locale selection, formatting/pluralization, shipped fonts and content qualification remain project work |
 
 ### Scripting and reflection
@@ -964,7 +962,7 @@ vehicle physics stay excluded.
 | Performance instrumentation | Implemented | `EngineFramePerfStats` in [EngineServices.h](../src/engine/core/EngineServices.h), [EditorPerformance.h](../src/engine/editor/EditorPerformance.h), tests/TestEditorPerformance.cpp | Instrumentation exists; runtime budgets are not enforced |
 | Editor automation and capture | Implemented | [EDITOR_PERFORMANCE.md](EDITOR_PERFORMANCE.md) documents unattended runs using `--hidden`, `--fixed-delta`, `--frames`, `--metrics-output`, `--open-scene-at`, `--asset-preview*`, deterministic `--scene-camera-position/-target`, `--state-directory`, and backend capture via `PHLOSION_BACKEND_SCREENSHOT_PATH` / `_FRAME`; `--open-scene-at` validates scene IDs and fails the run on load failure. `editor_performance_contract` (in [TestMain.cpp](../tests/TestMain.cpp)) and `editor_game_preview_routing_contract` cover part of this | Missing only a general external query/edit transport: this is an unattended CLI surface, not a queryable API for a separate process |
 | Typed edit commands and undo routing | Implemented | [EDITOR_PROJECT_EXTENSIONS.md](EDITOR_PROJECT_EXTENSIONS.md) declares generic transform capabilities, declarative project commands and commit/cancel/undo routing; source spot checks: [EditorProjectPlugin.h](../src/engine/editor/EditorProjectPlugin.h) lines 180, 244-290, 523-526, 678-689; [EditorShell.cpp](../src/engine/editor/EditorShell.cpp) lines 1483-1494 and 1686; `editor_project_plugin_contract` is a named test | Missing: generic component coverage beyond project layout objects, and an external transport so a separate process or agent can query and submit edits without driving the UI |
-| Reusable authoring packages | Planned/partial | [Package architecture](../../PhlosionPackages/docs/PACKAGE_ARCHITECTURE.md); only `phlosion.tile-tools` exists, and the present Blender workflow does not activate it | Additional district-authoring tooling does not exist yet; scope it from actual authoring needs rather than assuming roads or city blocks |
+| Reusable authoring packages | Planned/partial | Package architecture (external `PhlosionPackages/docs/PACKAGE_ARCHITECTURE.md`); only `phlosion.tile-tools` exists, and the present Blender workflow does not activate it | Additional district-authoring tooling does not exist yet; scope it from actual authoring needs rather than assuming roads or city blocks |
 
 ### Diagnostics, performance, builds and release
 
@@ -974,7 +972,7 @@ vehicle physics stay excluded.
 | CPU contract tests | Implemented | Five CTest entries in [CMakeLists.txt](../CMakeLists.txt), containing twelve C++ contracts in [tests/TestMain.cpp](../tests/TestMain.cpp), plus the scope note above; [VERIFICATION.md](VERIFICATION.md) | Asset-independent only; nothing executes gameplay at scene scale, and ECS, input, animation, audio, physics and streaming have no independent engine test |
 | Build and CI | Implemented | Windows Visual Studio 2026 workflow in [VERIFICATION.md](VERIFICATION.md) | Windows only; hosted CI cannot validate GPU parity or performance |
 | Version pinning and distribution | Partial | Source pinning works: Pokemon Autochess `CMakeLists.txt` lines 193-266 pin an exact engine commit and consume it via `add_subdirectory` or `FetchContent`, with exact pins for PhlosionPackages (line 281) and PhlosionVFX (line 341). [EXTRACTION_STATUS.md](EXTRACTION_STATUS.md) records no installed CMake package, no SDK freeze and no packaged distribution | Release/API compatibility checking and clean-machine package qualification are outstanding. An installed SDK is optional, and the release boundary must record the mechanism chosen |
-| Profiling at representative scale | Unverified | Autochess keeps profiling local ([TECH_DEBT.md](../../../Games/PokemonAutochess/docs/TECH_DEBT.md)) | Budgets and target hardware remain TBD until requirements are recorded |
+| Profiling at representative scale | Unverified | Autochess keeps profiling local ([TECH_DEBT.md](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/TECH_DEBT.md)) | Budgets and target hardware remain TBD until requirements are recorded |
 
 ## Character content and material qualification
 
@@ -1220,7 +1218,7 @@ These apply from the first slice; they are not cleanup phases.
 - **Renderer parity**: every affected gameplay and editor case runs on native
   OpenGL, Vulkan and Direct3D 12 at matching frames with expected-content
   checks, following [VERIFICATION.md](VERIFICATION.md) and the consumer
-  [parity contract](../../../Games/PokemonAutochess/docs/RENDERER_PARITY_CONTRACT.md).
+  [parity contract](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/RENDERER_PARITY_CONTRACT.md).
   Existing Autochess captures do not certify this game.
 - **Profiling**: budgets are measured, not asserted. No readiness percentage or
   benchmark number is claimed while hardware targets are unknown.

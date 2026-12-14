@@ -1,5 +1,9 @@
 # Public asset fixture example
 
+[Run a guarded marker edit](../../docs/SAMPLE_WALKTHROUGH.md) with
+[marker-edit.json](marker-edit.json). It checks the starting position,
+moves the marker, undoes and redoes the move, and records both positions.
+
 This directory is the runnable sample. It contains the deterministic archive
 data, archive-session lifecycle, shared presentation code, the standalone
 runtime host and the Phlosion Editor project plugin:

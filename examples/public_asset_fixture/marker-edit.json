@@ -1,0 +1,13 @@
+{
+  "schema": "phlosion-scene-transform-script-v1",
+  "project_id": "phlosion-public-asset-fixture",
+  "scene_id": "fixture/scene",
+  "steps": [
+    {"frame": 0, "op": "expect", "object": "marker", "translation": [0, 0, 0]},
+    {"frame": 1, "op": "apply", "object": "marker", "translation": [0.5, 0.25, 0]},
+    {"frame": 2, "op": "undo"},
+    {"frame": 3, "op": "inspect", "object": "marker"},
+    {"frame": 4, "op": "redo"},
+    {"frame": 5, "op": "inspect", "object": "marker"}
+  ]
+}

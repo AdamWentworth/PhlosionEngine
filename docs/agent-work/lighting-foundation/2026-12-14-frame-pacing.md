@@ -109,7 +109,7 @@ was checked separately.
 
 ## Long intervals with the integrated runtime
 
-The [station tool](../../../../../Games/PokemonCyberpunk/tools/review_station_pacing.py)
+The private station tool `review_station_pacing.py`
 compared an instrumented control from before the draw order change
 with the integrated executable. This covers several changes together.
 Both used the same scene, character, settings, shaders and fixed input

@@ -119,7 +119,7 @@ Those two views need separate references.
 ## Synchronized and staggered idles
 
 A later run used the uninstrumented project executable with detailed
-frame profiling. The [density tool](../../../../../Games/PokemonCyberpunk/tools/review_station_density.py)
+frame profiling. The private station tool `review_station_density.py`
 held the actor IDs and placements constant within each crowd size.
 One walk used the four original idle clips at matching times. The other
 gave the added residents offsets of 1/16 s, 2/16 s and so on. The

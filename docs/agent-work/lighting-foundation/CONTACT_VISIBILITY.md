@@ -1,7 +1,7 @@
 # Live contact visibility
 
 2026-10-21 update: perspective views now use the buffered directional path
-described in [CHECKPOINT.md](CHECKPOINT.md#current-pass-buffered-directional-contact-visibility).
+described in [CHECKPOINT.md](CHECKPOINT.md#last-visual-pass-buffered-directional-contact-visibility).
 It captures unmapped geometric normals with depth, searches 15 directions with
 10 samples at half resolution, filters by depth/normal, reprojects and clips
 previous visibility, then reconstructs at full resolution. Diffuse and reflected

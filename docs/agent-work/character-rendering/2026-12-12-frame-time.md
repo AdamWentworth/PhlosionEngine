@@ -7,7 +7,7 @@ up visible strands for much smaller gains.
 ## Scope
 
 ADAM-PC, Windows, GeForce GTX 1070, RelWithDebInfo, 1920 × 1080 High.
-The [game replay](../../../../../Games/PokemonCyberpunk/docs/TEST_PLAN.md#hair-silhouette-and-frame-time)
+The game replay (private game, `docs/TEST_PLAN.md`)
 loads the same local V004 publication for the player and allied trainer.
 The GLB SHA-256 starts with `3fed3e66bcb413cd`. The baseline was engine
 `2e6beeb` with game `92bda15`. The comparison included engine changes

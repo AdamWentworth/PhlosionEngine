@@ -59,7 +59,7 @@ Context includes window and viewport focus, hover, text editing, Play/Pause and
 the actual image rectangle. Games retain action names, bindings, fixed-tick
 publication and controller selection. `--game-aspect=16:9` or `21:9` optionally
 fits that image to an exact ratio; other layouts keep their existing behavior.
-The [game's exploration course](../../../Games/PokemonCyberpunk/docs/PREVIEW_QUALIFICATION.md#sdl-editor-extension-and-scheduling)
+The [game's exploration course](EXPLORATION_FIXTURE.md)
 demonstrates gate/rearm policy and once-per-tick input delivery.
 
 Qt translates keyboard and pointer events to the extension's SDL event format

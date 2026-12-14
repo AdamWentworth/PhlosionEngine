@@ -2,237 +2,75 @@
   <a href="https://phlosion.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/phlosion-lockup-cream.png">
-      <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/phlosion-lockup-blue.png">
-      <img src="docs/assets/readme/phlosion-lockup-blue.png" alt="Phlosion" width="640">
+      <img src="docs/assets/readme/phlosion-lockup-blue.png" alt="Phlosion" width="256">
     </picture>
   </a>
 </p>
 
-<h1 align="center">Phlosion Engine</h1>
+# Phlosion Engine
 
-<p align="center">
-  A reusable C++20 game engine and native editor.<br>
-  Three graphics APIs, shared runtime services, and explicit project extension boundaries.
-</p>
+**A C++20 game engine and Qt 6 editor by [Adam Wentworth](https://github.com/AdamWentworth).** Edit a scene, play it inside the editor, then cook the same scene for a standalone runtime. The editor and runtime share rendering and asset code. A project plugin supplies the game.
 
-<p align="center">
-  <a href="https://isocpp.org/"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
-  <a href="https://wiki.libsdl.org/SDL2/FrontPage"><img src="https://img.shields.io/badge/SDL-2-1E62AD" alt="SDL2"></a>
-  <a href="https://doc.qt.io/qt-6/qtwidgets-index.html"><img src="https://img.shields.io/badge/Qt_6-Widgets-238636" alt="Qt 6 Widgets"></a>
-  <a href="https://www.lua.org/manual/5.4/"><img src="https://img.shields.io/badge/Lua-5.4-2C2D72?logo=lua&amp;logoColor=white" alt="Lua 5.4"></a>
-  <a href="https://cmake.org/"><img src="https://img.shields.io/badge/CMake-Build-064F8C?logo=cmake&amp;logoColor=white" alt="CMake build"></a>
-  <a href="https://vcpkg.io/"><img src="https://img.shields.io/badge/vcpkg-Dependencies-5C2D91" alt="vcpkg dependencies"></a>
-  <br>
-  <a href="https://www.opengl.org/"><img src="https://img.shields.io/badge/OpenGL-Legacy-5586A4?logo=opengl&amp;logoColor=white" alt="Legacy OpenGL"></a>
-  <a href="https://www.vulkan.org/"><img src="https://img.shields.io/badge/Vulkan-Native-AC162C?logo=vulkan&amp;logoColor=white" alt="Native Vulkan"></a>
-  <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/direct3d-12-graphics"><img src="https://img.shields.io/badge/Direct3D-12-107C10" alt="Native Direct3D 12"></a>
-</p>
+[![Engine CI](https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml)
+[![Code license](https://img.shields.io/badge/Code-Apache_2.0-176271)](LICENSE)
 
-<p align="center">
-  <a href="https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml"><img src="https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml/badge.svg?branch=main" alt="Engine CI"></a>
-  <img src="https://img.shields.io/badge/Status-In_Development-C49A47" alt="In development">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-3DA639" alt="Apache 2.0 licence for engine code"></a>
-</p>
+[Run the public sample](#run-the-public-sample) · [Engineering case studies](#engineering-case-studies) · [Source tour](#source-tour) · [Documentation](docs/README.md) · [Roadmap](docs/ROADMAP.md)
 
-<p align="center">
-  <a href="https://phlosion.com/">Phlosion</a> &middot;
-  <a href="docs/DEVELOPMENT.md">Build and Run</a> &middot;
-  <a href="docs/ENGINE_BOUNDARIES.md">Engine Boundaries</a> &middot;
-  <a href="docs/VERIFICATION.md">Verification</a> &middot;
-  <a href="docs/README.md">Documentation</a> &middot;
-  <a href="docs/ROADMAP.md">Roadmap</a>
-</p>
+[![Illustrated placement check. Median CPU time fell from 3,264.30 to 11.11 milliseconds in a Direct3D 12 editor trial with one cabinet and 132 attachments.](docs/assets/readme/placement-review.svg)](docs/engineering/placement.md)
 
-Phlosion Engine is a game-engine and systems portfolio project by
-[Adam Wentworth](https://github.com/AdamWentworth). It provides the reusable
-platform, rendering, resource, runtime and editor infrastructure used by
-[Pokemon Autochess](https://github.com/AdamWentworth/PokemonAutochess).
+## Engineering case studies
 
-**This repository owns the engine.** Games supply their rules, content,
-material programs and editor adapters through explicit interfaces. The engine
-build and contract tests require no game checkout, private asset depot or
-optional package repository.
+**[Can a stocked cabinet fit beside a swinging door?](docs/engineering/placement.md)** A placement check used to rebuild the same triangles for every obstacle. A reusable spatial index and a second filter for small parts brought the median query down to 11.11 ms on D3D12 and 11.79 ms on Vulkan. All 22 warning lists matched. The study separates the calculation from the time to interact with the results.
 
-## Editor Preview
+**[Why two matching renders were both wrong](docs/engineering/pipeline-cache.md)** A warm D3D12 pipeline cache left a stretch of ground black. Comparing two builds missed it. A second renderer, the standalone runtime and a controlled change to sampler creation order exposed the fault.
 
-[![Phlosion Editor hosting Pokemon Autochess, with scene and scenario catalogs, an embedded game viewport and the Inspector](docs/assets/readme/editor-project-preview.png)](docs/assets/readme/editor-project-preview.png)
+**[From an editor command to a playable scene](docs/SAMPLE_WALKTHROUGH.md)** Move a marker, undo and redo, then try to apply the same edit against stale state. Inspect the result and cook a runtime scene. Everything needed for this example is in the public source tree.
 
-*The native editor hosting Pokemon Autochess on Direct3D 12. The engine owns the
-window, panels and render surfaces; the game supplies the scene catalog,
-gameplay, inspectors and artwork. This is an example consumer, not bundled
-engine content. [Capture provenance](docs/SHOWCASE_MEDIA.md).*
+## Run the public sample
 
-## What the Engine Provides
+The **Public Asset Fixture** uses simple colored shapes so changes to transforms, visibility and draw order are easy to check. It needs no game checkout, private assets or account. The case studies describe larger workloads from a separate game.
 
-- **Active native renderers:** Vulkan and Direct3D 12 (plus opt-in legacy OpenGL), with shared
-  presentation contracts, standard PBR, model animation, textures and particles.
-- **A native editor:** Qt Widgets docking, project browsing, hierarchy and
-  Inspector panels, asset previews, transform tools and embedded Scene/Game views.
-- **Project extensions:** a versioned editor-plugin ABI, persistent game
-  previews, gameplay reload and optional package extension points.
-- **Project-owned materials:** versioned vertex/fragment profiles and validated
-  parameter packing; an empty profile selects engine defaults.
-- **Runtime foundations:** application lifecycle, ECS, events, SDL window/input,
-  logging, camera and common text/sprite/UI primitives.
-- **Input actions:** named buttons and axes, rebinding, controller deadzones and
-  focus recovery, with an opt-in SDL controller adapter.
-- **Exploration camera:** opt-in follow/orbit framing, camera-relative movement
-  and collision-aware distance, with separate authored settings and runtime state.
-- **Cooked resources:** PHRC containers and `.phlo` / `.phscene` runtime APIs,
-  authored scenes and environment patches, with integrity and round-trip tests.
-- **Model support:** engine-owned cooking, instances, skeletal/material/visibility
-  animation, skinning, attachments and ordinary preview. Source adapters are
-  optional; see [model ownership and APIs](docs/MODELS.md).
-
-The engine API is still evolving. Windows is the primary desktop target.
-Ubuntu CI covers CPU contracts and selected workflows with software Vulkan.
-See [verification](docs/VERIFICATION.md#native-rendering-and-editor-changes)
-for the limits of that coverage. Consumers build from a source checkout.
-An installed `find_package` SDK, a prebuilt game distribution and an API
-freeze remain outside the current release.
-
-## Architecture and Ownership
-
-| Layer | Responsibility |
-| --- | --- |
-| **PhlosionEngine** | Generic runtime, rendering, resources, UI, editor host and extension contracts |
-| A game project | Simulation, game UI semantics, content, source-specific import/cook policy, materials and editor adapters |
-| [Engine VFX](docs/VFX.md) | Engine-owned effect lifetime, batches, preview and optional VFXLibrary bridge |
-| Optional editor packages | Specialized reusable tooling loaded only when a project declares it; not required to build the engine |
-
-Board rendering, health-bar semantics, battle feeds, move-specific diagnostics
-and recovered game-material evaluators belong to the game. The engine retains
-generic rendering primitives and interfaces. A source-level semantic check helps
-enforce that split. See [engine boundaries](docs/ENGINE_BOUNDARIES.md),
-[material profiles](docs/MATERIAL_PROFILES.md) and
-[extraction status](docs/EXTRACTION_STATUS.md).
-
-## Technology Stack
-
-| Layer | Technology | Role |
-| --- | --- | --- |
-| Core and runtime | C++20, GLM | Systems, math, application and rendering interfaces |
-| Platform | SDL2, SDL2_ttf | Window, input and font integration |
-| Graphics | OpenGL, Vulkan, Direct3D 12, GLSL, HLSL, glslang | Native backends and shader compilation |
-| Editor | Qt Widgets, optional Dear ImGui legacy host | Native panels and render-surface presentation |
-| Scripting integration | Lua 5.4, sol2 | Runtime bindings; gameplay scripts stay with projects |
-| Resources | PHRC, fastgltf, stb, nlohmann-json | Cooked containers, model/image loading and structured data |
-| Collision | Jolt Physics | Opt-in static queries, kinematic character movement and sensor trigger sampling |
-| Build and verification | CMake, vcpkg, CTest, GitHub Actions | Pinned dependencies, builds and engine contracts |
-
-Dependencies and configuration are defined by [CMake](CMakeLists.txt),
-[the presets](CMakePresets.json) and [the vcpkg manifest](vcpkg.json).
-
-## Quick Start (Windows)
-
-Install Visual Studio 2026 Build Tools with C++ support, CMake 4.2 or newer,
-and vcpkg. Set `VCPKG_ROOT` to the vcpkg checkout and install a shared Qt 6
-MSVC x64 kit. The manifest supplies Vulkan
-headers/loader and glslang. Running the editor also needs a working graphics driver.
-Visual Studio 2022 and MSVC/Ninja alternatives are in the
-[development guide](docs/DEVELOPMENT.md).
+For Windows x64, install the Visual Studio 2026 C++ desktop tools and Windows SDK, CMake 4.2+, Git, vcpkg and a shared Qt 6.8+ MSVC x64 kit. Set `VCPKG_ROOT` to the vcpkg checkout and adjust the Qt path below. Run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/AdamWentworth/PhlosionEngine.git
-cd PhlosionEngine
-cmake --preset vs2026-qt -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
-cmake --build --preset editor
-.\build\RelWithDebInfo\qt-editor\PhlosionQtEditor.exe
+Set-Location PhlosionEngine
+cmake --preset vs2026-qt-contracts -DQt6_ROOT=C:/Qt/6.8.3/msvc2022_64
+cmake --build --preset qt-contracts --parallel 3
+ctest --preset qt-contracts
 ```
 
-Launching without a project opens the project browser. Open a game's
-`phlosion.project.json` to load its content and matching editor plugin.
-The **Development** editor uses `RelWithDebInfo`: optimized code, symbols and
-assertions. Project plugins must match the editor's configuration and ABI.
-
-On the maintained Windows workstation, run `tools/Install-EditorPicker.ps1` once
-to create **Phlosion Editor** shortcuts on the Desktop and Start menu. The
-Qt picker discovers game projects under the sibling `Games` folder, lets
-you browse for another project, and uses a game's launch script when present to
-prepare its editor. Daily use needs no terminal. The game launchers remain
-available for builds, diagnostics, and renderer-specific probes.
-
-Use `tools/Install-EditorPicker.ps1 -LegacyPicker` for a separate shortcut to
-the original picker. [Qt editor setup](docs/DEVELOPMENT.md#qt-widgets-editor)
-
-## Use from a Game
-
-With `PHLOSION_ENGINE_SOURCE_DIR` set to an engine checkout, a consumer can use:
-
-```cmake
-add_subdirectory("${PHLOSION_ENGINE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/phlosion-engine")
-target_link_libraries(MyGame PRIVATE Phlosion::Engine)
-```
-
-Link `Phlosion::Runtime` when using the engine's application host. Finer-grained
-targets and project-plugin setup are described in
-[development](docs/DEVELOPMENT.md#consume-the-engine) and
-[editor extensions](docs/EDITOR_PROJECT_EXTENSIONS.md).
-
-Link `Phlosion::Collision` explicitly for [static collision queries](docs/COLLISION_WORLD.md)
-and [kinematic characters](docs/CHARACTER_CONTROLLER.md), including explicit
-[sensor trigger sampling](docs/CHARACTER_TRIGGERS.md). It is independent of
-rendering and the Engine aggregate. The opt-in [public exploration course](docs/EXPLORATION_FIXTURE.md)
-shows runtime and editor Game-preview integration with public placeholder geometry.
-
-Use [named input actions](docs/INPUT_ACTIONS.md) through `Phlosion::Input`;
-`Phlosion::Platform` supplies the optional SDL adapter. Games define their own
-bindings, controller selection and action-frame scheduling. Existing hosts keep
-their legacy event paths until explicitly integrated.
-
-Use [exploration camera rigs](docs/EXPLORATION_CAMERA.md) through
-`Phlosion::Camera`, which depends on the CPU collision module. Projects supply
-targets, camera controls and timing; the resulting pose and lens values can feed
-the existing render-side `Camera3D`.
-
-PokemonCyberpunk's [exploration preview](docs/EXPLORATION_FIXTURE.md) combines
-these interfaces into a playable sample. Its runtime, editor plugin, content,
-and capture tools build from the game repository.
-
-## Verification
+Inspect the scene without a GPU context, or launch the editor with a compatible graphics driver.
 
 ```powershell
-cmake --build --preset debug
-ctest --preset debug
+$bin = ".\build-qt-contracts\RelWithDebInfo"
+$project = "$bin\PublicAssetFixture.phlosion.project.json"
+& "$bin\PhlosionSceneEdit.exe" "--project=$project" --game-previews
+& "$bin\qt-editor\PhlosionQtEditor.exe" "--project=$project"
 ```
 
-[CI](.github/workflows/ci.yml) builds and tests on Windows and Ubuntu.
-Ubuntu also exercises selected Qt paths with software Vulkan. Warning-policy coverage and its
-legacy test-target exception are documented in [verification](docs/VERIFICATION.md). Tests
-cover resources/scenes, material profiles, editor descriptors and ABI, preview
-routing, reload, camera behavior and semantic boundaries.
+Choose **Play Game** and use Left and Right to move the marker. The [walkthrough](docs/SAMPLE_WALKTHROUGH.md) includes a terminal-only edit, expected output and packaging instructions. For a normal development build, Visual Studio 2022, Ninja or Linux, see the [build guide](docs/DEVELOPMENT.md).
 
-Hosted CI does not establish GPU visual parity. Rendering changes still require
-matching captures on the project-enrolled native APIs, meaningful content
-checks, and affected editor previews on the local GPU workstation. See
-[verification scope and evidence](docs/VERIFICATION.md).
+## Source tour
 
-## Repository Map
+| Question | Start in the implementation | Check the behavior |
+| --- | --- | --- |
+| Who can change a saved scene? | [Transform commands](src/engine/editor/EditorSceneTransforms.cpp) and [script runner](src/engine/editor/EditorSceneTransformScript.cpp) | [Scene CLI checks](tests/CheckSceneEdit.cmake) |
+| How does a game plug into Qt? | [Sample plugin](examples/public_asset_fixture/FixtureEditorPlugin.cpp) and [editor interfaces](docs/EDITOR_PROJECT_EXTENSIONS.md) | [Install and relocate both components](tests/CheckQtEditorInstall.cmake) |
+| How does the runtime open a package? | [Fixture session](examples/public_asset_fixture/FixtureSession.cpp) and [runtime host](examples/public_asset_fixture/FixtureRuntimeMain.cpp) | [Packaged runtime check](tests/CheckFixtureRuntimePackage.cmake) |
+| How does the editor narrow a mesh query? | [Surface index](src/engine/render/gltf/GltfSurfacePaint.cpp) | [Transformed mesh tests](tests/TestStaticModelImport.cpp) |
+| When can the renderer reuse GPU work? | [D3D12 pipeline preparation](src/engine/render/d3d12/D3D12PipelinePreparation.cpp) | [Shader and pipeline tests](tests/TestShaderPreparation.cpp) |
 
-```text
-src/engine/     Core, platform, renderers, runtime, editor, UI and resources
-assets/shaders/ Engine-owned shader programs and templates
-tests/         Engine contracts and source-boundary checks
-docs/          Architecture, development and selected showcase media
-.github/       Independent engine CI
-```
+Games own their rules, content, materials and editor adapters. The engine provides reusable [input](docs/INPUT_ACTIONS.md), [collision](docs/COLLISION_WORLD.md), [character movement](docs/CHARACTER_CONTROLLER.md), [animation](docs/ANIMATION_STATE_MACHINE.md), [audio](docs/AUDIO_MIXER.md) and [effects](docs/VFX.md). See [module boundaries](docs/ENGINE_BOUNDARIES.md) and [CMake integration](docs/DEVELOPMENT.md#consume-the-engine).
 
-Start a code review with [engine boundaries](docs/ENGINE_BOUNDARIES.md),
-[the material interface](src/engine/render/WorldMaterialProfile.h),
-[editor extensions](docs/EDITOR_PROJECT_EXTENSIONS.md) and
-[the test entry point](tests/TestMain.cpp).
-The [documentation index](docs/README.md) separates [current guidance](docs/README.md#current-guidance),
-[architecture](docs/README.md#architecture), [future plans](docs/ROADMAP.md)
-and [historical evidence](docs/README.md#historical-evidence).
+## Support and verification
+
+Adam Wentworth directs the project and uses Codex to help implement changes, investigate failures and write tests and documentation. Each case study links the design decision to its implementation and the checks that support it.
+
+Phlosion is in active development. Windows is the primary development platform. The active graphics backends are Direct3D 12 on Windows and Vulkan on Windows and Linux. OpenGL and the Dear ImGui editor are legacy options. See the [renderer policy](docs/RENDERER_POLICY.md).
+
+The [CI workflow](.github/workflows/ci.yml) covers Windows and Ubuntu. Selected Linux checks use software Vulkan. Native GPU comparisons and performance measurements have [separate verification requirements](docs/VERIFICATION.md). The [documentation index](docs/README.md) distinguishes current instructions, architecture, proposals and historical results.
 
 ## Licence
 
-Original engine source, engine-owned shaders, tests, build scripts and text
-documentation are licensed under the [Apache License 2.0](LICENSE).
-
-Third-party dependencies retain their own licences and notices. The Apache 2.0
-grant does not cover Phlosion branding or showcase images, including the
-Pokemon artwork shown in the editor screenshot, and does not grant trademark rights.
-See [showcase media](docs/SHOWCASE_MEDIA.md) for image provenance. Dependency
-licence notices are supplied with their vcpkg packages under `share/<port>/copyright`;
-retain the applicable notices when distributing those dependencies.
+Original engine code, engine-owned shaders, tests, build files and text documentation are available under the [Apache License 2.0](LICENSE). [NOTICE.md](NOTICE.md) describes the scope. Phlosion branding, showcase media and third-party assets have separate terms. See [media provenance](docs/SHOWCASE_MEDIA.md) and retain the applicable dependency notices when distributing a build.

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 470" width="1200" height="470" role="img" aria-labelledby="title desc">
+  <title id="title">Checking a stocked cabinet in Phlosion Engine</title>
+  <desc id="desc">Illustrative geometry and median CPU time in the Direct3D 12 editor. Rebuilding faces took 3264.30 milliseconds, indexing once took 540.16 milliseconds and filtering obstacle parts took 11.11 milliseconds. All warnings matched.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="0.6">
+      <stop stop-color="#112e42"/><stop offset=".46" stop-color="#0b192a"/><stop offset="1" stop-color="#081321"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".4" y2="1">
+      <stop stop-color="#345d75"/><stop offset="1" stop-color="#10283b"/>
+    </linearGradient>
+    <pattern id="grid" width="100" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 0 100 50M0 50 100 0" stroke="#34536a" stroke-width="1" fill="none"/>
+    </pattern>
+    <g id="bottle" fill="#306679" stroke="#8dcad1" stroke-width="1.4" stroke-linejoin="round">
+      <path d="M5 0h7v7l4 6v22H1V13l4-6Z"/>
+      <path d="M1 16h15v11H1Z" fill="#4c95a5"/><path d="M4 0h9v4H4Z" fill="#c7ecde"/>
+    </g>
+    <g id="row">
+      <use xlink:href="#bottle" x="12"/><use xlink:href="#bottle" x="39"/><use xlink:href="#bottle" x="66"/><use xlink:href="#bottle" x="93"/>
+      <use xlink:href="#bottle" x="129"/><use xlink:href="#bottle" x="156"/><use xlink:href="#bottle" x="183"/><use xlink:href="#bottle" x="210"/>
+      <path d="M6 37H234" stroke="#bad9df" stroke-width="3"/>
+    </g>
+    <clipPath id="floor"><path d="M0 126 447 273V470H0Z"/></clipPath>
+  </defs>
+  <rect width="1200" height="470" rx="18" fill="url(#bg)"/>
+  <rect width="440" height="470" fill="url(#grid)" opacity=".58" clip-path="url(#floor)"/>
+  <g stroke-linejoin="round">
+    <path d="M50 363 155 300 418 364 312 429Z" fill="#040e16" opacity=".75"/>
+    <path d="M72 95 176 39 416 99 312 155Z" fill="#3b6a81" stroke="#c6dfeb" stroke-width="2"/>
+    <path d="M312 155 416 99V367L312 423Z" fill="#132e43" stroke="#92bfd3" stroke-width="2"/>
+    <g fill="none" stroke="#5f97ad" stroke-width="1.5">
+      <path d="M324 171 401 130V342L324 383Z"/>
+      <path d="M324 171 401 342M324 383 401 130M324 274 401 233"/>
+      <path d="M324 395 401 354M324 401 401 360"/>
+    </g>
+    <g transform="matrix(1 .25 0 1 72 95)">
+      <rect width="240" height="268" rx="2" fill="#24445a" stroke="#c6dfeb" stroke-width="2"/>
+      <rect x="6" y="29" width="228" height="206" fill="url(#glass)" stroke="#81aabf"/>
+      <path d="M9 236V29H227L45 236Z" fill="#b1e0ef" opacity=".045"/>
+      <path d="M14 15H80" stroke="#ebf2ee" stroke-width="5"/>
+      <path d="M185 15H226M16 250H226M16 256H226" stroke="#79a3b8" stroke-width="2"/>
+      <use xlink:href="#row" y="41"/><use xlink:href="#row" y="90"/><use xlink:href="#row" y="139"/><use xlink:href="#row" y="188"/>
+      <path d="M120 29V235" stroke="#061828" stroke-width="8"/>
+      <path d="M115 108V143M125 108V143" stroke="#f5ecd5" stroke-width="3"/>
+      <g fill="#fd813e" fill-opacity=".18" stroke="#ff9959" stroke-width="2" transform="translate(178 136)">
+        <rect width="26" height="44"/><path d="M0 0 14-11H40V33L26 44V0H0ZM26 0 40-11M0 44 14 33V-11M14 33H40" fill="none"/>
+      </g>
+    </g>
+    <path d="M276 301 353 263H452" fill="none" stroke="#ff9959" stroke-width="2"/>
+    <circle cx="276" cy="301" r="4" fill="#ffd3a8"/>
+    <path d="M53 373 53 84 175 18 436 83V374L313 444Z M53 84 313 151 436 83 M313 151V444" fill="none" stroke="#63d9d0" stroke-width="1.3" stroke-dasharray="6 6"/>
+  </g>
+  <g font-family="Segoe UI,Arial,sans-serif" fill="#f7efd9">
+    <text x="492" y="65" font-size="17" font-weight="600" letter-spacing="3" fill="#76d5cf">EDITOR   /   PLACEMENT CHECKS</text>
+    <text x="490" y="116" font-size="38" font-weight="650">One cabinet, 132 attachments</text>
+    <g font-size="22">
+      <text x="492" y="179">Rebuild faces for each obstacle</text>
+      <text x="492" y="251">Index the selected mesh once</text>
+      <text x="492" y="323">Filter each obstacle by part</text>
+    </g>
+    <g text-anchor="end" font-weight="bold" font-size="22">
+      <text x="1146" y="179">3,264.30 ms</text>
+      <text x="1146" y="251">540.16 ms</text>
+      <text x="1146" y="323" fill="#ff9959">11.11 ms</text>
+    </g>
+    <path d="M492 202h654M492 274h654M492 346h654" stroke="#243d52" stroke-width="10"/>
+    <path d="M492 202h654" stroke="#7394aa" stroke-width="10"/>
+    <path d="M492 274h108.22" stroke="#76d5cf" stroke-width="10"/>
+    <path d="M492 346h2.23" stroke="#ff9959" stroke-width="10"/>
+    <circle cx="494.23" cy="346" r="6.5" fill="#ff9959"/>
+    <g font-size="18" fill="#c0d0db">
+      <text x="492" y="401">Median CPU time  ·  11 checks per stage  ·  Direct3D 12</text>
+      <text x="492" y="429">Same warnings at every stage. Excludes the next redraw.</text>
+    </g>
+  </g>
+</svg>

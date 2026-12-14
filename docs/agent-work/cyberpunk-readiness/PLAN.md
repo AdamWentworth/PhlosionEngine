@@ -10,8 +10,8 @@ Produce an evidence-backed roadmap for returning the planned Pokemon Cyberpunk
 game from Unreal to Phlosion. This assignment implements documentation only;
 it does not begin engine feature development or migrate the game.
 
-Product context recovered from the user's supplied
-[Engine Gap Analysis conversation](https://chatgpt.com/share/6aaee44c-a1a0-83e8-8b4c-e827f3140144).
+Product context came from the shared ChatGPT discussion “Engine Gap Analysis”.
+See [the evidence record](EVIDENCE.md) for scope and limitations.
 The discussion describes a Colosseum-style Cyberpunk remake, first built in
 Unreal for the course. The representative Phlosion qualification slice is
 Outskirt Stand: controller exploration/collision, NPC/Rider Willie interaction

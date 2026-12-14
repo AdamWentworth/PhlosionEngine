@@ -64,7 +64,7 @@ the same saved layout. Stale source, stale asset, stale placement and
 missing source texture checks all preserved the last valid result.
 
 See the [project adapter guide](DEVELOPMENT.md#place-a-cooked-static-mesh)
-and the [consumer audit](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#import-and-placement-on-12-december).
+and the [sample walkthrough](SAMPLE_WALKTHROUGH.md).
 The trial used scripted Qt actions, a fixture floor and a player. A
 separate Qt contract covered the reimport dialog and refresh callback.
 Animated assets and arbitrary project adapters need their own evidence.
@@ -98,9 +98,9 @@ Use the Unreal interior to choose which controls belong on the objects.
 Keep batching, collision preparation and GPU allocation internal.
 
 The [prop trial](#first-task) covered static reimport. The
-[room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
+room trial in the private game
 checked collision across two layouts. In the furnished station the
-[doorway trial](../../../Games/PokemonCyberpunk/docs/agent-work/outskirt-station/2026-12-14-fixture-editing.md#move-a-stocked-freezer-beside-the-door)
+[doorway trial](engineering/placement.md#what-a-warning-means-in-play)
 moved a cabinet with 132 attachments. It compared the warnings with
 actual entry, framed both objects through the wall and reopened the
 result. A cabinet that cleared the door still intersected a sign. These
@@ -250,7 +250,7 @@ and depth-only opaque shadows improved the moving field and opening.
 The [interior study](agent-work/lighting-foundation/2026-12-13-interior-costs.md)
 measured faster skinning, lighting and frame preparation. The D3D12
 freezer view still misses its frame budget at the 95th percentile.
-The [wet material experiments](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#vulkan-wet-material-experiments)
+The wet material experiments in the game
 found a median gain that did not improve slow frames. Keep the shipping
 shaders. Measure backdrop overdraw and trace the slowest D3D12 CPU frames
 as the game enters battle. Repeat the weather and opening checks for any

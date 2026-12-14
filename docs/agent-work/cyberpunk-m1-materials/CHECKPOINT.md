@@ -89,7 +89,7 @@ Astra recommends bounded engine-facing M1 closure: establish and qualify the
 supported consumer asset-to-scene path with a public animated character and
 small environment, correct required material semantics on that path, and verify
 loading/replacement/unload ownership and native runtime/editor parity. See the
-[roadmap's next-work checklist](../../CYBERPUNK_ENGINE_READINESS.md#recommended-next-work-after-m1-k).
+[milestone history](../../CYBERPUNK_ENGINE_READINESS.md#milestones).
 Then prioritize M2's walkable scene; a lighting feature may follow before M5's
 full district qualification. Private game-content qualification stays separate.
 That integration objective is now implemented and accepted as

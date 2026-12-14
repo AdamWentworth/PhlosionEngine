@@ -8,7 +8,7 @@ A face or outfit revision can proceed during engine work. Track each source revi
 
 Pokémon Cyberpunk uses the V004 send-out model for both the player
 and the ally trainer in the authored station. The Colosseum reference
-keeps its recovered characters. See the game’s [active bindings](../../../Games/PokemonCyberpunk/docs/EDITOR_SCENE_MODEL.md#character-review)
+keeps its recovered characters. See the game’s active bindings (private game, `docs/EDITOR_SCENE_MODEL.md`)
 for the private package and override rules. The results below span several
 earlier revisions. The field-only clip indices, eight-section comparisons
 and 85-group guide tests describe their respective inputs.
@@ -81,7 +81,7 @@ A held-pose dolly compared full, compact and border-preserving geometry through 
 
 A private experiment carried the previous pose across compatible mesh levels that use the same skin and material. At the first outward switch in the held-pose review, balanced detail dropped from 6.6–6.8 to 1.2 channel steps of error. Compact detail dropped from about 9 to 3.1 channel steps. Both results held on D3D12 and Vulkan. On the Run clip, one paired dolly per API reduced the balanced transition from about 7.5 to 1.4 channel steps moving outward and from 6.6–6.8 to 2.4–2.5 moving inward. Both inward runs matched the full reference by the third frame after the switch. A second outward Run capture started behind Wes and turned in the opposite direction. The final review asset reduced the first visible head-region error from 5.22–5.25 to 0.89–0.91 channel steps across D3D12 and Vulkan. The reviewed profile now enables this behavior with `preserve_motion_history` on each group. The importer requires one opaque or masked skinned primitive per level, the same skin and material, and matching mesh placement without independent mesh-node animation. Asset Parts reports the group setting. Tests exercised separate actor histories and camera resets. The native Run capture and Outskirt Stand replay verified the supported path on D3D12 and Vulkan on ADAM-PC. The native Vulkan field replay also passed on ADAM-GPU.
 
-The initial trials paired `PHLOSION_OUTSKIRT_WES_GLB` and `PHLOSION_OUTSKIRT_WES_LOD_JSON` to choose a private GLB and profile. Today the station loads its published pair by default. For experiments, follow the [current override rules](../../../Games/PokemonCyberpunk/docs/EDITOR_SCENE_MODEL.md#character-review). The [projected size trial](agent-work/character-rendering/2026-12-12-frame-time.md#camera-and-detail) is optional. Field startup requests the same import variant it draws. Three paired Ubuntu runs with the balanced source each avoided a rejected default-profile load and 165,187,784 bytes of duplicate input reads. All six runs used 849,732 player triangles and the same measured resident asset budget.
+The initial trials paired `PHLOSION_OUTSKIRT_WES_GLB` and `PHLOSION_OUTSKIRT_WES_LOD_JSON` to choose a private GLB and profile. Today the station loads its published pair by default. For experiments, follow the current override rules (private game, `docs/EDITOR_SCENE_MODEL.md`). The [projected size trial](agent-work/character-rendering/2026-12-12-frame-time.md#camera-and-detail) is optional. Field startup requests the same import variant it draws. Three paired Ubuntu runs with the balanced source each avoided a rejected default-profile load and 165,187,784 bytes of duplicate input reads. All six runs used 849,732 player triangles and the same measured resident asset budget.
 
 ## Native preview lighting and material inspection
 
@@ -542,7 +542,7 @@ internal gaps from lighting changes.
   crossing the collar during recovery. All fell between the earlier nine
   samples. Two additional garment contacts cleared the tested crossings at
   both detail levels. The eight guide trajectories stayed unchanged. See
-  the [game's fit results](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#hair-contact-in-motion)
+  the game's fit results (private game, `docs/VERTICAL_SLICE_RENDERING_ROADMAP.md`)
   for the coverage and field tests.
 
 ### Crown strand during recovery
@@ -585,7 +585,7 @@ motion and ordinary geometry.
 On 12 December 2026 the 1080p High replay compared engine revisions
 `28d08bf` and `12abfcd` before and after the [crown fix](#crown-strand-during-recovery).
 We matched visible hair by draw identity across 85 groups on each API.
-The [game replay](../../../Games/PokemonCyberpunk/docs/TEST_PLAN.md#hair-silhouette-and-frame-time)
+The game replay (private game, `docs/TEST_PLAN.md`)
 covers 145 send-out frames and 208 field frames. Before and after masks
 matched for every frame. The same groups returned to close detail at
 tick 1024 and stayed at gameplay detail in the field.

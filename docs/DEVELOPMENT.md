@@ -8,6 +8,11 @@
 For design decisions see [architecture](README.md#architecture).
 For the supported renderer set see [renderer enrollment](RENDERER_POLICY.md).
 
+New to the engine? The [public sample walkthrough](SAMPLE_WALKTHROUGH.md)
+covers a guarded edit and two reproducible cooks with the Qt contracts preset.
+Its build directory is `build-qt-contracts`. The development preset below
+uses `build`.
+
 ## Requirements
 
 For Windows x64 development, install the following.
@@ -30,6 +35,13 @@ package or private content depot. The independent VFXLibrary bridge is opt-in
 (see [VFX](VFX.md)). Projects remain responsible for
 restoring their own content and building any plugins/packages they declare.
 
+On Windows, keep the checkout, build tree and shader compiler outside
+`%TEMP%`. In a Visual Studio 2026 build, MSBuild reran an unchanged shader
+rule when the vcpkg copy of `glslangValidator.exe` lived under the user
+temporary directory. The same executable outside that directory passed
+`PhlosionShaderBuildDependencies`. If you see MSB8029, check those paths
+before diagnosing an include change.
+
 ## Build configurations
 
 From the repository root:
@@ -45,8 +57,8 @@ cmake --build --preset editor
 | Debug | Diagnostics and contract testing | `cmake --build --preset debug` |
 | Release | Performance measurements and release-style qualification | `cmake --build --preset release` |
 
-The `editor` preset builds `PhlosionQtEditor` and the shared
-`PhlosionEditorPluginProbe`. The `qt-editor` preset runs the same build.
+The `editor` preset builds `PhlosionQtEditor`, `PhlosionSceneEdit` and the
+shared `PhlosionEditorPluginProbe`. The `qt-editor` preset runs the same build.
 The `development`, `debug` and `release` presets build all enabled targets.
 When changing build configurations, rebuild the editor and the project's plugin
 together. ABI validation rejects incompatible modules.

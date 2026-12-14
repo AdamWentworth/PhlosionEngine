@@ -63,13 +63,11 @@ the shell (`0` = matches found or command succeeded, `1` = no matches for `rg`).
 
 ## Recovery context (context only, not code truth)
 
-The recovered shared conversation is "Engine Gap Analysis":
-<https://chatgpt.com/share/6aaee44c-a1a0-83e8-8b4c-e827f3140144>, supplied by
-Astra. It was read through a read-only local extraction cached at
-`C:/Users/adam/AppData/Local/Temp/phlosion-cyberpunk-shared-messages.json`
-(360 KB, 906 entries, 16 user messages, duplicated); that temp file is ephemeral
-and is not a durable reference, so the share link is cited in the audit. The
-audit references:
+The audit used a read-only export of the shared ChatGPT discussion
+“Engine Gap Analysis”. The 360 KB extraction contained 906 entries,
+including duplicates and 16 user messages. It was temporary. This record
+keeps the source title, scope and limitations without a direct transcript
+link. The following sources informed the audit.
 
 - user messages at indices 24, 28, 136, 146, 172, 449 (Unreal/agent workflow,
   Quilava/Typhlosion inclusion, glTF fire fidelity, engine-vs-Unreal decision,

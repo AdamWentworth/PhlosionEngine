@@ -4,7 +4,7 @@ This checklist predates the game’s prepared station. The
 [M2 run record](VERIFICATION_HISTORY.md#m2-movement-and-exploration)
 covers the provisional assets and the [original checkpoint](agent-work/cyberpunk-m2-exploration/CHECKPOINT.md)
 covers the public course. For current work follow [exploration ownership](EXPLORATION_FIXTURE.md)
-and the [game test plan](../../../Games/PokemonCyberpunk/docs/TEST_PLAN.md).
+and the game test plan (private game, `docs/TEST_PLAN.md`).
 
 The checks below describe the handoff from the public course to the first
 game-owned assets. Apply the original assumptions only when reproducing
