@@ -25,6 +25,30 @@
 namespace engine::editor::qt {
 namespace {
 
+class AffectedObjects final : public QTreeWidget {
+public:
+    explicit AffectedObjects(QWidget* parent) : QTreeWidget(parent) {
+        setAccessibleName(QStringLiteral("Other objects affected"));
+        setRootIsDecorated(false);
+        setUniformRowHeights(true);
+        setSelectionMode(QAbstractItemView::NoSelection);
+        setMaximumHeight(126);
+        hide();
+    }
+
+    void display(std::span<const SceneTransformEdit> edits) {
+        clear();
+        setVisible(!edits.empty());
+        if (edits.empty()) return;
+        setHeaderLabel(QStringLiteral("Also affected (%1)").arg(edits.size()));
+        for (const auto& edit : edits) {
+            const auto id = QString::fromStdString(edit.before.stableId);
+            auto* item = new QTreeWidgetItem(this, {id});
+            item->setToolTip(0, id);
+        }
+    }
+};
+
 class GroupTransformDialog final : public QDialog {
 public:
     GroupTransformDialog(QWidget& owner, const QString& title, const QString& coordinateSystem,
@@ -39,6 +63,8 @@ public:
 
     void edit(const QString& action, std::function<bool(std::string&)> prepare, std::function<void()> flush = {}) {
         prepare_ = std::move(prepare);
+        affected_ = new AffectedObjects(this);
+        form.addRow(affected_);
         error_ = new QLabel(this);
         error_->setTextFormat(Qt::PlainText);
         error_->setWordWrap(true);
@@ -58,7 +84,7 @@ public:
                 showError(error);
             } else if (std::ranges::none_of(edits_, [](const auto& edit) { return edit.after != edit.before.transform; })) {
                 reject();
-            } else if (commands_.applyBatch(edits_, error)) {
+            } else if (recheck(error) && commands_.applyBatch(edits_, error)) {
                 accept();
             } else {
                 showError(error);
@@ -72,9 +98,9 @@ public:
         }
         commands_.cancel();
         std::string error;
-        if (prepare_(error)) {
-            commands_.previewBatch(edits_, error);
-        }
+        dependents_.clear();
+        if (prepare_(error)) commands_.previewWithDependents(edits_, dependents_, error);
+        affected_->display(dependents_);
         showError(error);
     }
 
@@ -87,6 +113,16 @@ public:
     QFormLayout form;
 
 private:
+    bool recheck(std::string& error) {
+        if (!commands_.supportsBatchPreview()) return true;
+        std::vector<SceneTransformEdit> current;
+        if (!commands_.previewWithDependents(edits_, current, error)) return false;
+        commands_.cancel();
+        if (dependents_ == current) return true;
+        error = "The other affected objects changed. Reopen the selection to review them.";
+        return false;
+    }
+
     void showError(const std::string& error) {
         error_->setText(QString::fromStdString(error));
         error_->setVisible(!error.empty());
@@ -95,6 +131,8 @@ private:
     std::span<SceneTransformEdit> edits_;
     EditorSceneTransforms& commands_;
     std::function<bool(std::string&)> prepare_;
+    std::vector<SceneTransformEdit> dependents_;
+    AffectedObjects* affected_ = nullptr;
     QLabel* error_ = nullptr;
 };
 
@@ -166,6 +204,9 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
     QCheckBox preview(QStringLiteral("Preview Snap to Surface (%1 moving)").arg(moved), &dialog);
     preview.setEnabled(moved && commands.supportsBatchPreview());
     layout.addWidget(&preview);
+    AffectedObjects affected(&dialog);
+    layout.addWidget(&affected);
+    std::vector<SceneTransformEdit> dependents;
     QLabel message(&dialog);
     message.setWordWrap(true);
     message.setTextFormat(Qt::PlainText);
@@ -189,6 +230,7 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
         preview.setChecked(false);
         preview.setEnabled(false);
         table.clear();
+        affected.hide();
         heading.setText(QStringLiteral("Review unavailable"));
         message.setText(reason.empty() ? QStringLiteral("Unable to inspect this selection.") : QString::fromStdString(reason));
         message.show();
@@ -196,10 +238,12 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
     const auto refresh = [&] {
         commands.cancel();
         const bool staged = preview.isChecked();
-        if ((staged && !commands.previewBatch(*proposal, reason)) || !query(checks)) {
+        dependents.clear();
+        if ((staged && !commands.previewWithDependents(*proposal, dependents, reason)) || !query(checks)) {
             fail();
             return;
         }
+        affected.display(dependents);
         flagged.clear();
         table.clear();
         for (std::size_t i = 0; i < checks.size(); ++i) {
@@ -246,8 +290,10 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
         commands.cancel();
         // Recheck both the drop and the surrounding objects before the single save.
         std::vector<ScenePlacementCheck> current;
+        std::vector<SceneTransformEdit> related;
         if (!proposal || commands.proposeSurfaceSnap(selection, resolve, reason) != proposal ||
-            !commands.previewBatch(*proposal, reason) || !query(current) || current != checks) {
+            !commands.previewWithDependents(*proposal, related, reason) || related != dependents ||
+            !query(current) || current != checks) {
             if (reason.empty()) reason = "Placement changed. Close and check it again.";
             fail();
             return;

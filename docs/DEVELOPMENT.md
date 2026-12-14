@@ -472,6 +472,13 @@ midpoint, or maximum along a shared editable axis. With at least three
 objects, it can space their origins evenly while keeping both endpoints.
 The arrangement uses the same preview, save, and undo workflow as translation.
 
+With batch preview, **Translate**, **Arrange** and **Check Placement**
+list other objects that move with the selection under **Also affected**.
+For example, moving a shelf can move all the stock attached to it.
+The editor repeats the preview before saving. If an attachment moves an
+object that the arrangement needs to keep fixed, the operation stops.
+Change the selection or detach that object before arranging it.
+
 For measured meshes you can also align their low edges, centers or high
 edges. **Equal gaps within span** uses three or more objects, preserves
 the outside span and rejects a row with too little room. **Fixed gap from
@@ -517,8 +524,9 @@ and reports how many it found. Removing a set leaves the scene objects in place.
 
 Use **Edit > Review Transform Plan…** to open a JSON plan from the scene MCP
 bridge. Qt checks the project, active scene, and every expected transform. The
-review shows saved and proposed values. Projects with the matching preview
-capability also show the draft in the Scene viewport. **Cancel** discards the
+review shows saved and proposed values. Projects with batch preview
+also show the draft in the Scene viewport and list indirect changes
+under **Also affected**. **Cancel** discards the
 draft. **Save Changes** writes the whole plan as one undoable scene edit.
 To align or distribute origins from a plan, add `arrangement` with the objects'
 `coordinate_system`, an `axis` of `x`, `y` or `z`, and a `mode` of `minimum`,

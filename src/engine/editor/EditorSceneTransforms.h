@@ -147,6 +147,10 @@ public:
     bool validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const;
     SceneTransformPreview preview(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool previewBatch(std::span<const SceneTransformEdit> edits, std::string& error);
+    // Stage a reviewable batch and report other objects moved by the project.
+    // Reject a draft that would move a stationary anchor or change a requested result.
+    bool previewWithDependents(std::span<const SceneTransformEdit> edits, std::vector<SceneTransformEdit>& dependents,
+                               std::string& error);
     bool supportsBatchPreview() const { return previewBatch_ != nullptr; }
     bool hasPreview() const { return pending_.has_value() || batchPreviewActive_; }
     bool commit(std::string& error);

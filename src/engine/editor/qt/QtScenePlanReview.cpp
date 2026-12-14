@@ -19,7 +19,7 @@ QString coordinates(const std::array<float, 3>& values) {
         QString::number(values[1], 'g', 9), QString::number(values[2], 'g', 9));
 }
 
-void appendChange(QTreeWidget& tree, const SceneTransformEdit& edit) {
+void appendChange(QTreeWidgetItem& tree, const SceneTransformEdit& edit) {
     auto* object = new QTreeWidgetItem(&tree, {QString::fromStdString(edit.before.stableId)});
     const auto& before = edit.before.transform;
     const auto& after = edit.after;
@@ -68,7 +68,8 @@ bool reviewSceneTransformPlan(QWidget& owner, const GuardedSceneTransformPlan& p
     const auto revert = qScopeGuard([&] { commands.cancel(); });
     const bool batch = commands.supportsBatchPreview();
     const bool canPreview = batch || changed == 1;
-    if ((batch && !commands.previewBatch(edits, reason)) ||
+    std::vector<SceneTransformEdit> dependents;
+    if ((batch && !plan.preview(edits, commands, dependents, reason)) ||
         (!batch && changed == 1 && commands.preview(single->before, single->after, reason) == SceneTransformPreview::Rejected)) {
         error = QString::fromStdString(reason);
         return false;
@@ -88,8 +89,13 @@ bool reviewSceneTransformPlan(QWidget& owner, const GuardedSceneTransformPlan& p
     table.header()->setSectionResizeMode(QHeaderView::Stretch);
     for (const auto& edit : edits) {
         if (edit.before.transform != edit.after) {
-            appendChange(table, edit);
+            appendChange(*table.invisibleRootItem(), edit);
         }
+    }
+    if (!dependents.empty()) {
+        auto* related = new QTreeWidgetItem(&table, {QStringLiteral("Also affected (%1)").arg(dependents.size())});
+        for (const auto& edit : dependents) appendChange(*related, edit);
+        related->setExpanded(true);
     }
     layout.addWidget(&table, 1);
     QLabel failure(&dialog);
@@ -114,6 +120,17 @@ bool reviewSceneTransformPlan(QWidget& owner, const GuardedSceneTransformPlan& p
             failure.setText(QString::fromUtf8(e.what()));
             failure.show();
             return;
+        }
+        if (batch) {
+            std::vector<SceneTransformEdit> current;
+            const bool checked = plan.preview(edits, commands, current, reason);
+            commands.cancel();
+            if (!checked || current != dependents) {
+                failure.setText(checked ? QStringLiteral("The affected objects changed. Review the plan again.")
+                                        : QString::fromStdString(reason));
+                failure.show();
+                return;
+            }
         }
         if (!commands.applyBatch(edits, reason)) {
             failure.setText(QString::fromStdString(reason));

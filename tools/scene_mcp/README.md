@@ -100,6 +100,15 @@ expected transforms before calling the project's batch save. A stale plan
 returns the relevant rejection and leaves the file as it was. Use Qt's
 **File > Reload Scene** to see edits saved from another process.
 
+On projects with batch preview, both preparation tools stage the edit in
+memory and cancel it before returning. `expected_dependents` maps each other
+object moved by the edit to its saved transform. An empty map means nothing
+else should move. A changed set or saved transform invalidates the plan.
+Qt also lists the additional objects and their proposed values. The
+terminal's `--plan` report includes the same pairs in
+`scene_transform_dependents`. A project without batch preview cannot supply
+this check. Plans prepared without the map still work.
+
 A successful save returns the actual transforms and a `reverse` plan. Apply
 that plan through the same tool to restore the previous transforms if they are
 still current. Keep the reverse plan if you want a record after the server

@@ -38,6 +38,7 @@
 #include <QProcess>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <nlohmann/json.hpp>
 #include <QLabel>
 #include <QListView>
 #include <QListWidget>
@@ -154,6 +155,8 @@ public:
             }
             pending[std::string_view(edit.stableId) == "first" ? 0 : 1] = edit.translation;
         }
+        if (group.linked && count == 1 && std::string_view(edits[0].stableId) == "first")
+            pending[1][0] += pending[0][0] - group.saved[0][0];
         group.draft = pending;
         return true;
     }
@@ -172,6 +175,7 @@ public:
 
     Positions saved = original;
     std::optional<Positions> draft;
+    bool linked = false;
     bool geometryChanged = false;
     std::optional<EditorSceneRepeat> repeat;
     unsigned saves = 0;
@@ -352,14 +356,16 @@ bool checkPlacementDialog(PlacementResult result) {
             selected == std::vector<std::string>{"second"} : selected.empty());
 }
 
-bool groupTranslation(bool save, bool previewSupport, bool single = false) {
+bool groupTranslation(bool save, bool previewSupport, bool single = false, bool linked = false) {
     GroupRuntime runtime;
+    runtime.linked = linked;
     EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
     const auto first = commands.inspect("first").value();
     const auto second = commands.inspect("second").value();
     std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
     GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
     if (single) moved[1] = GroupRuntime::original[1];
+    if (linked) moved[1][0] += .5f;
     QMainWindow window;
     bool inspected = false;
     QTimer::singleShot(0, &window, [&] {
@@ -385,6 +391,9 @@ bool groupTranslation(bool save, bool previewSupport, bool single = false) {
         fields[2]->setValue(-1);
         inspected = runtime.saved == GroupRuntime::original && runtime.saves == 0 &&
             (previewSupport ? runtime.draft == moved : !runtime.draft);
+        const auto* related = dialog->findChild<QTreeWidget*>();
+        inspected = inspected && related && related->isVisible() == linked &&
+            (!linked || (related->topLevelItemCount() == 1 && related->topLevelItem(0)->text(0) == QStringLiteral("second")));
         buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
     });
     QTimer::singleShot(2000, &window, [&] {
@@ -562,6 +571,48 @@ bool reviewMeasuredArrangement(bool stale) {
     const bool saved = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
     return reviewed && saved == !stale && error.isEmpty() && !commands.hasPreview() && !runtime.draft &&
         runtime.saved == (stale ? GroupRuntime::original : proposed) && runtime.saves == static_cast<unsigned>(!stale);
+}
+
+bool reviewLinkedTransform(bool detach) {
+    const auto plan = GuardedSceneTransformPlan::parse(nlohmann::json::parse(R"({
+        "project_id":"fixture-project", "scene_id":"fixture/scene",
+        "expected_dependents":{"second":{"translation":[1,2,3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}},
+        "edits":[{"object_id":"first", "update":{"translation":[0.5,2,-3]},
+            "expected":{"translation":[0,2,-3],"rotation_degrees":[0,0,0],"scale":[1,1,1],"suppressed":false}}]
+    })"));
+    GroupRuntime runtime;
+    runtime.linked = true;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage);
+    constexpr GroupRuntime::Positions proposed{{{.5f, 2.f, -3.f}, {1.5f, 2.f, 3.f}}};
+    QMainWindow window;
+    bool reviewed = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* table = dialog->findChild<QTreeWidget*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!buttons || !table || table->topLevelItemCount() != 2 ||
+            runtime.draft != proposed || runtime.saved != GroupRuntime::original) return dialog->reject();
+        const auto* related = table->topLevelItem(1);
+        reviewed = related->childCount() == 1 && related->child(0)->text(0) == QStringLiteral("second") &&
+            related->child(0)->childCount() == 1 && related->child(0)->child(0)->text(2) == QStringLiteral("1.5, 2, 3");
+        runtime.linked = !detach;
+        buttons->button(QDialogButtonBox::Save)->click();
+        if (detach) {
+            reviewed = reviewed && !runtime.draft && dialog->isVisible() &&
+                std::ranges::any_of(dialog->findChildren<QLabel*>(), [](const QLabel* label) {
+                    return label->isVisible() && label->text().contains(QStringLiteral("dependent objects"));
+                });
+            dialog->reject();
+        }
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    QString error;
+    const bool saved = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
+    return reviewed && saved == !detach && error.isEmpty() && !commands.hasPreview() && !runtime.draft &&
+        runtime.saved == (detach ? GroupRuntime::original : proposed) && runtime.saves == static_cast<unsigned>(!detach);
 }
 
 bool viewportImageComparison(const QString& editor) {
@@ -2397,7 +2448,8 @@ int main(int argc, char** argv) {
         }
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false) ||
-        !groupTranslation(true, true, true) || !groupTranslation(false, true, true)) {
+        !groupTranslation(true, true, true) || !groupTranslation(false, true, true) ||
+        !groupTranslation(true, true, true, true) || !groupTranslation(false, true, true, true)) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
         return 1;
     }
@@ -2408,7 +2460,8 @@ int main(int argc, char** argv) {
     }
     if (!reviewTransformPlan(false) || !reviewTransformPlan(true) ||
         !reviewTransformPlan(false, true) || !reviewTransformPlan(true, true) ||
-        !reviewMeasuredArrangement(false) || !reviewMeasuredArrangement(true)) {
+        !reviewMeasuredArrangement(false) || !reviewMeasuredArrangement(true) ||
+        !reviewLinkedTransform(false) || !reviewLinkedTransform(true)) {
         std::cerr << "Qt failed to review, cancel, or save a guarded scene transform plan.\n";
         return 1;
     }

@@ -93,11 +93,22 @@ class GuardedEdit(Edit):
 Edits = Annotated[list[Edit], Field(min_length=1, max_length=128)]
 
 
-class EditPlan(BaseModel):
+class ReviewedTransformPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: str
     scene_id: str
+    expected_dependents: dict[ObjectId, Transform] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def preview_script(self) -> dict[str, Any]:
+        return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
+                "scene_id": self.scene_id, "steps": [
+                    {"frame": 0, "op": "preview_plan", "plan": self.model_dump(mode="json")},
+                    {"frame": 10, "op": "cancel"},
+                ]}
+
+
+class EditPlan(ReviewedTransformPlan):
     edits: Annotated[list[GuardedEdit], Field(min_length=1, max_length=128)]
 
     @model_validator(mode="after")
@@ -107,6 +118,8 @@ class EditPlan(BaseModel):
         return self
 
     def preview_script(self) -> dict[str, Any]:
+        if self.expected_dependents is not None:
+            return super().preview_script()
         if len(self.edits) == 1:
             edit = self.edits[0]
             # The single-object operation also works with older editor plugins.
@@ -184,20 +197,9 @@ class Arrangement(BaseModel):
     gap: Gap | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-class ArrangementPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    project_id: str
-    scene_id: str
+class ArrangementPlan(ReviewedTransformPlan):
     arrangement: Arrangement
     edits: Annotated[list[ArrangementEdit], Field(min_length=2, max_length=128)]
-
-    def preview_script(self) -> dict[str, Any]:
-        return {"schema": "phlosion-scene-transform-script-v1", "project_id": self.project_id,
-                "scene_id": self.scene_id, "steps": [
-                    {"frame": 0, "op": "preview_plan", "plan": self.model_dump(mode="json")},
-                    {"frame": 10, "op": "cancel"},
-                ]}
 
 
 TransformPlan = EditPlan | ArrangementPlan
@@ -329,6 +331,14 @@ class SceneCommand:
                 raise ToolError("The Inspector edit returned a different object, field, or save status.")
             return report
 
+    def guard_dependents(self, plan: TransformPlan) -> None:
+        report = self.plan_report(plan)
+        if "scene_transform_dependents" in report:
+            plan.expected_dependents = {
+                change["before"]["id"]: Transform.from_report(change["before"])
+                for change in report["scene_transform_dependents"]
+            }
+
     def apply(self, plan: TransformPlan) -> AppliedTransforms:
         report = self.plan_report(plan, write=True)
         items = {item["id"]: item for item in report["layout_objects"]}
@@ -338,6 +348,12 @@ class SceneCommand:
                        update=TransformUpdate.model_validate(edit.expected.model_dump()))
             for edit in plan.edits
         ])
+        if "scene_transform_dependents" in report:
+            reverse.expected_dependents = {
+                change["after"]["id"]: Transform.from_report(items[change["after"]["id"]])
+                for change in report["scene_transform_dependents"]
+            }
+            updated.update(reverse.expected_dependents)
         return AppliedTransforms(objects=updated, reverse=reverse)
 
     def qt_command(self, editor: Path, renderer: Renderer, temp: Path,
@@ -661,7 +677,9 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                 raise ToolError(f"Unknown scene object {edit.object_id!r}.")
             guarded.append(GuardedEdit(object_id=edit.object_id, update=edit.update,
                                        expected=Transform.from_report(objects[edit.object_id])))
-        return EditPlan(project_id=scene.project_id, scene_id=scene.scene_id, edits=guarded)
+        plan = EditPlan(project_id=scene.project_id, scene_id=scene.scene_id, edits=guarded)
+        scene.guard_dependents(plan)
+        return plan
 
     @server.tool(annotations=read_only)
     def prepare_arrangement(object_ids: ArrangementObjectIds, axis: PositionAxis,
@@ -678,7 +696,7 @@ def create_server(scene: SceneCommand, allow_write: bool, qt_editor: Path | None
                                arrangement=Arrangement(coordinate_system=coordinate_system, axis=axis, mode=mode, gap=gap),
                                edits=[ArrangementEdit(object_id=item["id"], expected=Transform.from_report(item),
                                                       expected_bounds=item.get("mesh_bounds")) for item in objects])
-        scene.plan_report(plan)
+        scene.guard_dependents(plan)
         return plan
 
     if qt_editor is not None:

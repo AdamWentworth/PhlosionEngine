@@ -270,6 +270,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
         assert [edit["object_id"] for edit in arrangement["edits"]] == ids
         await rejects(client, "prepare_arrangement", arrange | {"object_ids": [ids[0], ids[0]]}, "distinct object IDs")
         await rejects(client, "prepare_arrangement", arrange | {"mode": "distribute"}, "enough objects")
+        assert arrangement["expected_dependents"] == {}
         assert all("expected_bounds" not in edit for edit in arrangement["edits"])
         measurements = {"object_ids": ids, "measure_meshes": True}
         await rejects(client, "inspect_scene", {"measure_meshes": True}, "Supply object IDs")
@@ -282,6 +283,7 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
             assert [item["expected_bounds"] for item in edges["edits"]] == boxes
         assert authored.read_bytes() == original
         plan = await call(client, "prepare_transforms", {"edits": requested})
+        assert plan["expected_dependents"] == {}
         plan_path = root / "prepared plan.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         review_command = [tool, f"--project={descriptor}", "--scene=fixture/scene", f"--plan={plan_path}"]
@@ -436,7 +438,11 @@ async def verify(binary: Path, root: Path, qt_editor: Path | None, forge: Path |
         await rejects(client, "prepare_transforms", {"edits": repeated}, "distinct object IDs")
         assert authored.read_bytes() == original
 
+        wrong_group = plan | {"expected_dependents": {"missing-child": plan["edits"][0]["expected"]}}
+        await rejects(client, "apply_transforms", {"plan": wrong_group}, "dependent objects")
+        assert authored.read_bytes() == original
         applied = await call(client, "apply_transforms", {"plan": plan})
+        assert applied["reverse"]["expected_dependents"] == {}
         for edit in requested:
             state = applied["objects"][edit["object_id"]]
             assert state["translation"] == edit["update"]["translation"] and not state["suppressed"]

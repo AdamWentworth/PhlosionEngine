@@ -5,6 +5,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
+#include <map>
 #include <vector>
 
 namespace engine::editor {
@@ -31,6 +32,9 @@ public:
     std::vector<SceneTransformEdit> resolve(std::string_view projectId, std::string_view sceneId,
                                            const EditorSceneTransforms& commands) const;
 
+    bool preview(std::span<const SceneTransformEdit> edits, EditorSceneTransforms& commands,
+                 std::vector<SceneTransformEdit>& dependents, std::string& error) const;
+
 private:
     struct Arrangement {
         std::string coordinateSystem;
@@ -43,6 +47,7 @@ private:
     std::string projectId_;
     std::string sceneId_;
     std::vector<SceneTransformBatchEdit> edits_;
+    std::optional<std::map<std::string, SceneTransform>> expectedDependents_;
     std::optional<Arrangement> arrangement_;
 };
 

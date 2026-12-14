@@ -101,7 +101,7 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
     }
     for (const auto& field : document.items()) {
         if (field.key() != "schema" && field.key() != "project_id" && field.key() != "scene_id" &&
-            field.key() != "edits" && field.key() != "arrangement") {
+            field.key() != "edits" && field.key() != "arrangement" && field.key() != "expected_dependents") {
             throw std::runtime_error("Unexpected scene transform plan field " + field.key() + '.');
         }
     }
@@ -172,7 +172,23 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
         }
         return readChange(value, optional ? "plan update" : "plan expectation", true);
     };
+    const auto expectation = [&](const json& object) {
+        auto expected = fields(object, false);
+        if (!expected.translation || !expected.rotationDegrees || !expected.scale || !expected.suppressed) {
+            throw std::runtime_error("Every scene transform plan edit requires the full expected transform.");
+        }
+        return expected;
+    };
     std::unordered_set<std::string> objects;
+    if (const auto targets = document.find("expected_dependents"); targets != document.end()) {
+        if (!targets->is_object()) throw std::runtime_error("expected_dependents must map object IDs to transforms.");
+        auto& expected = plan.expectedDependents_.emplace();
+        for (const auto& [id, state] : targets->items()) {
+            if (id.empty()) throw std::runtime_error("Expected dependent IDs cannot be empty.");
+            expected.emplace(id, expectation(state).applyTo({}));
+            objects.insert(id);
+        }
+    }
     for (const auto& item : edits) {
         if (!item.is_object() || item.size() != (plan.arrangement_ && !measured ? 2u : 3u) ||
             !item.contains("object_id") || !item.contains("expected") || (!plan.arrangement_ && !item.contains("update")) ||
@@ -192,10 +208,7 @@ GuardedSceneTransformPlan GuardedSceneTransformPlan::parse(const json& document)
         if (object.empty() || !objects.insert(object).second) {
             throw std::runtime_error("Scene transform plans require nonempty, distinct object IDs.");
         }
-        auto expected = fields(item.at("expected"), false);
-        if (!expected.translation || !expected.rotationDegrees || !expected.scale || !expected.suppressed) {
-            throw std::runtime_error("Every scene transform plan edit requires the full expected transform.");
-        }
+        auto expected = expectation(item.at("expected"));
         auto change = plan.arrangement_ ? SceneTransformChange{} : fields(item.at("update"), true);
         change.object = std::move(object);
         plan.edits_.push_back({std::move(change), std::move(expected)});
@@ -207,6 +220,9 @@ std::vector<SceneTransformEdit> GuardedSceneTransformPlan::resolve(std::string_v
     const EditorSceneTransforms& commands) const {
     if (projectId_ != projectId || sceneId_ != sceneId) {
         throw std::runtime_error("The plan belongs to a different project or scene.");
+    }
+    if (expectedDependents_ && !commands.supportsBatchPreview()) {
+        throw std::runtime_error("This project cannot preview the plan's dependent objects.");
     }
     auto edits = resolveBatch(edits_, commands);
     if (arrangement_) {
@@ -233,6 +249,20 @@ std::vector<SceneTransformEdit> GuardedSceneTransformPlan::resolve(std::string_v
         }
     }
     return edits;
+}
+
+bool GuardedSceneTransformPlan::preview(std::span<const SceneTransformEdit> edits, EditorSceneTransforms& commands,
+    std::vector<SceneTransformEdit>& dependents, std::string& error) const {
+    if (!commands.previewWithDependents(edits, dependents, error)) return false;
+    if (!expectedDependents_) return true;
+    const auto& expected = *expectedDependents_;
+    if (dependents.size() == expected.size() && std::ranges::all_of(dependents, [&](const auto& edit) {
+            const auto match = expected.find(edit.before.stableId);
+            return match != expected.end() && match->second == edit.before.transform;
+        })) return true;
+    commands.cancel();
+    error = "The dependent objects or their transforms changed. Prepare the plan again.";
+    return false;
 }
 
 EditorSceneTransformScript EditorSceneTransformScript::read(const std::filesystem::path& path, int frameLimit) {
@@ -414,7 +444,10 @@ void EditorSceneTransformScript::runFrame(int frame, EditorSceneTransforms& comm
         const auto edits = step.plan ? step.plan->resolve(projectId_, sceneId_, commands)
             : resolveBatch(step.batch, commands, "Scene transform script frame " + std::to_string(frame) + " failed. ");
         if (step.operation != Operation::ApplyBatch) {
-            if (!commands.previewBatch(edits, error)) fail(error);
+            std::vector<SceneTransformEdit> dependents;
+            const bool staged = step.plan ? step.plan->preview(edits, commands, dependents, error)
+                                         : commands.previewBatch(edits, error);
+            if (!staged) fail(error);
             std::vector<std::string_view> ids;
             ids.reserve(edits.size());
             for (const auto& edit : edits) {

@@ -400,6 +400,49 @@ bool EditorSceneTransforms::previewBatch(std::span<const SceneTransformEdit> edi
     return batchPreviewActive_;
 }
 
+bool EditorSceneTransforms::previewWithDependents(std::span<const SceneTransformEdit> edits,
+    std::vector<SceneTransformEdit>& dependents, std::string& error) {
+    dependents.clear();
+    std::vector<SceneTransformTarget> saved;
+    std::vector<std::string_view> ids;
+    const auto count = runtime_.layoutObjectCount();
+    saved.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto object = runtime_.layoutObject(i);
+        if (object.stableId && *object.stableId) saved.push_back(transformTarget(object, sceneGeneration_));
+    }
+    ids.reserve(saved.size());
+    for (const auto& before : saved) ids.push_back(before.stableId);
+    if (!previewBatch(edits, error)) return false;
+    if (!hasPreview()) return true;
+
+    std::unordered_map<std::string_view, const SceneTransform*> requested;
+    for (const auto& edit : edits) requested.emplace(edit.before.stableId, &edit.after);
+    const auto observed = inspectBatch(ids);
+    std::vector<SceneTransformEdit> indirect;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (!observed[i]) {
+            cancel();
+            error = "The preview lost or duplicated " + saved[i].stableId + ".";
+            return false;
+        }
+        const auto& after = observed[i]->transform;
+        if (const auto direct = requested.find(ids[i]); direct != requested.end()) {
+            if (after != *direct->second) {
+                cancel();
+                error = "The preview would place " + saved[i].stableId +
+                        " differently than requested. Check its attachments and transform limits.";
+                return false;
+            }
+        } else if (saved[i].transform != after) {
+            indirect.push_back({saved[i], after});
+        }
+    }
+    std::ranges::sort(indirect, {}, [](const auto& edit) -> std::string_view { return edit.before.stableId; });
+    dependents = std::move(indirect);
+    return true;
+}
+
 std::optional<std::vector<SceneTransformEdit>> EditorSceneTransforms::proposeSurfaceSnap(
     std::span<const SceneTransformEdit> selection, ResolveEditorSurfaceSnapFn resolve, std::string& error) const {
     if (!resolve || selection.empty()) {

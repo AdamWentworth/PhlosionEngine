@@ -673,19 +673,31 @@ int editScene(const Options& options) {
         script->run(commands);
         commands.cancel();
     }
-    json proposal;
+    json proposal, affected;
     if (plan) {
         const auto edits = plan->resolve(descriptor.projectId, descriptor.startupSceneId, commands);
-        const bool valid = options.write ? commands.applyBatch(edits, error) : commands.validateBatch(edits, error);
-        if (!valid) {
+        const auto describe = [](const std::vector<SceneTransformEdit>& changes) {
+            auto result = json::array();
+            for (const auto& edit : changes) {
+                auto after = edit.before;
+                after.transform = edit.after;
+                result.push_back({{"before", describeSceneTransform(edit.before)}, {"after", describeSceneTransform(after)}});
+            }
+            return result;
+        };
+        bool valid;
+        if (commands.supportsBatchPreview()) {
+            std::vector<SceneTransformEdit> dependents;
+            valid = plan->preview(edits, commands, dependents, error);
+            commands.cancel();
+            affected = describe(dependents);
+        } else {
+            valid = commands.validateBatch(edits, error);
+        }
+        if (!valid || (options.write && !commands.applyBatch(edits, error))) {
             throw std::runtime_error(error.empty() ? "The project rejected the scene transform plan." : error);
         }
-        proposal = json::array();
-        for (const auto& edit : edits) {
-            auto after = edit.before;
-            after.transform = edit.after;
-            proposal.push_back({{"before", describeSceneTransform(edit.before)}, {"after", describeSceneTransform(after)}});
-        }
+        proposal = describe(edits);
     }
     json report{{"schema", "phlosion-scene-edit-report-v1"}, {"project_id", descriptor.projectId},
         {"scene_id", descriptor.startupSceneId}, {"layout_objects", layoutObjects(*runtime)},
@@ -723,6 +735,7 @@ int editScene(const Options& options) {
         report["asset"] = std::move(assetReport);
     }
     if (plan) {
+        if (!affected.is_null()) report["scene_transform_dependents"] = std::move(affected);
         report["scene_transform_plan"] = std::move(proposal);
     }
     if (options.gamePreviews) {
