@@ -229,7 +229,8 @@ D3D12RenderBackend::CachedWorldMesh* D3D12RenderBackend::ensureCachedWorldMesh(
     upload->Unmap(0, &written);
 
     if (canUseDefaultHeapCache) {
-        if (!createBuffer(D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COPY_DEST, mesh.geometry)) return nullptr;
+        // Buffers start in COMMON. The first copy promotes this one to COPY_DEST.
+        if (!createBuffer(D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COMMON, mesh.geometry)) return nullptr;
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> copyAllocator;
         if (FAILED(device_->CreateCommandAllocator(
                 D3D12_COMMAND_LIST_TYPE_DIRECT,
