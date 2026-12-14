@@ -64,6 +64,7 @@ public:
     EditorSdlGameInputContext current;
     std::vector<SDL_Event> events;
     bool dispatching = false;
+    int walkthroughs = 0;
     bool previewReady = true;
     bool rejectInitialization = false;
     int initializations = 0;
@@ -330,6 +331,44 @@ void reviewReplay() {
         "Review left scripted input active in the next Game preview");
 }
 
+void prepareChosenScenario() {
+    Runtime runtime;
+    ReplayBackend renderer;
+    const auto initialize = [](IEditorProjectRuntime* project, const char* id,
+                               const EditorProjectGamePreviewContext& context, std::string* error) {
+        auto& fixture = *static_cast<Runtime*>(project);
+        if (std::string_view(id) == "walk") {
+            fixture.previewReady = true;
+            ++fixture.walkthroughs;
+            error->clear();
+            return true;
+        }
+        return fixture.initializeGamePreview(context, error);
+    };
+    qt::GamePreview game(runtime, &extension, std::nullopt, {}, initialize);
+    std::string error;
+    const auto launch = [&](const char* id) { return game.start(id, renderer, 960, 540, error); };
+    require(game.needsPreparation("walk") && launch("walk") && runtime.walkthroughs == 1 &&
+            runtime.initializations == 0, "The light scenario prepared the full game");
+    game.stop();
+    require(!game.needsPreparation("walk") && launch("walk") && runtime.walkthroughs == 1,
+            "Restarting a ready scenario repeated its preparation");
+    game.stop();
+    runtime.rejectInitialization = true;
+    require(game.needsPreparation("full") && !launch("full") && !error.empty() && !game.active(),
+            "Changing scenario bypassed a preparation failure");
+    runtime.rejectInitialization = false;
+    require(launch("full") && runtime.initializations == 2 && error.empty(), "Retry did not prepare the full game");
+    game.stop();
+    require(launch("walk") && runtime.walkthroughs == 2, "Could not return to the light scenario");
+    game.stop();
+    game.sceneChanged();
+    require(launch("walk") && runtime.walkthroughs == 3, "A scene switch retained the old scenario");
+    game.rendererReleased();
+    require(launch("walk") && runtime.walkthroughs == 4, "Replacing the renderer retained the old scenario");
+    game.stop();
+}
+
 void prepareStoppedGameAgain() {
     Runtime runtime;
     ReplayBackend renderer;
@@ -366,6 +405,7 @@ int main(int argc, char** argv) {
         }
         scriptedInput();
         reviewReplay();
+        prepareChosenScenario();
         prepareStoppedGameAgain();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

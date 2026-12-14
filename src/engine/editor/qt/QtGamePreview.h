@@ -2,6 +2,7 @@
 
 #include "engine/render/ShaderPreparationCounts.h"
 
+#include "engine/editor/EditorGameScenario.h"
 #include "engine/editor/EditorGamePreviewClock.h"
 #include "QtSdlGameInput.h"
 #include "engine/input/InputEvent.h"
@@ -10,6 +11,7 @@
 #include <optional>
 #include <cstdint>
 #include <set>
+#include <string_view>
 #include <string>
 
 class IRenderBackend;
@@ -39,7 +41,8 @@ struct GamePreparationTimings {
 class GamePreview {
 public:
     GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
-                std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript);
+                std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript,
+                InitializeGameScenarioFn prepare = nullptr);
 
     bool start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error,
                std::optional<GameReplayReview> review = std::nullopt);
@@ -57,6 +60,7 @@ public:
     void wheel(const QWheelEvent& event, double scale);
     void releaseInput();
 
+    bool needsPreparation(std::string_view id) const;
     bool active() const { return state_ != State::Stopped; }
     bool playing() const { return state_ == State::Playing; }
     bool usesSdlInput() const { return sdlInput_.has_value(); }
@@ -77,6 +81,8 @@ private:
     void clearReplayReview();
 
     IEditorProjectRuntime& runtime_;
+    InitializeGameScenarioFn prepare_;
+    std::string preparedScenario_;
     const std::optional<float> fixedFrameSeconds_;
     std::optional<SdlGamePreviewInput> sdlInput_;
     EditorGamePreviewClock clock_;

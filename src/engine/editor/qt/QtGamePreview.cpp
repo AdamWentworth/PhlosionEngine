@@ -59,8 +59,9 @@ InputEvent::MouseButton gameButton(Qt::MouseButton button) {
 } // namespace
 
 GamePreview::GamePreview(IEditorProjectRuntime& runtime, const EditorSdlGameInputExtension* inputExtension,
-                         std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript)
-    : runtime_(runtime), fixedFrameSeconds_(fixedFrameSeconds) {
+                         std::optional<float> fixedFrameSeconds, const std::filesystem::path& replayScript,
+                         InitializeGameScenarioFn prepare)
+    : runtime_(runtime), prepare_(prepare), fixedFrameSeconds_(fixedFrameSeconds) {
     if (inputExtension) {
         sdlInput_.emplace(runtime, *inputExtension, replayScript);
     }
@@ -72,6 +73,10 @@ GameReplayReview GameReplayReview::load(const std::filesystem::path& script, int
     }
     SDL_SetMainReady();
     return {std::make_unique<input::SdlInputReplay>(script), frames};
+}
+
+bool GamePreview::needsPreparation(std::string_view id) const {
+    return !initialized_ || !runtime_.gamePreviewReady() || (prepare_ && preparedScenario_ != id);
 }
 
 bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int height, std::string& error,
@@ -92,16 +97,16 @@ bool GamePreview::start(const char* id, IRenderBackend& renderer, int width, int
 #ifdef _WIN32
     const auto shaderBaseline = render::d3d12ShaderPreparationCounts();
 #endif
-    if (!initialized_ || !runtime_.gamePreviewReady()) {
+    if (needsPreparation(id ? id : "")) {
         const auto started = Clock::now();
         camera_.setPosition({0.0f, 2.0f, 6.0f});
         camera_.lookAt({0.0f, 0.0f, 0.0f});
         camera_.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
         const EditorProjectGamePreviewContext context{&renderer, &camera_, width, height};
-        initialized_ = runtime_.initializeGamePreview(context, &error);
-        if (!initialized_) {
-            return false;
-        }
+        initialized_ = prepare_ ? prepare_(&runtime_, id, context, &error)
+                                : runtime_.initializeGamePreview(context, &error);
+        if (!initialized_) return false;
+        if (prepare_) preparedScenario_ = id ? id : "";
         preparation.initializeMs = elapsedMs(started);
     }
     const auto selecting = Clock::now();
@@ -227,7 +232,7 @@ void GamePreview::sceneChanged() {
     state_ = State::Stopped;
     clearReplayReview();
     needsSceneReloadBeforeLivePlay_ = false;
-    initialized_ = runtime_.gamePreviewReady();
+    initialized_ = !prepare_ && runtime_.gamePreviewReady();
 }
 
 void GamePreview::clearReplayReview() {

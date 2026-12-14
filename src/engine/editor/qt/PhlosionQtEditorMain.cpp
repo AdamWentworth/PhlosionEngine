@@ -304,6 +304,7 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        prepareScenario = library_.function<InitializeGameScenarioFn>(kInitializeGameScenarioSymbol);
         if (const auto get = library_.function<EditorSharedPropertyToolsFn>(kEditorSharedPropertyToolsSymbol)) {
             const auto* tools = get();
             if (tools && tools->available && tools->preview && tools->save) sharedProperties = tools;
@@ -543,6 +544,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    InitializeGameScenarioFn prepareScenario = nullptr;
     const EditorSharedPropertyTools* sharedProperties = nullptr;
     const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
@@ -1211,7 +1213,7 @@ public:
         : project_(project), runtime_(project.runtime()),
           sceneTransforms_(runtime_, project.applySceneTransforms, project.previewSceneTransforms, project.measureSceneMesh),
           sceneTransformScript_(launch.sceneTransformScript),
-          game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
+          game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay, project.prepareScenario),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
           frameLimit_(launch.frameLimit), hiddenViewport_(launch.hiddenViewport),
           gameAspect_(launch.gameAspect), fixedDelta_(launch.fixedDelta),
@@ -2249,13 +2251,13 @@ private:
         cancelDrag();
         releasePointer();
         stopViewingCamera();
+        const auto id = scenario_->currentData().toString().toUtf8();
         const bool preparing = frameLimit_ == 0 && hiddenViewport_.isEmpty() &&
-            statusBar_ && statusBar_->isVisible() && !runtime_.gamePreviewReady();
+            statusBar_ && statusBar_->isVisible() && game_.needsPreparation(id.constData());
         if (preparing) {
             showMessage(QStringLiteral("Preparing Game…"));
             statusBar_->repaint();
         }
-        const auto id = scenario_->currentData().toString().toUtf8();
         if (!game_.start(id.constData(), *renderer_, size.width(), size.height(), error, std::move(review))) {
             if (preparing) statusBar_->clearMessage();
             if (error.empty()) {

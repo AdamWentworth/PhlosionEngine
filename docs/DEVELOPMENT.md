@@ -422,6 +422,13 @@ continues from that tick. F8 also pauses and resumes play. **Stop Game**,
 Shift+F8, or Escape with the viewport focused
 returns to Scene and discards preview movement.
 
+Projects with different setup costs per scenario can export
+`phlosionInitializeGameScenarioV1` (see `EditorGameScenario.h`). Qt passes
+the scenario ID before selection on first start, when it changes, on scene
+reload, or when the preview is no longer ready. A failed preparation can
+be retried. Stopping and starting the same ready scenario reuses its setup.
+Projects without this export keep the shared `initializeGamePreview` path.
+
 **File > Open Project** or **Ctrl+O** opens a project descriptor in its own
 editor window. Each new window uses the project's first supported renderer
 unless launched with an explicit `--renderer`. **File > Open Recent** lists
