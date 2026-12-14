@@ -1,3 +1,4 @@
+#include "QtLinearColor.h"
 #include "QtMeshTint.h"
 
 #include <QColorDialog>
@@ -12,32 +13,8 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
-#include <cmath>
 
 namespace engine::editor::qt {
-namespace {
-QColor displayColor(const MeshTintColor& color) {
-    const auto encode = [](float x) {
-        return x <= .0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.f / 2.4f) - .055f;
-    };
-    return QColor::fromRgbF(encode(color[0]), encode(color[1]), encode(color[2]));
-}
-
-MeshTintColor linearColor(QColor color) {
-    const auto decode = [](float x) {
-        return x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f);
-    };
-    return {decode(color.redF()), decode(color.greenF()), decode(color.blueF())};
-}
-
-QIcon swatch(QColor color) {
-    if (!color.isValid()) return {};
-    QPixmap icon(18, 18);
-    icon.fill(color);
-    return QIcon(icon);
-}
-} // namespace
-
 void showMeshTintButtons(QPushButton& edit, QPushButton& select, const MeshTintSelection* state, int count) {
     edit.setVisible(state);
     select.setVisible(state && state->sameMeshIds.size() > static_cast<std::size_t>(count));

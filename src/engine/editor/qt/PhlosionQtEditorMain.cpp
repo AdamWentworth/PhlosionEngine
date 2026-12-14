@@ -24,6 +24,7 @@
 #include "QtAutomationMetrics.h"
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
+#include "QtFixtureLights.h"
 #include "QtSceneAttachments.h"
 #include "QtGroupTransform.h"
 #include "QtPerformancePanel.h"
@@ -300,6 +301,10 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        if (const auto get = library_.function<EditorFixtureLightToolsFn>(kEditorFixtureLightToolsSymbol)) {
+            const auto* tools = get();
+            if (tools && tools->inspect && tools->preview && tools->apply) fixtureLightTools = tools;
+        }
         if (const auto get = library_.function<EditorSceneAttachmentToolsFn>(kEditorSceneAttachmentToolsSymbol)) {
             const auto* tools = get();
             if (tools && tools->inspect && tools->apply) attachmentTools = tools;
@@ -529,6 +534,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
     CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
@@ -1427,6 +1433,7 @@ public:
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             hierarchy_->addAttachmentSelectionActions(menu, *row);
+            if (fixtureLights_ && fixtureLights_->isEnabled()) menu.addAction(fixtureLights_);
             if (attachments_ && attachments_->isEnabled()) menu.addAction(attachments_);
             const auto object = selectedObject();
             if (editingScene() && singleSelectedId() && (object.capabilities & EditorProjectLayoutReparent)) {
@@ -1501,13 +1508,16 @@ public:
     }
 
     void bindObjectActions(QAction& duplicate, QAction& repeat, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
-                           QAction& snap, QAction& check, QAction& attachments, QAction& reviewPlan,
-                           QAction& reviewPlacement, QAction& browseSource) {
+                           QAction& snap, QAction& check, QAction& attachments, QAction& fixtureLights,
+                           QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
         duplicate_ = &duplicate;
         repeat_ = &repeat;
         repeat.setVisible(project_.repeatTools != nullptr);
         remove_ = &remove;
         translateSelection_ = &translateSelection;
+        fixtureLights_ = &fixtureLights;
+        fixtureLights.setVisible(project_.fixtureLightTools != nullptr);
+        connect(&fixtureLights, &QAction::triggered, this, &SceneViewport::editFixtureLights);
         attachments_ = &attachments;
         attachments.setVisible(project_.attachmentTools != nullptr);
         connect(&attachments, &QAction::triggered, this, &SceneViewport::editAttachments);
@@ -3560,6 +3570,23 @@ private:
         }
     }
 
+    void editFixtureLights() {
+        cancelDrag();
+        const auto* tools = project_.fixtureLightTools;
+        if (!editingScene() || !tools) return;
+        std::vector<std::string> reveal;
+        if (sceneSaved(qt::editFixtureLights(*workspace_, runtime_, *tools, objectIds(selectedIds_), reveal))) {
+            refreshHierarchy(selectedIds_, true);
+            showMessage(QStringLiteral("Saved the fixture lights."), 5000);
+        } else if (!reveal.empty()) {
+            QList<QByteArray> ids;
+            for (const auto& id : reveal) ids.push_back(QByteArray::fromStdString(id));
+            std::ranges::sort(ids);
+            refreshHierarchy(ids, true);
+        }
+        refreshPlacementControls();
+    }
+
     void editAttachments() {
         cancelDrag();
         const auto* tools = project_.attachmentTools;
@@ -3932,6 +3959,10 @@ private:
             const auto ids = objectIds(selectedIds_);
             snapToSurface_->setEnabled(editing && !ids.empty() &&
                 project_.resolveSurfaceSnap(&runtime_, ids.data(), ids.size(), nullptr, nullptr));
+        }
+        if (fixtureLights_) {
+            fixtureLights_->setEnabled(editing && project_.fixtureLightTools &&
+                                       project_.fixtureLightTools->inspect(&runtime_, nullptr));
         }
         if (attachments_) {
             attachments_->setEnabled(editing && project_.attachmentTools && !selectedIds_.empty() &&
@@ -4756,6 +4787,7 @@ private:
     QPointer<QAction> repeat_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
+    QPointer<QAction> fixtureLights_;
     QPointer<QAction> attachments_;
     QPointer<QAction> checkPlacement_;
     QPointer<QAction> snapToSurface_;
@@ -4970,6 +5002,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
     auto* snap = edit->addAction(QStringLiteral("Snap to Surface\tEnd"));
     snap->setStatusTip(QStringLiteral("Lower each selected object to the surface below it. Press End in the Scene viewport."));
+    auto* fixtureLights = edit->addAction(QStringLiteral("Fixture Lights…"));
     auto* attachments = edit->addAction(QStringLiteral("Edit Attachments…"));
     attachments->setStatusTip(QStringLiteral("Change which parent the selected objects follow. Keep their world transforms."));
     auto* checkPlacement = edit->addAction(QStringLiteral("Check Placement…"));
@@ -5035,7 +5068,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *checkPlacement, *attachments, *reviewPlan, *reviewPlacement, *browseSource);
+    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *checkPlacement,
+                                   *attachments, *fixtureLights, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);

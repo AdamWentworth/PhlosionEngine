@@ -14,6 +14,7 @@
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
+#include "engine/editor/qt/QtFixtureLights.h"
 #include "engine/editor/qt/QtScenePlanReview.h"
 #include "engine/editor/qt/QtSceneSourceMonitor.h"
 #include "engine/editor/qt/QtViewportImageComparison.h"
@@ -176,6 +177,8 @@ public:
     Positions saved = original;
     std::optional<Positions> draft;
     bool linked = false;
+    std::vector<SceneFixtureLight> lights;
+    std::vector<SceneFixtureLightEdit> lightDraft;
     bool geometryChanged = false;
     std::optional<EditorSceneRepeat> repeat;
     unsigned saves = 0;
@@ -613,6 +616,120 @@ bool reviewLinkedTransform(bool detach) {
     const bool saved = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
     return reviewed && saved == !detach && error.isEmpty() && !commands.hasPreview() && !runtime.draft &&
         runtime.saved == (detach ? GroupRuntime::original : proposed) && runtime.saves == static_cast<unsigned>(!detach);
+}
+
+enum class LightResult { Cancel, Save, Emitters, Stale };
+
+bool fixtureLights(LightResult result) {
+    GroupRuntime runtime;
+    const std::vector<SceneLightOwner> links{{"lens", "Lens"}, {"case", "Display case"}};
+    runtime.lights = {
+        {"left", "Left strip", "Rect", true, {10, 2, {.4f, .7f, .9f}}, links},
+        {"right", "Right strip", "Rect", true, {14, 3, {.1f, .4f, .8f}}, links},
+        {"spot", "Hall spot", "Spot", true, {22, 4, {1, .7f, .2f}}, {}}
+    };
+    const auto original = runtime.lights;
+    const EditorFixtureLightTools tools{
+        [](const IEditorProjectRuntime* r, std::vector<SceneFixtureLight>* out) {
+            if (out) *out = static_cast<const GroupRuntime*>(r)->lights;
+            return true;
+        },
+        [](IEditorProjectRuntime* r, std::span<const SceneFixtureLightEdit> changes, std::string* error) {
+            auto& state = *static_cast<GroupRuntime*>(r);
+            if (!state.lightDraft.empty() && !changes.empty()) return false;
+            if (!changes.empty() && changes.front().after.intensity > 30) {
+                *error = "Intensity too high.";
+                return false;
+            }
+            state.lightDraft.assign(changes.begin(), changes.end());
+            return true;
+        },
+        [](IEditorProjectRuntime* r, std::span<const SceneFixtureLightEdit> changes, std::string* error) {
+            auto& state = *static_cast<GroupRuntime*>(r);
+            if (!state.lightDraft.empty()) return false;
+            for (const auto& change : changes) {
+                if (std::ranges::find(state.lights, change.before) == state.lights.end()) {
+                    *error = "Stale fixture.";
+                    return false;
+                }
+            }
+            for (const auto& change : changes) std::ranges::find(state.lights, change.before)->values = change.after;
+            ++state.saves;
+            return true;
+        }};
+    QMainWindow window;
+    std::vector<std::string> select;
+    bool reviewed = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* table = dialog->findChild<QTreeWidget*>();
+        auto* mode = dialog->findChild<QComboBox*>();
+        auto* search = dialog->findChild<QLineEdit*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QDoubleSpinBox* gain = nullptr;
+        QDoubleSpinBox *range = nullptr, *red = nullptr;
+        for (auto* box : dialog->findChildren<QDoubleSpinBox*>()) {
+            if (box->accessibleName() == QStringLiteral("Intensity")) gain = box;
+            if (box->accessibleName() == QStringLiteral("Range")) range = box;
+            if (box->accessibleName() == QStringLiteral("R")) red = box;
+        }
+        QCheckBox* color = nullptr;
+        for (auto* box : dialog->findChildren<QCheckBox*>())
+            if (box->text() == QStringLiteral("Set linear RGB")) color = box;
+        if (!table || !mode || !search || !buttons || !gain || !range || !red || !color ||
+            table->topLevelItemCount() != 3 || !table->topLevelItem(2)->isHidden()) return dialog->reject();
+        auto* save = buttons->button(QDialogButtonBox::Save);
+        auto& draft = runtime.lightDraft;
+        gain->setValue(400);
+        if (save->isEnabled() || !draft.empty()) return dialog->reject();
+        gain->setValue(50);
+        if (!save->isEnabled() || draft.size() != 2 || draft[0].after.intensity != 5 ||
+            draft[1].after.intensity != 7) return dialog->reject();
+        mode->setCurrentIndex(1);
+        if (save->isEnabled() || !draft.empty()) return dialog->reject();
+        mode->setCurrentIndex(2);
+        if (save->isEnabled() || draft.size() != 2 || draft[0].after.intensity || draft[1].after.intensity)
+            return dialog->reject();
+        mode->setCurrentIndex(0);
+        if (result == LightResult::Emitters) {
+            for (auto* button : dialog->findChildren<QPushButton*>()) {
+                if (button->text() == QStringLiteral("Select Emitters")) {
+                    reviewed = true;
+                    return button->click();
+                }
+            }
+            return dialog->reject();
+        }
+        search->setText(QStringLiteral("Right"));
+        range->setValue(75);
+        auto* source = table->topLevelItem(1);
+        if (source->icon(5).isNull()) return dialog->reject();
+        table->itemDoubleClicked(source, 5);
+        if (!color->isChecked() || red->value() != .1) return dialog->reject();
+        red->setValue(.25);
+        if (draft.size() != 1 || draft[0].before != original[1] || draft[0].after !=
+            SceneLightValues{7, 2.25f, {.25f, .4f, .8f}} || runtime.lights != original) return dialog->reject();
+        reviewed = true;
+        if (result == LightResult::Cancel) return dialog->reject();
+        if (result == LightResult::Stale) runtime.lights[1].owners.clear();
+        save->click();
+        if (result == LightResult::Stale) {
+            reviewed = dialog->isVisible() && !save->isEnabled();
+            dialog->reject();
+        }
+    });
+    QTimer::singleShot(2000, &window, [&] {
+        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
+    });
+    const char* ids[]{"case", "left"};
+    const auto saved = qt::editFixtureLights(window, runtime, tools, ids, select);
+    auto expected = original;
+    if (result == LightResult::Save) expected[1].values = {7, 2.25f, {.25f, .4f, .8f}};
+    if (result == LightResult::Stale) expected[1].owners.clear();
+    return reviewed && saved == (result == LightResult::Save) && runtime.saves == unsigned(saved) &&
+        runtime.lightDraft.empty() && runtime.lights == expected &&
+        (result == LightResult::Emitters ? select == std::vector<std::string>{"lens"} : select.empty());
 }
 
 bool viewportImageComparison(const QString& editor) {
@@ -2456,6 +2573,11 @@ int main(int argc, char** argv) {
     if (!groupArrangement(false, true) || !groupArrangement(true, true) || !groupArrangement(true, false) ||
         !groupArrangement(true, true, true) || !groupArrangement(false, true, true)) {
         std::cerr << "Qt group arrangement failed to respect axes, preview, discard, or save the selection.\n";
+        return 1;
+    }
+    if (!fixtureLights(LightResult::Cancel) || !fixtureLights(LightResult::Save) ||
+        !fixtureLights(LightResult::Emitters) || !fixtureLights(LightResult::Stale)) {
+        std::cerr << "Qt fixture light preview, selection or save failed.\n";
         return 1;
     }
     if (!reviewTransformPlan(false) || !reviewTransformPlan(true) ||

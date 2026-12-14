@@ -434,6 +434,19 @@ change parents. Search for a parent by name or ID and click **Attach**,
 or use **Detach** to remove the existing links. Objects stay in world
 space. Later moves follow the new hierarchy. Undo restores all links.
 
+With [fixture lights](../src/engine/editor/EditorFixtureLights.h), select
+a fixture or one of its light actors and open **Edit > Fixture Lights**.
+Use the filter or checkboxes to narrow the edit. Only visible, checked rows
+contribute to the preview. Compare the adjusted and saved lighting or
+switch the checked lights off temporarily. Choose **Adjusted lights** to
+save the changes in one undo step. **Select Emitters** discards the preview
+and selects the immediate parents of the checked lights.
+
+The optional `phlosionEditorFixtureLightToolsV1` extension supplies each
+light's saved values and its owners in order from emitter to root. Validate
+those originals at preview and apply. An empty preview restores the saved
+lighting without touching the undo history.
+
 For projects that start with placement guides, **View > Show Scene Guides**
 or **G** in the Scene viewport hides or restores the project overlay. Selection
 and transform tools remain available. Use `--hide-scene-guides` for an
