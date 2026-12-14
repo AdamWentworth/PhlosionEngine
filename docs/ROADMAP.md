@@ -18,7 +18,7 @@ what a designer still needs to build and revise a real space in Phlosion.
 Measure how responsive the editor feels and how smoothly the game runs
 as the scene fills out.
 
-This proposal reflects the evidence available on 12 December 2026.
+This proposal reflects the evidence available on 13 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
 and [product direction](PRODUCT_DIRECTION.md) for the original proposals.
 The November scores were estimates. Use repeatable results and releases
@@ -91,8 +91,8 @@ Animated assets and arbitrary project adapters need their own evidence.
 
 ## Next task
 
-**Finish a shelf and revise its shared materials through everyday Qt
-controls.** The [prop trial](#first-task) proved static reimport. The
+**Stock a shelf in Qt and check reach, clearance and edit time.**
+The [prop trial](#first-task) proved static reimport. The
 [room trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_AUDIT.md#rebuild-doorway)
 proved movement and collision in two layouts using prepared prefabs and
 scripted placements. A designer still needs to be able to do that work
@@ -102,11 +102,11 @@ The [market island trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_
 used a script to bring in the layout and 114 items. Automated Qt checks
 exercised the [Outliner, group Move and Repeat Selection](DEVELOPMENT.md#place-a-cooked-static-mesh)
 on that fixture. Repeated static objects can share draws while retaining
-their own editable transforms and motion histories. The Inspector now offers
-[Material Tint and Select Same Mesh](DEVELOPMENT.md#place-a-cooked-static-mesh).
-Projects can expose individual or shared base color multipliers on a
-whole mesh or one imported material slot. Texture assignments, material
-parameters and reimport ordering still belong to the source asset.
+their own editable transforms and motion histories. You can now repeat
+and arrange by mesh edges, snap a group onto a support and
+[assign a material or a color map](DEVELOPMENT.md#assign-a-different-material-to-a-slot)
+from another imported surface. Assignments keep the original UVs and
+local tints. The station checks the geometry of both slots on reimport.
 
 Use the Unreal room to identify the decisions a designer needs to make.
 Expose ordinary objects, their source assets, links and editable properties.
@@ -115,22 +115,22 @@ assistant should propose changes against the same stable IDs, show the
 affected objects, then use the same validated commands and undo history.
 The manual tools must work with no inference service running.
 
-1. **Can I stock the shelf myself?** Place the first prop from the Content
-   Browser, create a row, adjust individual angles and spacing, then move
-   the whole fixture and reopen it in Play. Check selection through clutter,
-   pivots and collision. Record the first operation that needs a script.
-2. **Can I change one finish or all of them?** The trial baked seven
-   appearances for three source meshes. Use slot tints to isolate a label
-   when its geometry has a separate material. Next test assigning a different
-   texture to that slot and preserving other surfaces and local overrides
-   through undo, reimport, reopen and export. Check in Play under
-   editable indoor lighting. Keep project content in
-   the game and use original public fixtures for reusable engine tools.
-3. **Measure while building.** Use the [editor performance tools](EDITOR_PERFORMANCE.md)
-   to compare an empty view and the furnished view. Time selection, editing,
-   first Play and return to editing. Compare median and p95 frame times and
-   memory on the same camera path in Qt and standalone on D3D12 and Vulkan.
-   Keep the existing station as a separate regression workload.
+1. **Build the next row by hand.** Start in an empty bay. Place, repeat,
+   fit to the shelf and lower the stock. Move the fixture, reopen and
+   walk up to it in Play. Check for overhangs, intersections, blocked
+   doors and hard-to-select items. A center ray alone cannot answer
+   whether the entire item fits. Record which check needs a better tool.
+2. **Find a finish without placing its source.** Make compatible published
+   assets discoverable in the picker, with a thumbnail, the affected
+   placements and an explicit way to restore the import. Exercise a
+   texture update and a slot reorder in the same editing session.
+   Preserve the project's ownership of compatibility and dependencies.
+3. **Measure while building.** Use the [performance dock](EDITOR_PERFORMANCE.md)
+   and time the selection, preview, save, Play and return to editing.
+   Compare empty and stocked views. Trace the slow D3D12 frames in the
+   [interior study](agent-work/lighting-foundation/2026-12-13-interior-costs.md)
+   on the same hardware. Increase visible props and animated residents
+   separately. Keep the original station for regression checks.
 
 ## Work areas
 
@@ -248,6 +248,9 @@ The normal opening improved less. Neither met the 16.67 ms target.
 The [station study](agent-work/lighting-foundation/2026-12-12-station-costs.md)
 isolated backdrop, sun shadow and clustered lighting costs. Visibility
 and depth-only opaque shadows improved the moving field and opening.
+The [interior study](agent-work/lighting-foundation/2026-12-13-interior-costs.md)
+measured faster skinning, lighting and frame preparation. The D3D12
+freezer view still misses its frame budget at the 95th percentile.
 The [wet material experiments](../../../Games/PokemonCyberpunk/docs/VERTICAL_SLICE_RENDERING_ROADMAP.md#vulkan-wet-material-experiments)
 found a median gain that did not improve slow frames. Keep the shipping
 shaders. Measure backdrop overdraw and trace the slowest D3D12 CPU frames

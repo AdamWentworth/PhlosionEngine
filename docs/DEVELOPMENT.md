@@ -444,6 +444,12 @@ the copies in one undoable edit. The Outliner selects the new objects.
 The optional `phlosionEditorSceneRepeatToolsV1` project export determines
 eligible selections and copy limits, stages previews and assigns stable IDs.
 
+If the project measures every selected mesh, **Spacing** also offers
+directions along the positive and negative axes. **Edge gap** is the
+distance from one copy's outside edge to the next. For a group, the
+measurement spans all selected meshes. A gap of zero puts the measured
+bounds in contact. Check the preview, especially on irregular shapes.
+
 To enter an exact offset, select multiple objects in the Outliner and use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
@@ -454,6 +460,27 @@ offsets in the Scene viewport before saving. **Cancel** discards the preview.
 midpoint, or maximum along a shared editable axis. With at least three
 objects, it can space their origins evenly while keeping both endpoints.
 The arrangement uses the same preview, save, and undo workflow as translation.
+
+For measured meshes you can also align their low edges, centers or high
+edges. **Equal gaps within span** uses three or more objects, preserves
+the outside span and rejects a row with too little room. **Fixed gap from
+low edge** anchors the low end and packs two or more meshes toward the
+positive axis. These modes use the project's mesh measurements at the
+current scale and rotation. Check the arrangement in the viewport.
+
+**Edit > Snap to Surface** lowers the selection in one undoable operation
+in supporting projects. **End** triggers it while the Scene viewport has
+focus. The project determines which objects and supports are eligible.
+A rejected query leaves the entire selection in place.
+
+To support these tools, implement the optional
+[scene transform queries](../src/engine/editor/EditorSceneTransforms.h).
+`phlosionMeasureEditorSceneMeshV1` returns axis-aligned bounds in the
+translation coordinate system. `phlosionResolveEditorSurfaceSnapV1`
+checks eligibility with a null output. With an output buffer, return
+absolute positions in input order without editing the scene. Qt submits
+the complete proposal through the same validated batch used for Move.
+
 When every selected object supports visibility edits, the Inspector's
 **Enabled in Scene** checkbox also edits the selection in one save. A mixed
 checkbox enables the group on the first click. Undo restores each object's
@@ -688,6 +715,34 @@ returns the mesh path, revision, target IDs and authored slot ordinals.
 Reinspect this snapshot on Apply and reject stale targets before writing.
 Keep this inspection off the per-frame path. Projects with only the
 whole-mesh extension keep their existing workflow.
+
+#### Assign a different material to a slot
+
+Choose **Assign Material** in the Inspector with compatible placements
+selected. Pick the **Target slot**, check **Current**, then search the
+project's compatible sources by mesh, slot or material name. **Full
+material** uses the source maps and surface properties. **Base color map
+only** changes the color texture and filters out sources without one.
+Both keep the target's UVs, baked vertex colors and tint multipliers.
+Check the result in Play. **Restore Imported** removes the assignment for
+this slot. Undo restores the previous selection of materials.
+
+The optional [material tools](../src/engine/editor/EditorMeshMaterial.h)
+export `phlosionEditorMeshMaterialToolsV2`. Inspect only on demand.
+Recheck the selection, revisions and source compatibility on Apply. A
+saved link names a model and an imported slot. Resolve it against the
+published asset, even when a placement of that source has its own edits.
+Keep donor assets in the export dependencies.
+
+For reimport, `CookedStaticScene::slotGeometry` records ordered triangle
+positions and UVs per slot. It survives edits to textures and baked colors.
+A project can save both fingerprints when assigning a material and mark
+the link inactive on mismatch. The picker supports reassignment and
+restore for inactive links. Reordering triangles can require review even
+when the rendered surface looks identical. Two slots with identical
+triangle streams cannot be distinguished by this check.
+
+#### Expose static imports to a project
 
 For project adapters, return a `placeable_static_mounts` array of project
 mount IDs from `phlosionDescribeEditorAssetBrowserV1` for the active

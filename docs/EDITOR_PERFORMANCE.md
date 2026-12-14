@@ -7,6 +7,20 @@ viewport CPU, Game update CPU, GPU time, present wait, and submission counts.
 FPS and frame time use the interval between presents. GPU timing appears when
 the renderer returns a valid sample.
 
+The graph runs left to right across the last 120 valid intervals.
+The dashed lines mark 16.67 ms (60 fps) and 33.33 ms (30 fps). A higher
+point means a slower frame. Orange dots mark intervals above 33.33 ms.
+The line stops at 50 ms. Read **Worst** for the actual longest interval
+and **p95** for the time that covers 95% of the displayed samples.
+Use **Reset** after changing the camera to clear the live averages and
+graph. A recording in progress continues uninterrupted.
+
+For a repeatable comparison, record both views and check the slow frames
+as well as the median. In the [December 13 station study](agent-work/lighting-foundation/2026-12-13-interior-costs.md),
+GPU time fell in every view while some D3D12 frames became slower.
+Runtime CPU frame samples and Qt present intervals measure different
+parts of the frame.
+
 The Performance dock also shows the time to the first submitted frame after
 opening the project. Hover over the summary for project open, workspace setup,
 renderer initialization, and Scene prewarm timings.
