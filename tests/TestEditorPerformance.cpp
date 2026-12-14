@@ -30,6 +30,23 @@ bool test_editor_performance_contract(std::string& error) {
         error = "A new stats window must discard old GPU readings and invalid frame intervals.";
         return false;
     }
+    const auto partial = stats.recentIntervals();
+    if (partial.size() != 75 || partial.front() != 10 || partial.back() != 20) {
+        error = "Live frame history must span refreshes and exclude invalid intervals.";
+        return false;
+    }
+    for (int i = 0; i < 125; ++i) stats.add({.frameMs=double(i + 1)});
+    const auto recent = stats.recentIntervals();
+    if (recent.size() != 120 || recent.front() != 6 || recent.back() != 125 ||
+        summarizePerformance(recent).p95Ms != 119) {
+        error = "Live history must preserve the order and tail of the last 120 frames.";
+        return false;
+    }
+    stats = {};
+    if (!stats.recentIntervals().empty() || stats.latest().samples) {
+        error = "Reset must clear both the chart and the previous live averages.";
+        return false;
+    }
     EditorPerformanceRecording recording;
     recording.start(.1, .05);
     recording.add({.frameMs=50}); // Warmup is excluded even if it contains a spike.

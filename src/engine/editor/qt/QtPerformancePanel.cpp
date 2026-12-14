@@ -14,9 +14,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSizePolicy>
@@ -24,6 +26,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <iostream>
 #include <utility>
 
@@ -56,6 +59,58 @@ QJsonObject timingSummary(const PerformanceMetric& metric) {
 
 } // namespace
 
+class PerformancePanel::FrameChart final : public QWidget {
+public:
+    explicit FrameChart(QWidget* parent) : QWidget(parent) {
+        setAccessibleName(QStringLiteral("Recent frame times"));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(84);
+    }
+
+    void setIntervals(std::vector<double> values) {
+        values_ = std::move(values);
+        update();
+    }
+
+private:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), palette().base());
+        const int x = fontMetrics().horizontalAdvance(QStringLiteral("60 fps")) + 14;
+        const double step = double(width() - x - 5) / EditorPerformanceWindow::historyLength;
+        if (step <= 0) return;
+        const auto y = [&](double ms) { return height() - 4 - (height() - 8) * std::min(ms / 50., 1.); };
+        const auto ink = palette().color(QPalette::Text);
+        for (const int fps : {60, 30}) {
+            const auto line = qRound(y(1000. / fps));
+            painter.setPen(ink);
+            painter.drawText(QRect(0, line - 12, x - 7, 24), Qt::AlignRight | Qt::AlignVCenter,
+                             QStringLiteral("%1 fps").arg(fps));
+            painter.setPen(QPen(palette().mid(), 1, Qt::DashLine));
+            painter.drawLine(x, line, width() - 5, line);
+        }
+        const bool dark = palette().color(QPalette::Base).lightness() < 128;
+        const auto trace = dark ? QColor(84, 205, 201) : QColor(0, 110, 112);
+        const auto slow = dark ? QColor(255, 177, 94) : QColor(170, 68, 0);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPointF previous;
+        for (std::size_t i = 0; i < values_.size(); ++i) {
+            const double ms = values_[i];
+            const QPointF point(width() - 5 - static_cast<double>(values_.size() - i - 1) * step, y(ms));
+            painter.setPen(QPen(trace, 1.6));
+            if (i) painter.drawLine(previous, point);
+            if (ms > 1000. / 30. || values_.size() == 1) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(ms > 1000. / 30. ? slow : trace);
+                painter.drawEllipse(point, 2.5, 2.5);
+            }
+            previous = point;
+        }
+    }
+
+    std::vector<double> values_;
+};
+
 PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
                                    std::optional<PerformanceRequest> request, QWidget* parent)
     : QWidget(parent), projectId_(std::move(projectId)), projectDirectory_(std::move(projectDirectory)),
@@ -66,6 +121,21 @@ PerformancePanel::PerformancePanel(QString projectId, QString projectDirectory,
     statistics_->setWordWrap(true);
     statistics_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(statistics_);
+    chart_ = new FrameChart(this);
+    layout->addWidget(chart_);
+    auto* row = new QHBoxLayout;
+    pacing_ = new QLabel(this);
+    pacing_->setTextFormat(Qt::PlainText);
+    pacing_->setWordWrap(true);
+    pacing_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* reset = new QToolButton(this);
+    reset->setText(QStringLiteral("Reset"));
+    reset->setAccessibleName(QStringLiteral("Reset live statistics"));
+    reset->setToolTip(QStringLiteral("Clear the graph and live averages. Recording continues."));
+    connect(reset, &QToolButton::clicked, this, &PerformancePanel::resetLive);
+    row->addWidget(pacing_, 1);
+    row->addWidget(reset);
+    layout->addLayout(row);
     startup_ = new QLabel(this);
     startup_->setAccessibleName(QStringLiteral("Project startup timings"));
     startup_->setTextFormat(Qt::PlainText);
@@ -200,7 +270,17 @@ bool PerformancePanel::wantsRecordingContext(int frame) const {
         (request_ && !saved_ && automationError_.isEmpty() && frame >= request_->startFrame);
 }
 
+void PerformancePanel::showEvent(QShowEvent* event) {
+    resetLive();
+    QWidget::showEvent(event);
+}
+
 void PerformancePanel::resetLive() {
+    chart_->setIntervals({});
+    chart_->setToolTip({});
+    chart_->setAccessibleDescription({});
+    pacing_->setText(QStringLiteral("Waiting for frames…"));
+    pacing_->setToolTip({});
     live_ = {};
     statistics_->setText(QStringLiteral("Collecting frame timings…"));
 }
@@ -223,6 +303,17 @@ void PerformancePanel::cancelRecording(QString reason) {
 void PerformancePanel::observe(const EditorPerformanceSample& sample, const PerformanceContext* context,
                                const Camera3D& camera, const IEditorProjectRuntime& runtime) {
     if (isVisible() && live_.add(sample)) {
+        auto frames = live_.recentIntervals();
+        const auto tail = summarizePerformance(frames);
+        const auto detail = QStringLiteral("Last %1 frame intervals, newest on the right.\n"
+            "95% took at most %2. Worst frame %3.\n"
+            "Dots mark frames over 33.33 ms. The graph stops at 50 ms.")
+            .arg(tail.samples).arg(milliseconds(tail.p95Ms), milliseconds(tail.maxMs));
+        chart_->setIntervals(std::move(frames));
+        chart_->setAccessibleDescription(detail);
+        chart_->setToolTip(detail);
+        pacing_->setText(QStringLiteral("p95  %1\nWorst  %2").arg(milliseconds(tail.p95Ms), milliseconds(tail.maxMs)));
+        pacing_->setToolTip(detail);
         const auto& live = live_.latest();
         statistics_->setText(QStringLiteral("%1 FPS · %2 per frame\n"
                                             "Viewport CPU %3\nGame update CPU %4\nGPU %5\n"

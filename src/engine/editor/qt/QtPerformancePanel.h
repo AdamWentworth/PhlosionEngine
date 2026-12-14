@@ -71,6 +71,7 @@ public:
     bool shouldExitAfterRecording() const { return request_ && request_->exitAfterSave && saved_; }
 
 private:
+    void showEvent(QShowEvent* event) override;
     void begin(const PerformanceContext& context, const Camera3D& camera, const IEditorProjectRuntime& runtime);
     void finish();
     void refreshRecordingControls();
@@ -88,6 +89,9 @@ private:
     EditorPerformanceRecording recording_;
     QString automationError_;
     QString lastRecording_;
+    class FrameChart;
+    FrameChart* chart_ = nullptr;
+    QLabel* pacing_ = nullptr;
     QLabel* statistics_ = nullptr;
     QLabel* startup_ = nullptr;
     QLabel* sceneOpen_ = nullptr;

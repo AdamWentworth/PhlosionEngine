@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace engine::editor {
 
@@ -26,6 +29,9 @@ class EditorPerformanceWindow {
 public:
     bool add(const EditorPerformanceSample& sample) {
         if (!std::isfinite(sample.frameMs) || sample.frameMs <= 0) return false;
+        intervals_[next_] = sample.frameMs;
+        next_ = (next_ + 1) % intervals_.size();
+        if (count_ < intervals_.size()) ++count_;
         sum_.frameMs += sample.frameMs;
         sum_.viewportMs += sample.viewportMs;
         sum_.simulationMs += sample.simulationMs;
@@ -51,7 +57,18 @@ public:
         return true;
     }
     const EditorPerformanceSnapshot& latest() const { return latest_; }
+    static constexpr std::size_t historyLength = 120;
+    // Copy only when refreshing the dock, in chronological order.
+    std::vector<double> recentIntervals() const {
+        std::vector<double> values;
+        values.reserve(count_);
+        for (std::size_t i = 0; i < count_; ++i)
+            values.push_back(intervals_[(next_ + historyLength - count_ + i) % historyLength]);
+        return values;
+    }
 private:
+    std::array<double, historyLength> intervals_{};
+    std::size_t next_ = 0, count_ = 0;
     EditorPerformanceSample sum_;
     EditorPerformanceSnapshot latest_;
     std::uint32_t samples_ = 0;
