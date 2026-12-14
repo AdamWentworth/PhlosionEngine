@@ -294,6 +294,16 @@ including a marker if it should be selectable. A plain click skips
 pass-through entries when a solid object or marker is available. The
 project can decline the query to keep marker selection.
 
+A project that exports `phlosionInspectSceneCollisionV1` also offers
+**View > Show Selected Collision**. Select one object in Scene or the
+Outliner. The editor draws solid edges in cyan, triggers in purple and
+travel in amber, even through the rendered surface. It queries the draft
+and its camera after each Scene render while the switch is on. Return the
+project's world edges and its clip matrix (depth from −w to +w), or
+decline when the object has no preview. Keep the edge count within the
+renderer’s debug line budget. Scene guides, asset previews and Play are
+independent of this setting.
+
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project

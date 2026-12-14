@@ -41,6 +41,7 @@
 #include "QtMeshTint.h"
 #include "QtMeshPaint.h"
 #include "QtSceneCamera.h"
+#include "QtCollisionPreview.h"
 #include "QtSceneGizmo.h"
 #include "QtSceneHierarchy.h"
 #include "QtScenePlanReview.h"
@@ -310,6 +311,7 @@ public:
             const auto* tools = get();
             if (tools && tools->inspect && tools->apply) attachmentTools = tools;
         }
+        inspectCollision = library_.function<InspectCollisionFn>(kInspectCollisionSymbol);
         pickScene = library_.function<PickEditorSceneFn>(kPickEditorSceneSymbol);
         checkPlacement = library_.function<CheckEditorScenePlacementFn>(kCheckEditorScenePlacementSymbol);
         resolveSurfaceSnap = library_.function<ResolveEditorSurfaceSnapFn>(kResolveEditorSurfaceSnapSymbol);
@@ -538,6 +540,7 @@ public:
     qt::SceneSourceVersion loadedSceneSource;
     const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
+    InspectCollisionFn inspectCollision = nullptr;
     PickEditorSceneFn pickScene = nullptr;
     CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
@@ -1380,6 +1383,12 @@ public:
     }
 
     void addSceneGuideAction(QMenu& view, bool hide) {
+        if (project_.inspectCollision) {
+            collisionPreview_ = view.addAction(QStringLiteral("Show Selected Collision"));
+            collisionPreview_->setCheckable(true);
+            collisionPreview_->setStatusTip(QStringLiteral(
+                "Select one object. Cyan shows solids, purple shows triggers and amber shows travel."));
+        }
         // Projects without an overlay use the runtime's default false/no-op hooks.
         if (!runtime_.layoutOverlayVisible()) return;
         sceneGuides_ = view.addAction(QStringLiteral("Show Scene Guides\tG"));
@@ -1436,6 +1445,7 @@ public:
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             hierarchy_->addAttachmentSelectionActions(menu, *row);
+            if (collisionPreview_ && editingScene() && singleSelectedId()) menu.addAction(collisionPreview_);
             if (fixtureLights_ && fixtureLights_->isEnabled()) menu.addAction(fixtureLights_);
             if (attachments_ && attachments_->isEnabled()) menu.addAction(attachments_);
             const auto object = selectedObject();
@@ -3995,6 +4005,7 @@ private:
         if (reviewPlacement_) {
             reviewPlacement_->setEnabled(editing && assets_);
         }
+        if (collisionPreview_) collisionPreview_->setEnabled(editing);
         if (sceneGuides_) {
             sceneGuides_->setEnabled(editing);
             sceneGuides_->setChecked(runtime_.layoutOverlayVisible());
@@ -4634,6 +4645,13 @@ private:
                 }
                 renderer_->endWorldSceneColorPass();
                 if (!previewRuntime_) {
+                    if (collisionPreview_ && collisionPreview_->isChecked() && singleSelectedId()) {
+                        CollisionPreview preview;
+                        if (project_.inspectCollision(&runtime_, singleSelectedId(), &preview)) {
+                            const auto lines = qt::collisionLines(preview, size, static_cast<float>(pixelRatio_));
+                            if (!lines.empty()) renderer_->drawDebugLines(lines.data(), lines.size(), size.width(), size.height());
+                        }
+                    }
                     if (const auto gizmo = transformGizmo(gizmoObject())) {
                         gizmo->draw(*renderer_, drag_ ? std::optional{drag_->gesture.handle} : hoveredHandle_);
                     }
@@ -4811,6 +4829,7 @@ private:
     QPointer<QAction> reviewPlacement_;
     QPointer<QAction> browseSource_;
     QPointer<QMenu> sceneCameraMenu_;
+    QPointer<QAction> collisionPreview_;
     QPointer<QAction> sceneGuides_;
     QPointer<QMenu> selectionSetsMenu_;
     QPointer<QAction> saveSelectionSet_;

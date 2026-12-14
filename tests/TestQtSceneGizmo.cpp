@@ -1,5 +1,7 @@
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/editor/EditorSceneTransforms.h"
+#include "engine/editor/qt/QtCollisionPreview.h"
+#include <limits>
 #include "engine/editor/qt/QtSceneGizmo.h"
 
 #include <cmath>
@@ -36,6 +38,21 @@ SceneTransform originalEdit() {
 
 bool near(float value, float expected) {
     return std::abs(value - expected) < 0.0001f;
+}
+
+bool testCollisionPreview() {
+    CollisionPreview preview;
+    // One stroke from the left clip plane to the viewport centre. Reject
+    // geometry behind the near plane, invalid input and zero-length edges.
+    const float bad = std::numeric_limits<float>::quiet_NaN();
+    preview.edges = {{{-2, 0, 0}, {0, 0, 0}}, {{0, 0, -2}, {1, 0, -2}},
+                     {{bad, 0, 0}, {1, 0, 0}}, {{0, 0, -1}, {0, 0, 1}}};
+    const auto lines = collisionLines(preview, kPixels, kScale);
+    if (lines.size() != 2 || !near(lines[1].x1, 0) || !near(lines[1].x2, 300) ||
+        !near(lines[1].y1, 240) || !near(lines[1].thickness, 3) || lines[0].r >= lines[1].r) return false;
+    glm::vec4 behind(0, 0, -2, -1), inside(.5f, 0, 0, 1);
+    return clipCollisionEdge(behind, inside) && near(behind.z, -behind.w) &&
+           collisionLines(preview, QSize{}, 1).empty();
 }
 
 bool testMove() {
@@ -160,6 +177,10 @@ bool testScale() {
 } // namespace
 
 int main() {
+    if (!testCollisionPreview()) {
+        std::cerr << "Collision outlines must use the Scene viewport and clip edges before projection.\n";
+        return 1;
+    }
     if (!testMove()) {
         std::cerr << "Move handles must respect high-DPI projection and project snapping.\n";
         return 1;
