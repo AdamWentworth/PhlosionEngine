@@ -29,7 +29,6 @@ struct GltfPreparedInstance {
     std::uint64_t id = 0;
     std::array<float,16> placement{};
     std::vector<glm::mat4> globals;
-    std::vector<std::vector<glm::mat4>> palettes;
     std::vector<WorldDeformation> deformations;
     std::vector<GltfSceneBounds> skinnedBounds;
     std::vector<std::array<float,16>> models;

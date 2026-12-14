@@ -243,13 +243,24 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
     const auto fail=[&](std::string message){if(error)*error=std::move(message);return false;};
     for(const auto& p:instances_) {
         if(std::memcmp(p->placement.data(),options.instanceTransform.data(),sizeof(p->placement)) ||
-           !sameBytes(p->globals,pose.global) || p->palettes.size()!=pose.palettes.size())continue;
+           !sameBytes(p->globals,pose.global) || p->deformations.size()!=pose.palettes.size())continue;
         bool match=true;
-        for(std::size_t i=0;i<p->palettes.size();++i)if(!sameBytes(p->palettes[i],pose.palettes[i])){match=false;break;}
+        for(std::size_t i=0;i<p->deformations.size();++i) {
+            const auto& version=p->deformations[i];
+            const auto& palette=pose.palettes[i];
+            if(!version && palette.empty())continue;
+            if(!version || version->values().size_bytes()!=palette.size()*sizeof(glm::mat4) ||
+               std::memcmp(version->values().data(),palette.data(),version->values().size_bytes())) {
+                match=false;break;
+            }
+        }
         if(match){++stats.instanceReuses;result=p;return true;}
     }
     auto prepared=std::make_shared<GltfPreparedInstance>();
     prepared->models.resize(asset.nodes.size());std::vector<bool> transformed(asset.nodes.size());
+    std::vector<std::size_t> bySkin(asset.skins.size(),asset.primitives.size());
+    std::vector<std::size_t> sharedWith;
+    if(!bySkin.empty())sharedWith.resize(asset.primitives.size(),asset.primitives.size());
     // Preflight every submission before the first draw is issued, so a failure
     // can never leave a partially drawn frame.
     for (std::size_t index = 0u; index < asset.primitives.size(); ++index) {
@@ -303,6 +314,14 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
                             " palette matrices but the pose has " +
                             std::to_string(palette.size()));
             }
+            // Post-sample edits can split equal skins. Share the validated
+            // immutable payload only after checking every matrix byte.
+            auto& first=bySkin[static_cast<std::size_t>(primitive.skinIndex)];
+            if(first==asset.primitives.size())first=index;
+            else if(sameBytes(palette,pose.palettes[first])) {
+                sharedWith[index]=first;
+                continue;
+            }
             for (const glm::mat4& matrix : palette) {
                 for (int column = 0; column < 4; ++column) {
                     for (int row = 0; row < 4; ++row) {
@@ -326,15 +345,21 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
             glm::make_mat4(prepared->models[p.nodeIndex].data()),pose.palettes[i]);
     }
     prepared->id=nextInstance_++;
-    prepared->placement=options.instanceTransform;prepared->globals=pose.global;prepared->palettes=pose.palettes;
-    prepared->bytes=prepared->models.size()*sizeof(prepared->models[0])+prepared->globals.size()*sizeof(glm::mat4)
-        +prepared->palettes.size()*sizeof(std::vector<glm::mat4>);
-    for(const auto& p:prepared->palettes)prepared->bytes+=p.size()*sizeof(glm::mat4);
-    prepared->deformations.resize(prepared->palettes.size());
-    for(std::size_t i=0;i<prepared->palettes.size();++i)if(const auto& p=prepared->palettes[i];!p.empty())
-        prepared->deformations[i]=deformations_.publish(i,{reinterpret_cast<const float*>(p.data()),p.size()*16u});
+    prepared->placement=options.instanceTransform;prepared->globals=pose.global;
+    prepared->bytes=prepared->models.size()*sizeof(prepared->models[0])+prepared->globals.size()*sizeof(glm::mat4);
+    prepared->deformations.resize(pose.palettes.size());
+    for(std::size_t i=0;i<pose.palettes.size();++i) {
+        const auto& palette=pose.palettes[i];
+        if(palette.empty())continue;
+        if(sharedWith[i]<i) {
+            prepared->deformations[i]=prepared->deformations[sharedWith[i]];
+            continue;
+        }
+        auto& version=prepared->deformations[i];
+        version=deformations_.publish(i,{reinterpret_cast<const float*>(palette.data()),palette.size()*16u});
+        prepared->bytes+=version->values().size_bytes();
+    }
     prepared->bytes+=prepared->deformations.size()*sizeof(WorldDeformation)+prepared->skinnedBounds.size()*sizeof(GltfSceneBounds);
-    for(const auto& v:prepared->deformations)if(v)prepared->bytes+=v->values().size_bytes();
     ++stats.instanceBuilds;
     if(prepared->bytes<=instanceBudget) {
         while(!instances_.empty() && (instances_.size()>=instanceCapacity ||

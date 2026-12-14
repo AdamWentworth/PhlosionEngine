@@ -285,7 +285,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             collected.composedTriangles += primitive.indices.size() / 3u * copies;
             continue;
         }
-        const std::vector<glm::mat4>& palette = instance->palettes[index];
+        const auto& deformation = instance->deformations[index];
 
         const auto& modelMatrix=instance->models[primitive.nodeIndex];
         if (selected.culled) {
@@ -306,20 +306,17 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             if (!view) view = renderer.prepareWorldViewData(texture);
             texture.preparedView = view;
         }
-        if (!palette.empty()) {
+        if (deformation) {
             texture.gpuSkinning = 1u;
-            texture.deformation=instance->deformations[index];
+            texture.deformation=deformation;
             // Mode 0 binds one matrix per joint; the palette already contains
             // the inverse(meshGlobal) * jointGlobal * inverseBind product.
             texture.gpuSkinningMode = 0u;
-            texture.skinMatrixCount =
-                static_cast<std::uint32_t>(palette.size());
-            texture.skinMatrices =
-                reinterpret_cast<const float*>(palette.data());
+            texture.skinMatrixCount = static_cast<std::uint32_t>(deformation->values().size() / 16u);
+            texture.skinMatrices = deformation->values().data();
             ++collected.paletteDraws;
             ++collected.skinnedDraws;
-            collected.paletteMatrices +=
-                static_cast<std::uint32_t>(palette.size());
+            collected.paletteMatrices += texture.skinMatrixCount;
         }
 
         if (!group.empty()) {

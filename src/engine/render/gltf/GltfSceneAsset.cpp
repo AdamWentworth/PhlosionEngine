@@ -2709,6 +2709,10 @@ bool buildPosePalettes(const GltfSceneAsset& asset,
     for (const auto& matrix : pose.global) {
         if (!finite(matrix)) return fail("sampled node transform is not finite");
     }
+    // Parts exported under separate nodes often have the same skin and
+    // mesh transform. Reuse only within this sample, before cloth or hair
+    // edits. Each part still receives independent writable matrices.
+    std::vector<std::size_t> bySkin(asset.skins.size(),asset.primitives.size());
     pose.palettes.resize(asset.primitives.size());
     for (std::size_t primitiveIndex = 0u;
          primitiveIndex < asset.primitives.size();
@@ -2718,6 +2722,14 @@ bool buildPosePalettes(const GltfSceneAsset& asset,
         const auto& skin = asset.skins[static_cast<std::size_t>(primitive.skinIndex)];
         const std::size_t nodeIndex = static_cast<std::size_t>(primitive.nodeIndex);
         const glm::mat4& meshGlobal = pose.global[nodeIndex];
+        auto& first=bySkin[static_cast<std::size_t>(primitive.skinIndex)];
+        if (first!=asset.primitives.size()) {
+            const auto prior=static_cast<std::size_t>(asset.primitives[first].nodeIndex);
+            if (std::memcmp(&meshGlobal,&pose.global[prior],sizeof(meshGlobal))==0) {
+                pose.palettes[primitiveIndex]=pose.palettes[first];
+                continue;
+            }
+        } else first=primitiveIndex;
         const float determinant = glm::determinant(meshGlobal);
         if (!std::isfinite(determinant) || std::fabs(determinant) < 1e-12f)
             return fail("the mesh node transform for primitive " +

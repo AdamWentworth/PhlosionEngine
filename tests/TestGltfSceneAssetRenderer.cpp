@@ -670,6 +670,44 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
         return false;
     }
 
+    {
+        using namespace engine::render::gltf::scene;
+        auto parts=std::make_shared<GltfSceneAsset>(*asset);
+        auto part=parts->primitives.at(0);
+        part.geometryKey+="/second";
+        parts->primitives.push_back(part);
+        part.nodeIndex=parts->primitives.at(1).nodeIndex;
+        part.geometryKey+="/other-node";
+        parts->primitives.push_back(part);
+        if(!check(detail::publishGltfSceneDrawPlan(*parts,&error),error))return false;
+        GltfScenePose sampled;
+        if(!check(sampleGltfScenePose(parts,.5f,0,sampled,&error),error))return false;
+        if(!check(sampled.palettes[0]==sampled.palettes[2] && sampled.palettes[0]!=sampled.palettes[3],
+            "Palette reuse ignored the mesh transform"))return false;
+        RecordingBackend captured;
+        GltfSceneDrawStats result;
+        const auto draw=[&] {
+            captured.submissions.clear();
+            return drawGltfSceneAsset(captured,*parts,sampled,options,result,&error);
+        };
+        if(!check(draw() && captured.submissions.size()==4,"Shared skin submission failed"))return false;
+        const auto version=captured.submissions[0].texture.deformation;
+        if(!check(version && version.get()==captured.submissions[2].texture.deformation.get() &&
+           version.get()!=captured.submissions[3].texture.deformation.get() &&
+           captured.submissions[0].texture.skinMatrices==version->values().data(),
+           "Equal immutable palettes were copied or unequal palettes shared"))return false;
+        const auto expected=captured.submissions[0].palette;
+        sampled.palettes[2][0][3][0]+=1;
+        if(!check(draw() && captured.submissions[0].palette==expected &&
+           captured.submissions[2].palette!=expected && version.get()!=captured.submissions[2].texture.deformation.get(),
+           "Per-part simulation did not split from a shared palette"))return false;
+        sampled.palettes[2]=sampled.palettes[0];
+        if(!check(draw() && captured.submissions[2].texture.deformation.get()==version.get(),
+            "Revisiting the unchanged pose lost its retained version"))return false;
+        sampled.palettes[2].back()[3][3]=std::numeric_limits<float>::quiet_NaN();
+        if(!check(!draw() && captured.submissions.empty(),"Invalid edited palette reached the backend"))return false;
+    }
+
     // Node matrices and palettes as actually submitted.
     const glm::mat4 meshGlobal =
         glm::translate(glm::mat4(1.0f),
