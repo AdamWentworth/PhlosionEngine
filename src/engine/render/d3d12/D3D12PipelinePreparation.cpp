@@ -103,9 +103,20 @@ HRESULT prepare(ID3D12Device* device,const Desc* input,REFIID iid,void** out,Key
     return pipeline->QueryInterface(iid,out);
 }
 }
+// A cached device PSO can be accepted yet sample through a different pass's
+// static samplers when root creation order changes. Keep compiled shaders,
+// but only give roots without static samplers a persistent device cache key.
+bool d3d12_internal::canPersistPipelineBlob(const void* bytes, SIZE_T size) noexcept {
+    ComPtr<ID3D12RootSignatureDeserializer> reader;
+    if (!bytes || !size || FAILED(D3D12CreateRootSignatureDeserializer(bytes, size, IID_PPV_ARGS(&reader))))
+        return false;
+    const auto* desc = reader->GetRootSignatureDesc();
+    return desc && desc->NumStaticSamplers == 0;
+}
+
 HRESULT prepareRootSignature(ID3D12Device* device,UINT node,const void* bytes,SIZE_T size,REFIID iid,void** out) {
     const auto result=device->CreateRootSignature(node,bytes,size,iid,out);
-    if(SUCCEEDED(result)&&out&&*out) {
+    if(SUCCEEDED(result)&&out&&*out&&d3d12_internal::canPersistPipelineBlob(bytes,size)) {
         ComPtr<ID3D12RootSignature> root;
         if(SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&root)))) {
             Key k;k.field(node);k.bytes(bytes,size);

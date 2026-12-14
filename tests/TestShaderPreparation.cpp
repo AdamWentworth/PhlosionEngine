@@ -3,6 +3,7 @@
 #include <iostream>
 #ifdef _WIN32
 #include "engine/render/d3d12/D3D12RenderBackendPipelineCompile.h"
+#include "engine/render/d3d12/D3D12PipelinePreparation.h"
 #endif
 #include <set>
 #include <algorithm>
@@ -59,6 +60,26 @@ int main() try {
         check(joined&&!preparationProgress,"Cancellation escaped live compiler work or retained callback");
     }
 #ifdef _WIN32
+    {
+        using d3d12_internal::canPersistPipelineBlob;
+        check(!canPersistPipelineBlob(nullptr, 0), "Missing root signature accepted");
+        D3D12_STATIC_SAMPLER_DESC sampler{};
+        sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        sampler.MaxAnisotropy = 1;
+        sampler.MaxLOD = D3D12_FLOAT32_MAX;
+        for (UINT count : {0u, 1u}) {
+            D3D12_ROOT_SIGNATURE_DESC desc{};
+            desc.NumStaticSamplers = count;
+            desc.pStaticSamplers = count ? &sampler : nullptr;
+            Microsoft::WRL::ComPtr<ID3DBlob> blob;
+            check(SUCCEEDED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                                       &blob, nullptr)), "Test root serialization failed");
+            check(canPersistPipelineBlob(blob->GetBufferPointer(), blob->GetBufferSize()) == (count == 0),
+                  "Device cache admission did not respect static samplers");
+        }
+    }
     {
         struct Environment {
             const char* key;std::string previous;
