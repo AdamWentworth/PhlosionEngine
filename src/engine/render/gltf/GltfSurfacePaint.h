@@ -24,6 +24,10 @@ struct PaintSurfaceHit {
 std::optional<PaintSurfaceHit> pickPaintSurface(
     const PaintMeshView&, glm::vec3 start, glm::vec3 end);
 
+// Include transparent and masked faces for selection through overlapping objects.
+std::optional<PaintSurfaceHit> pickRigidSurface(
+    const PaintMeshView&, glm::vec3 start, glm::vec3 end);
+
 // Evaluate several picks on one mesh. Each output is replaced, including misses.
 struct PaintSurfaceRay {
     glm::vec3 start, end;

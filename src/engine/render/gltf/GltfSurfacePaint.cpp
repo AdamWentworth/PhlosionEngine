@@ -157,13 +157,22 @@ void intersect(const Triangle& triangle, int node, PaintSurfaceRay& ray) {
     ray.hit = PaintSurfaceHit{ray.start + t * delta, glm::dot(normal, delta) < 0 ? normal : -normal, t, node};
 }
 
+std::optional<PaintSurfaceHit> pickSurface(const PaintMeshView& view, glm::vec3 start, glm::vec3 end,
+                                           bool opaqueOnly) {
+    PaintSurfaceRay ray{start, end};
+    visitPaintTriangles(view, [&](const Bounds& bounds) { return rayBounds(bounds, start, end - start, closest(ray)); },
+        [&](const auto& triangle, int node, glm::vec3) { intersect(triangle, node, ray); }, opaqueOnly);
+    return ray.hit;
+}
+
 } // namespace
 
 std::optional<PaintSurfaceHit> pickPaintSurface(const PaintMeshView& view, glm::vec3 start, glm::vec3 end) {
-    PaintSurfaceRay ray{start, end};
-    visitPaintTriangles(view, [&](const Bounds& bounds) { return rayBounds(bounds, start, end - start, closest(ray)); },
-        [&](const auto& triangle, int node, glm::vec3) { intersect(triangle, node, ray); });
-    return ray.hit;
+    return pickSurface(view, start, end, true);
+}
+
+std::optional<PaintSurfaceHit> pickRigidSurface(const PaintMeshView& view, glm::vec3 start, glm::vec3 end) {
+    return pickSurface(view, start, end, false);
 }
 
 void pickPaintSurfaces(const PaintMeshView& view, std::span<PaintSurfaceRay> rays) {

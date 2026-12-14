@@ -282,6 +282,18 @@ Ctrl+B, to find its catalog entry. With fixture marker copies selected, choose
 **Delete Selected Objects** or press **Delete** in Scene or the Outliner.
 One undo restores the whole group.
 
+Projects can provide [surface picking](../src/engine/editor/EditorScenePick.h)
+for Scene clicks. Click a mesh to select it. Shift-click to list the layers
+under the pointer, including see-through objects. Hover a name to check
+its ID. Escape keeps the old selection. Hold Ctrl while clicking to toggle
+the result. Active brushes and camera controls keep their existing gestures.
+
+The optional `phlosionPickEditorSceneV1` query receives a physical pixel
+and the nearest projected marker. Return one row per hit in depth order,
+including a marker if it should be selectable. A plain click skips
+pass-through entries when a solid object or marker is available. The
+project can decline the query to keep marker selection.
+
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
 to zoom. With Scene focused, the arrow keys orbit and Shift plus an arrow pans.
 Select an object and click **Frame** or press **F** to frame it when the project

@@ -194,6 +194,14 @@ void verify() {
     mixedBounds.primitives.back().boundsValid = false;
     compareRays({&mixedBounds, pose.global, glm::mat4(1), {}});
     require(rays[0].hit && rays[2].hit, "A primitive without bounds inherited the previous ray filter.");
+    for (auto& material : mixedBounds.materials) material.alphaMode = 2;
+    const scene::PaintMeshView glass{&mixedBounds, pose.global, glm::mat4(1), {}};
+    require(!scene::pickPaintSurface(glass, rays[0].start, rays[0].end) &&
+            !scene::pickPaintSurface(glass, rays[2].start, rays[2].end) &&
+            scene::pickRigidSurface(glass, rays[2].start, rays[2].end) &&
+            scene::pickRigidSurface(glass, rays[0].start, rays[0].end) &&
+            !scene::pickRigidSurface(glass, rays[1].start, rays[1].end),
+            "Glass should be selectable without becoming a paint or snap target.");
     compareRays({});
     require(!rays[0].hit && !rays[2].hit, "A miss reused the previous hit.");
     scene::pickPaintSurfaces(view, std::span(rays).first(1));

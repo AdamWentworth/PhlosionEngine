@@ -24,6 +24,7 @@
 #include "QtAutomationMetrics.h"
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
+#include "QtScenePick.h"
 #include "QtFixtureLights.h"
 #include "QtSceneAttachments.h"
 #include "QtGroupTransform.h"
@@ -309,6 +310,7 @@ public:
             const auto* tools = get();
             if (tools && tools->inspect && tools->apply) attachmentTools = tools;
         }
+        pickScene = library_.function<PickEditorSceneFn>(kPickEditorSceneSymbol);
         checkPlacement = library_.function<CheckEditorScenePlacementFn>(kCheckEditorScenePlacementSymbol);
         resolveSurfaceSnap = library_.function<ResolveEditorSurfaceSnapFn>(kResolveEditorSurfaceSnapSymbol);
         measureSceneMesh = library_.function<MeasureEditorSceneMeshFn>(kMeasureEditorSceneMeshSymbol);
@@ -536,6 +538,7 @@ public:
     qt::SceneSourceVersion loadedSceneSource;
     const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
+    PickEditorSceneFn pickScene = nullptr;
     CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
     MeasureEditorSceneMeshFn measureSceneMesh = nullptr;
@@ -2481,8 +2484,9 @@ private:
                 return;
             }
             const bool toggle = event->modifiers().testFlag(Qt::ControlModifier);
-            if (toggle || !beginDrag(event->position())) {
-                selectInScene(event->position(), toggle);
+            const bool choose = project_.pickScene && event->modifiers().testFlag(Qt::ShiftModifier);
+            if (choose || toggle || !beginDrag(event->position())) {
+                selectInScene(event->position(), toggle, choose);
             }
         }
     }
@@ -2517,7 +2521,7 @@ private:
             if (hoveredHandle_) {
                 setCursor(Qt::OpenHandCursor);
             } else {
-                setCursor(pickSceneObject(event->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+                setCursor(pickSceneMarker(event->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
             }
         }
     }
@@ -2687,7 +2691,7 @@ private:
         return selectedIds_.size() == 1 ? selectedIds_.front().constData() : nullptr;
     }
 
-    const char* pickSceneObject(QPointF position) const {
+    const char* pickSceneMarker(QPointF position) const {
         const char* picked = nullptr;
         qreal nearest = qt::kScenePickRadius;
         const auto count = runtime_.layoutObjectCount();
@@ -2705,12 +2709,23 @@ private:
         return picked;
     }
 
-    void selectInScene(QPointF position, bool toggle) {
-        if (!hierarchy_) {
-            return;
+    void selectInScene(QPointF position, bool toggle, bool choose) {
+        if (!hierarchy_) return;
+        const auto* marker = pickSceneMarker(position);
+        if (project_.pickScene) {
+            const auto physical = position * pixelRatio_;
+            const EditorSceneAssetDrop pixel{static_cast<float>(physical.x()), static_cast<float>(physical.y()),
+                                             pixelSize_.width(), pixelSize_.height()};
+            std::vector<ScenePick> hits;
+            if (project_.pickScene(&runtime_, &pixel, marker, &hits)) {
+                const auto scene = sceneId_;
+                const auto target = qt::pickSceneEntry(hits, choose, mapToGlobal(position.toPoint()), workspace_);
+                if (target && hierarchy_ && editingScene() && scene == sceneId_) hierarchy_->selectObject(*target, toggle);
+                else if (choose && hits.empty()) showMessage(QStringLiteral("No objects under the pointer."), 3000);
+                return;
+            }
         }
-        const auto* stableId = pickSceneObject(position);
-        hierarchy_->selectObject(stableId ? QByteArray(stableId) : QByteArray{}, toggle);
+        hierarchy_->selectObject(marker ? QByteArray(marker) : QByteArray{}, toggle);
     }
 
     bool editingScene() const { return !game_.active() && !previewRuntime_; }

@@ -14,6 +14,7 @@
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
 #include "engine/editor/qt/QtProjectWindow.h"
+#include "engine/editor/qt/QtScenePick.h"
 #include "engine/editor/qt/QtFixtureLights.h"
 #include "engine/editor/qt/QtScenePlanReview.h"
 #include "engine/editor/qt/QtSceneSourceMonitor.h"
@@ -616,6 +617,34 @@ bool reviewLinkedTransform(bool detach) {
     const bool saved = qt::reviewSceneTransformPlan(window, plan, "fixture-project", "fixture/scene", commands, error);
     return reviewed && saved == !detach && error.isEmpty() && !commands.hasPreview() && !runtime.draft &&
         runtime.saved == (detach ? GroupRuntime::original : proposed) && runtime.saves == static_cast<unsigned>(!detach);
+}
+
+bool sceneSurfacePicks() {
+    using namespace engine::editor;
+    QWidget owner;
+    const std::vector<ScenePick> hits{{"window", "Glass & trim", ScenePickKind::PassThrough},
+                                      {"bottle", "Bottle"}, {"rear", "Bottle"}};
+    const auto pick = [&](bool choose) { return qt::pickSceneEntry(hits, choose, {}, &owner); };
+    if (pick(false) != "bottle" || qt::pickSceneEntry({}, true, {}, &owner) ||
+        qt::pickSceneEntry({}, false, {}, &owner) != "" ||
+        qt::pickSceneEntry(std::span(hits).first(1), false, {}, &owner) != "window") return false;
+    bool ready = false;
+    QTimer::singleShot(0, &owner, [&] {
+        auto* menu = owner.findChild<QMenu*>();
+        if (!menu) return;
+        const auto entries = menu->actions();
+        if (entries.size() == 4 && entries[1]->text().contains("&&") &&
+            menu->defaultAction() == entries[2] && entries[3]->toolTip() == "rear") {
+            ready = true;
+            menu->setActiveAction(entries[1]);
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(menu, &enter);
+        }
+        menu->close();
+    });
+    if (pick(true) != "window" || !ready) return false;
+    QTimer::singleShot(0, &owner, [&] { if (auto* menu = owner.findChild<QMenu*>()) menu->close(); });
+    return !pick(true);
 }
 
 enum class LightResult { Cancel, Save, Emitters, Stale };
@@ -2573,6 +2602,10 @@ int main(int argc, char** argv) {
     if (!groupArrangement(false, true) || !groupArrangement(true, true) || !groupArrangement(true, false) ||
         !groupArrangement(true, true, true) || !groupArrangement(false, true, true)) {
         std::cerr << "Qt group arrangement failed to respect axes, preview, discard, or save the selection.\n";
+        return 1;
+    }
+    if (!sceneSurfacePicks()) {
+        std::cerr << "Qt surface selection or layer menu failed.\n";
         return 1;
     }
     if (!fixtureLights(LightResult::Cancel) || !fixtureLights(LightResult::Save) ||
