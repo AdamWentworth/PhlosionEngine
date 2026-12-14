@@ -1,6 +1,7 @@
 #include "ClothPatch.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -9,6 +10,7 @@
 
 namespace engine::collision {
 namespace {
+constexpr std::size_t maxCapsules = 64;
 constexpr float epsilon = 1.e-6f;
 
 bool finite(glm::vec3 value) {
@@ -114,11 +116,23 @@ void ClothPatch::advance(float tickSeconds, std::span<const glm::vec3> targets,
                          std::span<const ClothCapsule> colliders, glm::vec3 acceleration, int ticks) {
     validateTargets(targets);
     if (!positive(tickSeconds) || tickSeconds > .1001f || ticks < 1 || ticks > 8 ||
-        !finite(acceleration) || colliders.size() > 64 ||
+        !finite(acceleration) || colliders.size() > maxCapsules ||
         !std::ranges::all_of(colliders, [](const auto& c) { return finite(c.a) && finite(c.b) && positive(c.radius); }))
         throw std::invalid_argument("Invalid cloth step");
     if (position_.empty()) reset(targets);
     if (previousCapsules_.size() != colliders.size()) previousCapsules_.assign(colliders.begin(), colliders.end());
+    // A substep moves capsules once and then tests them for every free
+    // particle and solver iteration. Cache projections without changing order.
+    struct Segment {
+        glm::vec3 axis;
+        float length2;
+        glm::vec3 low, high;
+        glm::vec3 nearest(glm::vec3 point, glm::vec3 a) const {
+            if (length2 <= epsilon * epsilon) return a;
+            return a + axis * std::clamp(glm::dot(point - a, axis) / length2, 0.f, 1.f);
+        }
+    };
+    std::array<Segment, maxCapsules> segments;
     capsules_.resize(colliders.size());
     std::ranges::fill(touched_, 0);
 
@@ -147,6 +161,14 @@ void ClothPatch::advance(float tickSeconds, std::span<const glm::vec3> targets,
             const auto& next = colliders[i];
             capsules_[i] = {old.a + (next.a - old.a) * fraction,
                             old.b + (next.b - old.b) * fraction, next.radius};
+            auto& segment = segments[i];
+            const auto& capsule = capsules_[i];
+            segment.axis = capsule.b - capsule.a;
+            segment.length2 = glm::dot(segment.axis, segment.axis);
+            // Bound the actual clamped projection, including rounding at t=1.
+            const auto end = capsule.a + segment.axis;
+            segment.low = glm::min(capsule.a, end);
+            segment.high = glm::max(capsule.a, end);
         }
         for (std::size_t i = 0; i < links_.size(); ++i) {
             const auto& edge = links_[i];
@@ -167,21 +189,28 @@ void ClothPatch::advance(float tickSeconds, std::span<const glm::vec3> targets,
             for (std::size_t i = 0; i < position_.size(); ++i) {
                 if (travel_[i] == 0.f) continue;
                 auto& point = position_[i];
-                for (const auto& capsule : capsules_) {
-                    const glm::vec3 center = nearestPoint(point, capsule);
+                for (std::size_t c = 0; c < capsules_.size(); ++c) {
+                    const auto& capsule = capsules_[c];
+                    const auto& segment = segments[c];
+                    // Recheck the current point after each correction. A prior
+                    // capsule may have moved it into this one's reach.
+                    if (segment.low.y - point.y >= capsule.radius || point.y - segment.high.y >= capsule.radius ||
+                        segment.low.z - point.z >= capsule.radius || point.z - segment.high.z >= capsule.radius ||
+                        segment.low.x - point.x >= capsule.radius || point.x - segment.high.x >= capsule.radius) continue;
+                    const glm::vec3 center = segment.nearest(point, capsule.a);
                     glm::vec3 normal = point - center;
                     const float length2 = glm::dot(normal, normal);
                     float radius = capsule.radius;
                     if (length2 >= radius * radius) continue;
                     if (settings_.preserveAuthoredContact) {
                         const auto target = targets_[i];
-                        const auto authored = target - nearestPoint(target, capsule);
+                        const auto authored = target - segment.nearest(target, capsule.a);
                         const float authored2 = glm::dot(authored, authored);
                         if (length2 >= authored2) continue;
                         if (authored2 < radius * radius) radius = std::sqrt(authored2);
                     }
                     if (length2 <= epsilon * epsilon) {
-                        normal = targets_[i] - nearestPoint(targets_[i], capsule);
+                        normal = targets_[i] - segment.nearest(targets_[i], capsule.a);
                         if (glm::dot(normal, normal) <= epsilon * epsilon) {
                             const glm::vec3 axis = capsule.b - capsule.a;
                             normal = glm::cross(axis, glm::vec3(0.f, 0.f, 1.f));

@@ -1,3 +1,7 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "engine/collision/ClothPatch.h"
 
 #include <array>
@@ -65,6 +69,20 @@ int main() {
     fitted.advance(1.f / 60.f, inside, leg, {});
     assert(fitted.metrics().contacts == 0);
     assert(fitted.positions()[0] == inside[0]);
+
+    // A correction from the first sphere can push a particle inside the
+    // second. It must be tested at the new position in the very same pass.
+    engine::collision::ClothPatchSettings once;
+    once.iterations = once.substeps = 1;
+    const std::array<glm::vec3, 1> close{{{.02f, 0.f, 0.f}}};
+    std::array<ClothCapsule, 64> contacts;
+    contacts.fill({{1, 2, 3}, {2, 1, 4}, .05f});
+    contacts.front() = {{0, 0, 0}, {0, 0, 0}, .08f};
+    contacts.back() = {{.12f, .1f, 0}, {.12f, -.1f, 0}, .06f};
+    ClothPatch sweep({.2f}, {}, once);
+    sweep.reset(close);
+    sweep.advance(1.f / 60.f, close, contacts, {});
+    assert(std::abs(sweep.positions()[0].x - .06f) < 1.e-6f && sweep.metrics().contacts == 1);
 
     ClothPatch translating({.12f}, {});
     std::array<glm::vec3, 1> direction{{{0.f, 0.f, 0.f}}};
