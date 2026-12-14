@@ -218,6 +218,22 @@ void verify() {
     crossing.placement[3] = {0, 3.f, -1.f, 1};
     require(!scene::meshSurfacesCross(view, crossing), "Touching triangle edges counted as a crossing.");
     compareRays(crossing);
+    // The vertical batch fast path must agree at edges, on sloped supports,
+    // and when an oblique ray forces the general path for this primitive.
+    crossing.placement[3] = {0, 3, -2, 1};
+    for (float incline : {0.f, .25f}) {
+        crossing.placement[0].y = incline;
+        rays = {{
+            {{5.1f, 8, .1f}, {5.1f, 0, .1f}}, {{5.9f, 8, .9f}, {5.9f, 0, .9f}},
+            {{5, 8, 0}, {5, 0, 0}}, {{5.25f, 0, .75f}, {5.25f, 8, .75f}},
+            {{5.5f, 8, .1f}, {5.5f, 0, .1f}}
+        }};
+        compareRays(crossing);
+        require(rays[0].hit && !rays[1].hit && rays[2].hit && rays[3].hit && rays[4].hit,
+                "Vertical batch lost an edge or accepted an empty corner.");
+        rays.back().end.x += .1f;
+        compareRays(crossing);
+    }
     view.placement[3].y = 1.f;
     require(!scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, .9f}, {5.2f, 2.2f, 1.1f}) &&
             scene::meshSurfaceIntersectsBox(view, {5.1f, 3.1f, .9f}, {5.2f, 3.2f, 1.1f}),

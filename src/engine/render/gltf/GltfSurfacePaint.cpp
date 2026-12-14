@@ -184,14 +184,39 @@ void pickPaintSurfaces(const PaintMeshView& view, std::span<PaintSurfaceRay> ray
     }
     for (auto& ray : rays) ray.hit.reset();
     std::vector<PaintSurfaceRay*> active;
+    Bounds span;
+    bool vertical = false;
     visitPaintTriangles(view, [&](const Bounds& bounds) {
         active.clear();
+        vertical = true;
         for (auto& ray : rays) {
-            if (rayBounds(bounds, ray.start, ray.end - ray.start, closest(ray))) active.push_back(&ray);
+            if (!rayBounds(bounds, ray.start, ray.end - ray.start, closest(ray))) continue;
+            vertical = vertical && ray.start.x == ray.end.x && ray.start.z == ray.end.z;
+            if (active.empty()) span = {ray.start, ray.start};
+            else if (vertical) {
+                span.low = glm::min(span.low, ray.start);
+                span.high = glm::max(span.high, ray.start);
+            }
+            active.push_back(&ray);
         }
         return !active.empty();
     }, [&](const auto& triangle, int node, glm::vec3) {
-        for (auto* ray : active) intersect(triangle, node, *ray);
+        // A shelf can cover the whole batch while most triangles are nowhere
+        // near a probe. Keep the exact intersection test for candidates.
+        if (vertical && active.size() >= 4) {
+            const auto box = triangleBounds(triangle);
+            const auto pad = 16.f * std::numeric_limits<float>::epsilon() *
+                glm::max(glm::vec3(1), glm::max(glm::abs(box.low), glm::abs(box.high)));
+            const auto low = box.low - pad, high = box.high + pad;
+            if (span.low.x > high.x || span.low.z > high.z || span.high.x < low.x || span.high.z < low.z) return;
+            for (auto* ray : active) {
+                const auto& p = ray->start;
+                if (p.x >= low.x && p.x <= high.x && p.z >= low.z && p.z <= high.z)
+                    intersect(triangle, node, *ray);
+            }
+        } else {
+            for (auto* ray : active) intersect(triangle, node, *ray);
+        }
     });
 }
 
