@@ -318,6 +318,10 @@ public:
             if (tools && tools->inspect && tools->apply) attachmentTools = tools;
         }
         inspectCollision = library_.function<InspectCollisionFn>(kInspectCollisionSymbol);
+        if (const auto get = library_.function<GetSceneGameStartToolsFn>(kSceneGameStartToolsSymbol)) {
+            const auto* tools = get();
+            if (tools && tools->query && tools->place) sceneStarts = tools;
+        }
         pickScene = library_.function<PickEditorSceneFn>(kPickEditorSceneSymbol);
         checkPlacement = library_.function<CheckEditorScenePlacementFn>(kCheckEditorScenePlacementSymbol);
         resolveSurfaceSnap = library_.function<ResolveEditorSurfaceSnapFn>(kResolveEditorSurfaceSnapSymbol);
@@ -549,6 +553,7 @@ public:
     const EditorFixtureLightTools* fixtureLightTools = nullptr;
     const EditorSceneAttachmentTools* attachmentTools = nullptr;
     InspectCollisionFn inspectCollision = nullptr;
+    const SceneGameStartTools* sceneStarts = nullptr;
     PickEditorSceneFn pickScene = nullptr;
     CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
@@ -2311,7 +2316,9 @@ private:
         }
     }
 
-    void startOrPauseGame() {
+    void startOrPauseGame() { startOrPause(nullptr); }
+
+    void startOrPause(const SceneGameStart* point) {
         if (game_.active()) {
             game_.togglePause();
         } else {
@@ -2321,8 +2328,20 @@ private:
             if (game_.needsSceneReloadBeforeLivePlay() && (!openScene_ || !openScene_(std::nullopt))) {
                 return;
             }
+            const auto previous = scenario_->currentIndex();
+            if (point) {
+                const int index = scenario_->findData(QString::fromStdString(point->scenario));
+                if (index < 0 || !project_.sceneStarts) {
+                    showMessage(QStringLiteral("The requested scenario is unavailable in this scene."), 8000);
+                    return;
+                }
+                scenario_->setCurrentIndex(index);
+            }
             std::string error;
-            if (!startGame(ViewportFrame::fit(pixelSize_, gameAspect_), error)) {
+            if (!startGame(ViewportFrame::fit(pixelSize_, gameAspect_), error) ||
+                (point && !project_.sceneStarts->place(&runtime_, *point, &error))) {
+                if (game_.active()) showScene();
+                if (point) scenario_->setCurrentIndex(previous);
                 showMessage(QString::fromStdString(error), 8000);
                 return;
             }
@@ -2746,9 +2765,15 @@ private:
             std::vector<ScenePick> hits;
             if (project_.pickScene(&runtime_, &pixel, marker, &hits)) {
                 const auto scene = sceneId_;
-                const auto target = qt::pickSceneEntry(hits, choose, mapToGlobal(position.toPoint()), workspace_);
-                if (target && hierarchy_ && editingScene() && scene == sceneId_) hierarchy_->selectObject(*target, toggle);
-                else if (choose && hits.empty()) showMessage(QStringLiteral("No objects under the pointer."), 3000);
+                qt::GameStartChoice play;
+                const bool offer = choose && project_.sceneStarts && !game_.needsSceneReloadBeforeLivePlay() &&
+                    project_.sceneStarts->query(&runtime_, pixel, play.request);
+                const auto target = qt::pickSceneEntry(hits, choose, mapToGlobal(position.toPoint()), workspace_,
+                                                       offer ? &play : nullptr);
+                if (!editingScene() || scene != sceneId_) return;
+                if (play.chosen) startOrPause(&play.request);
+                else if (target && hierarchy_) hierarchy_->selectObject(*target, toggle);
+                else if (choose && hits.empty() && !offer) showMessage(QStringLiteral("No objects under the pointer."), 3000);
                 return;
             }
         }

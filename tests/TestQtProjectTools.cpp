@@ -645,6 +645,32 @@ bool sceneSurfacePicks() {
         menu->close();
     });
     if (pick(true) != "window" || !ready) return false;
+    qt::GameStartChoice play;
+    play.request.label = "Play Here";
+    bool verified = false;
+    QTimer::singleShot(0, &owner, [&] {
+        auto* menu = owner.findChild<QMenu*>();
+        if (!menu) return;
+        const auto choices = menu->actions();
+        verified = choices.size() == 6 && choices.back()->text() == "Play Here" &&
+                   menu->defaultAction() == choices[2];
+        menu->setActiveAction(choices.back());
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(menu, &enter);
+        menu->close();
+    });
+    if (qt::pickSceneEntry(hits, true, {}, &owner, &play) || !play.chosen || !verified) return false;
+    play.request.blockedReason = "No ground";
+    verified = false;
+    QTimer::singleShot(0, &owner, [&] {
+        auto* menu = owner.findChild<QMenu*>();
+        if (!menu) return;
+        const auto choices = menu->actions();
+        verified = choices.size() == 1 && !choices.front()->isEnabled() &&
+                   choices.front()->toolTip() == "No ground";
+        menu->close();
+    });
+    if (qt::pickSceneEntry({}, true, {}, &owner, &play) || play.chosen || !verified) return false;
     QTimer::singleShot(0, &owner, [&] { if (auto* menu = owner.findChild<QMenu*>()) menu->close(); });
     return !pick(true);
 }

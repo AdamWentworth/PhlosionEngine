@@ -294,6 +294,14 @@ including a marker if it should be selectable. A plain click skips
 pass-through entries when a solid object or marker is available. The
 project can decline the query to keep marker selection.
 
+A project with surface picking can export `phlosionSceneGameStartToolsV1`
+to offer a one-time start in the Shift-click menu. Query the last Scene
+view without changing it. Supply the scenario, position and heading, or
+a reason the spot is blocked. Qt starts the chosen scenario only on
+request. Recheck placement after reset and before the first tick.
+A rejected start returns to Scene. This action keeps the selection
+and leaves the authored start untouched.
+
 A project that exports `phlosionInspectSceneCollisionV1` also offers
 **View > Show Selected Collision**. Select one object in Scene or the
 Outliner. The editor draws solid edges in cyan, triggers in purple and
