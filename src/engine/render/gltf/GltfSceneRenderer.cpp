@@ -96,6 +96,26 @@ bool validateView(const GltfSceneAsset& asset,const GltfSceneDrawOptions& option
          (static_cast<std::size_t>(options.opaqueMaterialOverride)>=asset.materials.size() ||
           asset.materials[options.opaqueMaterialOverride].alphaMode!=0u)))
         return fail("Opaque glTF material override is unavailable");
+    if(!options.materialOverrides.empty()) {
+        if(options.opaqueMaterialOverride>=0 || asset.layeredMaterials || options.translucent)
+            return fail("Slot overrides require an unlayered opaque material path");
+        std::optional<std::uint32_t> previous;
+        for(const auto& binding:options.materialOverrides) {
+            if(previous && *previous>=binding.slot)return fail("Material overrides must have unique ordered slots");
+            previous=binding.slot;
+            if(binding.slot>=asset.materials.size() || !binding.source ||
+               binding.sourceSlot>=binding.source->materials.size() || binding.source->layeredMaterials ||
+               !detail::GltfSceneDrawPlanAccess::get(*binding.source))
+                return fail("Unavailable glTF material slot or unpublished source");
+            const auto& target=asset.materials[binding.slot];
+            const auto& source=binding.source->materials[binding.sourceSlot];
+            if(target.alphaMode || source.alphaMode || target.unlit || source.unlit)
+                return fail("Material overrides require opaque PBR slots");
+            if(binding.part==GltfMaterialPart::BaseColorMap) {
+                if(!source.hasBaseColorMap || source.baseColor.empty())return fail("Missing source base color map");
+            } else if(binding.part!=GltfMaterialPart::Material) return fail("Unknown material override");
+        }
+    }
     for (const int node : options.excludedNodes) {
         if (node < 0 || static_cast<std::size_t>(node) >= asset.nodes.size())
             return fail("glTF excluded node is out of range");
@@ -136,6 +156,36 @@ bool validateView(const GltfSceneAsset& asset,const GltfSceneDrawOptions& option
 
     return true;
 }
+const GltfMaterialOverride* materialOverride(const GltfSceneDrawOptions& options,std::size_t slot) {
+    if(options.materialOverrides.empty())return nullptr;
+    const auto found=std::ranges::lower_bound(options.materialOverrides,slot,{},&GltfMaterialOverride::slot);
+    return found!=options.materialOverrides.end() && found->slot==slot ? &*found : nullptr;
+}
+WorldTextureData overrideTexture(const GltfSceneMaterial& target,const WorldTextureData& original,
+        const detail::GltfPreparedMaterials& materials,const GltfSceneDrawOptions& options,
+        const GltfMaterialOverride& binding) {
+    const auto plan=detail::GltfSceneDrawPlanAccess::get(*binding.source);
+    const auto& source=binding.source->materials[binding.sourceSlot];
+    const auto& maps=plan->materials[binding.sourceSlot].texture;
+    auto values=materials.values[binding.slot];
+    if(binding.part==GltfMaterialPart::BaseColorMap) {
+        auto result=makeTextureData(target,original,values,options);
+        result.key=maps.key;result.cacheKey=maps.cacheKey;
+        result.rgba=maps.rgba;result.width=maps.width;result.height=maps.height;
+        result.wrapS=maps.wrapS;result.wrapT=maps.wrapT;result.textureSrgb=maps.textureSrgb;
+        result.mipLevels=maps.mipLevels;result.mipLevelCount=maps.mipLevelCount;
+        return result;
+    }
+    if(materials.colors.empty()) {
+        values.color=source.baseColorFactor;
+        for(unsigned i=0;i<4;++i)values.color[i]*=materials.tint[i];
+    }
+    if(materials.emissions.empty())values.emission=source.emissiveFactor;
+    auto result=makeTextureData(source,maps,values,options);
+    // Sidedness belongs to the destination geometry.
+    result.materialFlags=original.materialFlags;
+    return result;
+}
 struct PreparedMaterialView {
     std::vector<std::size_t> indices;
     std::vector<WorldTextureData> values;
@@ -150,8 +200,10 @@ std::shared_ptr<const PreparedMaterialView> prepareMaterialView(const GltfSceneA
         auto& slot=result->indices[material];
         if(slot!=std::numeric_limits<std::size_t>::max())continue;
         slot=result->values.size();
-        result->values.push_back(makeTextureData(asset.materials[material],plan.materials[material].texture,
-            materials.values[material],options));
+        const auto& original=plan.materials[material].texture;
+        if(const auto* binding=materialOverride(options,material))
+            result->values.push_back(overrideTexture(asset.materials[material],original,materials,options,*binding));
+        else result->values.push_back(makeTextureData(asset.materials[material],original,materials.values[material],options));
     }
     return result;
 }
@@ -168,6 +220,7 @@ struct GltfCollectedView {
         GltfSceneDrawOptions options;
         bool rigid = false;
         std::vector<int> excluded;
+        std::vector<GltfMaterialOverride> overrides;
         std::vector<std::uint8_t> lodLevels;
         std::shared_ptr<const GltfPreparedMaterials> materials;
         std::shared_ptr<const GltfPreparedSelection> selection;
@@ -347,18 +400,21 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         if (selected.culled) continue;
         WorldSurfaceMotionDraw motionDraw(renderer, motionSample.previous?options.motionHistory:nullptr,
             motionSample.previous?std::span<const WorldMotionSample>(&motionSample,1):std::span<const WorldMotionSample>{});
+        // Native slot handles belong to the asset's original map set.
+        // Changed slots use the backend's keyed texture and geometry caches.
+        const bool useOriginal=native && !materialOverride(options,materialIndex);
         if (options.prewarmOnly) {
             // Prewarm also prepares shader variants; a texture binding alone
             // cannot replace it, even when the immutable material is retained.
             renderer.prewarmWorldTextureData(&texture);
-            if(native)prepareResources(index,texture);
-            if(!native || !resources->worldPreparedGeometryValid(native->geometry[index]))
+            if(useOriginal)prepareResources(index,texture);
+            if(!useOriginal || !resources->worldPreparedGeometryValid(native->geometry[index]))
                 renderer.prewarmWorldIndexedMeshCached(primitive.geometryKey.c_str(),
                     primitive.vertices.data(), primitive.vertices.size(),
                     primitive.indices.data(), primitive.indices.size());
         } else {
             bool submitted=false;
-            if(native) {
+            if(useOriginal) {
                 auto& geometry=native->geometry[index];
                 auto& material=native->materials[boundMaterial(asset,primitive,options)];
                 if(geometry && material)
@@ -477,6 +533,8 @@ bool GltfSceneViewFamily::planView(std::span<const GltfSceneViewRequest> request
         draw.excluded.assign(r.options.excludedNodes.begin(),r.options.excludedNodes.end());
         draw.options.excludedNodes=draw.excluded;
         draw.lodLevels.assign(r.options.skinnedLodLevels.begin(), r.options.skinnedLodLevels.end());
+        draw.overrides.assign(r.options.materialOverrides.begin(),r.options.materialOverrides.end());
+        draw.options.materialOverrides=draw.overrides;
         draw.options.skinnedLodLevels=draw.lodLevels;
         // Material records now own all authored spans; no caller scratch survives.
         draw.options.baseColorFactors={};draw.options.emissiveFactors={};draw.options.probeEmissionChannels={};
@@ -547,7 +605,7 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
                     return l.primitive==r.primitive && l.culled==r.culled;
                 }))) &&
             x.materialMode==y.materialMode && x.translucent==y.translucent &&
-            x.opaqueMaterialOverride==y.opaqueMaterialOverride &&
+            x.opaqueMaterialOverride==y.opaqueMaterialOverride && a.overrides==b.overrides &&
             x.cameraPosition==y.cameraPosition && x.cameraForward==y.cameraForward && x.cameraTarget==y.cameraTarget &&
             std::memcmp(&x.environment,&y.environment,sizeof(x.environment))==0;
     };

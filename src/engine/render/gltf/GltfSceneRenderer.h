@@ -24,6 +24,17 @@
 
 namespace engine::render::gltf::scene {
 
+// A placement can borrow a published asset's PBR material or its base map.
+// Numbers refer to authored slots, independent of visibility and draw order.
+enum class GltfMaterialPart { Material, BaseColorMap };
+struct GltfMaterialOverride {
+    std::uint32_t slot = 0;
+    std::shared_ptr<const GltfSceneAsset> source;
+    std::uint32_t sourceSlot = 0;
+    GltfMaterialPart part = GltfMaterialPart::Material;
+    bool operator==(const GltfMaterialOverride&) const = default;
+};
+
 struct GltfSceneDrawOptions {
     std::array<float, 16> viewProjectionMatrix{
         1.0f, 0.0f, 0.0f, 0.0f,
@@ -52,6 +63,9 @@ struct GltfSceneDrawOptions {
     // Replacement for opaque primitives using a material from this asset.
     // Masked and blended materials retain their authored textures and pass.
     int opaqueMaterialOverride = -1;
+    // Sorted by slot. Opaque to opaque only. Explicit color and emission
+    // factors below still take precedence. Collected views retain sources.
+    std::span<const GltfMaterialOverride> materialOverrides{};
     bool translucent = false;
     // Upload the same geometry/materials without submitting a visible draw.
     // May be called outside a frame on the renderer's owner thread.

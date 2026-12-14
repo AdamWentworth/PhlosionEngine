@@ -708,6 +708,78 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
         if(!check(!draw() && captured.submissions.empty(),"Invalid edited palette reached the backend"))return false;
     }
 
+    {
+        using namespace engine::render::gltf::scene;
+        auto receiver=std::make_shared<GltfSceneAsset>(*asset);
+        auto donor=std::make_shared<GltfSceneAsset>(*asset);
+        const auto slot=static_cast<std::uint32_t>(receiver->primitives[0].materialIndex);
+        auto& from=donor->materials[slot];
+        auto& to=receiver->materials[slot];
+        from.alphaMode=to.alphaMode=0;
+        from.unlit=to.unlit=false;
+        from.baseColor.cacheKey="test/map";
+        from.baseColor.linearWithoutMipmaps=true;
+        from.baseColorFactor={.25f,.5f,1,1};
+        from.emissiveFactor={.7f,.4f,.2f};
+        from.roughnessFactor=.91f;
+        to.doubleSided=false;from.doubleSided=true;
+        if(!check(detail::publishGltfSceneDrawPlan(*receiver,&error) &&
+                  detail::publishGltfSceneDrawPlan(*donor,&error),error))return false;
+        GltfScenePose bind;
+        if(!check(sampleGltfScenePose(receiver,0,kBindPoseClip,bind,&error),error))return false;
+        auto input=options;
+        input.tint={.5f,1,1,1};
+        input.resourceScope=1;
+        PreparedRecordingBackend recorder;
+        GltfSceneDrawStats result;
+        const auto draw=[&] {
+            recorder.submissions.clear();
+            return drawGltfSceneAsset(recorder,*receiver,bind,input,result,&error);
+        };
+        if(!check(draw() && recorder.submissions.size()==2,"Authored material failed"))return false;
+        const auto original=recorder.submissions[0].texture;
+        std::vector<GltfMaterialOverride> edits{{slot,donor,slot,GltfMaterialPart::BaseColorMap}};
+        input.materialOverrides=edits;
+        if(!check(draw() && recorder.submissions.size()==2,"Map binding failed: "+error))return false;
+        const auto map=recorder.submissions[0].texture;
+        if(!check(map.rgba==from.baseColor.rgba.data() && map.mipLevelCount==1 && map.mipLevels &&
+            map.normalRgba==original.normalRgba && map.roughnessFactor==original.roughnessFactor &&
+            map.vertexColorMulR==original.vertexColorMulR && map.emissiveFactorG==original.emissiveFactorG &&
+            map.materialFlags==original.materialFlags && recorder.resources.materialPreparations==2,
+            "Map-only assignment changed another role or overwrote a retained slot"))return false;
+        edits[0].part=GltfMaterialPart::Material;
+        if(!check(draw() && recorder.submissions.size()==2,"Material binding failed"))return false;
+        const auto full=recorder.submissions[0].texture;
+        if(!check(full.normalRgba==from.normal.rgba.data() && full.roughnessFactor==.91f &&
+            full.vertexColorMulR==.125f && full.emissiveFactorG==.4f && full.materialFlags==original.materialFlags,
+            "Material replacement lost PBR data, sidedness or the instance tint"))return false;
+
+        GltfSceneViewFamily views;
+        std::size_t object=0,id=0;
+        if(!check(views.collect(receiver,bind,input.instanceTransform,object,&error),error))return false;
+        std::array<GltfSceneViewRequest,2> requests{{{object,input},{object,input}}};
+        requests[1].options.materialOverrides={};
+        if(!check(views.planView(requests,id,&error),error))return false;
+        edits[0].sourceSlot=65535;
+        if(!check(!draw() && recorder.submissions.empty(),"Missing source slot submitted a draw"))return false;
+        edits[0].sourceSlot=slot;
+        input.opaqueMaterialOverride=static_cast<int>(slot);
+        if(!check(!draw(),"Ambiguous material overrides accepted"))return false;
+        input.opaqueMaterialOverride=-1;
+        edits.push_back(edits.front());
+        input.materialOverrides=edits;
+        if(!check(!draw(),"Duplicate override accepted"))return false;
+        edits.clear();input.materialOverrides={};
+        donor.reset();
+        if(!check(views.preparePlannedViews(&error),error))return false;
+        const auto view=views.plannedView(id);
+        recorder.submissions.clear();
+        if(!check(view.draw(recorder,0,result,&error) && view.draw(recorder,1,result,&error) &&
+            recorder.submissions.size()==4 && recorder.submissions[0].texture.rgba==full.rgba &&
+            recorder.submissions[2].texture.rgba==original.rgba,
+            "Collected overrides retained caller scratch or leaked to a sibling"))return false;
+    }
+
     // Node matrices and palettes as actually submitted.
     const glm::mat4 meshGlobal =
         glm::translate(glm::mat4(1.0f),
