@@ -213,6 +213,35 @@ void verify() {
     require(scene::meshSurfacesCross(view, crossing) && scene::meshSurfacesCross(crossing, view) &&
             !scene::meshSurfacesCross(view, view) && !scene::meshSurfacesCross({}, view),
             "Surface check lost a crossing or counted a coplanar triangle.");
+    // Place the same two triangles on both sides of several tree splits.
+    // Query the snapshot after the source and pose have been released.
+    const auto index = [&]() {
+        scene::GltfSceneAsset repeated;
+        repeated.materials.resize(original->materials.size());
+        for (auto& material : repeated.materials) material.alphaMode = 2;
+        std::vector<glm::mat4> transforms;
+        for (int i = -18; i <= 18; ++i) {
+            for (const auto& part : original->primitives) {
+                auto& copy = repeated.primitives.emplace_back(part);
+                copy.nodeIndex = static_cast<int>(transforms.size());
+                auto transform = pose.global[part.nodeIndex];
+                transform[3].x += 12.f * i;
+                transforms.push_back(transform);
+            }
+        }
+        return scene::MeshSurfaceIndex({&repeated, transforms, glm::mat4(1), {}});
+    }();
+    for (int i = -18; i <= 18; ++i) {
+        auto probe = crossing;
+        probe.placement[3].x = 12.f * i;
+        require(index.crosses(probe), "Lost a crossing on a transparent indexed surface.");
+        probe.placement[3].x += 1.65f;
+        require(!index.crosses(probe), "Indexed bounds reported a false crossing.");
+        probe = view;
+        probe.placement[3].x = 12.f * i;
+        require(!index.crosses(probe), "Indexed coplanar triangles reported a crossing.");
+    }
+    require(!index.crosses({}) && !scene::MeshSurfaceIndex(scene::PaintMeshView{}).crosses(view), "Empty surface index reported a crossing.");
     crossing.placement[3].x = 1.65f;
     require(!scene::meshSurfacesCross(view, crossing), "Separated triangle tips counted as a crossing.");
     crossing.placement[3] = {0, 3.f, -1.f, 1};

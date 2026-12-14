@@ -240,28 +240,79 @@ bool meshSurfaceIntersectsBox(const PaintMeshView& view, glm::vec3 low, glm::vec
     return hit;
 }
 
-bool meshSurfacesCross(const PaintMeshView& item, const PaintMeshView& obstacle) {
+struct MeshSurfaceIndex::Data {
     struct Face { Triangle points; Bounds bounds; };
+    struct Node {
+        Bounds bounds;
+        std::size_t first, count, next;
+    };
     std::vector<Face> faces;
-    Bounds volume{};
-    visitPaintTriangles(item, [](const Bounds&) { return true; }, [&](const Triangle& t, int, glm::vec3) {
+    std::vector<Node> nodes;
+
+    explicit Data(const PaintMeshView& item) {
+        visitPaintTriangles(item, [](const Bounds&) { return true; }, [&](const Triangle& t, int, glm::vec3) {
+            faces.push_back({t, triangleBounds(t)});
+        }, false);
+        if (!faces.empty()) build(0, faces.size());
+    }
+
+    // Preorder layout. A missed node jumps directly past both children.
+    void build(std::size_t first, std::size_t end) {
+        auto bounds = faces[first].bounds;
+        for (auto i = first + 1; i < end; ++i) {
+            bounds.low = glm::min(bounds.low, faces[i].bounds.low);
+            bounds.high = glm::max(bounds.high, faces[i].bounds.high);
+        }
+        const auto index = nodes.size();
+        nodes.push_back({bounds, first, end - first, index + 1});
+        if (end - first <= 8) return;
+        const auto extent = bounds.high - bounds.low;
+        int axis = extent.y > extent.x ? 1 : 0;
+        if (extent.z > extent[axis]) axis = 2;
+        const auto middle = first + (end - first) / 2;
+        const auto center = [axis](const Face& f) {
+            return f.bounds.low[axis] + f.bounds.high[axis];
+        };
+        std::nth_element(faces.begin() + first, faces.begin() + middle, faces.begin() + end,
+                         [&](const Face& a, const Face& b) { return center(a) < center(b); });
+        build(first, middle);
+        build(middle, end);
+        nodes[index].count = 0;
+        nodes[index].next = nodes.size();
+    }
+
+    bool crosses(const Triangle& t) const {
         const auto bounds = triangleBounds(t);
-        if (faces.empty()) volume = bounds;
-        else volume = {glm::min(volume.low, bounds.low), glm::max(volume.high, bounds.high)};
-        faces.push_back({t, bounds});
-    }, false);
-    if (faces.empty()) return false;
+        for (std::size_t i = 0; i < nodes.size();) {
+            const auto& node = nodes[i];
+            if (!overlaps(node.bounds, bounds)) {
+                i = node.next;
+                continue;
+            }
+            for (std::size_t j = node.first; j < node.first + node.count; ++j) {
+                const auto& face = faces[j];
+                if (overlaps(face.bounds, bounds) && trianglesCross(face.points, t)) return true;
+            }
+            ++i;
+        }
+        return false;
+    }
+};
+
+MeshSurfaceIndex::MeshSurfaceIndex(const PaintMeshView& item) : data_(std::make_shared<Data>(item)) {}
+
+bool MeshSurfaceIndex::crosses(const PaintMeshView& obstacle) const {
+    if (!data_ || data_->nodes.empty()) return false;
     bool hit = false;
-    visitPaintTriangles(obstacle, [&](const Bounds& bounds) { return !hit && overlaps(volume, bounds); },
+    visitPaintTriangles(obstacle, [&](const Bounds& b) { return !hit && overlaps(data_->nodes.front().bounds, b); },
         [&](const Triangle& t, int, glm::vec3) {
-            if (hit) return;
-            const auto bounds = triangleBounds(t);
-            if (!overlaps(volume, bounds)) return;
-            hit = std::ranges::any_of(faces, [&](const auto& face) {
-                return overlaps(face.bounds, bounds) && trianglesCross(face.points, t);
-            });
+            if (!hit) hit = data_->crosses(t);
         }, false);
     return hit;
+}
+
+bool meshSurfacesCross(const PaintMeshView& item, const PaintMeshView& obstacle) {
+    return MeshSurfaceIndex(item).crosses(obstacle);
 }
 
 engine::scene::MeshPaintStamp makePaintStamp(const PaintSurfaceHit& hit, const glm::mat4& placement,

@@ -3,6 +3,7 @@
 #include "GltfSceneAsset.h"
 #include "engine/scene/MeshSurfacePaint.h"
 
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -39,7 +40,19 @@ void pickPaintSurfaces(const PaintMeshView&, std::span<PaintSurfaceRay> rays);
 // This detects clipped faces. A box inside a closed solid may miss every face.
 bool meshSurfaceIntersectsBox(const PaintMeshView&, glm::vec3 low, glm::vec3 high);
 
-// Narrow phase after a box hit. The smaller mesh should come first.
+// Snapshot one rigid surface for repeated obstacle queries in the same
+// coordinate system. The index does not retain the asset or its pose.
+class MeshSurfaceIndex {
+public:
+    explicit MeshSurfaceIndex(const PaintMeshView&);
+    bool crosses(const PaintMeshView&) const;
+
+private:
+    struct Data;
+    std::shared_ptr<const Data> data_;
+};
+
+// Narrow phase after a box hit. Use the index above for multiple queries.
 // Touching, coplanar faces and full containment do not count as crossings.
 bool meshSurfacesCross(const PaintMeshView& item, const PaintMeshView& obstacle);
 
