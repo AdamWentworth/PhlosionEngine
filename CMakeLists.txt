@@ -816,6 +816,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtEditorModes.cpp
         src/engine/editor/qt/QtFoliage.cpp
         src/engine/editor/qt/QtModeling.cpp
+        src/engine/editor/qt/QtMeshTint.cpp
         src/engine/editor/qt/QtMeshPaint.cpp
         src/engine/editor/qt/QtCookManifest.cpp
         src/engine/editor/qt/QtPerformanceComparison.cpp
@@ -2170,6 +2171,17 @@ if (PHLOSION_BUILD_TESTS)
         phlosion_apply_settings(PhlosionQtLandscapeTests)
         add_test(NAME PhlosionQtLandscapeContracts COMMAND PhlosionQtLandscapeTests)
         set_tests_properties(PhlosionQtLandscapeContracts PROPERTIES
+            TIMEOUT 120
+            ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_hierarchy_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")
+
+        add_executable(PhlosionQtMeshTintTests
+            tests/TestQtMeshTint.cpp
+            src/engine/editor/qt/QtMeshTint.cpp)
+        target_link_libraries(PhlosionQtMeshTintTests PRIVATE Qt6::Widgets engine_editor_core)
+        phlosion_apply_settings(PhlosionQtMeshTintTests)
+        add_test(NAME PhlosionQtMeshTintContracts COMMAND PhlosionQtMeshTintTests)
+        set_tests_properties(PhlosionQtMeshTintContracts PROPERTIES
             TIMEOUT 120
             ENVIRONMENT "QT_QPA_PLATFORM=${_phlosion_qt_hierarchy_platform};QT_QPA_PLATFORM_PLUGIN_PATH=$<TARGET_FILE_DIR:${_phlosion_qt_desktop_plugin}>"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Widgets>")

@@ -34,6 +34,7 @@
 #include "QtEditorModes.h"
 #include "QtFoliage.h"
 #include "QtModeling.h"
+#include "QtMeshTint.h"
 #include "QtMeshPaint.h"
 #include "QtSceneCamera.h"
 #include "QtSceneGizmo.h"
@@ -305,6 +306,10 @@ public:
         }
         dropSceneAsset = library_.function<DropEditorSceneAssetFn>(kDropEditorSceneAssetSymbol);
         placeActorCatalog = library_.function<EditorPlaceActorCatalogFn>(kEditorPlaceActorCatalogSymbol);
+        if (const auto getTints = library_.function<EditorMeshTintToolsFn>(kEditorMeshTintToolsSymbol)) {
+            const auto* tools = getTints();
+            if (tools && tools->inspect && tools->apply) meshTintTools = tools;
+        }
         if (const auto meshPaint = library_.function<EditorMeshPaintToolsFn>(kEditorMeshPaintToolsSymbol)) {
             meshPaintTools = meshPaint();
         }
@@ -520,6 +525,7 @@ public:
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
+    const EditorMeshTintTools* meshTintTools = nullptr;
     const EditorMeshPaintTools* meshPaintTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
     RefreshStaticImportFn refreshStaticImport = nullptr;
@@ -640,6 +646,12 @@ public:
         resetOverrides_->hide();
         actorLinks_ = new QPushButton(QStringLiteral("Edit Actor Links…"), detailPanel_);
         saveActorPrefab_ = new QPushButton(QStringLiteral("Save Actor as Prefab…"), detailPanel_);
+        meshTint_ = new QPushButton(detailPanel_);
+        sameMesh_ = new QPushButton(detailPanel_);
+        detailLayout_->addWidget(meshTint_);
+        detailLayout_->addWidget(sameMesh_);
+        meshTint_->hide();
+        sameMesh_->hide();
         detailLayout_->addWidget(actorLinks_);
         detailLayout_->addWidget(saveActorPrefab_);
         showActorAuthoring(false);
@@ -716,6 +728,8 @@ public:
     QPushButton* cameraViewButton() const { return cameraView_; }
     QPushButton* prefabDefaultsButton() const { return prefabDefaults_; }
     QPushButton* resetOverridesButton() const { return resetOverrides_; }
+    QPushButton* meshTintButton() const { return meshTint_; }
+    QPushButton* sameMeshButton() const { return sameMesh_; }
     QPushButton* actorLinksButton() const { return actorLinks_; }
     QPushButton* saveActorPrefabButton() const { return saveActorPrefab_; }
     void showActorAuthoring(bool links,bool prefab=false) {
@@ -746,7 +760,7 @@ public:
         cameraView_->setVisible(showCamera);
         const auto title = !details.category.empty() ? QString::fromStdString(details.category) :
             showCamera ? QStringLiteral("Camera") : QStringLiteral("Properties");
-        detailPanel_->setVisible(showCamera || !fields.empty() || actorAuthoringVisible_);
+        detailPanel_->setVisible(showCamera || !fields.empty() || actorAuthoringVisible_ || !meshTint_->isHidden());
         const auto sameField = [](const ActorInspectorField& old, const ActorInspectorField& current) {
             return old.id == current.id && old.name == current.name && old.description == current.description &&
                 old.kind == current.kind && old.section == current.section && old.readOnly == current.readOnly;
@@ -976,6 +990,8 @@ private:
     QPushButton* cameraView_ = nullptr;
     QPushButton* prefabDefaults_ = nullptr;
     QPushButton* resetOverrides_ = nullptr;
+    QPushButton* meshTint_ = nullptr;
+    QPushButton* sameMesh_ = nullptr;
     QPushButton* actorLinks_ = nullptr;
     QPushButton* saveActorPrefab_ = nullptr;
     QLabel* sourceFolder_ = nullptr;
@@ -1414,6 +1430,8 @@ public:
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         connect(inspector.cameraViewButton(), &QPushButton::clicked, this, &SceneViewport::toggleActorCamera);
+        connect(inspector.meshTintButton(), &QPushButton::clicked, this, &SceneViewport::editMeshTint);
+        connect(inspector.sameMeshButton(), &QPushButton::clicked, this, &SceneViewport::selectSameMesh);
         connect(inspector.actorLinksButton(), &QPushButton::clicked, this, &SceneViewport::editActorLinks);
         connect(inspector.saveActorPrefabButton(), &QPushButton::clicked, this, &SceneViewport::saveActorPrefab);
         connect(inspector.prefabDefaultsButton(), &QPushButton::clicked, this, [this] {
@@ -3436,6 +3454,40 @@ private:
             project_.actorTools->cameraPose(&runtime_, id.constData(), &pose);
     }
 
+    std::optional<MeshTintSelection> inspectMeshTint() const {
+        const auto* tools = project_.meshTintTools;
+        if (!editingScene() || !tools || selectedIds_.isEmpty()) return std::nullopt;
+        MeshTintSelection result;
+        if (!tools->inspect(&runtime_, objectIds(selectedIds_), &result)) return std::nullopt;
+        return result;
+    }
+
+    void selectSameMesh() {
+        if (const auto state = inspectMeshTint(); state && !state->sameMeshIds.empty()) {
+            QList<QByteArray> ids;
+            for (const auto& id : state->sameMeshIds) ids.append(QByteArray::fromStdString(id));
+            refreshHierarchy(ids, true);
+        }
+    }
+
+    void editMeshTint() {
+        cancelDrag();
+        const auto state = inspectMeshTint();
+        if (!state) return;
+        const auto selected = selectedIds_;
+        const auto edit = qt::chooseMeshTint(workspace_, *state, static_cast<int>(selected.size()));
+        if (!edit) return;
+        if (selected != selectedIds_ || state != inspectMeshTint()) {
+            showMessage(QStringLiteral("The selection or its tints changed. Reopen Material Tint."), 6000);
+            return;
+        }
+        std::string error;
+        const bool saved = sceneSaved(project_.meshTintTools->apply(&runtime_, objectIds(selected), *edit, &error));
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Material tint saved. Undo restores the previous colors and links.")
+                          : QString::fromStdString(error), 5000);
+    }
+
     void editActorLinks() {
         const auto* tools = project_.actorAuthoring;
         if (!editingScene() || selectedIds_.size() != 1 || !tools || !tools->describeLinks || !tools->setLink) return;
@@ -3515,6 +3567,9 @@ private:
         const auto* actorTools=project_.actorAuthoring;
         const bool canSave=editingScene()&&actorTools&&actorTools->supports&&!selectedIds_.isEmpty()&&
             std::ranges::all_of(selectedIds_,[&](const auto& id){return actorTools->supports(&runtime_,id.constData());});
+        const auto tint = inspectMeshTint();
+        qt::showMeshTintButtons(*inspector_->meshTintButton(), *inspector_->sameMeshButton(),
+                                tint ? &*tint : nullptr, static_cast<int>(selectedIds_.size()));
         inspector_->showActorAuthoring(canSave&&!actor.isEmpty(),canSave);
         const auto details = !inspectorTarget_.isEmpty()
             ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, inspectorTarget_.constData())

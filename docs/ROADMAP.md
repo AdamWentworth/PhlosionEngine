@@ -102,17 +102,28 @@ The [market island trial](../../../Games/PokemonCyberpunk/docs/EDITOR_AUTHORING_
 used a script to bring in the layout and 114 items. Automated Qt checks
 exercised the [Outliner, group Move and Repeat Selection](DEVELOPMENT.md#place-a-cooked-static-mesh)
 on that fixture. Repeated static objects can share draws while retaining
-their own editable transforms and motion histories. This leaves two practical
-questions for a designer working from an empty shelf.
+their own editable transforms and motion histories. The Inspector now offers
+[Material Tint and Select Same Mesh](DEVELOPMENT.md#place-a-cooked-static-mesh).
+This covers shared color and individual overrides for a whole mesh. It
+leaves the texture and material slots in the imported asset.
+
+Use the Unreal room to identify the decisions a designer needs to make.
+Expose ordinary objects, their source assets, links and editable properties.
+Keep batching, collision preparation and GPU resources internal. A future
+assistant should propose changes against the same stable IDs, show the
+affected objects, then use the same validated commands and undo history.
+The manual tools must work with no inference service running.
 
 1. **Can I stock the shelf myself?** Place the first prop from the Content
    Browser, create a row, adjust individual angles and spacing, then move
    the whole fixture and reopen it in Play. Check selection through clutter,
    pivots and collision. Record the first operation that needs a script.
 2. **Can I change one finish or all of them?** The trial baked seven
-   appearances for three source meshes. Exercise shared material assignments
-   and per-instance changes, including undo, source reimport and reopen.
-   Check the result under editable indoor lighting. Keep project content in
+   appearances for three source meshes. Try changing a label without coloring
+   the glass. Inspect the imported material slots and their users first,
+   then support assigning one finish per slot, preserving other slots and
+   overrides through undo, reimport, reopen and export. Check in Play under
+   editable indoor lighting. Keep project content in
    the game and use original public fixtures for reusable engine tools.
 3. **Measure while building.** Use the [editor performance tools](EDITOR_PERFORMANCE.md)
    to compare an empty view and the furnished view. Time selection, editing,

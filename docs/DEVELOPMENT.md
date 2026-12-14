@@ -658,6 +658,27 @@ Each placed object needs its own ID and transform. Its mesh reference is
 the full project-relative `.phlo` path. Keep the source file and the short
 Forge asset ID for future imports.
 
+Projects can expose **Material Tint** in the Inspector for a single placed
+mesh or a selection of meshes. **Select Same Mesh** selects every placement
+of the same asset in this scene, including disabled objects. Check the
+count before applying. To limit a change to one shelf, select its stock in
+the Outliner instead.
+
+Choose a color or enter a six-digit sRGB hex value. White shows the original
+textures. Use **Create a shared tint** to link the selected placements by
+name, then **Edit shared tint** on one member to change all of them. Check
+the number of affected placements before applying. **Change selection only**
+sets an independent color. **Unlink and keep colors** preserves the look of
+each selected object even for a mixed selection. Undo restores colors and
+links together. Tints multiply the base color of the entire mesh. Separate
+material slots still come from the imported asset.
+
+The optional [mesh tint extension](../src/engine/editor/EditorMeshTint.h)
+returns the project’s selection state, named colors and stable object IDs.
+Qt converts sRGB to linear RGB and rechecks the selection on Apply. The
+project validates the target IDs, saves one transaction and owns undo.
+Projects without the extension keep their existing Inspector.
+
 For project adapters, return a `placeable_static_mounts` array of project
 mount IDs from `phlosionDescribeEditorAssetBrowserV1` for the active
 scene. Omitting it keeps Forge imports preview-only. Qt and SceneEdit apply
