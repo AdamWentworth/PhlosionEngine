@@ -732,8 +732,11 @@ whole-mesh extension keep their existing workflow.
 #### Assign a different material to a slot
 
 Choose **Assign Material** in the Inspector with compatible placements
-selected. Pick the **Target slot**, check **Current**, then search the
-project's compatible sources by mesh, slot or material name. **Full
+selected. **Show affected placements** lists their IDs. Pick the **Target
+slot** and check **Current**. The initial list covers the scene. In
+projects that support browsing other published meshes, **Source** lets
+you inspect one such mesh without placing it. Search within the chosen
+source by mesh, slot or material name. **Full
 material** uses the source maps and surface properties. **Base color map
 only** changes the color texture and filters out sources without one.
 Both keep the target's UVs, baked vertex colors and tint multipliers.
@@ -746,6 +749,14 @@ Recheck the selection, revisions and source compatibility on Apply. A
 saved link names a model and an imported slot. Resolve it against the
 published asset, even when a placement of that source has its own edits.
 Keep donor assets in the export dependencies.
+
+Projects can also export `phlosionInspectPublishedMaterialsV1`. The
+editor filters the Content Browser's placeable static imports through
+this callback with a null output. Check eligibility without file I/O.
+Read only the mesh chosen by the user. On assignment the editor appends
+its inspected slots to the expected selection. Re-read that mesh and
+compare the complete selection before registering a new dependency.
+Cancel, preview and failed inspection must leave the scene unchanged.
 
 For reimport, `CookedStaticScene::slotGeometry` records ordered triangle
 positions and UVs per slot. It survives edits to textures and baked colors.

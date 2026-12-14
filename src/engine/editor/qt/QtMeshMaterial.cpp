@@ -1,5 +1,6 @@
 #include "QtMeshMaterial.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -33,7 +34,9 @@ QIcon thumbnail(const MeshMaterialSource& source) {
 
 } // namespace
 
-std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMaterialSelection& selection) {
+std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMaterialSelection& selection,
+                                                   PublishedMeshMaterials* library) {
+    if (library) library->chosen.clear();
     if (selection.targets.empty() || selection.slotsByIndex.empty()) return std::nullopt;
     QDialog dialog(parent);
     dialog.setWindowTitle(QStringLiteral("Assign Material"));
@@ -48,6 +51,16 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
     font.setBold(true);
     title->setFont(font);
     layout->addWidget(title);
+    auto* showTargets = new QCheckBox(QStringLiteral("Show affected placements"));
+    auto* affected = new QListWidget;
+    affected->setObjectName(QStringLiteral("materialTargets"));
+    affected->setAccessibleName(QStringLiteral("Affected placements"));
+    affected->setMaximumHeight(92);
+    for (const auto& id : selection.targets) affected->addItem(QString::fromStdString(id));
+    affected->hide();
+    QObject::connect(showTargets, &QCheckBox::toggled, affected, &QWidget::setVisible);
+    layout->addWidget(showTargets);
+    layout->addWidget(affected);
     auto* form = new QFormLayout;
     auto* target = new QComboBox;
     target->setObjectName(QStringLiteral("materialSlot"));
@@ -69,15 +82,30 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
     form->addRow(QStringLiteral("Target slot"), target);
     form->addRow(QStringLiteral("Current"), current);
     form->addRow(QStringLiteral("Replace"), part);
+    QComboBox* origin = nullptr;
+    if (library && library->inspect && !library->assets.empty()) {
+        origin = new QComboBox;
+        origin->setObjectName(QStringLiteral("materialLibrary"));
+        origin->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        origin->addItem(QStringLiteral("Materials in this scene"));
+        origin->insertSeparator(1);
+        std::ranges::sort(library->assets, {}, meshName);
+        for (const auto& asset : library->assets) {
+            const auto path = QString::fromStdString(asset);
+            origin->addItem(meshName(asset) + QStringLiteral("  ·  Published mesh"), path);
+            origin->setItemData(origin->count() - 1, path, Qt::ToolTipRole);
+        }
+        form->addRow(QStringLiteral("Source"), origin);
+    }
     layout->addLayout(form);
     auto* search = new QLineEdit;
     search->setObjectName(QStringLiteral("materialSearch"));
-    search->setPlaceholderText(QStringLiteral("Search scene materials by mesh, slot or material name"));
+    search->setPlaceholderText(QStringLiteral("Search materials by mesh, slot or material name"));
     search->setClearButtonEnabled(true);
     layout->addWidget(search);
     auto* list = new QListWidget;
     list->setObjectName(QStringLiteral("materialSources"));
-    list->setAccessibleName(QStringLiteral("Compatible scene materials"));
+    list->setAccessibleName(QStringLiteral("Compatible materials"));
     list->setIconSize({48, 48});
     list->setSpacing(2);
     list->setUniformItemSizes(true);
@@ -85,6 +113,7 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
     list->setTextElideMode(Qt::ElideRight);
     layout->addWidget(list, 1);
     auto* note = new QLabel;
+    note->setTextFormat(Qt::PlainText);
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -97,9 +126,12 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
     const auto slot = [&]() -> const MeshMaterialSlot& {
         return selection.slotsByIndex.at(static_cast<std::size_t>(target->currentIndex()));
     };
+    const auto* sources = &selection.sources;
+    std::vector<MeshMaterialSource> published;
+    std::string sourceError;
     const auto source = [&]() -> const MeshMaterialSource* {
         auto* item = list->currentItem();
-        return item ? &selection.sources.at(item->data(Qt::UserRole).toUInt()) : nullptr;
+        return item ? &sources->at(item->data(Qt::UserRole).toUInt()) : nullptr;
     };
     const auto assignment = [&] {
         return MeshMaterialLink{source()->asset, source()->slot, part->currentIndex() == 1};
@@ -112,8 +144,8 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
         list->clear();
         const auto terms = search->text().simplified().split(' ', Qt::SkipEmptyParts);
         const bool color = part->currentIndex() == 1;
-        if (slot().editable) for (std::size_t i = 0; i < selection.sources.size(); ++i) {
-            const auto& candidate = selection.sources[i];
+        if (slot().editable) for (std::size_t i = 0; i < sources->size(); ++i) {
+            const auto& candidate = (*sources)[i];
             if ((candidate.asset == selection.asset && candidate.slot == slot().index) ||
                 (color && !candidate.hasBaseColorMap)) continue;
             const auto text = sourceName(candidate.asset, candidate.slot) +
@@ -128,6 +160,8 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
         }
         if (!slot().editable)
             note->setText(QStringLiteral("This slot is unavailable. Restore Imported removes its saved assignment."));
+        else if (!sourceError.empty())
+            note->setText(QString::fromStdString(sourceError));
         else if (list->count() == 0)
             note->setText(QStringLiteral("No compatible sources match. Try another search or replacement type."));
         else if (color)
@@ -141,6 +175,7 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
         const bool assigned = std::ranges::any_of(values, [](const auto& value) { return value.has_value(); });
         restore->setEnabled(assigned);
         part->setEnabled(slot().editable);
+        if (origin) origin->setEnabled(slot().editable);
         search->setEnabled(slot().editable);
         current->setToolTip({});
         if (!assigned) current->setText(QStringLiteral("Imported material"));
@@ -163,6 +198,25 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
             current->setText(current->text() + QStringLiteral(" · %1 inactive after reimport. Reassign or restore.").arg(inactive));
         filter();
     };
+    if (origin) QObject::connect(origin, &QComboBox::currentIndexChanged, &dialog, [&] {
+        list->clear();
+        published.clear();
+        sourceError.clear();
+        sources = &selection.sources;
+        if (origin->currentIndex() > 0) {
+            sources = &published;
+            const auto path = origin->currentData().toString().toStdString();
+            if (!library->inspect(library->runtime, path.c_str(), &published, &sourceError) ||
+                std::ranges::any_of(published, [&](const auto& item) { return item.asset != path; })) {
+                published.clear();
+                if (sourceError.empty()) sourceError = "Could not inspect the published mesh.";
+            } else if (published.empty()) {
+                sourceError = "This mesh has no compatible material slots.";
+            }
+        }
+        search->clear();
+        filter();
+    });
     QObject::connect(target, &QComboBox::currentIndexChanged, &dialog, refresh);
     QObject::connect(part, &QComboBox::currentIndexChanged, &dialog, filter);
     QObject::connect(search, &QLineEdit::textChanged, &dialog, filter);
@@ -171,6 +225,7 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (!accept->isEnabled() || !source()) return;
         edit = MeshMaterialEdit{slot().index, assignment()};
+        if (sources == &published) library->chosen = published;
         dialog.accept();
     });
     QObject::connect(restore, &QPushButton::clicked, &dialog, [&] {

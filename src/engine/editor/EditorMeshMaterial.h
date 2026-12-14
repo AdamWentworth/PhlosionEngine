@@ -54,4 +54,11 @@ struct EditorMeshMaterialTools {
 inline constexpr char kEditorMeshMaterialToolsSymbol[] = "phlosionEditorMeshMaterialToolsV2";
 using EditorMeshMaterialToolsFn = const EditorMeshMaterialTools* (*)();
 
+// Optional library for projects that can read a published mesh without an
+// instance. A null output checks the catalog ID only. On assignment the host
+// appends this mesh's inspected slots to the selection for apply to verify.
+using InspectPublishedMaterialsFn = bool (*)(const IEditorProjectRuntime*, const char* asset,
+    std::vector<MeshMaterialSource>* sources, std::string* error);
+inline constexpr char kInspectPublishedMaterialsSymbol[] = "phlosionInspectPublishedMaterialsV1";
+
 } // namespace engine::editor

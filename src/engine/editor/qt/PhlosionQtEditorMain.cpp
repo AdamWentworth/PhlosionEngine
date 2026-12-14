@@ -314,6 +314,7 @@ public:
             const auto* tools = getTints();
             if (tools && tools->inspect && tools->apply) meshTintTools = tools;
         }
+        inspectPublishedMaterials = library_.function<InspectPublishedMaterialsFn>(kInspectPublishedMaterialsSymbol);
         if (const auto getMaterials = library_.function<EditorMeshMaterialToolsFn>(kEditorMeshMaterialToolsSymbol)) {
             const auto* tools = getMaterials();
             if (tools && tools->available && tools->inspect && tools->apply) meshMaterialTools = tools;
@@ -540,6 +541,7 @@ public:
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
+    InspectPublishedMaterialsFn inspectPublishedMaterials = nullptr;
     const EditorMeshMaterialTools* meshMaterialTools = nullptr;
     const EditorMeshSlotTintTools* meshSlotTintTools = nullptr;
     const EditorMeshTintTools* meshTintTools = nullptr;
@@ -3550,13 +3552,26 @@ private:
         const auto selected = selectedIds_;
         MeshMaterialSelection state;
         if (!editingScene() || !tools || !tools->inspect(&runtime_, objectIds(selected), &state)) return;
-        const auto edit = qt::chooseMeshMaterial(workspace_, state);
+        // Copy IDs only. The Content Browser can refresh while the picker is open.
+        qt::PublishedMeshMaterials library;
+        library.runtime = &runtime_;
+        library.inspect = project_.inspectPublishedMaterials;
+        if (assets_ && library.inspect) {
+            for (const auto& asset : qt::assetBrowserAssets(*assets_)) {
+                if (!asset.staticImportMount.empty() && asset.sceneInstantiable &&
+                    library.inspect(&runtime_, asset.id.c_str(), nullptr, nullptr)) {
+                    library.assets.push_back(asset.id);
+                }
+            }
+        }
+        const auto edit = qt::chooseMeshMaterial(workspace_, state, &library);
         if (!edit) return;
         if (!editingScene() || selected != selectedIds_) {
             showMessage(QStringLiteral("The selection changed. Reopen Assign Material."), 6000);
             return;
         }
         std::string error;
+        for (auto& source : library.chosen) state.sources.push_back(std::move(source));
         const bool saved = sceneSaved(tools->apply(&runtime_, objectIds(selected), state, *edit, &error));
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Material saved. Undo restores the previous assignment.")

@@ -46,7 +46,8 @@ std::optional<qt::MeshTintChoice> choose(const MeshTintSelection& state, Action 
 }
 
 template<class Action>
-std::optional<MeshMaterialEdit> chooseMaterial(const MeshMaterialSelection& state, Action action) {
+std::optional<MeshMaterialEdit> chooseMaterial(const MeshMaterialSelection& state, Action action,
+                                               qt::PublishedMeshMaterials* library = nullptr) {
     std::exception_ptr failure;
     QTimer::singleShot(0, [&] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -67,7 +68,7 @@ std::optional<MeshMaterialEdit> chooseMaterial(const MeshMaterialSelection& stat
             if (dialog) dialog->reject();
         }
     });
-    auto result = qt::chooseMeshMaterial(nullptr, state);
+    auto result = qt::chooseMeshMaterial(nullptr, state, library);
     if (failure) std::rethrow_exception(failure);
     return result;
 }
@@ -85,6 +86,50 @@ void materialAssignments() {
     state.sources = {{state.asset, "1", 2, "Seat", true, {}},
                      {old.asset, "2", 4, "Wood", true, std::vector<std::uint8_t>(48*48*3, 80)},
                      {"lamp.phlo", "3", 1, "Brass", false, {}}};
+    static int inspections = 0;
+    qt::PublishedMeshMaterials published;
+    published.assets = {"rack.phlo", "bad.phlo"};
+    published.inspect = [](const IEditorProjectRuntime*, const char* id, std::vector<MeshMaterialSource>* out,
+                           std::string* error) {
+        ++inspections;
+        out->push_back({id, "4", 3, "Paint", true, {}});
+        if (std::string_view(id) == "bad.phlo") {
+            *error = "Cannot load this mesh";
+            return false;
+        }
+        out->push_back({id, "4", 9, "Chalk", false, {}});
+        return true;
+    };
+    const auto fromLibrary = chooseMaterial(state, [](auto&, auto& part, auto& search, QListWidget& list,
+                                                     auto&, auto&, auto& ok) {
+        auto* source = list.window()->findChild<QComboBox*>("materialLibrary");
+        auto* ids = list.window()->findChild<QListWidget*>("materialTargets");
+        CHECK(ids && ids->count() == 2 && ids->item(1)->text() == "b");
+        CHECK(source && !inspections && list.count() == 2);
+        list.setCurrentRow(1);
+        source->setCurrentIndex(source->findData("bad.phlo"));
+        CHECK(list.count() == 0 && !ok.isEnabled());
+        source->setCurrentIndex(source->findData("rack.phlo"));
+        CHECK(inspections == 2 && !ok.isEnabled() && list.count() == 2);
+        search.setText("chalk");
+        CHECK(list.count() == 1);
+        part.setCurrentIndex(1);
+        CHECK(list.count() == 0);
+        search.clear();
+        CHECK(inspections == 2 && list.count() == 1);
+        list.setCurrentRow(0);
+        ok.click();
+    }, &published);
+    CHECK(fromLibrary && fromLibrary->assignment == (MeshMaterialLink{"rack.phlo", 3, true}));
+    CHECK(published.chosen.size() == 2 && published.chosen[1].slot == 9);
+    CHECK(!chooseMaterial(state, [](auto&, auto&, auto&, QListWidget& list, auto&, auto&, auto& ok) {
+        auto* source = list.window()->findChild<QComboBox*>("materialLibrary");
+        source->setCurrentIndex(source->findData("rack.phlo"));
+        list.setCurrentRow(0);
+        source->setCurrentIndex(0);
+        CHECK(!ok.isEnabled() && list.count() == 2 && list.item(0)->text().contains("Wood"));
+    }, &published));
+    CHECK(published.chosen.empty() && inspections == 3);
     const auto base = chooseMaterial(state, [](auto&, auto& part, auto& search, auto& list, auto&,
                                                auto& restore, auto& ok) {
         CHECK(!restore.isEnabled() && !ok.isEnabled() && list.count() == 2);
