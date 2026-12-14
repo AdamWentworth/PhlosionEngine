@@ -347,6 +347,26 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     check(!commands.hasPreview() && sceneBytes() == beforeGroup &&
           commands.inspect("marker") == original && commands.inspect(copiedId) == copied && !runtime->canRedoSceneEdit(),
           "discarding a batch preview changed the scene or history");
+    const auto settle = [](const IEditorProjectRuntime* current, const char* const* ids, std::size_t count,
+                           std::array<float, 3>* positions, std::string*) {
+        if (!current || count != 2 || std::string_view(ids[0]) != "marker" || !positions) return false;
+        positions[0] = {0.25f, 0.f, -0.3f};
+        positions[1] = {-0.3f, 0.f, 0.1f};
+        return true;
+    };
+    auto targets = group;
+    for (auto& edit : targets) edit.after = edit.before.transform;
+    const auto partial = [](const IEditorProjectRuntime*, const char* const*, std::size_t,
+                            std::array<float, 3>* positions, std::string*) {
+        positions[0] = {};
+        return true;
+    };
+    check(!commands.snapToSurface(targets, nullptr, error) && !commands.snapToSurface(targets, partial, error) &&
+          sceneBytes() == beforeGroup, "an unavailable or incomplete surface query changed the scene");
+    check(commands.snapToSurface(targets, settle, error) == 2 &&
+          commands.inspect("marker")->transform.translation == std::array{0.25f, 0.f, -0.3f} &&
+          !commands.snapToSurface(targets, settle, error), "snap accepted stale input or failed to settle a group");
+    check(commands.undo(error) && sceneBytes() == beforeGroup, "surface snap did not undo as one operation");
     check(commands.applyBatch(group, error) && sceneBytes() != beforeGroup &&
           commands.inspect("marker")->transform == group[0].after && commands.inspect(copiedId)->transform == group[1].after,
           "fixture did not save the complete batch");

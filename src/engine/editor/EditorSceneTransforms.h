@@ -54,6 +54,13 @@ struct SceneMeshBounds {
 using MeasureEditorSceneMeshFn = bool (*)(const IEditorProjectRuntime*, const char*, SceneMeshBounds*);
 inline constexpr char kMeasureEditorSceneMeshSymbol[] = "phlosionMeasureEditorSceneMeshV1";
 
+// Pure placement query. Resolve every ID against the same scene, producing
+// one absolute translation each. A null output requests an eligibility check
+// only, without measuring or casting rays.
+using ResolveEditorSurfaceSnapFn = bool (*)(const IEditorProjectRuntime*, const char* const*, std::size_t,
+                                            std::array<float, 3>*, std::string*);
+inline constexpr char kResolveEditorSurfaceSnapSymbol[] = "phlosionResolveEditorSurfaceSnapV1";
+
 struct SceneTransform {
     std::array<float, 3> translation{};
     std::array<float, 3> rotationDegrees{};
@@ -120,6 +127,8 @@ public:
     void cancel();
     bool apply(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool applyBatch(std::span<const SceneTransformEdit> edits, std::string& error);
+    std::optional<std::size_t> snapToSurface(std::span<const SceneTransformEdit> selection,
+                                            ResolveEditorSurfaceSnapFn resolve, std::string& error);
     bool undo(std::string& error);
     bool redo(std::string& error);
 
