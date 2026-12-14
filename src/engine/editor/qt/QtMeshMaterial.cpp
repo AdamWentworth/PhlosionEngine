@@ -156,6 +156,11 @@ std::optional<MeshMaterialEdit> chooseMeshMaterial(QWidget* parent, const MeshMa
             current->setText(text);
             current->setToolTip(QString::fromStdString(link.asset));
         }
+        const auto inactive = std::ranges::count_if(values, [](const auto& link) {
+            return link && link->needsReview;
+        });
+        if (inactive)
+            current->setText(current->text() + QStringLiteral(" · %1 inactive after reimport. Reassign or restore.").arg(inactive));
         filter();
     };
     QObject::connect(target, &QComboBox::currentIndexChanged, &dialog, refresh);

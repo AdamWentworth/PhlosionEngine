@@ -5,6 +5,9 @@
 #include "engine/models/PhlosionModelObject.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <format>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -87,8 +90,14 @@ bool loadCookedStaticScene(const std::filesystem::path& path, CookedStaticScene&
         glm::vec3 minimum(std::numeric_limits<float>::max()), maximum(-minimum);
         constexpr auto unused = std::numeric_limits<std::uint32_t>::max();
         std::vector<std::uint32_t> remap(mesh.vertices.size(), unused);
+        std::vector<std::string> slotGeometry;
+        slotGeometry.reserve(mesh.submeshIndexCount.size());
         for (std::size_t slot = 0; slot < mesh.submeshIndexCount.size(); ++slot) {
             const auto count = mesh.submeshIndexCount[slot];
+            std::uint64_t signature = 14695981039346656037ull;
+            const auto mix = [&](float value) {
+                signature = (signature ^ std::bit_cast<std::uint32_t>(value)) * 1099511628211ull;
+            };
             const std::size_t first = mesh.submeshIndexOffset.at(slot);
             if (first != stats.indexCount || !count || count % 3 || count > mesh.indices.size() - first)
                 throw std::runtime_error("Invalid cooked static triangle range.");
@@ -112,11 +121,17 @@ bool loadCookedStaticScene(const std::filesystem::path& path, CookedStaticScene&
                     local = static_cast<std::uint32_t>(part.vertices.size());
                     part.vertices.push_back(vertex(v));
                 }
+                // Use the triangle stream so a split vertex or different
+                // packing in the source buffer does not invalidate the slot.
+                const auto& vertexData = part.vertices[local];
+                mix(vertexData.x); mix(vertexData.y); mix(vertexData.z);
+                mix(vertexData.u); mix(vertexData.v);
                 part.indices.push_back(local);
             }
             for (std::size_t i = first; i < first + count; ++i) remap[mesh.indices[i]] = unused;
             part.boundsMin = {low.x, low.y, low.z};
             part.boundsMax = {high.x, high.y, high.z};
+            slotGeometry.push_back(std::format("{:016x}", signature));
             part.boundsValid = true;
             minimum = glm::min(minimum, low);
             maximum = glm::max(maximum, high);
@@ -129,7 +144,7 @@ bool loadCookedStaticScene(const std::filesystem::path& path, CookedStaticScene&
         stats.retainedGeometryBytes = stats.indexCount * sizeof(std::uint32_t) + stats.vertexCount * sizeof(WorldMeshVertex);
         stats.retainedAssetBytes = stats.retainedTextureBytes + stats.retainedGeometryBytes;
         if (!detail::publishGltfSceneDrawPlan(*asset, error)) return false;
-        out = {std::move(asset), minimum, maximum};
+        out = {std::move(asset), minimum, maximum, std::move(slotGeometry)};
         return true;
     } catch (const std::exception& ex) {
         if (error) *error = "Cannot prepare cooked static mesh " + path.filename().string() + ". " + ex.what();

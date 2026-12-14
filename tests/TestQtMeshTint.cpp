@@ -109,6 +109,17 @@ void materialAssignments() {
         ok.click();
     });
     CHECK(full && full->slot == 5 && full->assignment == (MeshMaterialLink{"lamp.phlo", 1, false}));
+    auto stale = state;
+    for (auto& link : stale.slotsByIndex.back().assignments) link->needsReview = true;
+    const auto rebound = chooseMaterial(stale, [](auto& slot, auto&, auto&, auto& list, auto& current,
+                                                  auto& restore, auto& ok) {
+        slot.setCurrentIndex(3);
+        CHECK(restore.isEnabled() && current.text().contains("2 inactive"));
+        list.setCurrentRow(1);
+        CHECK(ok.isEnabled());
+        ok.click();
+    });
+    CHECK(rebound && rebound->slot == 11 && rebound->assignment == old);
     const auto restored = chooseMaterial(state, [](auto& slot, auto& part, auto&, auto& list, auto&,
                                                    auto& restore, auto& ok) {
         slot.setCurrentIndex(2);

@@ -11,6 +11,7 @@ struct MeshMaterialLink {
     std::string asset;
     std::uint32_t slot = 0;
     bool baseColorOnly = false;
+    bool needsReview = false; // The stored assignment is dormant after a reimport.
     bool operator==(const MeshMaterialLink&) const = default;
 };
 struct MeshMaterialSource {
@@ -50,7 +51,7 @@ struct EditorMeshMaterialTools {
     bool (*apply)(IEditorProjectRuntime*, MeshTintTargets, const MeshMaterialSelection&,
                   const MeshMaterialEdit&, std::string*) = nullptr;
 };
-inline constexpr char kEditorMeshMaterialToolsSymbol[] = "phlosionEditorMeshMaterialToolsV1";
+inline constexpr char kEditorMeshMaterialToolsSymbol[] = "phlosionEditorMeshMaterialToolsV2";
 using EditorMeshMaterialToolsFn = const EditorMeshMaterialTools* (*)();
 
 } // namespace engine::editor

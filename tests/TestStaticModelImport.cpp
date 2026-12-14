@@ -154,6 +154,9 @@ void verify() {
 
     scene::CookedStaticScene placed;
     require(scene::loadCookedStaticScene(path, placed, &error), error);
+    const auto surfaces = placed.slotGeometry;
+    require(surfaces.size() == 2 && surfaces[0] != surfaces[1],
+            "Different geometry needs distinct material slot fingerprints.");
     const auto original = placed.asset;
     const auto& first = original->primitives.at(0);
     require(original->primitives.size() == 2 && first.vertices.size() == 3 && first.vertices[0].r == 0.5f &&
@@ -217,6 +220,7 @@ void verify() {
     require(engine::models::loadModelObject(path.string(), mesh, &error) &&
             mesh.vertices.front().color == glm::vec4(1.f, 0.25f, 0.5f, 1.f), "The new root did not load the revised model.");
     require(scene::loadCookedStaticScene(path, placed, &error), error);
+    require(placed.slotGeometry == surfaces, "Baked color changes invalidated material assignments.");
     const auto revised = placed.asset;
     require(revised->materials[0].bindKey != original->materials[0].bindKey &&
             revised->primitives[0].geometryKey != first.geometryKey &&
