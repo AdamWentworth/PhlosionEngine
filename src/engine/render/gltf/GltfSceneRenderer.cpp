@@ -607,10 +607,12 @@ bool GltfSceneViewFamily::preparePlannedViews(std::string* error,const std::func
     // owns its result; cache/stat publication happens on the owner after the join.
     std::vector<Draw*> materialJobs;
     std::vector<std::pair<Draw*,Draw*>> materialAliases;
+    // Pose and placement stay on each draw. Only the chosen primitives
+    // and view inputs are needed to share their immutable texture values.
     const auto sameMaterials=[](const Draw& a,const Draw& b) {
         const auto& x=a.options;const auto& y=b.options;
         return a.object.plan==b.object.plan && a.materials==b.materials &&
-            (a.selection==b.selection || (a.rigid && b.rigid &&
+            (a.selection==b.selection || (a.rigid==b.rigid &&
                 std::ranges::equal(a.selection->draws,b.selection->draws,[](const auto& l,const auto& r){
                     return l.primitive==r.primitive && l.culled==r.culled;
                 }))) &&

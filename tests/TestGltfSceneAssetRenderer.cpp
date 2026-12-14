@@ -1790,7 +1790,9 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
             draw.emissiveFactors=emission;
             std::vector<GltfSceneViewRequest> requests{{id,draw}};
             if(!check(drawGltfSceneAsset(expected,*collectedAsset,current,draw,drawn,&error),"collection reference failed"))return false;
+            const auto initialMaterials=gltfSceneMaterialPreparationStats(*collectedAsset).viewMaterialPreparations;
             if(!check(family.prepareView(requests,held,&error) && held.size()==1,"view preparation failed"))return false;
+            const auto oneView=gltfSceneMaterialPreparationStats(*collectedAsset).viewMaterialPreparations-initialMaterials;
             auto counts=gltfScenePreparationStats(*collectedAsset);
             current.global[0][3][0]+=200;current.palettes[0][0][3][0]+=100;
             emission[0]={10,20,30};draw.emissiveFactors={};
@@ -1872,9 +1874,16 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                 if(!check(family.collect(collectedAsset,fresh,placed.instanceTransform,id,&error),"many collection failed"))return false;
                 many.push_back({id,placed});
             }
+            // Separate pose selections can share their view materials. Keep
+            // camera and tint variations isolated even on the same asset.
+            many[1].options.cameraPosition[0]+=10;
+            many[2].options.tint[0]=.25f;
+            const auto beforeMaterials=gltfSceneMaterialPreparationStats(*collectedAsset).viewMaterialPreparations;
             GltfSceneCollectedView parallel;
             if(!check(family.prepareView(many,parallel,&error) && parallel.size()==collectionCount &&
                 family.stats().parallelBatches==1,"joined visibility job coverage missing"))return false;
+            if(!check(oneView && gltfSceneMaterialPreparationStats(*collectedAsset).viewMaterialPreparations==
+                beforeMaterials+3*oneView,"Unexpected number of collected pose material preparations"))return false;
             RecordingBackend joined;
             for(std::size_t i=0;i<parallel.size();++i)if(!check(parallel.draw(joined,i,drawn,&error),"joined draw failed"))return false;
             if(!check(joined.submissions.size()==collectionCount*collectedAsset->primitives.size(),"joined job dropped draws"))return false;
@@ -1883,8 +1892,9 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                 if(!check(drawGltfSceneAsset(serial,*collectedAsset,pose,many[i].options,drawn,&error),"serial joined reference failed"))return false;
                 for(std::size_t k=0;k<serial.submissions.size();++k) {
                     const auto& a=joined.submissions[i*serial.submissions.size()+k];const auto& b=serial.submissions[k];
-                    if(!check(a.geometryKey==b.geometryKey && a.texture.modelMatrix==b.texture.modelMatrix && a.palette==b.palette,
-                        "joined selection changed order/pose"))return false;
+                    if(!check(a.geometryKey==b.geometryKey && a.texture.modelMatrix==b.texture.modelMatrix && a.palette==b.palette &&
+                        a.texture.cameraPosX==b.texture.cameraPosX && a.texture.vertexColorMulR==b.texture.vertexColorMulR,
+                        "joined selection changed order, pose or view materials"))return false;
                 }
             }
         }
