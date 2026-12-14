@@ -72,10 +72,11 @@ struct GltfSceneDrawOptions {
     bool prewarmOnly = false;
     // Optional conservative static-primitive culling. Supply the actual pass
     // matrix (a light's matrix for shadows), in engine [-w,w] clip convention.
-    // Skinning and custom vertex materials bypass it; prewarm always uploads.
+    // Custom vertex materials bypass it. Skins opt into posed bounds using
+    // the original shadow flag below. Prewarm always uploads.
     std::optional<std::array<float, 16>> cullingViewProjection;
     bool cullSkinnedShadow=false;
-    // Keep rigid parts in the primary motion history when outside the frustum.
+    // Keep opaque parts in the primary motion history when outside the frustum.
     // They count against the view's motion budget but need no GPU submission.
     bool retainCulledMotion = false;
     // World-space reference camera shared by passes that must agree on detail.
@@ -98,6 +99,14 @@ struct GltfSceneDrawOptions {
     // through IWorldResourceScope. Zero retains the legacy unowned cache path.
     engine::render::WorldResourceScopeId resourceScope = 0u;
     engine::render::WorldEnvironmentLighting environment;
+
+    // Call after setting the primary view matrix. Keep moving parts in
+    // history so that they can re-enter with a valid previous pose.
+    void cullToViewWithMotion() {
+        cullingViewProjection = viewProjectionMatrix;
+        cullSkinnedShadow = true;
+        retainCulledMotion = true;
+    }
 };
 
 struct GltfSceneDrawStats {

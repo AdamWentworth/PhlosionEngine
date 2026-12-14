@@ -345,7 +345,7 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
         if (selected.culled) {
             collected.culledDraws += copies;
             collected.culledTriangles += primitive.indices.size() / 3u * copies;
-            if (!options.retainCulledMotion || !options.motionHistory || transparent || primitive.skinIndex >= 0)
+            if (!options.retainCulledMotion || !options.motionHistory || transparent)
                 continue;
         }
         const auto materialSlot=prepareMaterial(materialIndex);
@@ -368,9 +368,11 @@ bool submitPrepared(IRenderBackend& renderer,const GltfSceneAsset& asset,
             texture.gpuSkinningMode = 0u;
             texture.skinMatrixCount = static_cast<std::uint32_t>(deformation->values().size() / 16u);
             texture.skinMatrices = deformation->values().data();
-            ++collected.paletteDraws;
-            ++collected.skinnedDraws;
-            collected.paletteMatrices += texture.skinMatrixCount;
+            if(!selected.culled) {
+                ++collected.paletteDraws;
+                ++collected.skinnedDraws;
+                collected.paletteMatrices += texture.skinMatrixCount;
+            }
         }
 
         if (!group.empty()) {

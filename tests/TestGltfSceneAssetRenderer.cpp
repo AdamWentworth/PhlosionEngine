@@ -1469,6 +1469,41 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
             visibleStats.skinnedDraws==1,"Shadow selection leaked into the ordinary receiver"))return false;
     }
 
+    {
+        using namespace engine::render;
+        WorldMotionHistory history;
+        WorldMotionView view{1, 1, 1, 320, 180};
+        auto moving = options;
+        moving.motionHistory = &history;
+        moving.motionObject = 27;
+        std::vector<std::uint32_t> initial;
+        for (float x : {0.f, 10000.f, 0.f}) {
+            const bool hidden = x != 0;
+            auto animated = pose;
+            if (hidden) animated.palettes[0][0][3][0] += .1f;
+            moving.instanceTransform = {1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1};
+            moving.viewProjectionMatrix = {.01f,0,0,0, 0,.01f,0,0, 0,0,.01f,0, 0,0,0,1};
+            moving.cullToViewWithMotion();
+            RecordingBackend backend;
+            GltfSceneDrawStats result;
+            WorldMotionCapture frame(history, view);
+            if (!check(drawGltfSceneAsset(backend, *asset, animated, moving, result, &error), error)) return false;
+            frame.commit();
+            const auto ids = history.imageIdentities(1, 27);
+            if (view.frame == 1) initial = ids;
+            const auto palettes = history.deformationPalettes();
+            const auto& expected = animated.palettes.front();
+            if (!check(backend.submissions.size() == (hidden ? 0u : 2u) && result.culledDraws == (hidden ? 2u : 0u) &&
+                       result.skinnedDraws == (hidden ? 0u : 1u) && result.paletteDraws == result.skinnedDraws &&
+                       result.paletteMatrices == (hidden ? 0u : expected.size()) && ids.size() == 2 && ids == initial &&
+                       history.stats().valid == (view.frame == 1 ? 0u : 2u) && palettes.size() == 1 &&
+                       palettes[0].data.size_bytes() == expected.size() * sizeof(glm::mat4) &&
+                       !std::memcmp(palettes[0].data.data(), expected.data(), palettes[0].data.size_bytes()),
+                       "Off-camera pose was drawn, lost or stale on re-entry")) return false;
+            ++view.frame;
+        }
+    }
+
     // Exercise the producer through actual sampled glTF poses, including a
     // second instance of the same asset. Never infer identity from geometry.
     {
