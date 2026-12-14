@@ -76,7 +76,7 @@ std::optional<MeshTintChoice> chooseMeshTint(QWidget* owner, const MeshTintSelec
         }
         surface->addItem(icon, QString::fromStdString(material.label), material.index);
     }
-    surface->setToolTip(QStringLiteral("Thumbnails show the original base texture before tinting."));
+    surface->setToolTip(QStringLiteral("Previews show the original base texture or a sample of the mesh colors before tinting."));
     form->addRow(QStringLiteral("Surface"), surface);
     form->setRowVisible(surface, !surfaces.materials.empty());
     const auto current = [&]() -> const MeshTintSelection& {

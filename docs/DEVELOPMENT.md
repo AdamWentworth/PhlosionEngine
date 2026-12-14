@@ -666,8 +666,8 @@ the Outliner instead.
 
 In **Material Tint**, choose **Whole mesh** or a single **Surface** when
 the project exposes material slots for the selection. A slot can show a
-thumbnail of its original base texture. Check the slot number as multiple
-materials may share an image. Choose a color or enter a six-digit sRGB hex
+thumbnail of its original base texture or a swatch of the mesh's vertex
+colors. Check the slot number as multiple materials may share an image. Choose a color or enter a six-digit sRGB hex
 value. The slot and whole-mesh colors multiply together in linear RGB.
 White removes the multiplier at the chosen level. Neither edit replaces
 a texture or changes the imported asset.
