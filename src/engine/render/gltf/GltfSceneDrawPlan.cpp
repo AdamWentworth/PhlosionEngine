@@ -322,6 +322,15 @@ bool GltfSceneDrawPlan::prepareInstance(const GltfSceneAsset& asset,const GltfSc
                 sharedWith[index]=first;
                 continue;
             }
+            // Detail levels may share a simulation even after cloth or hair
+            // separates this part from the skin's first mesh.
+            if(!motionParts.empty()) {
+                const auto part=motionParts[index];
+                if(part<index && part!=first && sameBytes(palette,pose.palettes[part])) {
+                    sharedWith[index]=part;
+                    continue;
+                }
+            }
             for (const glm::mat4& matrix : palette) {
                 for (int column = 0; column < 4; ++column) {
                     for (int row = 0; row < 4; ++row) {

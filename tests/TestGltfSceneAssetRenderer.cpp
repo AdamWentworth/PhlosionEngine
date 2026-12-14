@@ -398,6 +398,36 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                    continuous->lodGroups[0].preserveMotionHistory, "Compatible LOD motion was rejected. " + error) ||
             !verifyMotion(continuous, true)) return false;
 
+        {
+            // Simulate a garment where the two detail levels move together
+            // but another part on the same skin has its own offsets.
+            auto garment = std::make_shared<GltfSceneAsset>(*continuous);
+            const auto extra = garment->primitives[garment->lodGroups.front().skinnedPrimitives.front()];
+            garment->primitives.insert(garment->primitives.begin(), extra);
+            auto& levels = garment->lodGroups.front().skinnedPrimitives;
+            for (auto& index : levels) ++index;
+            const auto high = levels.front(), low = levels.back();
+            GltfScenePose cloth;
+            if (!check(sampleGltfScenePose(garment, AuthoredRig::kAnimatedTimeSec, 0, cloth, &error), error)) return false;
+            cloth.palettes[high][0][3][0] += 1;
+            cloth.palettes[low] = cloth.palettes[high];
+            detail::GltfSceneDrawPlan plan(*garment);
+            std::shared_ptr<const detail::GltfPreparedInstance> together, split;
+            if (!check(plan.prepareInstance(*garment, cloth, draw, together, &error) &&
+                       together->deformations[high].get() != together->deformations[0].get() &&
+                       together->deformations[high].get() == together->deformations[low].get(),
+                       "Identical edited LOD matrices were published twice. " + error)) return false;
+            cloth.palettes[low].back()[3][0] += .25f;
+            if (!check(plan.prepareInstance(*garment, cloth, draw, split, &error) &&
+                       split->deformations[high].get() == together->deformations[high].get() &&
+                       split->deformations[high].get() != split->deformations[low].get() &&
+                       split->bytes == together->bytes + cloth.palettes[low].size() * sizeof(glm::mat4),
+                       "Independent LOD edits must retain a separate palette.")) return false;
+            cloth.palettes[low].back()[3][0] = std::numeric_limits<float>::quiet_NaN();
+            if (!check(!plan.prepareInstance(*garment, cloth, draw, split, &error),
+                       "An invalid LOD palette bypassed validation.")) return false;
+        }
+
         const auto rejectMotion = [&](const SceneSource& candidate, std::string_view reason) {
             FixtureDirectory invalid("phlosion-gltf-incompatible-lod-motion");
             const auto invalidPath = stageScene(invalid, candidate);
