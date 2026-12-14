@@ -310,6 +310,10 @@ public:
             const auto* tools = getTints();
             if (tools && tools->inspect && tools->apply) meshTintTools = tools;
         }
+        if (const auto getSlots = library_.function<EditorMeshSlotTintToolsFn>(kEditorMeshSlotTintToolsSymbol)) {
+            const auto* tools = getSlots();
+            if (tools && tools->inspect && tools->apply) meshSlotTintTools = tools;
+        }
         if (const auto meshPaint = library_.function<EditorMeshPaintToolsFn>(kEditorMeshPaintToolsSymbol)) {
             meshPaintTools = meshPaint();
         }
@@ -525,6 +529,7 @@ public:
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
+    const EditorMeshSlotTintTools* meshSlotTintTools = nullptr;
     const EditorMeshTintTools* meshTintTools = nullptr;
     const EditorMeshPaintTools* meshPaintTools = nullptr;
     DescribeEditorAssetBrowserFn describeAssetBrowser = nullptr;
@@ -3475,14 +3480,19 @@ private:
         const auto state = inspectMeshTint();
         if (!state) return;
         const auto selected = selectedIds_;
-        const auto edit = qt::chooseMeshTint(workspace_, *state, static_cast<int>(selected.size()));
+        MeshTintSurfaces surfaces;
+        const auto* tools = project_.meshSlotTintTools;
+        if (tools && !tools->inspect(&runtime_, objectIds(selected), &surfaces)) surfaces = {};
+        const auto edit = qt::chooseMeshTint(workspace_, *state, static_cast<int>(selected.size()), surfaces);
         if (!edit) return;
         if (selected != selectedIds_ || state != inspectMeshTint()) {
             showMessage(QStringLiteral("The selection or its tints changed. Reopen Material Tint."), 6000);
             return;
         }
         std::string error;
-        const bool saved = sceneSaved(project_.meshTintTools->apply(&runtime_, objectIds(selected), *edit, &error));
+        const bool saved = sceneSaved(edit->slot
+            ? tools && tools->apply(&runtime_, objectIds(selected), surfaces, *edit->slot, edit->edit, &error)
+            : project_.meshTintTools->apply(&runtime_, objectIds(selected), edit->edit, &error));
         refreshPlacementControls();
         showMessage(saved ? QStringLiteral("Material tint saved. Undo restores the previous colors and links.")
                           : QString::fromStdString(error), 5000);

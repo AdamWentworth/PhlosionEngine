@@ -104,8 +104,9 @@ exercised the [Outliner, group Move and Repeat Selection](DEVELOPMENT.md#place-a
 on that fixture. Repeated static objects can share draws while retaining
 their own editable transforms and motion histories. The Inspector now offers
 [Material Tint and Select Same Mesh](DEVELOPMENT.md#place-a-cooked-static-mesh).
-This covers shared color and individual overrides for a whole mesh. It
-leaves the texture and material slots in the imported asset.
+Projects can expose individual or shared base color multipliers on a
+whole mesh or one imported material slot. Texture assignments, material
+parameters and reimport ordering still belong to the source asset.
 
 Use the Unreal room to identify the decisions a designer needs to make.
 Expose ordinary objects, their source assets, links and editable properties.
@@ -119,10 +120,10 @@ The manual tools must work with no inference service running.
    the whole fixture and reopen it in Play. Check selection through clutter,
    pivots and collision. Record the first operation that needs a script.
 2. **Can I change one finish or all of them?** The trial baked seven
-   appearances for three source meshes. Try changing a label without coloring
-   the glass. Inspect the imported material slots and their users first,
-   then support assigning one finish per slot, preserving other slots and
-   overrides through undo, reimport, reopen and export. Check in Play under
+   appearances for three source meshes. Use slot tints to isolate a label
+   when its geometry has a separate material. Next test assigning a different
+   texture to that slot and preserving other surfaces and local overrides
+   through undo, reimport, reopen and export. Check in Play under
    editable indoor lighting. Keep project content in
    the game and use original public fixtures for reusable engine tools.
 3. **Measure while building.** Use the [editor performance tools](EDITOR_PERFORMANCE.md)

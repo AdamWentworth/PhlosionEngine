@@ -17,7 +17,8 @@ using Operation = MeshTintOperation;
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
 
 template<class Action>
-std::optional<MeshTintEdit> choose(const MeshTintSelection& state, Action action) {
+std::optional<qt::MeshTintChoice> choose(const MeshTintSelection& state, Action action,
+                                        const MeshTintSurfaces& surfaces = {}) {
     std::exception_ptr failure;
     QTimer::singleShot(0, [&] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -36,7 +37,7 @@ std::optional<MeshTintEdit> choose(const MeshTintSelection& state, Action action
             if (dialog) dialog->reject();
         }
     });
-    auto result = qt::chooseMeshTint(nullptr, state, 2);
+    auto result = qt::chooseMeshTint(nullptr, state, 2, surfaces);
     if (failure) std::rethrow_exception(failure);
     return result;
 }
@@ -67,20 +68,20 @@ int main(int argc, char** argv) try {
         CHECK(ok.isEnabled());
         ok.click();
     });
-    CHECK(created && created->operation == Operation::Create && created->name == "Cooler");
-    CHECK(std::abs(created->color[0] - .21586f) < .0001f && created->color[1] == 1.f && created->color[2] == 0.f);
+    CHECK(created && created->edit.operation == Operation::Create && created->edit.name == "Cooler");
+    CHECK(std::abs(created->edit.color[0] - .21586f) < .0001f && created->edit.color[1] == 1.f && created->edit.color[2] == 0.f);
     auto assigned = choose(state, [](auto& scope, auto&, auto& hex, auto& palette, auto& ok) {
         scope.setCurrentIndex(scope.findData(int(Operation::Assign)));
         palette.setCurrentIndex(1);
         CHECK(ok.isEnabled() && !hex.isVisible());
         ok.click();
     });
-    CHECK(assigned && assigned->operation == Operation::Assign && assigned->name == "Indigo");
+    CHECK(assigned && assigned->edit.operation == Operation::Assign && assigned->edit.name == "Indigo");
     auto unlinked = choose(state, [](auto& scope, auto&, auto&, auto&, auto& ok) {
         scope.setCurrentIndex(scope.findData(int(Operation::Unlink)));
         ok.click();
     });
-    CHECK(unlinked && unlinked->operation == Operation::Unlink);
+    CHECK(unlinked && unlinked->edit.operation == Operation::Unlink);
     state.sharedName = "Honey";
     state.color = state.choices[0].color;
     state.mixedSource = state.mixedColor = false;
@@ -92,23 +93,54 @@ int main(int argc, char** argv) try {
         name.setText("Copy");
         ok.click();
     });
-    CHECK(exact && exact->color == state.color);
+    CHECK(exact && exact->edit.color == state.color);
     auto shared = choose(state, [](auto& scope, auto&, auto& hex, auto&, auto& ok) {
         scope.setCurrentIndex(scope.findData(int(Operation::EditShared)));
         CHECK(!ok.isEnabled());
         hex.setText("00FF00");
         ok.click();
     });
-    CHECK(shared && shared->operation == Operation::EditShared && shared->name == "Honey");
-    CHECK(shared->color == MeshTintColor({0,1,0}));
+    CHECK(shared && shared->edit.operation == Operation::EditShared && shared->edit.name == "Honey");
+    CHECK(shared->edit.color == MeshTintColor({0,1,0}));
     auto local = choose(state, [](auto&, auto&, auto& hex, auto&, auto& ok) {
         hex.setText("oops");
         CHECK(!ok.isEnabled());
         hex.setText("FFFFFF");
         ok.click();
     });
-    CHECK(local && local->operation == Operation::SetLocal && local->color == MeshTintColor({1,1,1}));
+    CHECK(local && local->edit.operation == Operation::SetLocal && local->edit.color == MeshTintColor({1,1,1}));
     CHECK(!choose(state, [](auto&, auto&, auto&, auto&, auto&) {}));
+    CHECK(!local->slot);
+    MeshTintSurfaces surfaces;
+    surfaces.materials.push_back({0, "Slot 0", {}});
+    surfaces.materials.push_back({7, "Slot 7", state});
+    surfaces.materials.front().preview.resize(MeshSlotTint::previewSize * MeshSlotTint::previewSize * 3, 97);
+    surfaces.materials.back().preview = {1, 2};
+    surfaces.materials.back().state.mixedColor = true;
+    auto specific = choose(state, [](auto& scope, auto& name, auto& hex, auto& palette, auto& ok) {
+        auto* surface = scope.window()->template findChild<QComboBox*>("tintSurface");
+        CHECK(surface && surface->isVisible() && surface->count() == 3);
+        scope.setCurrentIndex(scope.findData(int(Operation::Create)));
+        CHECK(!surface->itemIcon(1).isNull() && surface->itemIcon(2).isNull());
+        name.setText("Temporary");
+        surface->setCurrentIndex(1);
+        CHECK(name.text().isEmpty() && hex.text() == "#FFFFFF" && !ok.isEnabled());
+        CHECK(palette.count() == 0 && scope.findData(int(Operation::EditShared)) == -1);
+        surface->setCurrentIndex(2);
+        CHECK(hex.text().isEmpty() && !ok.isEnabled() && palette.count() == 2);
+        scope.setCurrentIndex(scope.findData(int(Operation::EditShared)));
+        hex.setText("#0080ff");
+        CHECK(ok.isEnabled());
+        ok.click();
+    }, surfaces);
+    CHECK(specific && specific->slot == 7 && specific->edit.name == "Honey");
+    CHECK(specific->edit.operation == Operation::EditShared);
+    auto first = choose(state, [](auto& scope, auto&, auto& hex, auto&, auto& ok) {
+        scope.window()->template findChild<QComboBox*>("tintSurface")->setCurrentIndex(1);
+        hex.setText("#112233");
+        ok.click();
+    }, surfaces);
+    CHECK(first && first->slot == 0 && first->edit.operation == Operation::SetLocal);
     std::cout << "Mesh tint selection, scope, color precision and cancellation passed\n";
     return 0;
 } catch (const std::exception& error) {

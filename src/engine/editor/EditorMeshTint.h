@@ -3,6 +3,7 @@
 #include "engine/editor/EditorProjectPlugin.h"
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -43,5 +44,32 @@ struct EditorMeshTintTools {
 };
 inline constexpr char kEditorMeshTintToolsSymbol[] = "phlosionEditorMeshTintToolsV1";
 using EditorMeshTintToolsFn = const EditorMeshTintTools* (*)();
+
+// Optional companion to whole-mesh tints. Slot numbers are authored ordinals,
+// never transient draw indices. Pass the inspected snapshot back on commit so
+// the project can reject stale commands after reload or a selection change.
+struct MeshSlotTint {
+    std::uint32_t index = 0;
+    std::string label;
+    MeshTintSelection state;
+    // Optional square sRGB thumbnail of the untinted base map, packed RGB.
+    static constexpr std::size_t previewSize = 48;
+    std::vector<std::uint8_t> preview{};
+    bool operator==(const MeshSlotTint&) const = default;
+};
+struct MeshTintSurfaces {
+    std::string asset;
+    std::string revision;
+    std::vector<std::string> targets;
+    std::vector<MeshSlotTint> materials;
+    bool operator==(const MeshTintSurfaces&) const = default;
+};
+struct EditorMeshSlotTintTools {
+    bool (*inspect)(const IEditorProjectRuntime*, MeshTintTargets, MeshTintSurfaces*) = nullptr;
+    bool (*apply)(IEditorProjectRuntime*, MeshTintTargets, const MeshTintSurfaces&, std::uint32_t,
+                  const MeshTintEdit&, std::string*) = nullptr;
+};
+inline constexpr char kEditorMeshSlotTintToolsSymbol[] = "phlosionEditorMeshSlotTintToolsV1";
+using EditorMeshSlotTintToolsFn = const EditorMeshSlotTintTools* (*)();
 
 } // namespace engine::editor

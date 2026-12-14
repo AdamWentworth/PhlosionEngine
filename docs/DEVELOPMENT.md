@@ -664,20 +664,30 @@ of the same asset in this scene, including disabled objects. Check the
 count before applying. To limit a change to one shelf, select its stock in
 the Outliner instead.
 
-Choose a color or enter a six-digit sRGB hex value. White shows the original
-textures. Use **Create a shared tint** to link the selected placements by
-name, then **Edit shared tint** on one member to change all of them. Check
-the number of affected placements before applying. **Change selection only**
-sets an independent color. **Unlink and keep colors** preserves the look of
-each selected object even for a mixed selection. Undo restores colors and
-links together. Tints multiply the base color of the entire mesh. Separate
-material slots still come from the imported asset.
+In **Material Tint**, choose **Whole mesh** or a single **Surface** when
+the project exposes material slots for the selection. A slot can show a
+thumbnail of its original base texture. Check the slot number as multiple
+materials may share an image. Choose a color or enter a six-digit sRGB hex
+value. The slot and whole-mesh colors multiply together in linear RGB.
+White removes the multiplier at the chosen level. Neither edit replaces
+a texture or changes the imported asset.
+
+Use **Create a shared tint** to link the selected surfaces by name, then
+**Edit shared tint** on one member to change all of them. Check the number
+of linked uses, including those outside the selection. **Change selection
+only** sets an independent color. **Unlink and keep colors** preserves each
+current color even for a mixed selection. Undo restores colors and links
+together.
 
 The optional [mesh tint extension](../src/engine/editor/EditorMeshTint.h)
 returns the project’s selection state, named colors and stable object IDs.
 Qt converts sRGB to linear RGB and rechecks the selection on Apply. The
 project validates the target IDs, saves one transaction and owns undo.
-Projects without the extension keep their existing Inspector.
+The separate optional `phlosionEditorMeshSlotTintToolsV1` companion
+returns the mesh path, revision, target IDs and authored slot ordinals.
+Reinspect this snapshot on Apply and reject stale targets before writing.
+Keep this inspection off the per-frame path. Projects with only the
+whole-mesh extension keep their existing workflow.
 
 For project adapters, return a `placeable_static_mounts` array of project
 mount IDs from `phlosionDescribeEditorAssetBrowserV1` for the active
