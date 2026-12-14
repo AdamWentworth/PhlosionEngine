@@ -21,7 +21,7 @@ jobs:
   windows:
     name: ${{ matrix.editor == 'legacy' && 'windows' || 'Windows Qt editor' }}
     runs-on: windows-2025-vs2026
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +90,7 @@ jobs:
   linux:
     name: Ubuntu 24.04 contracts and software Vulkan
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -105,8 +105,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            autoconf-archive gperf libtool libtool-bin ninja-build pkgconf python3-venv \
-            libx11-dev libxcb1-dev libxext-dev libxrandr-dev libxrender-dev \
+            autoconf-archive autopoint gperf libltdl-dev libtool libtool-bin ninja-build pkgconf python3-venv \
+            libx11-dev libxcb1-dev libxext-dev libxft-dev libxrandr-dev libxrender-dev libibus-1.0-dev \
             libwayland-dev wayland-protocols libvulkan1 mesa-vulkan-drivers xauth xvfb \
             libegl-dev libgl-dev libglx-dev libopengl-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \

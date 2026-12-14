@@ -87,10 +87,14 @@ warnings as errors. The Qt job uses the pinned Qt 6.8.3 Windows base SDK.
 
 Ubuntu 24.04 x64 CI builds the engine, Qt editor, scene tools, and public
 fixtures with GCC and Ninja. The workflow pins the Qt 6.8.3 base and ICU
-archives and uses the manifest's vcpkg baseline. This command runs the engine
-and scene-tool contracts. To include Qt, enable
-`PHLOSION_BUILD_QT_EDITOR_PROTOTYPE` and set `Qt6_ROOT` to the unpacked kit.
-[CI configuration](../.github/workflows/ci.yml)
+archives and uses the manifest's vcpkg baseline. On a clean Ubuntu host, run
+the **Install build dependencies** step from the
+[CI workflow](../.github/workflows/ci.yml) first. The pinned `libxcrypt`
+port needs `libltdl-dev` even when `libtool` is already installed.
+
+The commands below run the engine and scene-tool contracts. To include Qt,
+enable `PHLOSION_BUILD_QT_EDITOR_PROTOTYPE` and set `Qt6_ROOT` to the
+unpacked kit.
 
 ```bash
 cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
