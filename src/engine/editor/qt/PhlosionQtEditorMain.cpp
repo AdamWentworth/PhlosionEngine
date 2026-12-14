@@ -1406,7 +1406,7 @@ public:
             collisionPreview_ = view.addAction(QStringLiteral("Show Selected Collision"));
             collisionPreview_->setCheckable(true);
             collisionPreview_->setStatusTip(QStringLiteral(
-                "Select one object. Cyan shows solids, purple shows triggers and amber shows travel."));
+                "Select one or two objects. Cyan shows solids, purple shows triggers and amber shows travel."));
         }
         // Projects without an overlay use the runtime's default false/no-op hooks.
         if (!runtime_.layoutOverlayVisible()) return;
@@ -1464,7 +1464,8 @@ public:
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
             hierarchy_->addAttachmentSelectionActions(menu, *row);
-            if (collisionPreview_ && editingScene() && singleSelectedId()) menu.addAction(collisionPreview_);
+            if (collisionPreview_ && editingScene() && !selectedIds_.isEmpty() && selectedIds_.size() <= 2)
+                menu.addAction(collisionPreview_);
             if (editingScene() && project_.sharedProperties && selectedIds_.size() > 1)
                 menu.addAction(QStringLiteral("Edit Shared Properties…"), this, &SceneViewport::editSharedProperties);
             if (fixtureLights_ && fixtureLights_->isEnabled()) menu.addAction(fixtureLights_);
@@ -3424,16 +3425,24 @@ private:
         if (!editingScene() || drag_ || cameraDrag_) return;
         const auto edits = selectedEdits();
         if (edits.empty()) return;
-        std::vector<std::string> flagged;
+        qt::PlacementSelection selection;
         if (sceneSaved(qt::showPlacementCheck(*workspace_, edits, sceneTransforms_, runtime_,
-                                             project_.resolveSurfaceSnap, project_.checkPlacement, flagged))) {
+                                             project_.resolveSurfaceSnap, project_.checkPlacement, selection))) {
             refreshHierarchy();
             showMessage(QStringLiteral("Snapped the selection and saved the scene."), 5000);
-        } else if (!flagged.empty()) {
+        } else if (!selection.ids.empty()) {
             QList<QByteArray> ids;
-            for (const auto& id : flagged) ids.push_back(QByteArray::fromStdString(id));
+            for (const auto& id : selection.ids) ids.push_back(QByteArray::fromStdString(id));
             std::ranges::sort(ids);
             refreshHierarchy(ids, true);
+            if (selection.framePair) {
+                if (selectedIds_ == ids) {
+                    if (collisionPreview_) collisionPreview_->setChecked(true);
+                    frameSelection();
+                } else {
+                    showMessage(QStringLiteral("Cannot find both objects. Check placement again."), 5000);
+                }
+            }
         }
         refreshPlacementControls();
     }
@@ -4724,9 +4733,10 @@ private:
                 }
                 renderer_->endWorldSceneColorPass();
                 if (!previewRuntime_) {
-                    if (collisionPreview_ && collisionPreview_->isChecked() && singleSelectedId()) {
-                        CollisionPreview preview;
-                        if (project_.inspectCollision(&runtime_, singleSelectedId(), &preview)) {
+                    if (collisionPreview_ && collisionPreview_->isChecked() && selectedIds_.size() <= 2) {
+                        for (const auto& id : selectedIds_) {
+                            CollisionPreview preview;
+                            if (!project_.inspectCollision(&runtime_, id.constData(), &preview)) continue;
                             const auto lines = qt::collisionLines(preview, size, static_cast<float>(pixelRatio_));
                             if (!lines.empty()) renderer_->drawDebugLines(lines.data(), lines.size(), size.width(), size.height());
                         }

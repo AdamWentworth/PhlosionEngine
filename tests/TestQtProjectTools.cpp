@@ -298,7 +298,7 @@ bool checkAttachmentDialog() {
     return true;
 }
 
-enum class PlacementResult { Save, Cancel, SelectFlagged, Stale };
+enum class PlacementResult { Save, Cancel, SelectFlagged, FramePair, Stale };
 
 bool checkPlacementDialog(PlacementResult result) {
     GroupRuntime runtime;
@@ -319,6 +319,7 @@ bool checkPlacementDialog(PlacementResult result) {
         for (std::size_t i = 0; i < count; ++i) {
             checks[i] = {ids[i], "fixture", "Shelf", data.draft ? 0.f : 1.f, i ? 6u : 8u, 8u, {}};
         }
+        checks[1].conflicts.push_back({"other-door", "Door", "Swing"});
         checks[1].conflicts.push_back({"door", "Door", "Swing"});
         return true;
     };
@@ -339,6 +340,22 @@ bool checkPlacementDialog(PlacementResult result) {
         preview->setChecked(false);
         inspected = inspected && !runtime.draft && runtime.saved == GroupRuntime::original;
         preview->setChecked(true);
+        if (result == PlacementResult::FramePair) {
+            auto* obstacles = dialog->findChild<QComboBox*>("placementObstacles");
+            auto* frame = dialog->findChild<QPushButton*>("framePlacementPair");
+            if (!frame || !obstacles || frame->isEnabled()) return dialog->reject();
+            preview->setChecked(false);
+            tree->setCurrentItem(tree->topLevelItem(0));
+            if (frame->isEnabled() || !obstacles->isHidden()) return dialog->reject();
+            preview->setChecked(true);
+            preview->setChecked(false);
+            if (tree->currentItem() != tree->topLevelItem(0) || frame->isEnabled()) return dialog->reject();
+            tree->setCurrentItem(tree->topLevelItem(1));
+            if (!frame->isEnabled() || obstacles->count() != 2 || obstacles->isHidden() ||
+                obstacles->itemText(0) == obstacles->itemText(1)) return dialog->reject();
+            obstacles->setCurrentIndex(1);
+            return frame->click();
+        }
         if (result == PlacementResult::Cancel) return dialog->reject();
         if (result == PlacementResult::SelectFlagged) {
             for (auto* button : buttons->buttons())
@@ -352,14 +369,15 @@ bool checkPlacementDialog(PlacementResult result) {
             dialog->reject();
         }
     });
-    std::vector<std::string> selected;
+    qt::PlacementSelection selected;
     const bool saved = qt::showPlacementCheck(window, edits, commands, runtime, resolve, check, selected);
     auto expected = GroupRuntime::original;
     if (result == PlacementResult::Save) expected = {{{0, 2, -2}, {1, 2, 4}}};
     if (result == PlacementResult::Stale) expected[0][0] = 3;
     return inspected && !runtime.draft && runtime.saved == expected && saved == (result == PlacementResult::Save) &&
-        runtime.saves == unsigned(saved) && (result == PlacementResult::SelectFlagged ?
-            selected == std::vector<std::string>{"second"} : selected.empty());
+        runtime.saves == unsigned(saved) && selected.framePair == (result == PlacementResult::FramePair) &&
+        (result == PlacementResult::SelectFlagged ? selected.ids == std::vector<std::string>{"second"} :
+         selected.framePair ? selected.ids == std::vector<std::string>{"second", "door"} : selected.ids.empty());
 }
 
 bool groupTranslation(bool save, bool previewSupport, bool single = false, bool linked = false) {
@@ -2709,7 +2727,8 @@ int main(int argc, char** argv) {
         std::cerr << "Attachment review lost a nested link, selection or cancellation.\n";
         return 1;
     }
-    for (auto result : {PlacementResult::Save, PlacementResult::Cancel, PlacementResult::SelectFlagged, PlacementResult::Stale}) {
+    for (auto result : {PlacementResult::Save, PlacementResult::Cancel, PlacementResult::SelectFlagged,
+                        PlacementResult::FramePair, PlacementResult::Stale}) {
         if (!checkPlacementDialog(result)) {
             std::cerr << "Placement review did not isolate preview, select issues or recheck the saved transforms.\n";
             return 1;

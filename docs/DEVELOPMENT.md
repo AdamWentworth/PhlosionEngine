@@ -303,13 +303,14 @@ A rejected start returns to Scene. This action keeps the selection
 and leaves the authored start untouched.
 
 A project that exports `phlosionInspectSceneCollisionV1` also offers
-**View > Show Selected Collision**. Select one object in Scene or the
+**View > Show Selected Collision**. Select one or two objects in Scene or the
 Outliner. The editor draws solid edges in cyan, triggers in purple and
 travel in amber, even through the rendered surface. It queries the draft
 and its camera after each Scene render while the switch is on. Return the
 project's world edges and its clip matrix (depth from −w to +w), or
-decline when the object has no preview. Keep the edge count within the
-renderer’s debug line budget. Scene guides, asset previews and Play are
+decline when the object has no preview. Two selections can alternate
+every frame. Reuse both outlines and keep their combined edge count
+within the renderer’s debug line budget. Scene guides, asset previews and Play are
 independent of this setting.
 
 Right-drag in Scene to orbit, middle-drag or Shift-right-drag to pan, and scroll
@@ -563,6 +564,12 @@ Hover over a gap to see the saved and proposed positions. Toggle
 **Select Flagged Objects** selects the items with issues in the displayed
 state and discards the preview. **Save Snap** rechecks the placement and
 stores the group as one undoable edit. The warnings are advisory.
+
+To investigate a crossing, turn off the snap preview, select the row
+and choose an obstacle by name and ID. **Frame Pair in Scene** closes
+the dialog, selects both objects in the Outliner and moves the camera
+to them. It also turns on **Show Selected Collision** when the project
+supports it. Framing a pair never saves a transform.
 
 To support these tools, implement the optional
 [scene transform queries](../src/engine/editor/EditorSceneTransforms.h).

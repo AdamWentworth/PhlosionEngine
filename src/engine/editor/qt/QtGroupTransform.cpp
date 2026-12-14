@@ -171,8 +171,8 @@ std::array<QDoubleSpinBox*, 3> offsetFields(QFormLayout& form, const std::array<
 
 bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> selection, EditorSceneTransforms& commands,
     IEditorProjectRuntime& runtime, ResolveEditorSurfaceSnapFn resolve, CheckEditorScenePlacementFn inspect,
-    std::vector<std::string>& selectIssues) {
-    selectIssues.clear();
+    PlacementSelection& selectionResult) {
+    selectionResult = {};
     if (selection.empty() || !inspect || commands.hasPreview()) return false;
     const auto revert = qScopeGuard([&] { commands.cancel(); });
     std::vector<const char*> ids;
@@ -192,6 +192,8 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
     layout.addWidget(&heading);
     QTreeWidget table(&dialog);
     table.setAccessibleName(QStringLiteral("Placement checks"));
+    table.setSelectionMode(QAbstractItemView::SingleSelection);
+    table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setRootIsDecorated(false);
     table.setHeaderLabels({QStringLiteral("Object"), QStringLiteral("Support"), QStringLiteral("Gap"),
                            QStringLiteral("Edges supported"), QStringLiteral("Clearance")});
@@ -201,6 +203,17 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
     QLabel hint(QStringLiteral("Edge samples and bounds flag possible issues. Check the fit in Scene before saving."), &dialog);
     hint.setWordWrap(true);
     layout.addWidget(&hint);
+    QHBoxLayout pairTools;
+    QComboBox obstacles(&dialog);
+    obstacles.setObjectName(QStringLiteral("placementObstacles"));
+    obstacles.setAccessibleName(QStringLiteral("Obstacles for the selected object"));
+    obstacles.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    QPushButton frame(QStringLiteral("Frame Pair in Scene"), &dialog);
+    frame.setObjectName(QStringLiteral("framePlacementPair"));
+    frame.setAutoDefault(false);
+    pairTools.addWidget(&obstacles, 1);
+    pairTools.addWidget(&frame);
+    layout.addLayout(&pairTools);
     QCheckBox preview(QStringLiteral("Preview Snap to Surface (%1 moving)").arg(moved), &dialog);
     preview.setEnabled(moved && commands.supportsBatchPreview());
     layout.addWidget(&preview);
@@ -218,6 +231,35 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
     layout.addWidget(&buttons);
     std::vector<ScenePlacementCheck> checks;
     std::vector<std::string> flagged;
+    const auto showObstacles = [&] {
+        obstacles.clear();
+        const int row = table.indexOfTopLevelItem(table.currentItem());
+        const bool active = row >= 0 && static_cast<std::size_t>(row) < checks.size();
+        if (active) {
+            for (const auto& other : checks[row].conflicts) {
+                if (other.stableId.empty() || other.stableId == ids[row]) continue;
+                const auto id = QByteArray::fromStdString(other.stableId);
+                const auto label = QString::fromStdString(other.reason + " · " + other.name);
+                obstacles.addItem(label + QStringLiteral("   —   ") + QString::fromUtf8(id), id);
+                obstacles.setItemData(obstacles.count() - 1, QString::fromUtf8(id), Qt::ToolTipRole);
+            }
+        }
+        const bool hasPair = obstacles.count() > 0;
+        obstacles.setVisible(hasPair);
+        frame.setVisible(hasPair);
+        frame.setEnabled(hasPair && !preview.isChecked());
+        frame.setToolTip(preview.isChecked()
+            ? QStringLiteral("Turn off the snap preview to inspect the current placement.")
+            : QStringLiteral("Select both objects and frame their current positions without saving."));
+    };
+    QObject::connect(&table, &QTreeWidget::currentItemChanged, &frame, showObstacles);
+    QObject::connect(&frame, &QPushButton::clicked, &dialog, [&] {
+        const int row = table.indexOfTopLevelItem(table.currentItem());
+        const auto other = obstacles.currentData().toByteArray();
+        if (preview.isChecked() || row < 0 || static_cast<std::size_t>(row) >= ids.size() || other.isEmpty()) return;
+        selectionResult = {{ids[row], other.toStdString()}, true};
+        dialog.reject();
+    });
     const auto query = [&](auto& output) {
         output.assign(ids.size(), ScenePlacementCheck{});
         return inspect(&runtime, ids.data(), ids.size(), output.data(), &reason);
@@ -230,6 +272,7 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
         preview.setChecked(false);
         preview.setEnabled(false);
         table.clear();
+        showObstacles();
         affected.hide();
         heading.setText(QStringLiteral("Review unavailable"));
         message.setText(reason.empty() ? QStringLiteral("Unable to inspect this selection.") : QString::fromStdString(reason));
@@ -245,20 +288,22 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
         }
         affected.display(dependents);
         flagged.clear();
+        const int previousRow = table.indexOfTopLevelItem(table.currentItem());
         table.clear();
+        QTreeWidgetItem* firstConflict = nullptr;
         for (std::size_t i = 0; i < checks.size(); ++i) {
             const auto& item = checks[i];
             const auto support = item.gap ? QString::fromStdString(item.supportName) : QStringLiteral("No flat support");
             const auto gap = item.gap ? QString::number(*item.gap, 'g', 4) : QStringLiteral("—");
             const auto edges = item.samples ? QStringLiteral("%1 / %2").arg(item.supported).arg(item.samples)
                                             : QStringLiteral("—");
-            QStringList obstacles;
+            QStringList warnings;
             for (const auto& conflict : item.conflicts)
-                obstacles << QString::fromStdString(conflict.reason + " · " + conflict.name);
-            const bool issue = !item.gap || *item.gap != 0 || !item.samples || item.supported != item.samples || !obstacles.empty();
+                warnings << QString::fromStdString(conflict.reason + " · " + conflict.name);
+            const bool issue = !item.gap || *item.gap != 0 || !item.samples || item.supported != item.samples || !warnings.empty();
             if (issue) flagged.emplace_back(ids[i]);
             auto* row = new QTreeWidgetItem(&table, {QString::fromStdString(item.name), support, gap, edges,
-                obstacles.isEmpty() ? QStringLiteral("No crossing found") : obstacles.join(QStringLiteral(", "))});
+                warnings.isEmpty() ? QStringLiteral("No crossing found") : warnings.join(QStringLiteral(", "))});
             if (proposal) {
                 const auto position = [](const auto& p) {
                     return QStringLiteral("(%1, %2, %3)").arg(p[0], 0, 'g', 6).arg(p[1], 0, 'g', 6).arg(p[2], 0, 'g', 6);
@@ -268,13 +313,16 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
             }
             row->setToolTip(0, QString::fromUtf8(ids[i]));
             row->setToolTip(1, QString::fromStdString(item.supportId));
-            row->setToolTip(4, obstacles.join(QLatin1Char('\n')));
+            row->setToolTip(4, warnings.join(QLatin1Char('\n')));
+            if (!warnings.empty() && !firstConflict) firstConflict = row;
             if (issue) {
                 auto font = row->font(0);
                 font.setBold(true);
                 row->setFont(0, font);
             }
         }
+        auto* initial = previousRow >= 0 ? table.topLevelItem(previousRow) : firstConflict;
+        table.setCurrentItem(initial ? initial : table.topLevelItem(0));
         heading.setText(QStringLiteral("%1   ·   %2 of %3 flagged   ·   %4")
             .arg(staged ? QStringLiteral("Snap preview") : QStringLiteral("Current placement"))
             .arg(flagged.size()).arg(ids.size()).arg(QString::fromStdString(selection.front().before.coordinateSystem)));
@@ -284,7 +332,7 @@ bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> sele
         save->setEnabled(staged);
     };
     QObject::connect(&preview, &QCheckBox::toggled, &dialog, refresh);
-    QObject::connect(select, &QPushButton::clicked, &dialog, [&] { selectIssues = flagged; dialog.reject(); });
+    QObject::connect(select, &QPushButton::clicked, &dialog, [&] { selectionResult.ids = flagged; dialog.reject(); });
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         commands.cancel();
