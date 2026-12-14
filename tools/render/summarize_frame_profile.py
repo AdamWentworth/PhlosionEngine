@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import math
 import statistics
 from pathlib import Path
 
@@ -70,12 +71,31 @@ def summarize(data, view=None, warmup=30, samples=200, *, require_view=None):
         phases[key] = dict(active_frames=sum(key in bucket for bucket in buckets),
                            gpu_ms=distribution([bucket.get(key, [0., 0.])[0] for bucket in buckets]),
                            cpu_ms=distribution([bucket.get(key, [0., 0.])[1] for bucket in buckets]))
+    # Intervals are measured against the preceding serial in the original
+    # stream, even when it falls outside a filtered view or warmup window.
+    timing = {}
+    for field in ("fence_wait_ms", "acquire_ms", "cpu_interval_ms", "gpu_interval_ms"):
+        if not any(field in frame for frame in frames):
+            continue  # Older captures have only the combined setup time.
+        values = []
+        for frame in frames:
+            if field not in frame:
+                raise ValueError(f"Missing {field} at frame {frame['frame']}")
+            value = frame[field]
+            if value is None and field.endswith("_interval_ms"):
+                continue
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"Invalid {field} at frame {frame['frame']}")
+            values.append(value)
+        timing[field] = {"samples": len(values)}
+        if values:
+            timing[field].update(distribution(values))
     return dict(api=data["api"], view=view or require_view, samples=len(frames), first_frame=frames[0]["frame"],
                 last_frame=frames[-1]["frame"], inclusive=True,
                 gpu_ms=distribution([frame["gpu_ms"] for frame in frames]),
                 cpu_frame_ms=distribution([frame["cpu_frame_ms"] for frame in frames]),
                 begin_setup_wait_ms=distribution([frame["begin_wait_ms"] for frame in frames]),
-                present_ms=distribution([frame["present_ms"] for frame in frames]), phases=phases)
+                present_ms=distribution([frame["present_ms"] for frame in frames]), phases=phases, **timing)
 
 
 def main():

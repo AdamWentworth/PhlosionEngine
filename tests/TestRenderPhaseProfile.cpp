@@ -61,6 +61,8 @@ int main() {
     check(record["frame"]==42 && record["gpu_ms"]==1.0,"Timestamp frequency conversion failed");
     check(record["spans"][1]["parent"]==0 && record["spans"][1]["gpu_ms"]==0.2,"Nested timing lost identity");
     check(record["present_ms"]==2.5,"CPU presentation duration lost");
+    check(record["cpu_interval_ms"].is_null() && record["gpu_interval_ms"].is_null() &&
+          data["frames"][1]["gpu_interval_ms"].is_null(),"First frame or gap reported an interval");
     const auto& mixed=data["frames"][1]["spans"];
     check(!mixed[0]["gpu_timed"].get<bool>() && mixed[0]["gpu_ms"]==0 &&
           mixed[1]["gpu_timed"].get<bool>() && mixed[1]["gpu_ms"]==0.8 &&
@@ -71,10 +73,28 @@ int main() {
     check(totals.enabled() && !totals.detailed(),"Totals mode enabled detailed synchronous diagnostics");
     totals.start(frame,46,RenderPhaseProfile::Clock::now());
     check(totals.begin(frame,"ignored")==-1 && totals.queryCount(frame)==2,"Totals mode allocated detailed queries");
-    ticks[1]=1100;totals.finishCpu(frame,1.25);totals.collect(frame,ticks.data(),1000);totals.flush("test");
+    totals.finishCpu(frame,1.25);
+    RenderPhaseProfile::Frame next;
+    totals.start(next,47,RenderPhaseProfile::Clock::now(),1.75,0.25);
+    totals.finishCpu(next,0.5);
+    next.cpuEnd=frame.cpuEnd+std::chrono::milliseconds(18);
+    // Retire the newer slot first. Both intervals still follow the serial.
+    ticks[1]=3110;totals.collect(next,ticks.data(),1000);
+    ticks[1]=1100;totals.collect(frame,ticks.data(),1000);
+    totals.start(next,48,RenderPhaseProfile::Clock::now());
+    totals.finishCpu(next,0.0);
+    ticks[1]=500;totals.collect(next,ticks.data(),1000);
+    totals.flush("test");
     std::ifstream totalInput(path);const auto totalData=nlohmann::json::parse(totalInput);
     const auto& total=totalData["frames"][0];
-    check(totalData["frames"].size()==1 && total["gpu_ms"]==1.0 && total["present_ms"]==1.25 &&
+    const auto& second=totalData["frames"][1];
+    check(total["frame"]==46 && second["frame"]==47 && total["cpu_interval_ms"].is_null() &&
+          second["cpu_interval_ms"]==18.0 && second["gpu_interval_ms"]==2.01,
+          "Interval linked to readback order or measured as a duration");
+    check(second["fence_wait_ms"]==1.75 && second["acquire_ms"]==0.25 &&
+          totalData["frames"][2]["fence_wait_ms"]==0 && totalData["frames"][2]["acquire_ms"]==0 &&
+          totalData["frames"][2]["gpu_interval_ms"].is_null(),"Stale waits or reversed clock published");
+    check(totalData["frames"].size()==3 && total["gpu_ms"]==1.0 && total["present_ms"]==1.25 &&
           total["spans"].empty() && total["cpu_frame_ms"].get<double>()>=0,"Totals mode lost complete CPU/GPU frame timing");
     totalInput.close();std::filesystem::remove(path);configure("");configureTotals(false);
     std::cout<<"Render phase profile contracts passed\n";return 0;

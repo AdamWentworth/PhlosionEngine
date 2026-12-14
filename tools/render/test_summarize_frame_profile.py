@@ -32,6 +32,35 @@ class FrameProfileTest(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 summarize(data, warmup=1, samples=2, require_view="battle-view")
 
+    def test_optional_frame_intervals_preserve_boundaries(self):
+        old = summarize(capture(frame(1)), warmup=0)
+        self.assertNotIn("fence_wait_ms", old)
+        self.assertNotIn("gpu_interval_ms", old)
+        data = capture(dict(frame(1), cpu_interval_ms=None, gpu_interval_ms=None,
+                            fence_wait_ms=0, acquire_ms=0),
+                       dict(frame(2, "field-view"), cpu_interval_ms=34, gpu_interval_ms=21,
+                            fence_wait_ms=3, acquire_ms=2),
+                       dict(frame(3), cpu_interval_ms=12, gpu_interval_ms=19,
+                            fence_wait_ms=1, acquire_ms=0))
+        report = summarize(data, warmup=0)
+        self.assertEqual(report["cpu_interval_ms"]["samples"], 2)
+        self.assertEqual(report["cpu_interval_ms"]["median"], 23)
+        self.assertEqual(report["fence_wait_ms"]["median"], 1)
+        self.assertEqual(report["acquire_ms"]["maximum"], 2)
+        filtered = summarize(data, view="battle-view", warmup=0)
+        self.assertEqual(filtered["gpu_interval_ms"]["samples"], 1)
+        self.assertEqual(filtered["gpu_interval_ms"]["median"], 19)
+        first = summarize(data, warmup=0, samples=1)
+        self.assertEqual(first["cpu_interval_ms"], {"samples": 0})
+
+    def test_reject_broken_timing_measurements(self):
+        for invalid in (-1, float("nan"), float("inf"), False, "1"):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                summarize(capture(dict(frame(1), gpu_interval_ms=invalid)), warmup=0)
+        for second in (frame(2), dict(frame(2), fence_wait_ms=None)):
+            with self.assertRaises(ValueError):
+                summarize(capture(dict(frame(1), fence_wait_ms=0), second), warmup=0)
+
     def test_cannot_filter_and_require_view_together(self):
         with self.assertRaises(ValueError):
             summarize(capture(frame(1)), view="field-view", require_view="battle-view")

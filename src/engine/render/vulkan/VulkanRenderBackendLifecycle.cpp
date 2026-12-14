@@ -2111,7 +2111,7 @@ void VulkanRenderBackendImpl::destroyRenderPassesAndPipelines() {
 }
 
 void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
-    const auto phaseCpuStart=phaseProfile.enabled()?engine::render::RenderPhaseProfile::Clock::now():engine::render::RenderPhaseProfile::Clock::time_point{};
+    const auto phaseCpuStart=phaseProfile.timestamp();
     clearWorldDirectionalShadow();
     lastTimings.presentWaitMs = 0;
     frameActive = false;
@@ -2127,8 +2127,10 @@ void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
     if ((swapchainDirty || swapchain == VK_NULL_HANDLE) && !recreateSwapchain()) return;
 
     FrameResources& frame = frames[currentFrame];
+    const auto fenceStart=phaseProfile.timestamp();
     requireVk(vkWaitForFences(device, 1u, &frame.inFlight, VK_TRUE, UINT64_MAX),
               "vkWaitForFences(frame)");
+    double fenceWaitMs=phaseProfile.since(fenceStart);
     deformationCompleted=std::max(deformationCompleted,frame.deformationSerial);
     // Clear completed ownership before reusing this fence for another image.
     for (auto& imageFence : imagesInFlight)
@@ -2155,23 +2157,19 @@ void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
         }
     }
 
-    VkResult acquireResult = vkAcquireNextImageKHR(
-        device,
-        swapchain,
-        UINT64_MAX,
-        frame.imageAvailable,
-        VK_NULL_HANDLE,
-        &acquiredImage);
+    double acquireMs=0;
+    const auto acquire=[&] {
+        const auto start=phaseProfile.timestamp();
+        const auto result=vkAcquireNextImageKHR(device,swapchain,UINT64_MAX,frame.imageAvailable,
+                                                VK_NULL_HANDLE,&acquiredImage);
+        acquireMs+=phaseProfile.since(start);
+        return result;
+    };
+    VkResult acquireResult=acquire();
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
         swapchainDirty = true;
         if (!recreateSwapchain()) return;
-        acquireResult = vkAcquireNextImageKHR(
-            device,
-            swapchain,
-            UINT64_MAX,
-            frame.imageAvailable,
-            VK_NULL_HANDLE,
-            &acquiredImage);
+        acquireResult=acquire();
     }
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
         throwVk("vkAcquireNextImageKHR", acquireResult);
@@ -2179,9 +2177,11 @@ void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
     if (acquireResult == VK_SUBOPTIMAL_KHR) swapchainDirty = true;
 
     if (imagesInFlight[acquiredImage] != VK_NULL_HANDLE) {
+        const auto start=phaseProfile.timestamp();
         requireVk(vkWaitForFences(
                       device, 1u, &imagesInFlight[acquiredImage], VK_TRUE, UINT64_MAX),
                   "vkWaitForFences(swapchain image)");
+        fenceWaitMs+=phaseProfile.since(start);
     }
     imagesInFlight[acquiredImage] = frame.inFlight;
     requireVk(vkResetFences(device, 1u, &frame.inFlight), "vkResetFences");
@@ -2203,7 +2203,7 @@ void VulkanRenderBackendImpl::beginFrame(float r, float g, float b, float a) {
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     requireVk(vkBeginCommandBuffer(frame.commandBuffer, &beginInfo), "vkBeginCommandBuffer");
-    phaseProfile.start(frame.phaseFrame,frameCounter,phaseCpuStart);
+    phaseProfile.start(frame.phaseFrame,frameCounter,phaseCpuStart,fenceWaitMs,acquireMs);
     frame.timestampIssued = frame.timestampQueries != VK_NULL_HANDLE;
     if (frame.timestampIssued) {
         vkCmdResetQueryPool(frame.commandBuffer, frame.timestampQueries, 0u, engine::render::RenderPhaseProfile::queryCapacity);

@@ -43,7 +43,7 @@ engine::log::Sink& d3d12LifecycleLog() {
 }
 
 void D3D12RenderBackend::beginFrame(float r, float g, float b, float a) {
-    const auto phaseCpuStart=phaseProfile_.enabled()?engine::render::RenderPhaseProfile::Clock::now():engine::render::RenderPhaseProfile::Clock::time_point{};
+    const auto phaseCpuStart=phaseProfile_.timestamp();
     if (!collectWorldResourceScopes()) return;
     clearWorldDirectionalShadow();
     ++frameCounter_;
@@ -79,8 +79,11 @@ void D3D12RenderBackend::beginFrame(float r, float g, float b, float a) {
 
     frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
 
+    double fenceWaitMs=0;
     if (frameFenceValues_[frameIndex_] != 0u) {
+        const auto start=phaseProfile_.timestamp();
         if (!waitForFenceValue(frameFenceValues_[frameIndex_])) return;
+        fenceWaitMs=phaseProfile_.since(start);
     }
 
     deformationCompleted_=std::max(deformationCompleted_,deformationFrameSerials_[frameIndex_]);
@@ -114,7 +117,7 @@ void D3D12RenderBackend::beginFrame(float r, float g, float b, float a) {
         }
     }
 
-    phaseProfile_.start(phaseFrames_[frameIndex_],frameCounter_,phaseCpuStart);
+    phaseProfile_.start(phaseFrames_[frameIndex_],frameCounter_,phaseCpuStart,fenceWaitMs);
     auto& allocator = commandAllocators_[frameIndex_];
     if (!allocator) return;
 

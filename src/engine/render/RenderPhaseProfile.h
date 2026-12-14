@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/core/Environment.h"
 #include "engine/render/IRenderBackendFrame.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -69,7 +70,9 @@ public:
         std::uint64_t serial=0;
         unsigned count=0,gpuCount=0,dropped=0;
         int active=-1;
-        Clock::time_point cpuStart{};
+        Clock::time_point cpuStart{},cpuEnd{};
+        std::uint64_t gpuEnd=0;
+        double nsPerTick=0,fenceWaitMs=0,acquireMs=0;
         double cpuMs=0,beginWaitMs=0,presentMs=0,gpuMs=0;
         bool collected=false;
         std::array<Span,maxSpans> spans{};
@@ -82,9 +85,13 @@ public:
     static double elapsed(Clock::time_point begin) {
         return std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
     }
-    void start(Frame& f,std::uint64_t serial,Clock::time_point cpuStart) {
+    Clock::time_point timestamp() const {return enabled()?Clock::now():Clock::time_point{};}
+    double since(Clock::time_point t) const {return enabled()?elapsed(t):0.;}
+    void start(Frame& f,std::uint64_t serial,Clock::time_point cpuStart,
+               double fenceWaitMs=0,double acquireMs=0) {
         if(!enabled())return;
         f.count=0;f.gpuCount=0;f.dropped=0;f.active=-1;f.serial=serial;f.collected=false;
+        f.cpuEnd={};f.fenceWaitMs=fenceWaitMs;f.acquireMs=acquireMs;
         f.cpuStart=cpuStart;f.beginWaitMs=elapsed(cpuStart);f.cpuMs=0;f.presentMs=0;
     }
     int begin(Frame& f,const char* name,bool gpu=true) {
@@ -103,7 +110,10 @@ public:
     }
     unsigned queryCount(const Frame& f) const {return enabled()?2+2*f.gpuCount:2;}
     void finishCpu(Frame& f,double presentMs) {
-        if(enabled()){f.cpuMs=elapsed(f.cpuStart);f.presentMs=presentMs;}
+        if(!enabled())return;
+        f.cpuEnd=Clock::now();
+        f.cpuMs=std::chrono::duration<double,std::milli>(f.cpuEnd-f.cpuStart).count();
+        f.presentMs=presentMs;
     }
     void collect(Frame& f,const std::uint64_t* ticks,double nsPerTick) {
         if(!enabled() || !f.serial || f.collected)return;
@@ -117,6 +127,7 @@ public:
             if(ticks[q+1]<ticks[q]){++invalid_;return;}
             s.gpuMs=double(ticks[q+1]-ticks[q])*nsPerTick/1000000.0;
         }
+        f.gpuEnd=ticks[1];f.nsPerTick=nsPerTick;
         f.gpuMs=double(ticks[1]-ticks[0])*nsPerTick/1000000.0;
         if(frames_.size()<maxFrames)frames_.push_back(f);else ++dropped_;
     }
@@ -129,13 +140,30 @@ public:
         out<<"{\"schema\":\"phlosion-render-phases-v1\",\"api\":"<<std::quoted(api)
            <<",\"inclusive\":true,\"invalid_frames\":"<<invalid_<<",\"dropped_frames\":"<<dropped_
            <<",\"frames\":[";
-        bool first=true;
-        for(const auto& f:frames_) {
-            if(!first)out<<',';
-            first=false;
+        // Back buffers can retire out of order, especially on shutdown.
+        // Compare adjacent serials only. Keep each clock in its own domain.
+        std::vector<const Frame*> ordered;
+        ordered.reserve(frames_.size());
+        for(const auto& f:frames_)ordered.push_back(&f);
+        std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){return a->serial<b->serial;});
+        const Frame* previous=nullptr;
+        for(const auto* current:ordered) {
+            const Frame& f=*current;
+            if(previous)out<<',';
+            const bool adjacent=previous && previous->serial+1==f.serial;
             out<<"{\"frame\":"<<f.serial<<",\"gpu_ms\":"<<f.gpuMs<<",\"cpu_frame_ms\":"<<f.cpuMs
                <<",\"begin_wait_ms\":"<<f.beginWaitMs<<",\"present_ms\":"<<f.presentMs
-               <<",\"dropped_spans\":"<<f.dropped<<",\"spans\":[";
+               <<",\"fence_wait_ms\":"<<f.fenceWaitMs<<",\"acquire_ms\":"<<f.acquireMs
+               <<",\"cpu_interval_ms\":";
+            if(adjacent && previous->cpuEnd!=Clock::time_point{} && f.cpuEnd>=previous->cpuEnd)
+                out<<std::chrono::duration<double,std::milli>(f.cpuEnd-previous->cpuEnd).count();
+            else out<<"null";
+            out<<",\"gpu_interval_ms\":";
+            if(adjacent && f.nsPerTick==previous->nsPerTick && f.gpuEnd>=previous->gpuEnd)
+                out<<double(f.gpuEnd-previous->gpuEnd)*f.nsPerTick/1000000.0;
+            else out<<"null";
+            previous=current;
+            out<<",\"dropped_spans\":"<<f.dropped<<",\"spans\":[";
             for(unsigned i=0;i<f.count;++i) {
                 if(i)out<<',';
                 const auto& s=f.spans[i];

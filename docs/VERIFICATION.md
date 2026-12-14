@@ -219,6 +219,30 @@ before warmup and can return fewer samples. Parent phases include
 their children. Keep CPU wall time, setup waits, presentation and
 GPU time separate when interpreting differences.
 
+For frame pacing, set `PHLOSION_RENDER_PROFILE_TOTALS_ONLY=1` and omit
+the view options. Check the same serials in a detailed capture for costs
+by phase. Leave quality, presentation, frame buffering and replay inputs
+unchanged. Compare several alternating runs on one machine.
+
+| Measurement in milliseconds | What it covers |
+| --- | --- |
+| `cpu_frame_ms` | Time inside the renderer between frame entry and CPU finish |
+| `cpu_interval_ms` | Time between CPU finishes, including work between renderer calls |
+| `gpu_ms` | Work and gaps between the GPU timestamps for one frame |
+| `gpu_interval_ms` | Time between consecutive GPU end timestamps, including gaps between frames |
+| `begin_setup_wait_ms` | Setup through the start of profiling, including waits. Recorded as `begin_wait_ms` in the capture |
+| `fence_wait_ms` | Time in frame or image reuse fence calls during setup, including call overhead |
+| `acquire_ms` | Vulkan swapchain image acquisition calls, zero on D3D12 |
+| `present_ms` | Recorded time in presentation. Vulkan can present the preceding frame during this one |
+
+Intervals are measured independently on each clock. The first frame and
+serial gaps have no interval. A reversed clock also leaves that interval
+empty. The summary counts valid samples and omits fields absent from
+older captures. A filtered frame retains its interval from the preceding
+serial even if that serial fell outside the filter. Neither interval
+measures display scanout or input latency. A faster CPU submission can
+still leave the GPU finishing frames unevenly.
+
 ## Recorded evidence
 
 See the [milestone results](VERIFICATION_HISTORY.md) and
