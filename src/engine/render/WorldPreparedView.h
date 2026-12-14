@@ -1,6 +1,8 @@
 #pragma once
 
 #include "engine/render/RenderBackendTypes.h"
+#include <bit>
+#include <cstddef>
 #include <cstring>
 #include <atomic>
 #include <stdexcept>
@@ -20,8 +22,9 @@ struct WorldPreparedViewInput {
         flags = {1, texture->directionalShadowReceiver, texture->alphaMode, std::uint8_t(composable)};
     }
     bool operator==(const WorldPreparedViewInput& other) const noexcept {
-        return environment == other.environment && flags == other.flags &&
-            std::memcmp(camera.data(), other.camera.data(), sizeof(camera)) == 0;
+        return flags == other.flags &&
+            std::memcmp(camera.data(), other.camera.data(), sizeof(camera)) == 0 &&
+            environment == other.environment;
     }
 };
 
@@ -41,6 +44,7 @@ public:
     WorldPreparedViewStats stats{};
     void invalidate() {
         entries_.clear();
+        heads_.fill(0);
         generation_ = nextGeneration();
     }
     void beginFrame() { invalidate(); depth_ = 0; stats = {}; }
@@ -52,14 +56,18 @@ public:
     bool inBatch() const noexcept { return depth_ != 0; }
     template<class Builder> Token prepare(const WorldPreparedViewInput& input, Builder&& builder) {
         ++stats.requests;
-        for (std::uint32_t i = 0; i < entries_.size(); ++i)
+        const auto bucket = bucketFor(input);
+        for (auto link = heads_[bucket]; link; link = entries_[link - 1].next) {
+            const auto i = std::uint32_t(link - 1);
             if (entries_[i].input == input) {
                 ++stats.inputReuses;
                 return {this, generation_, i};
             }
+        }
         if (entries_.size() == capacity) throw std::runtime_error("Prepared view batch capacity exceeded");
         Payload payload = std::forward<Builder>(builder)();
-        entries_.push_back({input, std::move(payload)});
+        entries_.push_back({input, std::move(payload), heads_[bucket]});
+        heads_[bucket] = static_cast<std::uint16_t>(entries_.size());
         ++stats.preparations;
         return {this, generation_, std::uint32_t(entries_.size() - 1)};
     }
@@ -72,7 +80,21 @@ public:
         return nullptr;
     }
 private:
-    struct Entry { WorldPreparedViewInput input; Payload payload; };
+    // Select candidates with fields that vary within a pass. Full byte equality
+    // above remains authoritative, including the rest of the lighting snapshot.
+    static std::size_t bucketFor(const WorldPreparedViewInput& input) noexcept {
+        std::uint32_t absorption;
+        std::memcpy(&absorption, input.environment.data() +
+            offsetof(WorldEnvironmentLighting, surfaceAbsorption), sizeof(absorption));
+        auto bits = std::bit_cast<std::uint32_t>(input.flags) ^ absorption ^
+            std::rotl(std::bit_cast<std::uint32_t>(input.camera[0]), 11);
+        bits ^= bits >> 16;
+        return (bits * 0x9e3779b1u) >> 24;
+    }
+    // One-based links survive vector growth. Zero terminates each chain.
+    static_assert(capacity <= UINT16_MAX);
+    std::array<std::uint16_t, 256> heads_{};
+    struct Entry { WorldPreparedViewInput input; Payload payload; std::uint16_t next; };
     std::vector<Entry> entries_;
     static std::uint64_t nextGeneration() {
         static std::atomic<std::uint64_t> next{1};

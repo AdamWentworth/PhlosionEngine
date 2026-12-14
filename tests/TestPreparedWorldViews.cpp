@@ -29,6 +29,20 @@ int main() try {
     auto immediate=prepare();prepare();check(views.get(immediate),"Same view was rebuilt outside batching");
     views.invalidate();check(!views.get(immediate),"View generation did not retire immediate record");
     views.beginFrame();check(views.stats.preparations==0,"Frame counters not reset");
+    t.cameraPosY=0.f;
+    const auto original=prepare();
+    t.environment.exposure=2.5f;
+    bool failed=false;
+    try { views.prepare(WorldPreparedViewInput(&t),[]()->unsigned{throw std::runtime_error("failed upload");}); }
+    catch(const std::runtime_error&){failed=true;}
+    check(failed && views.stats.preparations==1,"Failed build was published");
+    const auto brighter=prepare();
+    check(brighter.index!=original.index,"Colliding lighting snapshots aliased");
+    t.cameraPosY=-0.f;
+    check(prepare().index!=brighter.index,"Signed camera zero lost");
+    t.cameraPosY=0.f;
+    check(prepare().index==brighter.index,"Older colliding record lost");
+    views.beginFrame();
     views.beginBatch();
     for(unsigned i=0;i<WorldPreparedViews<unsigned>::capacity;++i){t.cameraPosX=float(i);prepare();}
     bool bounded=false;t.cameraPosX=-1;

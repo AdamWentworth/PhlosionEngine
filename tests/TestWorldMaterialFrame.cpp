@@ -24,5 +24,18 @@ int main(){try{
     check(cache.stats.bypasses>0,"Cache retention was not bounded");
     cache.beginFrame();const auto fresh=cache.resolve(copy,build);
     check(fresh!=a && cache.stats.builds==1 && cache.stats.reuses==0,"A new frame reused stale native allocation");
+    std::array<std::byte,19> unaligned{};
+    for(std::size_t n=0;n<=17;++n) {
+        const auto data=std::span{unaligned}.subspan(1,n);
+        const auto first=cache.resolve(data,build);
+        if(n) {
+            data.back()=std::byte{1};
+            check(cache.resolve(data,build)!=first,"Final material byte ignored");
+            data.back()=std::byte{};
+        }
+        cache.resolve(copy,build);
+        check(cache.resolve(data,build)==first,"Unaligned material lookup failed");
+    }
+    check(cache.stats.builds==36,"Different material lengths aliased");
     std::cout<<"Frame material contracts passed: value identity, mutation, failure/retry, bounded retention and frame reset.\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
