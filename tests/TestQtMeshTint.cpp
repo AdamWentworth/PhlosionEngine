@@ -1,9 +1,12 @@
+#include "../src/engine/editor/qt/QtMeshMaterial.h"
 #include "../src/engine/editor/qt/QtMeshTint.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTimer>
@@ -42,8 +45,89 @@ std::optional<qt::MeshTintChoice> choose(const MeshTintSelection& state, Action 
     return result;
 }
 
+template<class Action>
+std::optional<MeshMaterialEdit> chooseMaterial(const MeshMaterialSelection& state, Action action) {
+    std::exception_ptr failure;
+    QTimer::singleShot(0, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        try {
+            CHECK(dialog);
+            auto* target = dialog->findChild<QComboBox*>("materialSlot");
+            auto* part = dialog->findChild<QComboBox*>("materialPart");
+            auto* search = dialog->findChild<QLineEdit*>("materialSearch");
+            auto* current = dialog->findChild<QLabel*>("currentMaterial");
+            auto* list = dialog->findChild<QListWidget*>("materialSources");
+            auto* restore = dialog->findChild<QPushButton*>("restoreMaterial");
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            CHECK(target && part && search && current && list && restore && buttons);
+            action(*target, *part, *search, *list, *current, *restore, *buttons->button(QDialogButtonBox::Ok));
+            if (dialog->isVisible()) dialog->reject();
+        } catch (...) {
+            failure = std::current_exception();
+            if (dialog) dialog->reject();
+        }
+    });
+    auto result = qt::chooseMeshMaterial(nullptr, state);
+    if (failure) std::rethrow_exception(failure);
+    return result;
+}
+
+void materialAssignments() {
+    CHECK(!qt::chooseMeshMaterial(nullptr, {}));
+    MeshMaterialSelection state;
+    state.asset = "chair.phlo";
+    state.targets = {"a", "b"};
+    MeshMaterialLink old{"shelf.phlo", 4};
+    state.slotsByIndex = {{2, "Seat", true, {std::nullopt, std::nullopt}},
+                          {5, "Leg", true, {std::nullopt, old}},
+                          {7, "Missing", false, {old, old}},
+                          {11, "Trim", true, {old, old}}};
+    state.sources = {{state.asset, "1", 2, "Seat", true, {}},
+                     {old.asset, "2", 4, "Wood", true, std::vector<std::uint8_t>(48*48*3, 80)},
+                     {"lamp.phlo", "3", 1, "Brass", false, {}}};
+    const auto base = chooseMaterial(state, [](auto&, auto& part, auto& search, auto& list, auto&,
+                                               auto& restore, auto& ok) {
+        CHECK(!restore.isEnabled() && !ok.isEnabled() && list.count() == 2);
+        list.setCurrentRow(1);
+        CHECK(ok.isEnabled());
+        part.setCurrentIndex(1);
+        CHECK(!ok.isEnabled() && list.count() == 1);
+        search.setText("lamp");
+        CHECK(list.count() == 0);
+        search.setText("Wood SHELF");
+        CHECK(list.count() == 1 && !list.item(0)->icon().isNull());
+        list.setCurrentRow(0);
+        CHECK(ok.isEnabled());
+        ok.click();
+    });
+    CHECK(base && base->slot == 2 && base->assignment == (MeshMaterialLink{"shelf.phlo", 4, true}));
+    const auto full = chooseMaterial(state, [](auto& slot, auto&, auto&, auto& list, auto& current,
+                                               auto& restore, auto& ok) {
+        slot.setCurrentIndex(1);
+        CHECK(restore.isEnabled() && current.text().contains("Mixed") && list.count() == 3);
+        list.setCurrentRow(2);
+        ok.click();
+    });
+    CHECK(full && full->slot == 5 && full->assignment == (MeshMaterialLink{"lamp.phlo", 1, false}));
+    const auto restored = chooseMaterial(state, [](auto& slot, auto& part, auto&, auto& list, auto&,
+                                                   auto& restore, auto& ok) {
+        slot.setCurrentIndex(2);
+        CHECK(!part.isEnabled() && !list.count() && !ok.isEnabled() && restore.isEnabled());
+        restore.click();
+    });
+    CHECK(restored && restored->slot == 7 && !restored->assignment);
+    CHECK(!chooseMaterial(state, [](auto& slot, auto&, auto&, auto& list, auto&, auto&, auto& ok) {
+        slot.setCurrentIndex(3);
+        list.setCurrentRow(1);
+        CHECK(!ok.isEnabled());
+        list.setCurrentRow(2);
+        CHECK(ok.isEnabled());
+    }));
+}
+
 int main(int argc, char** argv) try {
     QApplication app(argc, argv);
+    materialAssignments();
     MeshTintSelection state;
     state.sameMeshIds = {"a", "b", "c"};
     QWidget owner;

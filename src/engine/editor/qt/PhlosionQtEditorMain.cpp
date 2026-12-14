@@ -34,6 +34,7 @@
 #include "QtEditorModes.h"
 #include "QtFoliage.h"
 #include "QtModeling.h"
+#include "QtMeshMaterial.h"
 #include "QtMeshTint.h"
 #include "QtMeshPaint.h"
 #include "QtSceneCamera.h"
@@ -298,6 +299,7 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        measureSceneMesh = library_.function<MeasureEditorSceneMeshFn>(kMeasureEditorSceneMeshSymbol);
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
         previewSceneTransforms = library_.function<PreviewEditorSceneTransformsFn>(kPreviewEditorSceneTransformsSymbol);
         if (const auto repeat = library_.function<EditorSceneRepeatToolsFn>(kEditorSceneRepeatToolsSymbol)) {
@@ -309,6 +311,10 @@ public:
         if (const auto getTints = library_.function<EditorMeshTintToolsFn>(kEditorMeshTintToolsSymbol)) {
             const auto* tools = getTints();
             if (tools && tools->inspect && tools->apply) meshTintTools = tools;
+        }
+        if (const auto getMaterials = library_.function<EditorMeshMaterialToolsFn>(kEditorMeshMaterialToolsSymbol)) {
+            const auto* tools = getMaterials();
+            if (tools && tools->available && tools->inspect && tools->apply) meshMaterialTools = tools;
         }
         if (const auto getSlots = library_.function<EditorMeshSlotTintToolsFn>(kEditorMeshSlotTintToolsSymbol)) {
             const auto* tools = getSlots();
@@ -515,6 +521,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    MeasureEditorSceneMeshFn measureSceneMesh = nullptr;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
     PreviewEditorSceneTransformsFn previewSceneTransforms = nullptr;
     const EditorSceneRepeatTools* repeatTools = nullptr;
@@ -529,6 +536,7 @@ public:
     const EditorSceneProjectionTools* projectionTools = nullptr;
     const EditorFoliageTools* foliageTools = nullptr;
     const EditorModelingTools* modelingTools = nullptr;
+    const EditorMeshMaterialTools* meshMaterialTools = nullptr;
     const EditorMeshSlotTintTools* meshSlotTintTools = nullptr;
     const EditorMeshTintTools* meshTintTools = nullptr;
     const EditorMeshPaintTools* meshPaintTools = nullptr;
@@ -651,6 +659,11 @@ public:
         resetOverrides_->hide();
         actorLinks_ = new QPushButton(QStringLiteral("Edit Actor Links…"), detailPanel_);
         saveActorPrefab_ = new QPushButton(QStringLiteral("Save Actor as Prefab…"), detailPanel_);
+        meshMaterial_ = new QPushButton(QStringLiteral("Assign Material…"), detailPanel_);
+        meshMaterial_->setObjectName(QStringLiteral("assignMaterial"));
+        meshMaterial_->setToolTip(QStringLiteral("Use another material or base color map on one imported slot."));
+        detailLayout_->addWidget(meshMaterial_);
+        meshMaterial_->hide();
         meshTint_ = new QPushButton(detailPanel_);
         sameMesh_ = new QPushButton(detailPanel_);
         detailLayout_->addWidget(meshTint_);
@@ -733,6 +746,7 @@ public:
     QPushButton* cameraViewButton() const { return cameraView_; }
     QPushButton* prefabDefaultsButton() const { return prefabDefaults_; }
     QPushButton* resetOverridesButton() const { return resetOverrides_; }
+    QPushButton* meshMaterialButton() const { return meshMaterial_; }
     QPushButton* meshTintButton() const { return meshTint_; }
     QPushButton* sameMeshButton() const { return sameMesh_; }
     QPushButton* actorLinksButton() const { return actorLinks_; }
@@ -765,7 +779,8 @@ public:
         cameraView_->setVisible(showCamera);
         const auto title = !details.category.empty() ? QString::fromStdString(details.category) :
             showCamera ? QStringLiteral("Camera") : QStringLiteral("Properties");
-        detailPanel_->setVisible(showCamera || !fields.empty() || actorAuthoringVisible_ || !meshTint_->isHidden());
+        detailPanel_->setVisible(showCamera || !fields.empty() || actorAuthoringVisible_ ||
+                                 !meshTint_->isHidden() || !meshMaterial_->isHidden());
         const auto sameField = [](const ActorInspectorField& old, const ActorInspectorField& current) {
             return old.id == current.id && old.name == current.name && old.description == current.description &&
                 old.kind == current.kind && old.section == current.section && old.readOnly == current.readOnly;
@@ -995,6 +1010,7 @@ private:
     QPushButton* cameraView_ = nullptr;
     QPushButton* prefabDefaults_ = nullptr;
     QPushButton* resetOverrides_ = nullptr;
+    QPushButton* meshMaterial_ = nullptr;
     QPushButton* meshTint_ = nullptr;
     QPushButton* sameMesh_ = nullptr;
     QPushButton* actorLinks_ = nullptr;
@@ -1157,7 +1173,7 @@ public:
                   qt::ProjectWindow& workspace, QAction& undo, QAction& redo,
                   const LaunchOptions& launch, bool showOpenError)
         : project_(project), runtime_(project.runtime()),
-          sceneTransforms_(runtime_, project.applySceneTransforms, project.previewSceneTransforms),
+          sceneTransforms_(runtime_, project.applySceneTransforms, project.previewSceneTransforms, project.measureSceneMesh),
           sceneTransformScript_(launch.sceneTransformScript),
           game_(runtime_, project.sdlGameInput(), launch.fixedDelta, launch.inputReplay),
           status_(&status), statusBar_(workspace.statusBar()), workspace_(&workspace), undo_(&undo), redo_(&redo),
@@ -1435,6 +1451,7 @@ public:
         connect(inspector.folderField(), &QLineEdit::returnPressed, this, &SceneViewport::reparentSelectedObject);
         connect(inspector.enabledField(), &QCheckBox::clicked, this, &SceneViewport::setSelectedObjectEnabled);
         connect(inspector.cameraViewButton(), &QPushButton::clicked, this, &SceneViewport::toggleActorCamera);
+        connect(inspector.meshMaterialButton(), &QPushButton::clicked, this, &SceneViewport::editMeshMaterial);
         connect(inspector.meshTintButton(), &QPushButton::clicked, this, &SceneViewport::editMeshTint);
         connect(inspector.sameMeshButton(), &QPushButton::clicked, this, &SceneViewport::selectSameMesh);
         connect(inspector.actorLinksButton(), &QPushButton::clicked, this, &SceneViewport::editActorLinks);
@@ -3211,7 +3228,7 @@ private:
         if (!first) return;
         std::vector<std::string> created;
         const bool saved = qt::showRepeatSelectionDialog(*workspace_, QString::fromStdString(first->coordinateSystem),
-            ids, runtime_, *project_.repeatTools, created);
+            ids, runtime_, *project_.repeatTools, created, project_.measureSceneMesh);
         if (sceneSaved(saved)) {
             QList<QByteArray> copies;
             for (const auto& id : created) copies.push_back(QByteArray::fromStdString(id));
@@ -3475,6 +3492,25 @@ private:
         }
     }
 
+    void editMeshMaterial() {
+        cancelDrag();
+        const auto* tools = project_.meshMaterialTools;
+        const auto selected = selectedIds_;
+        MeshMaterialSelection state;
+        if (!editingScene() || !tools || !tools->inspect(&runtime_, objectIds(selected), &state)) return;
+        const auto edit = qt::chooseMeshMaterial(workspace_, state);
+        if (!edit) return;
+        if (!editingScene() || selected != selectedIds_) {
+            showMessage(QStringLiteral("The selection changed. Reopen Assign Material."), 6000);
+            return;
+        }
+        std::string error;
+        const bool saved = sceneSaved(tools->apply(&runtime_, objectIds(selected), state, *edit, &error));
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Material saved. Undo restores the previous assignment.")
+                          : QString::fromStdString(error), 5000);
+    }
+
     void editMeshTint() {
         cancelDrag();
         const auto state = inspectMeshTint();
@@ -3580,6 +3616,9 @@ private:
         const auto tint = inspectMeshTint();
         qt::showMeshTintButtons(*inspector_->meshTintButton(), *inspector_->sameMeshButton(),
                                 tint ? &*tint : nullptr, static_cast<int>(selectedIds_.size()));
+        const auto* materials = project_.meshMaterialTools;
+        inspector_->meshMaterialButton()->setVisible(editingScene() && materials && !selectedIds_.isEmpty() &&
+            materials->available(&runtime_, objectIds(selectedIds_)));
         inspector_->showActorAuthoring(canSave&&!actor.isEmpty(),canSave);
         const auto details = !inspectorTarget_.isEmpty()
             ? readActorDetails(runtime_, project_.actorTools, project_.actorInspector, inspectorTarget_.constData())

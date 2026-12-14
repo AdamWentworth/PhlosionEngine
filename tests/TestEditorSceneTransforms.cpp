@@ -153,6 +153,49 @@ void testPositionArrangement() {
             .rotationDegrees = {10.0f, 12.0f, 15.0f}, .scale = {2.0f, 1.0f, 1.0f}, .suppressed = true};
         return SceneTransformEdit{{std::move(id), original, EditorProjectLayoutTranslate, 1, "fixture metres"}, original};
     };
+    {
+        using Mode = ScenePositionArrangement;
+        std::array row{entry("narrow", 5.f), entry("last", 12.f), entry("first", 1.f)};
+        const auto range = [](float low, float high) {
+            return SceneMeshBounds{{low, 0, -2}, {high, 1, 4}};
+        };
+        std::array boxes{range(4, 5), range(10, 13), range(0, 3)};
+        std::string detail;
+        const auto arrange = [&](Mode mode, double gap = 0) {
+            return arrangeScenePositions(row, 0, mode, detail, boxes, gap);
+        };
+        const auto expect = [&](float narrow, float last, float first) {
+            std::size_t i = 0;
+            for (float coordinate : {narrow, last, first}) {
+                auto original = row[i].before.transform;
+                original.translation[0] = coordinate;
+                check(row[i++].after == original, "edge arrangement lost the pivot or changed another field");
+            }
+        };
+        check(arrange(Mode::AlignLowEdge), "low edge alignment failed");
+        expect(1, 2, 1);
+        check(arrange(Mode::AlignHighEdge), "high edge alignment failed");
+        expect(13, 12, 11);
+        check(arrange(Mode::AlignBoundsCenter), "mesh center alignment failed");
+        expect(7, 7, 6);
+        check(arrange(Mode::EqualGaps), "even gaps failed");
+        expect(7, 12, 1);
+        check(arrange(Mode::FixedGap, .25), "fixed gaps failed");
+        expect(4.25f, 6.5f, 1);
+        check(sceneRepeatDistance(boxes, 0, .125) == 13.125f &&
+              sceneRepeatDistance(boxes, 2, 0) == 6.f, "repeat ignored part of the selection");
+        check(!arrange(Mode::FixedGap, -1) && !arrange(Mode::FixedGap, std::numeric_limits<double>::infinity()) &&
+              !arrange(Mode::FixedGap, std::numeric_limits<double>::max()) && !sceneRepeatDistance(boxes, 3, 0),
+              "invalid gap or axis was accepted");
+        boxes[0] = range(2, 12);
+        check(!arrange(Mode::EqualGaps) && !detail.empty(), "insufficient space silently overlapped meshes");
+        boxes[1] = range(2, -2);
+        check(!arrange(Mode::AlignLowEdge) && !sceneRepeatDistance(boxes, 1, 0), "inverted bounds were accepted");
+        boxes[1] = range(0, std::numeric_limits<float>::quiet_NaN());
+        check(!arrange(Mode::FixedGap), "nonfinite bounds were accepted");
+        check(!arrangeScenePositions(row, 0, Mode::FixedGap, detail), "missing measurements were accepted");
+        expect(4.25f, 6.5f, 1);
+    }
     std::array edits{entry("second", -4.0f), entry("last", 8.0f), entry("first", -4.0f), entry("third", 0.0f)};
     std::string error;
     check(arrangeScenePositions(edits, 0, ScenePositionArrangement::Distribute, error) && error.empty(),

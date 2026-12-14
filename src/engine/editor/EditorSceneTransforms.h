@@ -44,6 +44,16 @@ struct EditorSceneRepeatTools {
 inline constexpr char kEditorSceneRepeatToolsSymbol[] = "phlosionEditorSceneRepeatToolsV1";
 using EditorSceneRepeatToolsFn = const EditorSceneRepeatTools* (*)();
 
+// Optional, on-demand geometry measurements in the same coordinate system
+// as the editable translation. Pick handles and collision boxes need not match.
+struct SceneMeshBounds {
+    std::array<float, 3> minimum{};
+    std::array<float, 3> maximum{};
+    bool operator==(const SceneMeshBounds&) const = default;
+};
+using MeasureEditorSceneMeshFn = bool (*)(const IEditorProjectRuntime*, const char*, SceneMeshBounds*);
+inline constexpr char kMeasureEditorSceneMeshSymbol[] = "phlosionMeasureEditorSceneMeshV1";
+
 struct SceneTransform {
     std::array<float, 3> translation{};
     std::array<float, 3> rotationDegrees{};
@@ -67,12 +77,19 @@ struct SceneTransformEdit {
     SceneTransform after;
 };
 
-enum class ScenePositionArrangement { AlignMinimum, AlignCenter, AlignMaximum, Distribute };
+enum class ScenePositionArrangement {
+    AlignMinimum, AlignCenter, AlignMaximum, Distribute,
+    AlignLowEdge, AlignBoundsCenter, AlignHighEdge, EqualGaps, FixedGap
+};
 
 // Build an arrangement from the original object positions in a shared coordinate system.
-// On failure, leave the proposed edits untouched.
+// Edge modes take one measured bound per edit, in the same order. EqualGaps
+// preserves the outside span. FixedGap keeps the low edge and grows towards
+// the positive axis. On failure, leave the proposed edits untouched.
 bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis,
-                           ScenePositionArrangement arrangement, std::string& error);
+                           ScenePositionArrangement arrangement, std::string& error,
+                           std::span<const SceneMeshBounds> bounds = {}, double gap = 0.0);
+std::optional<float> sceneRepeatDistance(std::span<const SceneMeshBounds> bounds, std::size_t axis, double gap);
 
 enum class SceneTransformPreview { Unchanged, Updated, Rejected };
 
@@ -81,8 +98,9 @@ enum class SceneTransformPreview { Unchanged, Updated, Rejected };
 class EditorSceneTransforms {
 public:
     explicit EditorSceneTransforms(IEditorProjectRuntime& runtime, ApplyEditorSceneTransformsFn applyBatch = nullptr,
-                                   PreviewEditorSceneTransformsFn previewBatch = nullptr)
-        : runtime_(runtime), applyBatch_(applyBatch), previewBatch_(previewBatch) {}
+                                   PreviewEditorSceneTransformsFn previewBatch = nullptr,
+                                   MeasureEditorSceneMeshFn measure = nullptr)
+        : runtime_(runtime), applyBatch_(applyBatch), previewBatch_(previewBatch), measure_(measure) {}
     EditorSceneTransforms(const EditorSceneTransforms&) = delete;
     EditorSceneTransforms& operator=(const EditorSceneTransforms&) = delete;
 
@@ -91,6 +109,7 @@ public:
     // Snapshot requested objects in input order with one pass over the layout.
     // Empty, missing or ambiguous IDs have no snapshot.
     std::vector<std::optional<SceneTransformTarget>> inspectBatch(std::span<const std::string_view> stableIds) const;
+    std::vector<SceneMeshBounds> measure(std::span<const SceneTransformEdit> edits) const;
     bool validate(const SceneTransformTarget& before, const SceneTransform& after, std::string& error) const;
     bool validateBatch(std::span<const SceneTransformEdit> edits, std::string& error) const;
     SceneTransformPreview preview(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
@@ -114,6 +133,7 @@ private:
     IEditorProjectRuntime& runtime_;
     ApplyEditorSceneTransformsFn applyBatch_;
     PreviewEditorSceneTransformsFn previewBatch_;
+    MeasureEditorSceneMeshFn measure_;
     std::uint64_t sceneGeneration_ = 0;
     std::optional<Pending> pending_;
     bool batchPreviewActive_ = false;

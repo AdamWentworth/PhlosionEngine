@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,15 +64,56 @@ bool validateFields(const SceneTransformTarget& before, const SceneTransform& af
     return true;
 }
 
+bool validBounds(const SceneMeshBounds& bounds) {
+    if (!finite(bounds.minimum) || !finite(bounds.maximum)) return false;
+    for (std::size_t i = 0; i < 3; ++i) if (bounds.minimum[i] > bounds.maximum[i]) return false;
+    return true;
+}
+
 constexpr auto kStaleObject = "The scene object changed or is unavailable. Inspect it again before editing.";
 
 } // namespace
 
-bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis,
-                           ScenePositionArrangement arrangement, std::string& error) {
-    const bool distribute = arrangement == ScenePositionArrangement::Distribute;
-    if (axis >= 3 || edits.size() < (distribute ? 3u : 2u)) {
+std::vector<SceneMeshBounds> EditorSceneTransforms::measure(std::span<const SceneTransformEdit> edits) const {
+    if (!measure_) return {};
+    std::vector<SceneMeshBounds> bounds(edits.size());
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+        if (!measure_(&runtime_, edits[i].before.stableId.c_str(), &bounds[i]) || !validBounds(bounds[i])) return {};
+    }
+    return bounds;
+}
+
+std::optional<float> sceneRepeatDistance(std::span<const SceneMeshBounds> bounds, std::size_t axis, double gap) {
+    if (bounds.empty() || axis >= 3 || !std::isfinite(gap) || gap < 0) return std::nullopt;
+    float low = bounds.front().minimum[axis], high = bounds.front().maximum[axis];
+    for (const auto& box : bounds) {
+        if (!validBounds(box)) return std::nullopt;
+        low = std::min(low, box.minimum[axis]);
+        high = std::max(high, box.maximum[axis]);
+    }
+    const double distance = static_cast<double>(high) - low + gap;
+    if (distance <= 0 || distance > std::numeric_limits<float>::max()) return std::nullopt;
+    return static_cast<float>(distance);
+}
+
+bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis, ScenePositionArrangement arrangement,
+                           std::string& error, std::span<const SceneMeshBounds> bounds, double gap) {
+    using Mode = ScenePositionArrangement;
+    const bool distribute = arrangement == Mode::Distribute;
+    const bool equal = arrangement == Mode::EqualGaps;
+    const bool spacing = equal || arrangement == Mode::FixedGap;
+    const bool edges = spacing || arrangement == Mode::AlignLowEdge || arrangement == Mode::AlignBoundsCenter ||
+                       arrangement == Mode::AlignHighEdge;
+    if (axis >= 3 || edits.size() < (distribute || equal ? 3u : 2u)) {
         error = "Choose a position axis and enough objects for the arrangement.";
+        return false;
+    }
+    if (edges && (bounds.size() != edits.size() || !std::ranges::all_of(bounds, validBounds))) {
+        error = "Every selected mesh needs valid measurements.";
+        return false;
+    }
+    if (arrangement == Mode::FixedGap && (!std::isfinite(gap) || gap < 0)) {
+        error = "Enter a finite gap of zero or more.";
         return false;
     }
     std::unordered_set<std::string_view> identities;
@@ -91,32 +133,64 @@ bool arrangeScenePositions(std::span<SceneTransformEdit> edits, std::size_t axis
         }
         ordered.push_back(&edit);
     }
-    std::ranges::sort(ordered, [axis](const auto* a, const auto* b) {
-        const auto left = a->before.transform.translation[axis];
-        const auto right = b->before.transform.translation[axis];
-        return left == right ? a->before.stableId < b->before.stableId : left < right;
+    const auto box = [&](const SceneTransformEdit* edit) -> SceneMeshBounds {
+        if (!edges) return {edit->before.transform.translation, edit->before.transform.translation};
+        return bounds[static_cast<std::size_t>(edit - edits.data())];
+    };
+    const auto low = [&](const auto* edit) -> double { return box(edit).minimum[axis]; };
+    const auto high = [&](const auto* edit) -> double { return box(edit).maximum[axis]; };
+    std::ranges::sort(ordered, [&](const auto* a, const auto* b) {
+        return low(a) == low(b) ? a->before.stableId < b->before.stableId : low(a) < low(b);
     });
-    const auto minimum = static_cast<double>(ordered.front()->before.transform.translation[axis]);
-    const auto maximum = static_cast<double>(ordered.back()->before.transform.translation[axis]);
-    double aligned = 0.0;
-    switch (arrangement) {
-    case ScenePositionArrangement::AlignMinimum: aligned = minimum; break;
-    case ScenePositionArrangement::AlignCenter: aligned = std::midpoint(minimum, maximum); break;
-    case ScenePositionArrangement::AlignMaximum: aligned = maximum; break;
-    case ScenePositionArrangement::Distribute: break;
-    default:
-        error = "Choose a scene arrangement.";
-        return false;
-    }
+    const double minimum = low(ordered.front());
+    const double maximum = high(*std::ranges::max_element(ordered, {}, high));
     const auto last = ordered.size() - 1;
-    const auto spacing = (maximum - minimum) / static_cast<double>(last);
-    for (std::size_t index = 0; index < ordered.size(); ++index) {
-        auto& edit = *ordered[index];
-        edit.after = edit.before.transform;
-        if (!distribute || (index != 0 && index != last)) {
-            const auto position = distribute ? std::fma(spacing, static_cast<double>(index), minimum) : aligned;
-            edit.after.translation[axis] = static_cast<float>(position);
+    if (equal) {
+        double available = maximum - minimum;
+        for (const auto* item : ordered) available -= high(item) - low(item);
+        if (available < 0) {
+            error = "These meshes need more room. Move the ends apart or choose a fixed gap.";
+            return false;
         }
+        gap = available / static_cast<double>(last);
+    }
+    const double center = std::midpoint(minimum, maximum);
+    const double step = (maximum - minimum) / static_cast<double>(last);
+    double cursor = minimum;
+    std::vector<float> positions;
+    positions.reserve(ordered.size());
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+        const auto* item = ordered[i];
+        double position = item->before.transform.translation[axis];
+        switch (arrangement) {
+        case Mode::AlignMinimum: position = minimum; break;
+        case Mode::AlignCenter: position = center; break;
+        case Mode::AlignMaximum: position = maximum; break;
+        case Mode::Distribute:
+            if (i != 0 && i != last) position = std::fma(step, static_cast<double>(i), minimum);
+            break;
+        case Mode::AlignLowEdge: position += minimum - low(item); break;
+        case Mode::AlignBoundsCenter: position += center - std::midpoint(low(item), high(item)); break;
+        case Mode::AlignHighEdge: position += maximum - high(item); break;
+        case Mode::FixedGap:
+        case Mode::EqualGaps:
+            position += cursor - low(item);
+            cursor += high(item) - low(item) + gap;
+            break;
+        default:
+            error = "Choose a scene arrangement.";
+            return false;
+        }
+        if (!std::isfinite(position) || std::abs(position) > std::numeric_limits<float>::max()) {
+            error = "The requested arrangement is outside the position range.";
+            return false;
+        }
+        positions.push_back(static_cast<float>(position));
+    }
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+        auto& edit = *ordered[i];
+        edit.after = edit.before.transform;
+        edit.after.translation[axis] = positions[i];
     }
     error.clear();
     return true;

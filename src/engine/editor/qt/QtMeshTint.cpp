@@ -184,7 +184,7 @@ std::optional<MeshTintChoice> chooseMeshTint(QWidget* owner, const MeshTintSelec
         const auto& state = current();
         summary->setText(surface->currentIndex() == 0
             ? QStringLiteral("%1 selected · Color multiplies the mesh’s original textures.").arg(count)
-            : QStringLiteral("%1 selected · This slot multiplies its original material and the whole mesh tint.").arg(count));
+            : QStringLiteral("%1 selected · This slot multiplies the active material and the whole mesh tint.").arg(count));
         source->setText(state.mixedSource ? QStringLiteral("Mixed links") :
             state.sharedName.empty() ? QStringLiteral("Local") : QString::fromStdString(state.sharedName));
         action->clear();

@@ -175,7 +175,13 @@ public:
     unsigned saves = 0;
 };
 
-bool groupRepeat(bool save) {
+bool measureFixture(const IEditorProjectRuntime*, const char* id, SceneMeshBounds* bounds) {
+    if (std::string_view(id) == "first") *bounds = {{-.5f, 0, -4}, {.5f, 2, -2}};
+    else *bounds = {{0, 0, 2}, {2, 2, 4}};
+    return true;
+}
+
+bool groupRepeat(bool save, bool edges = false) {
     GroupRuntime runtime;
     const char* ids[]{"first", "second"};
     const EditorSceneRepeatTools tools{
@@ -195,7 +201,7 @@ bool groupRepeat(bool save) {
         },
         [](IEditorProjectRuntime* instance, const EditorSceneRepeat& request, std::vector<std::string>* created, std::string*) {
             auto& group = *static_cast<GroupRuntime*>(instance);
-            if (group.repeat || request.count != 2 || request.copies != 3 || request.offset[0] != -.125f) return false;
+            if (group.repeat || request.count != 2 || request.copies != 3 || (request.offset[0] != -.125f && request.offset[0] != -2.75f)) return false;
             ++group.saves;
             for (std::uint32_t i = 0; i < request.copies; ++i) {
                 for (auto* id : std::span(request.objects, request.count)) created->push_back(id + std::to_string(i));
@@ -210,25 +216,34 @@ bool groupRepeat(bool save) {
         const auto fields = dialog->findChildren<QDoubleSpinBox*>();
         auto* copies = dialog->findChild<QSpinBox*>();
         auto* buttons = dialog->findChild<QDialogButtonBox*>();
-        if (!runtime.repeat || fields.size() != 3 || !copies || copies->maximum() != 4 || !buttons) {
+        if (!runtime.repeat || fields.size() != (edges ? 4 : 3) || !copies || copies->maximum() != 4 || !buttons) {
             dialog->reject();
             return;
         }
-        fields[0]->setValue(11);
+        auto* x = fields[edges ? 1 : 0];
+        x->setValue(11);
         if (runtime.repeat || buttons->button(QDialogButtonBox::Ok)->isEnabled()) {
             dialog->reject();
             return;
         }
         copies->setValue(3);
-        fields[0]->setValue(-.125);
-        inspected = runtime.repeat && runtime.repeat->copies == 3 && runtime.repeat->offset[0] == -.125f;
+        x->setValue(-.125);
+        if (edges) {
+            auto* direction = dialog->findChild<QComboBox*>("repeatDirection");
+            if (!direction) { dialog->reject(); return; }
+            direction->setCurrentIndex(2);
+            fields.front()->setValue(.25);
+        }
+        inspected = runtime.repeat && runtime.repeat->copies == 3 &&
+            runtime.repeat->offset[0] == (edges ? -2.75f : -.125f);
         buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
     });
     QTimer::singleShot(2000, &window, [&] {
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
     });
     std::vector<std::string> created;
-    const bool saved = qt::showRepeatSelectionDialog(window, QStringLiteral("Fixture metres"), ids, runtime, tools, created);
+    const bool saved = qt::showRepeatSelectionDialog(window, QStringLiteral("Fixture metres"), ids, runtime, tools, created,
+        edges ? measureFixture : nullptr);
     return inspected && saved == save && !runtime.repeat && runtime.saves == static_cast<unsigned>(save)
         && (save ? created.size() == 6 && created.back() == "second2" : created.empty());
 }
@@ -276,14 +291,15 @@ bool groupTranslation(bool save, bool previewSupport) {
         runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? moved : GroupRuntime::original);
 }
 
-bool groupArrangement(bool save, bool previewSupport) {
+bool groupArrangement(bool save, bool previewSupport, bool edges = false) {
     GroupRuntime runtime;
-    EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr,
+        edges ? measureFixture : nullptr);
     const auto first = commands.inspect("first").value();
     const auto second = commands.inspect("second").value();
     std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
     constexpr GroupRuntime::Positions centered{{{0.5f, 2.f, -3.f}, {0.5f, 2.f, 3.f}}};
-    constexpr GroupRuntime::Positions aligned{{{0.f, 2.f, 3.f}, {1.f, 2.f, 3.f}}};
+    const GroupRuntime::Positions aligned{{{0.f, 2.f, edges ? -3.f : 3.f}, {1.f, 2.f, edges ? -.75f : 3.f}}};
     QMainWindow window;
     bool inspected = false;
     QTimer::singleShot(0, &window, [&] {
@@ -292,12 +308,17 @@ bool groupArrangement(bool save, bool previewSupport) {
         const auto fields = dialog->findChildren<QComboBox*>();
         auto* buttons = dialog->findChild<QDialogButtonBox*>();
         if (!buttons || fields.size() != 2 || fields[0]->count() != 2 || fields[0]->itemText(1) != QStringLiteral("Z") ||
-            fields[1]->count() != 3 || (previewSupport ? runtime.draft != centered : runtime.draft.has_value())) {
+            fields[1]->count() != (edges ? 7 : 3) || (previewSupport ? runtime.draft != centered : runtime.draft.has_value())) {
             dialog->reject();
             return;
         }
         fields[0]->setCurrentIndex(1);
-        fields[1]->setCurrentIndex(2);
+        fields[1]->setCurrentIndex(edges ? 6 : 2);
+        if (edges) {
+            auto* gap = dialog->findChild<QDoubleSpinBox*>("meshGap");
+            if (!gap || !gap->isVisible()) { dialog->reject(); return; }
+            gap->setValue(.25);
+        }
         inspected = runtime.saved == GroupRuntime::original && runtime.saves == 0 &&
             (previewSupport ? runtime.draft == aligned : !runtime.draft);
         buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
@@ -2201,7 +2222,7 @@ int main(int argc, char** argv) {
         std::cerr << "Qt viewport image comparison lost a pixel or channel difference.\n";
         return 1;
     }
-    if (!groupRepeat(false) || !groupRepeat(true)) {
+    if (!groupRepeat(false) || !groupRepeat(true) || !groupRepeat(true, true) || !groupRepeat(false, true)) {
         std::cerr << "Repeat selection did not validate, release the preview or save the copies together.\n";
         return 1;
     }
@@ -2209,7 +2230,8 @@ int main(int argc, char** argv) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
         return 1;
     }
-    if (!groupArrangement(false, true) || !groupArrangement(true, true) || !groupArrangement(true, false)) {
+    if (!groupArrangement(false, true) || !groupArrangement(true, true) || !groupArrangement(true, false) ||
+        !groupArrangement(true, true, true) || !groupArrangement(false, true, true)) {
         std::cerr << "Qt group arrangement failed to respect axes, preview, discard, or save the selection.\n";
         return 1;
     }

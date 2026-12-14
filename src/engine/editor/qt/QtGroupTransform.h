@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/editor/EditorSceneTransforms.h"
+
 #include <array>
 #include <span>
 #include <string>
@@ -8,17 +10,11 @@
 class QString;
 class QWidget;
 
-namespace engine::editor {
-class EditorSceneTransforms;
-class IEditorProjectRuntime;
-struct EditorSceneRepeatTools;
-struct SceneTransformEdit;
-}
-
 namespace engine::editor::qt {
 
 bool showRepeatSelectionDialog(QWidget& owner, const QString& coordinateSystem, std::span<const char* const> ids,
-    IEditorProjectRuntime& runtime, const EditorSceneRepeatTools& tools, std::vector<std::string>& created);
+    IEditorProjectRuntime& runtime, const EditorSceneRepeatTools& tools, std::vector<std::string>& created,
+    MeasureEditorSceneMeshFn measure = nullptr);
 bool showTranslateSelectionDialog(QWidget& owner, const QString& coordinateSystem,
     const std::array<bool, 3>& editableAxes, std::span<SceneTransformEdit> edits, EditorSceneTransforms& commands);
 bool showArrangeSelectionDialog(QWidget& owner, const QString& coordinateSystem,

@@ -816,6 +816,7 @@ if (PHLOSION_BUILD_QT_EDITOR_PROTOTYPE)
         src/engine/editor/qt/QtEditorModes.cpp
         src/engine/editor/qt/QtFoliage.cpp
         src/engine/editor/qt/QtModeling.cpp
+        src/engine/editor/qt/QtMeshMaterial.cpp
         src/engine/editor/qt/QtMeshTint.cpp
         src/engine/editor/qt/QtMeshPaint.cpp
         src/engine/editor/qt/QtCookManifest.cpp
@@ -2177,6 +2178,7 @@ if (PHLOSION_BUILD_TESTS)
 
         add_executable(PhlosionQtMeshTintTests
             tests/TestQtMeshTint.cpp
+            src/engine/editor/qt/QtMeshMaterial.cpp
             src/engine/editor/qt/QtMeshTint.cpp)
         target_link_libraries(PhlosionQtMeshTintTests PRIVATE Qt6::Widgets engine_editor_core)
         phlosion_apply_settings(PhlosionQtMeshTintTests)
