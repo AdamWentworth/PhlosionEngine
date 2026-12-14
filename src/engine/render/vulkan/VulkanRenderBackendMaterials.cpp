@@ -49,16 +49,13 @@ VulkanRenderBackendImpl::Texture* VulkanRenderBackendImpl::ensureWorldTextureRaw
     if (shareAsset) assets.emplace(worldScopes);
     engine::render::WorldResourceScopeState::AllocationAttempt attempt(worldScopes);
     if (!worldScopes.admitted()) return nullptr;
-    const std::string resolved = worldScopes.key(engine::render::vulkan_backend::resolvedWorldTextureKey(
-        key,
-        cacheKey,
-        rgba,
-        width,
-        height,
-        wrapS,
-        wrapT,
-        srgb,
-        authoredMipLevelCount, linearMipSampling)+"|quality="+std::to_string(materialImage?worldMaterialProfile.textureMipDrop:0)+
+    const bool solid = materialImage && width == 1 && height == 1 &&
+                       authoredMipLevelCount == 0 && !linearMipSampling;
+    const auto imageKey = solid
+        ? engine::render::texture_quality::solidTextureKey(rgba, wrapS, wrapT, srgb)
+        : engine::render::vulkan_backend::resolvedWorldTextureKey(
+              key, cacheKey, rgba, width, height, wrapS, wrapT, srgb, authoredMipLevelCount, linearMipSampling);
+    const std::string resolved = worldScopes.key(imageKey+"|quality="+std::to_string(materialImage?worldMaterialProfile.textureMipDrop:0)+
         "|af="+std::to_string(worldMaterialProfile.maxAnisotropy));
     if (outResolvedKey) *outResolvedKey = resolved;
     auto existing = worldTextures.find(resolved);

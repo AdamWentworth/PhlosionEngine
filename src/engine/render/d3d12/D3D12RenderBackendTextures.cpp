@@ -826,7 +826,9 @@ D3D12RenderBackend::SpriteTexture* D3D12RenderBackend::ensureWorldTextureRaw(con
 
     // Include wrap + dimensions to avoid accidental cache aliasing for reused key strings.
     std::string resolvedCacheKey;
-    if (cacheKey && cacheKey[0] != '\0') {
+    if (materialImage && width == 1 && height == 1 && authoredMipLevelCount == 0) {
+        resolvedCacheKey = engine::render::texture_quality::solidTextureKey(rgba, wrapS, wrapT, srgb);
+    } else if (cacheKey && cacheKey[0] != '\0') {
         resolvedCacheKey = cacheKey;
     } else {
         resolvedCacheKey = key;

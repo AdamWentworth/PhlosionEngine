@@ -3,9 +3,21 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <string>
 #include <vector>
 #include <stdexcept>
 namespace engine::render::texture_quality {
+// A one-texel material image with no authored mip levels is fully
+// described by its four bytes and interpretation. Keep it separate from
+// caller-provided C strings and scope it like any other uploaded image.
+inline std::string solidTextureKey(const unsigned char* rgba, int wrapS, int wrapT, bool srgb) {
+    const std::uint32_t color = (std::uint32_t(rgba[0]) << 24) | (std::uint32_t(rgba[1]) << 16) |
+                                (std::uint32_t(rgba[2]) << 8) | rgba[3];
+    return std::string(1, '\0') + "solid/" + std::to_string(color) + "/" + std::to_string(wrapS) +
+           "/" + std::to_string(wrapT) + (srgb ? "/srgb" : "/linear");
+}
+
 struct CpuMipLevel {
     int width = 0;
     int height = 0;

@@ -943,6 +943,25 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                    "a primitive without a material must draw with the legal default: " + error)) return false;
     }
 
+    {
+        using engine::render::texture_quality::solidTextureKey;
+        std::array<unsigned char, 4> pixel{1, 23, 0, 255};
+        const auto original = solidTextureKey(pixel.data(), 10497, 33071, false);
+        auto copy = pixel;
+        if (!check(!original.empty() && original.front() == '\0' &&
+                       original == solidTextureKey(copy.data(), 10497, 33071, false) &&
+                       original != solidTextureKey(copy.data(), 10497, 33071, true) &&
+                       original != solidTextureKey(copy.data(), 33071, 33071, false) &&
+                       original != solidTextureKey(copy.data(), 10497, 10497, false),
+                   "single-pixel texture sharing must preserve sampling and color interpretation")) return false;
+        for (auto& channel : copy) {
+            channel ^= 1;
+            if (!check(original != solidTextureKey(copy.data(), 10497, 33071, false),
+                       "every channel of a single-pixel texture affects its identity")) return false;
+            channel ^= 1;
+        }
+    }
+
     // A filtered one-pixel mip of these three opaque texels has alpha 191.
     // Coverage at a 0.8 cutoff should keep the mip visible.
     {
