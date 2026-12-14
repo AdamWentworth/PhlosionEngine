@@ -370,6 +370,20 @@ void SceneHierarchy::selectMatches(const QList<QByteArray>& ids) {
     model->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
 }
 
+void SceneHierarchy::addAttachmentSelectionActions(QMenu& menu, const QTreeWidgetItem& object) {
+    if (const auto* parent = object.parent()) {
+        const auto id = parent->data(0, Qt::UserRole).toByteArray();
+        if (!id.isEmpty()) menu.addAction(QStringLiteral("Select Parent"), this, [this, id] { selectObject(id); });
+    }
+    if (!object.childCount()) return;
+    auto ids = matchingObjects(object);
+    ids.removeAll(object.data(0, Qt::UserRole).toByteArray());
+    const auto label = filter_->text().trimmed().isEmpty()
+        ? QStringLiteral("Select Attached Objects (%1)") : QStringLiteral("Select Matching Attachments (%1)");
+    auto* action = menu.addAction(label.arg(ids.size()), this, [this, ids] { selectMatches(ids); });
+    action->setEnabled(!ids.isEmpty());
+}
+
 void SceneHierarchy::addBranchSelectionAction(QMenu& menu, const QTreeWidgetItem& branch) {
     const auto ids = matchingObjects(branch);
     const auto label = filter_->text().trimmed().isEmpty()

@@ -24,6 +24,7 @@
 #include "QtAutomationMetrics.h"
 #include "QtCookManifest.h"
 #include "QtGamePreview.h"
+#include "QtSceneAttachments.h"
 #include "QtGroupTransform.h"
 #include "QtPerformancePanel.h"
 #include "QtProjectCommands.h"
@@ -299,6 +300,10 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        if (const auto get = library_.function<EditorSceneAttachmentToolsFn>(kEditorSceneAttachmentToolsSymbol)) {
+            const auto* tools = get();
+            if (tools && tools->inspect && tools->apply) attachmentTools = tools;
+        }
         checkPlacement = library_.function<CheckEditorScenePlacementFn>(kCheckEditorScenePlacementSymbol);
         resolveSurfaceSnap = library_.function<ResolveEditorSurfaceSnapFn>(kResolveEditorSurfaceSnapSymbol);
         measureSceneMesh = library_.function<MeasureEditorSceneMeshFn>(kMeasureEditorSceneMeshSymbol);
@@ -524,6 +529,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    const EditorSceneAttachmentTools* attachmentTools = nullptr;
     CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
     MeasureEditorSceneMeshFn measureSceneMesh = nullptr;
@@ -1420,6 +1426,8 @@ public:
             auto* frame = menu.addAction(QStringLiteral("Frame Selection"));
             frame->setEnabled(editingScene() && selectionBounds().has_value());
             connect(frame, &QAction::triggered, this, &SceneViewport::frameSelection);
+            hierarchy_->addAttachmentSelectionActions(menu, *row);
+            if (attachments_ && attachments_->isEnabled()) menu.addAction(attachments_);
             const auto object = selectedObject();
             if (editingScene() && singleSelectedId() && (object.capabilities & EditorProjectLayoutReparent)) {
                 const QByteArray id(singleSelectedId());
@@ -1493,12 +1501,16 @@ public:
     }
 
     void bindObjectActions(QAction& duplicate, QAction& repeat, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
-                           QAction& snap, QAction& check, QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
+                           QAction& snap, QAction& check, QAction& attachments, QAction& reviewPlan,
+                           QAction& reviewPlacement, QAction& browseSource) {
         duplicate_ = &duplicate;
         repeat_ = &repeat;
         repeat.setVisible(project_.repeatTools != nullptr);
         remove_ = &remove;
         translateSelection_ = &translateSelection;
+        attachments_ = &attachments;
+        attachments.setVisible(project_.attachmentTools != nullptr);
+        connect(&attachments, &QAction::triggered, this, &SceneViewport::editAttachments);
         checkPlacement_ = &check;
         check.setVisible(project_.checkPlacement && project_.resolveSurfaceSnap);
         connect(&check, &QAction::triggered, this, &SceneViewport::checkSelectedPlacement);
@@ -3281,15 +3293,16 @@ private:
     };
 
     std::optional<PositionSelection> positionSelection() const {
-        if (!project_.applySceneTransforms || selectedIds_.size() < 2) {
+        if (!project_.applySceneTransforms || selectedIds_.empty()) {
             return std::nullopt;
         }
         std::string coordinateSystem;
         PositionSelection selection;
         qsizetype eligible = 0;
-        const auto count = runtime_.layoutObjectCount();
+        const bool single = selectedIds_.size() == 1;
+        const auto count = single ? 1u : runtime_.layoutObjectCount();
         for (std::size_t index = 0; index < count; ++index) {
-            const auto object = runtime_.layoutObject(index);
+            const auto object = single ? selectedObject() : runtime_.layoutObject(index);
             if (!object.stableId || !std::ranges::binary_search(selectedIds_, QByteArray(object.stableId))) {
                 continue;
             }
@@ -3380,7 +3393,8 @@ private:
             refreshPlacementControls();
             const auto operation = arrange ? QStringLiteral("Arranged %1 objects and saved the scene.")
                                            : QStringLiteral("Moved %1 objects and saved the scene.");
-            showMessage(operation.arg(edits.size()), 5000);
+            showMessage(edits.size() == 1 ? QStringLiteral("Moved object and saved the scene.")
+                                          : operation.arg(edits.size()), 5000);
         }
     }
 
@@ -3544,6 +3558,31 @@ private:
             for (const auto& id : state->sameMeshIds) ids.append(QByteArray::fromStdString(id));
             refreshHierarchy(ids, true);
         }
+    }
+
+    void editAttachments() {
+        cancelDrag();
+        const auto* tools = project_.attachmentTools;
+        if (!editingScene() || !tools) return;
+        const auto selected = selectedIds_;
+        const auto ids = objectIds(selected);
+        SceneAttachmentSelection state;
+        std::string error;
+        if (!tools->inspect(&runtime_, ids, &state, &error)) {
+            showMessage(QString::fromStdString(error), 5000);
+            return;
+        }
+        const auto parent = qt::chooseSceneParent(workspace_, state);
+        if (!parent) return;
+        if (!editingScene() || selected != selectedIds_) {
+            showMessage(QStringLiteral("The selection changed. Reopen Edit Attachments."), 5000);
+            return;
+        }
+        const bool saved = sceneSaved(tools->apply(&runtime_, ids, state, parent->c_str(), &error));
+        if (saved) refreshHierarchy(selected, true);
+        refreshPlacementControls();
+        showMessage(saved ? QStringLiteral("Attachments saved. World transforms preserved.")
+                          : QString::fromStdString(error), 5000);
     }
 
     void editMeshMaterial() {
@@ -3894,11 +3933,15 @@ private:
             snapToSurface_->setEnabled(editing && !ids.empty() &&
                 project_.resolveSurfaceSnap(&runtime_, ids.data(), ids.size(), nullptr, nullptr));
         }
+        if (attachments_) {
+            attachments_->setEnabled(editing && project_.attachmentTools && !selectedIds_.empty() &&
+                project_.attachmentTools->inspect(&runtime_, objectIds(selectedIds_), nullptr, nullptr));
+        }
         if (checkPlacement_) checkPlacement_->setEnabled(project_.checkPlacement && snapToSurface_ && snapToSurface_->isEnabled());
         const bool editablePositions = editing && positionSelection().has_value();
         if (translateSelection_ && arrangeSelection_) {
             translateSelection_->setEnabled(editablePositions);
-            arrangeSelection_->setEnabled(editablePositions);
+            arrangeSelection_->setEnabled(editablePositions && selectedIds_.size() > 1);
         }
         if (reviewPlan_) {
             reviewPlan_->setEnabled(editing && runtime_.layoutObjectCount() > 0);
@@ -4713,6 +4756,7 @@ private:
     QPointer<QAction> repeat_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
+    QPointer<QAction> attachments_;
     QPointer<QAction> checkPlacement_;
     QPointer<QAction> snapToSurface_;
     QPointer<QAction> arrangeSelection_;
@@ -4926,6 +4970,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
     auto* snap = edit->addAction(QStringLiteral("Snap to Surface\tEnd"));
     snap->setStatusTip(QStringLiteral("Lower each selected object to the surface below it. Press End in the Scene viewport."));
+    auto* attachments = edit->addAction(QStringLiteral("Edit Attachments…"));
+    attachments->setStatusTip(QStringLiteral("Change which parent the selected objects follow. Keep their world transforms."));
     auto* checkPlacement = edit->addAction(QStringLiteral("Check Placement…"));
     checkPlacement->setStatusTip(QStringLiteral("Check supports and clearance. Preview a snap before saving."));
     auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
@@ -4989,7 +5035,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *checkPlacement, *reviewPlan, *reviewPlacement, *browseSource);
+    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *checkPlacement, *attachments, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);

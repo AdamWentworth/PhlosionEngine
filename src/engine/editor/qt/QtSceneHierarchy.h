@@ -27,6 +27,7 @@ public:
     QList<QByteArray> refresh(const QList<QByteArray>& selectedIds, bool reveal = false);
     QList<QByteArray> selectedObjectIds() const;
     void selectObject(const QByteArray& id, bool toggle = false);
+    void addAttachmentSelectionActions(QMenu& menu, const QTreeWidgetItem& object);
     void addBranchSelectionAction(QMenu& menu, const QTreeWidgetItem& branch);
     void setParentLookup(std::function<QByteArray(const char*)> lookup);
     void setFolderMoveHandler(std::function<bool(const QByteArray&, const QString&)> handler);

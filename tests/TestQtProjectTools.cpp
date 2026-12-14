@@ -9,6 +9,7 @@
 #include "engine/editor/qt/QtAssetPreview.h"
 #include "engine/editor/qt/QtAssetThumbnail.h"
 #include "engine/editor/qt/QtCookManifest.h"
+#include "engine/editor/qt/QtSceneAttachments.h"
 #include "engine/editor/qt/QtGroupTransform.h"
 #include "engine/editor/qt/QtProjectCommands.h"
 #include "engine/editor/qt/QtProjectPlay.h"
@@ -248,6 +249,44 @@ bool groupRepeat(bool save, bool edges = false) {
         && (save ? created.size() == 6 && created.back() == "second2" : created.empty());
 }
 
+bool checkAttachmentDialog() {
+    if (qt::chooseSceneParent(nullptr, {})) return false;
+    QWidget window;
+    const SceneAttachmentSelection selection{
+        {{"shelf", "Shelf", "old"}}, {{"bottle", "Bottle", "shelf"}},
+        {{"new", "Bay 2", ""}, {"old", "Bay 1", ""}}};
+    for (int mode = 0; mode < 3; ++mode) {
+        bool reviewed = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* list = dialog->findChild<QListWidget*>("attachmentParents");
+            auto* search = dialog->findChild<QLineEdit*>("attachmentSearch");
+            auto* accept = dialog->findChild<QPushButton*>("attachObjects");
+            auto* detach = dialog->findChild<QPushButton*>("detachObjects");
+            auto* changes = dialog->findChild<QTreeWidget*>("attachmentTargets");
+            if (!list || !search || !accept || !detach || !changes || changes->topLevelItemCount() != 2 ||
+                changes->topLevelItem(1)->text(2) != "Keep" || !detach->isEnabled() ||
+                list->count() != 2 || accept->isEnabled()) return dialog->reject();
+            list->setCurrentRow(0);
+            if (accept->isEnabled()) return dialog->reject();
+            list->setCurrentRow(1);
+            if (!accept->isEnabled()) return dialog->reject();
+            search->setText("Bay OLD");
+            if (accept->isEnabled() || !list->item(1)->isHidden() || list->item(0)->isHidden()) return dialog->reject();
+            search->setText("new");
+            list->setCurrentRow(1);
+            reviewed = true;
+            if (!mode) dialog->reject();
+            else if (mode == 1) accept->click();
+            else detach->click();
+        });
+        const auto result = qt::chooseSceneParent(&window, selection);
+        if (!reviewed || (mode == 0 ? result.has_value() : result != (mode == 1 ? "new" : ""))) return false;
+    }
+    return true;
+}
+
 enum class PlacementResult { Save, Cancel, SelectFlagged, Stale };
 
 bool checkPlacementDialog(PlacementResult result) {
@@ -312,13 +351,14 @@ bool checkPlacementDialog(PlacementResult result) {
             selected == std::vector<std::string>{"second"} : selected.empty());
 }
 
-bool groupTranslation(bool save, bool previewSupport) {
+bool groupTranslation(bool save, bool previewSupport, bool single = false) {
     GroupRuntime runtime;
     EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
     const auto first = commands.inspect("first").value();
     const auto second = commands.inspect("second").value();
     std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
-    constexpr GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    GroupRuntime::Positions moved{{{0.5f, 2.f, -4.f}, {1.5f, 2.f, 2.f}}};
+    if (single) moved[1] = GroupRuntime::original[1];
     QMainWindow window;
     bool inspected = false;
     QTimer::singleShot(0, &window, [&] {
@@ -350,7 +390,7 @@ bool groupTranslation(bool save, bool previewSupport) {
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->reject();
     });
     const bool saved = qt::showTranslateSelectionDialog(window, QStringLiteral("Fixture metres"),
-        {true, false, true}, edits, commands);
+        {true, false, true}, std::span(edits).first(single ? 1 : 2), commands);
     return inspected && saved == save && !commands.hasPreview() && !runtime.draft &&
         runtime.saves == static_cast<unsigned>(save) && runtime.saved == (save ? moved : GroupRuntime::original);
 }
@@ -2290,13 +2330,18 @@ int main(int argc, char** argv) {
         std::cerr << "Repeat selection did not validate, release the preview or save the copies together.\n";
         return 1;
     }
+    if (!checkAttachmentDialog()) {
+        std::cerr << "Attachment review lost a nested link, selection or cancellation.\n";
+        return 1;
+    }
     for (auto result : {PlacementResult::Save, PlacementResult::Cancel, PlacementResult::SelectFlagged, PlacementResult::Stale}) {
         if (!checkPlacementDialog(result)) {
             std::cerr << "Placement review did not isolate preview, select issues or recheck the saved transforms.\n";
             return 1;
         }
     }
-    if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {
+    if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false) ||
+        !groupTranslation(true, true, true) || !groupTranslation(false, true, true)) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";
         return 1;
     }

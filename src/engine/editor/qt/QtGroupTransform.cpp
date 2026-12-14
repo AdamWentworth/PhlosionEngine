@@ -31,7 +31,8 @@ public:
                          std::span<SceneTransformEdit> edits, EditorSceneTransforms& commands)
         : QDialog(&owner), form(this), edits_(edits), commands_(commands) {
         setWindowTitle(title);
-        auto* context = new QLabel(QStringLiteral("%1 objects · %2").arg(edits.size()).arg(coordinateSystem), this);
+        const auto count = edits.size() == 1 ? QStringLiteral("1 object") : QStringLiteral("%1 objects").arg(edits.size());
+        auto* context = new QLabel(count + QStringLiteral(" · ") + coordinateSystem, this);
         context->setTextFormat(Qt::PlainText);
         form.addRow(context);
     }
@@ -377,7 +378,7 @@ bool showTranslateSelectionDialog(QWidget& owner, const QString& coordinateSyste
     GroupTransformDialog dialog(owner, QStringLiteral("Translate Selected Objects"), coordinateSystem, edits, commands);
     const auto fields = offsetFields(dialog.form, editableAxes);
 
-    dialog.edit(QStringLiteral("Move Objects"), [&](std::string&) {
+    dialog.edit(edits.size() == 1 ? QStringLiteral("Move Object") : QStringLiteral("Move Objects"), [&](std::string&) {
         for (auto& edit : edits) {
             for (std::size_t axis = 0; axis < fields.size(); ++axis) {
                 edit.after.translation[axis] = edit.before.transform.translation[axis] + static_cast<float>(fields[axis]->value());

@@ -423,6 +423,17 @@ command to **Select Matching Contents**. Press Enter in a nonempty filter to
 select matches across the scene. For example, `type:Mesh` picks matching
 objects without including parents shown only for context.
 
+Right-click a parent and choose **Select Attached Objects** to select its
+descendants. A filter limits this to matching attachments. Right-click a
+child and choose **Select Parent** to return to the fixture.
+
+In projects with [attachment tools](../src/engine/editor/EditorSceneAttachments.h),
+choose **Edit > Edit Attachments** or use the Outliner context menu.
+Check the **Edit** and **Keep** rows. Only the highest selected objects
+change parents. Search for a parent by name or ID and click **Attach**,
+or use **Detach** to remove the existing links. Objects stay in world
+space. Later moves follow the new hierarchy. Undo restores all links.
+
 For projects that start with placement guides, **View > Show Scene Guides**
 or **G** in the Scene viewport hides or restores the project overlay. Selection
 and transform tools remain available. Use `--hide-scene-guides` for an
@@ -450,7 +461,7 @@ distance from one copy's outside edge to the next. For a group, the
 measurement spans all selected meshes. A gap of zero puts the measured
 bounds in contact. Check the preview, especially on irregular shapes.
 
-To enter an exact offset, select multiple objects in the Outliner and use **Edit > Translate Selected
+To enter an exact offset, select one or more objects in the Outliner and use **Edit > Translate Selected
 Objects** to move them by the same X, Y, and Z offsets. The command is available
 when all selected objects support translation in the same coordinate system
 and the project supports saving a batch. Projects with batch preview show the

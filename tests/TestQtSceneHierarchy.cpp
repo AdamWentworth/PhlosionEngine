@@ -246,6 +246,16 @@ bool naturalBranchOrdering() {
         pump->child(0)->data(0, Qt::UserRole).toByteArray() != "part-2" ||
         pump->child(1)->data(0, Qt::UserRole).toByteArray() != "part-10" ||
         pump->child(2)->data(0, Qt::UserRole).toByteArray() != "part-large") return false;
+    QMenu down;
+    hierarchy.addAttachmentSelectionActions(down, *pump);
+    if (down.actions().size() != 1 || !down.actions().front()->text().contains("(3)")) return false;
+    down.actions().front()->trigger();
+    if (hierarchy.selectedObjectIds() != QList<QByteArray>{"part-10", "part-2", "part-large"}) return false;
+    QMenu up;
+    hierarchy.addAttachmentSelectionActions(up, *pump->child(1));
+    if (up.actions().size() != 1) return false;
+    up.actions().front()->trigger();
+    if (hierarchy.selectedObjectIds() != QList<QByteArray>{"pump-10"}) return false;
     hierarchy.selectObject("pump-10");
     runtime.objects.front().displayName = "Pump 1";
     hierarchy.refresh({"pump-10"});
