@@ -243,6 +243,10 @@ serial even if that serial fell outside the filter. Neither interval
 measures display scanout or input latency. A faster CPU submission can
 still leave the GPU finishing frames unevenly.
 
+The [December frame pacing study](agent-work/lighting-foundation/2026-12-14-frame-pacing.md)
+compares the host and GPU intervals when moving a wait and when
+reordering geometry. It includes the unsuccessful trials.
+
 ## Recorded evidence
 
 See the [milestone results](VERIFICATION_HISTORY.md) and
