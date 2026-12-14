@@ -248,6 +248,70 @@ bool groupRepeat(bool save, bool edges = false) {
         && (save ? created.size() == 6 && created.back() == "second2" : created.empty());
 }
 
+enum class PlacementResult { Save, Cancel, SelectFlagged, Stale };
+
+bool checkPlacementDialog(PlacementResult result) {
+    GroupRuntime runtime;
+    EditorSceneTransforms commands(runtime, GroupRuntime::apply, GroupRuntime::stage);
+    const auto first = commands.inspect("first").value();
+    const auto second = commands.inspect("second").value();
+    const std::array edits{SceneTransformEdit{first, first.transform}, SceneTransformEdit{second, second.transform}};
+    const auto resolve = [](const IEditorProjectRuntime*, const char* const*, std::size_t count,
+                            std::array<float, 3>* positions, std::string*) {
+        if (count != 2) return false;
+        positions[0] = {0, 2, -2};
+        positions[1] = {1, 2, 4};
+        return true;
+    };
+    const auto check = [](const IEditorProjectRuntime* project, const char* const* ids, std::size_t count,
+                          ScenePlacementCheck* checks, std::string*) {
+        const auto& data = *static_cast<const GroupRuntime*>(project);
+        for (std::size_t i = 0; i < count; ++i) {
+            checks[i] = {ids[i], "fixture", "Shelf", data.draft ? 0.f : 1.f, i ? 6u : 8u, 8u, {}};
+        }
+        checks[1].conflicts.push_back({"door", "Door", "Swing"});
+        return true;
+    };
+    QMainWindow window;
+    bool inspected = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* preview = dialog->findChild<QCheckBox*>();
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        auto* tree = dialog->findChild<QTreeWidget*>();
+        if (!preview || !buttons || !tree || tree->topLevelItemCount() != 2 || runtime.draft ||
+            buttons->button(QDialogButtonBox::Save)->isEnabled()) return dialog->reject();
+        preview->setChecked(true);
+        inspected = runtime.draft && runtime.saves == 0 && tree->topLevelItem(0)->text(2) == QStringLiteral("0") &&
+            tree->topLevelItem(1)->text(3) == QStringLiteral("6 / 8") &&
+            tree->topLevelItem(1)->text(4).contains(QStringLiteral("Door"));
+        preview->setChecked(false);
+        inspected = inspected && !runtime.draft && runtime.saved == GroupRuntime::original;
+        preview->setChecked(true);
+        if (result == PlacementResult::Cancel) return dialog->reject();
+        if (result == PlacementResult::SelectFlagged) {
+            for (auto* button : buttons->buttons())
+                if (buttons->buttonRole(button) == QDialogButtonBox::ActionRole) return button->click();
+            return dialog->reject();
+        }
+        if (result == PlacementResult::Stale) runtime.saved[0][0] = 3;
+        buttons->button(QDialogButtonBox::Save)->click();
+        if (result == PlacementResult::Stale) {
+            inspected = inspected && !runtime.draft && !buttons->button(QDialogButtonBox::Save)->isEnabled();
+            dialog->reject();
+        }
+    });
+    std::vector<std::string> selected;
+    const bool saved = qt::showPlacementCheck(window, edits, commands, runtime, resolve, check, selected);
+    auto expected = GroupRuntime::original;
+    if (result == PlacementResult::Save) expected = {{{0, 2, -2}, {1, 2, 4}}};
+    if (result == PlacementResult::Stale) expected[0][0] = 3;
+    return inspected && !runtime.draft && runtime.saved == expected && saved == (result == PlacementResult::Save) &&
+        runtime.saves == unsigned(saved) && (result == PlacementResult::SelectFlagged ?
+            selected == std::vector<std::string>{"second"} : selected.empty());
+}
+
 bool groupTranslation(bool save, bool previewSupport) {
     GroupRuntime runtime;
     EditorSceneTransforms commands(runtime, GroupRuntime::apply, previewSupport ? GroupRuntime::stage : nullptr);
@@ -2225,6 +2289,12 @@ int main(int argc, char** argv) {
     if (!groupRepeat(false) || !groupRepeat(true) || !groupRepeat(true, true) || !groupRepeat(false, true)) {
         std::cerr << "Repeat selection did not validate, release the preview or save the copies together.\n";
         return 1;
+    }
+    for (auto result : {PlacementResult::Save, PlacementResult::Cancel, PlacementResult::SelectFlagged, PlacementResult::Stale}) {
+        if (!checkPlacementDialog(result)) {
+            std::cerr << "Placement review did not isolate preview, select issues or recheck the saved transforms.\n";
+            return 1;
+        }
     }
     if (!groupTranslation(false, true) || !groupTranslation(true, true) || !groupTranslation(true, false)) {
         std::cerr << "Qt group translation failed to preview, discard, or save the selection.\n";

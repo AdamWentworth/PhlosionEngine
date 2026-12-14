@@ -24,6 +24,10 @@ struct PaintSurfaceHit {
 std::optional<PaintSurfaceHit> pickPaintSurface(
     const PaintMeshView&, glm::vec3 start, glm::vec3 end);
 
+// Test the box against rigid triangles, including transparent surfaces.
+// This finds surface crossings, not containment inside a closed solid.
+bool meshSurfaceIntersectsBox(const PaintMeshView&, glm::vec3 low, glm::vec3 high);
+
 engine::scene::MeshPaintStamp makePaintStamp(const PaintSurfaceHit&, const glm::mat4& placement,
     std::string target, std::string source, float radius, float opacity, engine::scene::MeshPaintPigment);
 

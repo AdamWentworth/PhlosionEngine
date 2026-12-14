@@ -12,6 +12,9 @@ class QWidget;
 
 namespace engine::editor::qt {
 
+bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> selection, EditorSceneTransforms& commands,
+    IEditorProjectRuntime& runtime, ResolveEditorSurfaceSnapFn resolve, CheckEditorScenePlacementFn inspect,
+    std::vector<std::string>& selectIssues);
 bool showRepeatSelectionDialog(QWidget& owner, const QString& coordinateSystem, std::span<const char* const> ids,
     IEditorProjectRuntime& runtime, const EditorSceneRepeatTools& tools, std::vector<std::string>& created,
     MeasureEditorSceneMeshFn measure = nullptr);

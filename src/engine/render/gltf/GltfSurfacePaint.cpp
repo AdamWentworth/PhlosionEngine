@@ -45,13 +45,13 @@ bool rayBounds(const Bounds& bounds, glm::vec3 from, glm::vec3 direction, float 
 }
 
 template<class BoundsFilter, class Visit>
-void visitPaintTriangles(const PaintMeshView& view, BoundsFilter include, Visit visit) {
+void visitPaintTriangles(const PaintMeshView& view, BoundsFilter include, Visit visit, bool opaqueOnly = true) {
     if (!view.asset) return;
     for (const auto& primitive : view.asset->primitives) {
         if (primitive.skinIndex >= 0 || primitive.nodeIndex < 0 ||
             std::size_t(primitive.nodeIndex) >= view.global.size() || primitive.materialIndex < 0 ||
             std::size_t(primitive.materialIndex) >= view.asset->materials.size() ||
-            view.asset->materials[primitive.materialIndex].alphaMode != 0 ||
+            (opaqueOnly && view.asset->materials[primitive.materialIndex].alphaMode != 0) ||
             std::ranges::find(view.excludedNodes, primitive.nodeIndex) != view.excludedNodes.end()) continue;
         const auto transform = view.placement * view.global[primitive.nodeIndex];
         if (primitive.boundsValid && !include(transformedBounds(primitive, transform))) continue;
@@ -114,6 +114,28 @@ std::optional<PaintSurfaceHit> pickPaintSurface(const PaintMeshView& view, glm::
             result = PaintSurfaceHit{start + t * delta, glm::dot(normal, delta) < 0 ? normal : -normal, t, node};
         });
     return result;
+}
+
+bool meshSurfaceIntersectsBox(const PaintMeshView& view, glm::vec3 low, glm::vec3 high) {
+    if (!glm::all(glm::lessThan(low, high))) return false;
+    const Bounds volume{low, high};
+    const auto center = (low + high) * .5f;
+    const auto half = (high - low) * .5f;
+    std::vector<PaintVertex> polygon, scratch;
+    bool hit = false;
+    visitPaintTriangles(view, [&](const Bounds& bounds) { return !hit && overlaps(bounds, volume); },
+        [&](const auto& triangle, int, const glm::vec3&) {
+            if (hit) return;
+            const auto a = glm::min(glm::min(triangle[0], triangle[1]), triangle[2]);
+            const auto b = glm::max(glm::max(triangle[0], triangle[1]), triangle[2]);
+            if (!overlaps({a, b}, volume)) return;
+            polygon.clear();
+            for (const auto& p : triangle) polygon.push_back({p, (p-center)/half});
+            for (int axis = 0; axis < 3 && !polygon.empty(); ++axis)
+                for (float sign : {-1.f, 1.f}) clip(polygon, scratch, axis, sign);
+            hit = !polygon.empty();
+        }, false);
+    return hit;
 }
 
 engine::scene::MeshPaintStamp makePaintStamp(const PaintSurfaceHit& hit, const glm::mat4& placement,

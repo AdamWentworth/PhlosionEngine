@@ -3,6 +3,7 @@
 #include "engine/editor/StaticModelImport.h"
 #include "engine/editor/EditorProjectPlugin.h"
 #include "engine/render/gltf/CookedStaticScene.h"
+#include "engine/render/gltf/GltfSurfacePaint.h"
 #include "engine/render/gltf/GltfSceneAsset.h"
 
 #include "gltf_import/GltfImportTestSupport.h"
@@ -166,6 +167,15 @@ void verify() {
             original->materials[0].roughnessFactor == 0.8f, "Cooked scene changed the baked model.");
     scene::GltfScenePose pose;
     require(scene::sampleGltfScenePose(original, 0, scene::kBindPoseClip, pose, &error), error);
+    scene::PaintMeshView view{original.get(), pose.global, glm::mat4(1), {}};
+    require(scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, .9f}, {5.2f, 2.2f, 1.1f}) &&
+            !scene::meshSurfaceIntersectsBox(view, {5.8f, 2.8f, .9f}, {5.9f, 2.9f, 1.1f}) &&
+            !scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, 1.f}, {5.2f, 2.2f, 1.f}),
+            "Placement check confused the triangle bounds with the surface.");
+    view.placement[3].y = 1.f;
+    require(!scene::meshSurfaceIntersectsBox(view, {5.1f, 2.1f, .9f}, {5.2f, 2.2f, 1.1f}) &&
+            scene::meshSurfaceIntersectsBox(view, {5.1f, 3.1f, .9f}, {5.2f, 3.2f, 1.1f}),
+            "Placement check ignored the instance transform.");
     auto catalog = discoverCookedAssets(project, descriptor, sources);
     const auto imported = std::ranges::find(catalog, result.assetPath, &WorkspaceAsset::id);
     require(imported != catalog.end() && imported->typeName == "Static Mesh", "Imported model missing from the catalog.");

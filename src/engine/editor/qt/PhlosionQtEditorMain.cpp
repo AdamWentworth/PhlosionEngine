@@ -299,6 +299,7 @@ public:
         worldMaterialProfile = engine::render::loadWorldMaterialProfile(path.parent_path(), descriptor.worldMaterialProfile);
         runtime_ = createEditorProjectRuntime(library_, modulePath(pluginPath, moduleCopies_.gameplay, copyModules),
                                               PHLOSION_EDITOR_BUILD_CONFIGURATION);
+        checkPlacement = library_.function<CheckEditorScenePlacementFn>(kCheckEditorScenePlacementSymbol);
         resolveSurfaceSnap = library_.function<ResolveEditorSurfaceSnapFn>(kResolveEditorSurfaceSnapSymbol);
         measureSceneMesh = library_.function<MeasureEditorSceneMeshFn>(kMeasureEditorSceneMeshSymbol);
         applySceneTransforms = library_.function<ApplyEditorSceneTransformsFn>(kApplyEditorSceneTransformsSymbol);
@@ -522,6 +523,7 @@ public:
     std::optional<qt::CookAndPlayPrograms> cookAndPlay;
     std::optional<qt::ReviewExportProgram> reviewExport;
     qt::SceneSourceVersion loadedSceneSource;
+    CheckEditorScenePlacementFn checkPlacement = nullptr;
     ResolveEditorSurfaceSnapFn resolveSurfaceSnap = nullptr;
     MeasureEditorSceneMeshFn measureSceneMesh = nullptr;
     ApplyEditorSceneTransformsFn applySceneTransforms = nullptr;
@@ -1489,12 +1491,15 @@ public:
     }
 
     void bindObjectActions(QAction& duplicate, QAction& repeat, QAction& remove, QAction& translateSelection, QAction& arrangeSelection,
-                           QAction& snap, QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
+                           QAction& snap, QAction& check, QAction& reviewPlan, QAction& reviewPlacement, QAction& browseSource) {
         duplicate_ = &duplicate;
         repeat_ = &repeat;
         repeat.setVisible(project_.repeatTools != nullptr);
         remove_ = &remove;
         translateSelection_ = &translateSelection;
+        checkPlacement_ = &check;
+        check.setVisible(project_.checkPlacement && project_.resolveSurfaceSnap);
+        connect(&check, &QAction::triggered, this, &SceneViewport::checkSelectedPlacement);
         snapToSurface_ = &snap;
         snap.setVisible(project_.resolveSurfaceSnap != nullptr);
         arrangeSelection_ = &arrangeSelection;
@@ -3323,6 +3328,24 @@ private:
         return edits;
     }
 
+    void checkSelectedPlacement() {
+        if (!editingScene() || drag_ || cameraDrag_) return;
+        const auto edits = selectedEdits();
+        if (edits.empty()) return;
+        std::vector<std::string> flagged;
+        if (sceneSaved(qt::showPlacementCheck(*workspace_, edits, sceneTransforms_, runtime_,
+                                             project_.resolveSurfaceSnap, project_.checkPlacement, flagged))) {
+            refreshHierarchy();
+            showMessage(QStringLiteral("Snapped the selection and saved the scene."), 5000);
+        } else if (!flagged.empty()) {
+            QList<QByteArray> ids;
+            for (const auto& id : flagged) ids.push_back(QByteArray::fromStdString(id));
+            std::ranges::sort(ids);
+            refreshHierarchy(ids, true);
+        }
+        refreshPlacementControls();
+    }
+
     void snapSelectionToSurface() {
         if (!editingScene() || drag_ || cameraDrag_) return;
         const auto edits = selectedEdits();
@@ -3856,6 +3879,7 @@ private:
             snapToSurface_->setEnabled(editing && !ids.empty() &&
                 project_.resolveSurfaceSnap(&runtime_, ids.data(), ids.size(), nullptr, nullptr));
         }
+        if (checkPlacement_) checkPlacement_->setEnabled(project_.checkPlacement && snapToSurface_ && snapToSurface_->isEnabled());
         const bool editablePositions = editing && positionSelection().has_value();
         if (translateSelection_ && arrangeSelection_) {
             translateSelection_->setEnabled(editablePositions);
@@ -4674,6 +4698,7 @@ private:
     QPointer<QAction> repeat_;
     QPointer<QAction> remove_;
     QPointer<QAction> translateSelection_;
+    QPointer<QAction> checkPlacement_;
     QPointer<QAction> snapToSurface_;
     QPointer<QAction> arrangeSelection_;
     QPointer<QAction> reviewPlan_;
@@ -4886,6 +4911,8 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     auto* arrangeSelection = edit->addAction(QStringLiteral("&Arrange Selected Objects…"));
     auto* snap = edit->addAction(QStringLiteral("Snap to Surface\tEnd"));
     snap->setStatusTip(QStringLiteral("Lower each selected object to the surface below it. Press End in the Scene viewport."));
+    auto* checkPlacement = edit->addAction(QStringLiteral("Check Placement…"));
+    checkPlacement->setStatusTip(QStringLiteral("Check supports and clearance. Preview a snap before saving."));
     auto* reviewPlan = edit->addAction(QStringLiteral("Review Transform &Plan…"));
     auto* reviewPlacement = edit->addAction(QStringLiteral("Review Asset &Placement…"));
     auto* browseSource = edit->addAction(QStringLiteral("&Browse Source Asset"));
@@ -4947,7 +4974,7 @@ ProjectView configureWindow(qt::ProjectWindow& window, Project& project, const L
     sceneWindow->bindHierarchy(*sceneHierarchy);
     sceneWindow->bindInspector(*inspector);
     sceneWindow->bindAssetPreview(*inspectorStack, *assetPreview);
-    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *reviewPlan, *reviewPlacement, *browseSource);
+    sceneWindow->bindObjectActions(*duplicate, *repeat, *remove, *translateSelection, *arrangeSelection, *snap, *checkPlacement, *reviewPlan, *reviewPlacement, *browseSource);
     sceneWindow->addSelectionSetActions(*edit->addMenu(QStringLiteral("Selection &Sets")));
     sceneWindow->addCameraActions(*cameraMenu);
     sceneWindow->bindPreviewControls(*heading, *back, *resetPreview, *previewParts);

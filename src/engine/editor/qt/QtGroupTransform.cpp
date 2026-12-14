@@ -2,6 +2,11 @@
 
 #include "engine/editor/EditorSceneTransforms.h"
 
+#include <QCheckBox>
+#include <QHeaderView>
+#include <QScopeGuard>
+#include <QTreeWidget>
+#include <QVBoxLayout>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -9,6 +14,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 
 #include <algorithm>
@@ -123,6 +129,138 @@ std::array<QDoubleSpinBox*, 3> offsetFields(QFormLayout& form, const std::array<
 }
 
 } // namespace
+
+bool showPlacementCheck(QWidget& owner, std::span<const SceneTransformEdit> selection, EditorSceneTransforms& commands,
+    IEditorProjectRuntime& runtime, ResolveEditorSurfaceSnapFn resolve, CheckEditorScenePlacementFn inspect,
+    std::vector<std::string>& selectIssues) {
+    selectIssues.clear();
+    if (selection.empty() || !inspect || commands.hasPreview()) return false;
+    const auto revert = qScopeGuard([&] { commands.cancel(); });
+    std::vector<const char*> ids;
+    for (const auto& edit : selection) ids.push_back(edit.before.stableId.c_str());
+    std::string reason;
+    const auto proposal = commands.proposeSurfaceSnap(selection, resolve, reason);
+    const auto moved = proposal ? std::ranges::count_if(*proposal, [](const auto& edit) {
+        return edit.before.transform != edit.after;
+    }) : 0;
+
+    QDialog dialog(&owner);
+    dialog.setWindowTitle(QStringLiteral("Check Placement"));
+    dialog.resize(840, 410);
+    QVBoxLayout layout(&dialog);
+    QLabel heading(&dialog);
+    heading.setTextFormat(Qt::PlainText);
+    layout.addWidget(&heading);
+    QTreeWidget table(&dialog);
+    table.setAccessibleName(QStringLiteral("Placement checks"));
+    table.setRootIsDecorated(false);
+    table.setHeaderLabels({QStringLiteral("Object"), QStringLiteral("Support"), QStringLiteral("Gap"),
+                           QStringLiteral("Edges supported"), QStringLiteral("Clearance")});
+    table.header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table.header()->setStretchLastSection(true);
+    layout.addWidget(&table, 1);
+    QLabel hint(QStringLiteral("Edge samples and bounds flag possible issues. Check the fit in Scene before saving."), &dialog);
+    hint.setWordWrap(true);
+    layout.addWidget(&hint);
+    QCheckBox preview(QStringLiteral("Preview Snap to Surface (%1 moving)").arg(moved), &dialog);
+    preview.setEnabled(moved && commands.supportsBatchPreview());
+    layout.addWidget(&preview);
+    QLabel message(&dialog);
+    message.setWordWrap(true);
+    message.setTextFormat(Qt::PlainText);
+    layout.addWidget(&message);
+    QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    auto* save = buttons.button(QDialogButtonBox::Save);
+    save->setText(QStringLiteral("Save Snap"));
+    auto* select = buttons.addButton(QStringLiteral("Select Flagged Objects"), QDialogButtonBox::ActionRole);
+    layout.addWidget(&buttons);
+    std::vector<ScenePlacementCheck> checks;
+    std::vector<std::string> flagged;
+    const auto query = [&](auto& output) {
+        output.assign(ids.size(), ScenePlacementCheck{});
+        return inspect(&runtime, ids.data(), ids.size(), output.data(), &reason);
+    };
+    const auto fail = [&] {
+        commands.cancel();
+        save->setEnabled(false);
+        select->setEnabled(false);
+        const QSignalBlocker stop(&preview);
+        preview.setChecked(false);
+        preview.setEnabled(false);
+        table.clear();
+        heading.setText(QStringLiteral("Review unavailable"));
+        message.setText(reason.empty() ? QStringLiteral("Unable to inspect this selection.") : QString::fromStdString(reason));
+        message.show();
+    };
+    const auto refresh = [&] {
+        commands.cancel();
+        const bool staged = preview.isChecked();
+        if ((staged && !commands.previewBatch(*proposal, reason)) || !query(checks)) {
+            fail();
+            return;
+        }
+        flagged.clear();
+        table.clear();
+        for (std::size_t i = 0; i < checks.size(); ++i) {
+            const auto& item = checks[i];
+            const auto support = item.gap ? QString::fromStdString(item.supportName) : QStringLiteral("No flat support");
+            const auto gap = item.gap ? QString::number(*item.gap, 'g', 4) : QStringLiteral("—");
+            const auto edges = item.samples ? QStringLiteral("%1 / %2").arg(item.supported).arg(item.samples)
+                                            : QStringLiteral("—");
+            QStringList obstacles;
+            for (const auto& conflict : item.conflicts)
+                obstacles << QString::fromStdString(conflict.reason + " · " + conflict.name);
+            const bool issue = !item.gap || *item.gap != 0 || !item.samples || item.supported != item.samples || !obstacles.empty();
+            if (issue) flagged.emplace_back(ids[i]);
+            auto* row = new QTreeWidgetItem(&table, {QString::fromStdString(item.name), support, gap, edges,
+                obstacles.isEmpty() ? QStringLiteral("No crossing found") : obstacles.join(QStringLiteral(", "))});
+            if (proposal) {
+                const auto position = [](const auto& p) {
+                    return QStringLiteral("(%1, %2, %3)").arg(p[0], 0, 'g', 6).arg(p[1], 0, 'g', 6).arg(p[2], 0, 'g', 6);
+                };
+                const auto& edit = proposal->at(i);
+                row->setToolTip(2, position(edit.before.transform.translation) + QStringLiteral(" → ") + position(edit.after.translation));
+            }
+            row->setToolTip(0, QString::fromUtf8(ids[i]));
+            row->setToolTip(1, QString::fromStdString(item.supportId));
+            row->setToolTip(4, obstacles.join(QLatin1Char('\n')));
+            if (issue) {
+                auto font = row->font(0);
+                font.setBold(true);
+                row->setFont(0, font);
+            }
+        }
+        heading.setText(QStringLiteral("%1   ·   %2 of %3 flagged   ·   %4")
+            .arg(staged ? QStringLiteral("Snap preview") : QStringLiteral("Current placement"))
+            .arg(flagged.size()).arg(ids.size()).arg(QString::fromStdString(selection.front().before.coordinateSystem)));
+        message.setText(proposal ? QString() : QString::fromStdString(reason));
+        message.setVisible(!proposal);
+        select->setEnabled(!flagged.empty());
+        save->setEnabled(staged);
+    };
+    QObject::connect(&preview, &QCheckBox::toggled, &dialog, refresh);
+    QObject::connect(select, &QPushButton::clicked, &dialog, [&] { selectIssues = flagged; dialog.reject(); });
+    QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        commands.cancel();
+        // Recheck both the drop and the surrounding objects before the single save.
+        std::vector<ScenePlacementCheck> current;
+        if (!proposal || commands.proposeSurfaceSnap(selection, resolve, reason) != proposal ||
+            !commands.previewBatch(*proposal, reason) || !query(current) || current != checks) {
+            if (reason.empty()) reason = "Placement changed. Close and check it again.";
+            fail();
+            return;
+        }
+        commands.cancel();
+        if (!commands.applyBatch(*proposal, reason)) {
+            fail();
+            return;
+        }
+        dialog.accept();
+    });
+    refresh();
+    return dialog.exec() == QDialog::Accepted;
+}
 
 bool showRepeatSelectionDialog(QWidget& owner, const QString& coordinateSystem, std::span<const char* const> ids,
     IEditorProjectRuntime& runtime, const EditorSceneRepeatTools& tools, std::vector<std::string>& created,

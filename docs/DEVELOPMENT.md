@@ -473,6 +473,15 @@ in supporting projects. **End** triggers it while the Scene viewport has
 focus. The project determines which objects and supports are eligible.
 A rejected query leaves the entire selection in place.
 
+Use **Edit > Check Placement** to inspect the selection first. In a
+project that supplies placement checks, the table lists the center
+support, gap, edge samples and possible obstructions for each item.
+Hover over a gap to see the saved and proposed positions. Toggle
+**Preview Snap to Surface** to check the result in Scene before saving.
+**Select Flagged Objects** selects the items with issues in the displayed
+state and discards the preview. **Save Snap** rechecks the placement and
+stores the group as one undoable edit. The warnings are advisory.
+
 To support these tools, implement the optional
 [scene transform queries](../src/engine/editor/EditorSceneTransforms.h).
 `phlosionMeasureEditorSceneMeshV1` returns axis-aligned bounds in the
@@ -480,6 +489,10 @@ translation coordinate system. `phlosionResolveEditorSurfaceSnapV1`
 checks eligibility with a null output. With an output buffer, return
 absolute positions in input order without editing the scene. Qt submits
 the complete proposal through the same validated batch used for Move.
+`phlosionCheckEditorScenePlacementV1` inspects the current state, including
+any staged preview. Return one result per ID with a gap of zero for
+resting contact, an empty gap for missing support, and the affected
+object IDs for conflicts. Keep expensive geometry checks on demand.
 
 When every selected object supports visibility edits, the Inspector's
 **Enabled in Scene** checkbox also edits the selection in one save. A mixed

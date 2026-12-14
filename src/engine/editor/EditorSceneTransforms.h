@@ -61,6 +61,24 @@ using ResolveEditorSurfaceSnapFn = bool (*)(const IEditorProjectRuntime*, const 
                                             std::array<float, 3>*, std::string*);
 inline constexpr char kResolveEditorSurfaceSnapSymbol[] = "phlosionResolveEditorSurfaceSnapV1";
 
+// Read the current scene or its active transform preview. A project can check
+// the shape of the support and flag clearance risks without changing the scene.
+struct ScenePlacementConflict {
+    std::string stableId, name, reason;
+    bool operator==(const ScenePlacementConflict&) const = default;
+};
+struct ScenePlacementCheck {
+    std::string name, supportId, supportName;
+    // Empty for no stable center support. The project reports resting contact as zero.
+    std::optional<float> gap;
+    std::uint32_t supported = 0, samples = 0;
+    std::vector<ScenePlacementConflict> conflicts;
+    bool operator==(const ScenePlacementCheck&) const = default;
+};
+using CheckEditorScenePlacementFn = bool (*)(const IEditorProjectRuntime*, const char* const*, std::size_t,
+                                             ScenePlacementCheck*, std::string*);
+inline constexpr char kCheckEditorScenePlacementSymbol[] = "phlosionCheckEditorScenePlacementV1";
+
 struct SceneTransform {
     std::array<float, 3> translation{};
     std::array<float, 3> rotationDegrees{};
@@ -82,6 +100,7 @@ struct SceneTransformTarget {
 struct SceneTransformEdit {
     SceneTransformTarget before;
     SceneTransform after;
+    bool operator==(const SceneTransformEdit&) const = default;
 };
 
 enum class ScenePositionArrangement {
@@ -127,6 +146,9 @@ public:
     void cancel();
     bool apply(const SceneTransformTarget& before, const SceneTransform& after, std::string& error);
     bool applyBatch(std::span<const SceneTransformEdit> edits, std::string& error);
+    // Resolve and validate the complete proposal without staging or saving it.
+    std::optional<std::vector<SceneTransformEdit>> proposeSurfaceSnap(std::span<const SceneTransformEdit> selection,
+        ResolveEditorSurfaceSnapFn resolve, std::string& error) const;
     std::optional<std::size_t> snapToSurface(std::span<const SceneTransformEdit> selection,
                                             ResolveEditorSurfaceSnapFn resolve, std::string& error);
     bool undo(std::string& error);

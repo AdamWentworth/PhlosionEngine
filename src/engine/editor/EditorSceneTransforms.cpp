@@ -394,8 +394,8 @@ bool EditorSceneTransforms::previewBatch(std::span<const SceneTransformEdit> edi
     return batchPreviewActive_;
 }
 
-std::optional<std::size_t> EditorSceneTransforms::snapToSurface(std::span<const SceneTransformEdit> selection,
-    ResolveEditorSurfaceSnapFn resolve, std::string& error) {
+std::optional<std::vector<SceneTransformEdit>> EditorSceneTransforms::proposeSurfaceSnap(
+    std::span<const SceneTransformEdit> selection, ResolveEditorSurfaceSnapFn resolve, std::string& error) const {
     if (!resolve || selection.empty()) {
         error = "Select objects in a scene that supports snapping to surfaces.";
         return std::nullopt;
@@ -411,16 +411,21 @@ std::optional<std::size_t> EditorSceneTransforms::snapToSurface(std::span<const 
     if (!resolve(&runtime_, ids.data(), ids.size(), positions.data(), &error)) return std::nullopt;
     std::vector<SceneTransformEdit> edits;
     edits.reserve(selection.size());
-    std::size_t moved = 0;
     for (std::size_t i = 0; i < selection.size(); ++i) {
         const auto& before = selection[i].before;
         auto after = before.transform;
         after.translation = positions[i];
-        if (after != before.transform) ++moved;
+        if (!validateFields(before, after, error)) return std::nullopt;
         edits.push_back({before, after});
     }
-    if (!applyBatch(edits, error)) return std::nullopt;
-    return moved;
+    return edits;
+}
+
+std::optional<std::size_t> EditorSceneTransforms::snapToSurface(std::span<const SceneTransformEdit> selection,
+    ResolveEditorSurfaceSnapFn resolve, std::string& error) {
+    const auto edits = proposeSurfaceSnap(selection, resolve, error);
+    if (!edits || !applyBatch(*edits, error)) return std::nullopt;
+    return std::ranges::count_if(*edits, [](const auto& edit) { return edit.before.transform != edit.after; });
 }
 
 bool EditorSceneTransforms::applyBatch(std::span<const SceneTransformEdit> edits, std::string& error) {

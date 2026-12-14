@@ -363,6 +363,17 @@ void testFixture(const std::filesystem::path& module, const std::filesystem::pat
     };
     check(!commands.snapToSurface(targets, nullptr, error) && !commands.snapToSurface(targets, partial, error) &&
           sceneBytes() == beforeGroup, "an unavailable or incomplete surface query changed the scene");
+    const auto snap = commands.proposeSurfaceSnap(targets, settle, error);
+    check(snap && snap->size() == 2 && snap->at(0).before == targets[0].before &&
+          snap->at(1).after.translation == std::array{-0.3f, 0.f, 0.1f} &&
+          !commands.proposeSurfaceSnap(targets, partial, error) && !commands.hasPreview() &&
+          commands.inspect("marker") == original && sceneBytes() == beforeGroup,
+          "dry-run snap changed the project or returned an incomplete proposal");
+    check(commands.previewBatch(*snap, error) && commands.inspect(copiedId)->transform == snap->at(1).after &&
+          !commands.proposeSurfaceSnap(targets, settle, error), "proposal was not isolated from the active preview");
+    commands.cancel();
+    check(commands.proposeSurfaceSnap(targets, settle, error) == snap && sceneBytes() == beforeGroup,
+          "cancelling preview lost the original proposal");
     check(commands.snapToSurface(targets, settle, error) == 2 &&
           commands.inspect("marker")->transform.translation == std::array{0.25f, 0.f, -0.3f} &&
           !commands.snapToSurface(targets, settle, error), "snap accepted stale input or failed to settle a group");
