@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -952,6 +953,48 @@ bool test_gltf_scene_renderer_contract(std::string& outFail) {
                        mips[0].rgba[3] >= 204u && pixels[3] == 255u,
                    "masked mips must retain visible coverage and preserve base texels")) return false;
     }
+    {
+        // Exercise narrow levels, floor-halving, half-byte ties and
+        // values on both sides of the sRGB quantization boundaries.
+        namespace tex = engine::render::texture_quality;
+        for (int code = 0; code < 255; ++code) {
+            const float c = (code + 0.5f) / 255.0f;
+            const float boundary = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+            for (float value : {std::nextafter(boundary, 0.0f), boundary, std::nextafter(boundary, 1.0f)}) {
+                if (!check(tex::detail::encodeMipColor(value) == tex::linearToSrgbByte(value),
+                           "sRGB mip rounding changed at code " + std::to_string(code))) return false;
+            }
+        }
+        for (int width : {1, 2, 3, 13, 32}) {
+            for (int height : {1, 2, 7, 16}) {
+                std::vector<unsigned char> image(static_cast<std::size_t>(width) * height * 4u);
+                for (std::size_t i = 0; i < image.size(); ++i)
+                    image[i] = static_cast<unsigned char>((i * 67 + i / 3) % 256);
+                for (bool srgb : {false, true}) {
+                    const auto mip = tex::downsampleRgbaMip(image.data(), width, height, 10497, 33648, srgb);
+                    if (!check(mip.width == std::max(1, width / 2) && mip.height == std::max(1, height / 2),
+                               "wrong size for odd or narrow mip")) return false;
+                    for (int y = 0; y < mip.height; ++y) for (int x = 0; x < mip.width; ++x) {
+                        for (int channel = 0; channel < 4; ++channel) {
+                            const bool color = srgb && channel < 3;
+                            float sum = 0;
+                            for (int tap = 0; tap < 4; ++tap) {
+                                const int row = (2 * y + tap / 2) % height;
+                                const int col = (2 * x + tap % 2) % width;
+                                const auto v = image[(row * width + col) * 4 + channel];
+                                sum += color ? tex::srgbByteToLinear(v) : v / 255.0f;
+                            }
+                            const auto expected = color ? tex::linearToSrgbByte(sum * 0.25f)
+                                : static_cast<unsigned char>(std::lround(sum * 0.25f * 255.0f));
+                            if (!check(mip.rgba[(y * mip.width + x) * 4 + channel] == expected,
+                                       "mip must match the full precision box filter")) return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     {
         // Transparent blue should not leak into the visible red footprint. A
         // fully transparent footprint keeps the art's filtered padding color.

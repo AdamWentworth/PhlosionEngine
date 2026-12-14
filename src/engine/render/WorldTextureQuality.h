@@ -12,7 +12,7 @@ struct CpuMipLevel {
     std::vector<unsigned char> rgba;
 };
 
-inline float srgbByteToLinear(unsigned char value) {
+inline const std::array<float, 256>& srgbDecodeTable() {
     static const auto table = [] {
         std::array<float, 256> linear{};
         for (std::size_t i = 0; i < linear.size(); ++i) {
@@ -21,7 +21,11 @@ inline float srgbByteToLinear(unsigned char value) {
         }
         return linear;
     }();
-    return table[value];
+    return table;
+}
+
+inline float srgbByteToLinear(unsigned char value) {
+    return srgbDecodeTable()[value];
 }
 
 inline unsigned char linearToSrgbByte(float linear) {
@@ -51,67 +55,67 @@ inline int wrapTexelIndex(int index, int size, int wrapMode) {
     return wrapped;
 }
 
+namespace detail {
+// Most intervals map to a single output byte. At a quantization boundary
+// evaluate the original transfer curve to keep the exact rounding.
+inline unsigned char encodeMipColor(float linear) {
+    constexpr int steps = 16384;
+    static const auto encoded = [] {
+        std::array<unsigned char, steps + 1> result{};
+        for (int i = 0; i <= steps; ++i)
+            result[i] = linearToSrgbByte(static_cast<float>(i) / steps);
+        return result;
+    }();
+    const int index = std::clamp(static_cast<int>(linear * steps), 0, steps - 1);
+    return encoded[index] == encoded[index + 1] ? encoded[index] : linearToSrgbByte(linear);
+}
+
+inline unsigned char encodeLinearByte(float linear) {
+    const float scaled = std::clamp(linear, 0.0f, 1.0f) * 255.0f;
+    const auto low = static_cast<int>(scaled);
+    return static_cast<unsigned char>(low + (scaled - static_cast<float>(low) >= 0.5f));
+}
+} // namespace detail
+
 template<bool WeightColorByAlpha = false>
 inline CpuMipLevel downsampleRgbaMip(const unsigned char* pixels, int width, int height,
-                                     int wrapS, int wrapT, bool srgb) {
+                                     int /*wrapS*/, int /*wrapT*/, bool srgb) {
     CpuMipLevel next;
     next.width = std::max(width / 2, 1);
     next.height = std::max(height / 2, 1);
     next.rgba.resize(
         static_cast<std::size_t>(next.width) *
         static_cast<std::size_t>(next.height) * 4u);
+    // Floor-halving never samples past the last texel. A one-texel
+    // dimension repeats that texel for every addressing mode.
+    const auto stride = static_cast<std::size_t>(width) * 4u;
+    const int right = width == 1 ? 0 : 4;
+    static const auto unit = [] {
+        std::array<float, 256> result{};
+        for (int i = 0; i < 256; ++i) result[i] = static_cast<float>(i) / 255.0f;
+        return result;
+    }();
+    const auto& colors = srgb ? srgbDecodeTable() : unit;
+    auto* out = next.rgba.data();
     for (int y = 0; y < next.height; ++y) {
-        for (int x = 0; x < next.width; ++x) {
-            float sums[4]{};
-            float weightedColor[3]{};
-            for (int oy = 0; oy < 2; ++oy) {
-                const int sourceY = wrapTexelIndex(
-                    y * 2 + oy,
-                    height,
-                    wrapT);
-                for (int ox = 0; ox < 2; ++ox) {
-                    const int sourceX = wrapTexelIndex(
-                        x * 2 + ox,
-                        width,
-                        wrapS);
-                    const std::size_t sourceOffset =
-                        (static_cast<std::size_t>(sourceY) *
-                             static_cast<std::size_t>(width) +
-                         static_cast<std::size_t>(sourceX)) * 4u;
-                    const float alpha = static_cast<float>(pixels[sourceOffset + 3u]) / 255.0f;
-                    for (int channel = 0; channel < 3; ++channel) {
-                        const float color = srgb
-                            ? srgbByteToLinear(pixels[sourceOffset + channel])
-                            : static_cast<float>(pixels[sourceOffset + channel]) / 255.0f;
-                        sums[channel] += color;
-                        if constexpr (WeightColorByAlpha) weightedColor[channel] += color * alpha;
-                    }
-                    sums[3] += alpha;
-                }
+        const auto* top = pixels + 2u * y * stride;
+        const auto* bottom = height == 1 ? top : top + stride;
+        for (int x = 0; x < next.width; ++x, out += 4) {
+            const auto* a = top + static_cast<std::size_t>(x) * 8u;
+            const auto* b = bottom + static_cast<std::size_t>(x) * 8u;
+            const float alpha0 = unit[a[3]], alpha1 = unit[a[right + 3]];
+            const float alpha2 = unit[b[3]], alpha3 = unit[b[right + 3]];
+            const float alpha = alpha0 + alpha1 + alpha2 + alpha3;
+            for (int c = 0; c < 3; ++c) {
+                const float p = colors[a[c]], q = colors[a[right + c]];
+                const float r = colors[b[c]], t = colors[b[right + c]];
+                // Keep filtered padding color in a fully transparent footprint.
+                const float average = WeightColorByAlpha && alpha > 0.0f
+                    ? (p * alpha0 + q * alpha1 + r * alpha2 + t * alpha3) / alpha
+                    : (p + q + r + t) * 0.25f;
+                out[c] = srgb ? detail::encodeMipColor(average) : detail::encodeLinearByte(average);
             }
-            const std::size_t targetOffset =
-                (static_cast<std::size_t>(y) *
-                     static_cast<std::size_t>(next.width) +
-                 static_cast<std::size_t>(x)) * 4u;
-            for (int channel = 0; channel < 3; ++channel) {
-                // Keep the original padding color when nobody in the footprint contributes opacity.
-                const float average = WeightColorByAlpha && sums[3] > 0.0f
-                    ? weightedColor[channel] / sums[3]
-                    : sums[channel] * 0.25f;
-                next.rgba[targetOffset + channel] = srgb
-                    ? linearToSrgbByte(average)
-                    : static_cast<unsigned char>(std::clamp(
-                          static_cast<int>(
-                              std::lround(average * 255.0f)),
-                          0,
-                          255));
-            }
-            next.rgba[targetOffset + 3u] =
-                static_cast<unsigned char>(std::clamp(
-                    static_cast<int>(
-                        std::lround(sums[3] * 0.25f * 255.0f)),
-                    0,
-                    255));
+            out[3] = detail::encodeLinearByte(alpha * 0.25f);
         }
     }
     return next;
