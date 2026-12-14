@@ -9,14 +9,22 @@
 
 # Phlosion Engine
 
-**A C++20 game engine and Qt 6 editor by [Adam Wentworth](https://github.com/AdamWentworth).** Edit a scene, play it inside the editor, then cook the same scene for a standalone runtime. The editor and runtime share rendering and asset code. A project plugin supplies the game.
+**A C++20 game engine and Qt 6 scene editor.** Edit a scene, play it inside the editor, then cook the same scene for a standalone runtime. The editor and runtime share rendering and asset code. A project plugin supplies the game.
 
 [![Engine CI](https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AdamWentworth/PhlosionEngine/actions/workflows/ci.yml)
 [![Code license](https://img.shields.io/badge/Code-Apache_2.0-176271)](LICENSE)
 
-[Run the public sample](#run-the-public-sample) · [Engineering case studies](#engineering-case-studies) · [Source tour](#source-tour) · [Documentation](docs/README.md) · [Roadmap](docs/ROADMAP.md)
+[Run the public sample](#run-the-public-sample) · [Games](#games-built-with-phlosion) · [Engineering case studies](#engineering-case-studies) · [Source tour](#source-tour) · [Documentation](docs/README.md) · [Roadmap](docs/ROADMAP.md)
 
 [![Illustrated placement check. Median CPU time fell from 3,264.30 to 11.11 milliseconds in a Direct3D 12 editor trial with one cabinet and 132 attachments.](docs/assets/readme/placement-review.svg)](docs/engineering/placement.md)
+
+## Games built with Phlosion
+
+**[Pokémon Autochess](https://github.com/AdamWentworth/PokemonAutochess)** was the first game built with Phlosion. The engine grew out of its board, battles and 3D arenas. Autochess continues to use the shared runtime, renderer and editor for a game with Lua combat rules, shops and round progression.
+
+**Pokémon Cyberpunk** is a private project and the current focus for editor and performance work. One furnished location brings together exploration, dialogue and double battles. It also supplies the dense scenes behind the two engineering studies below.
+
+Both games remain supported. Each owns its rules, art and project plugin. [Checking both games](docs/VERIFICATION.md#checking-both-games) is part of qualifying a shared engine update. The public sample runs independently of either game's assets.
 
 ## Engineering case studies
 
@@ -65,7 +73,7 @@ Games own their rules, content, materials and editor adapters. The engine provid
 
 ## Support and verification
 
-Adam Wentworth directs the project and uses Codex to help implement changes, investigate failures and write tests and documentation. Each case study links the design decision to its implementation and the checks that support it.
+[Adam Wentworth](https://github.com/AdamWentworth) leads development with Codex assistance for implementation, investigation, testing and documentation.
 
 Phlosion is in active development. Windows is the primary development platform. The active graphics backends are Direct3D 12 on Windows and Vulkan on Windows and Linux. OpenGL and the Dear ImGui editor are legacy options. See the [renderer policy](docs/RENDERER_POLICY.md).
 

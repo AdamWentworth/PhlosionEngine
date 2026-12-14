@@ -18,6 +18,11 @@ what a designer still needs to build and revise a real space in Phlosion.
 Measure how responsive the editor feels and how smoothly the game runs
 as the scene fills out.
 
+Pokémon Autochess remains a supported game as this work proceeds. The
+[shared engine checks](VERIFICATION.md#checking-both-games) cover both games
+so a change driven by the station can also be tested against the original
+board and battle project.
+
 This proposal reflects the evidence available on 14 December 2026.
 See [current guidance](README.md#current-guidance) for supported workflows
 and [product direction](PRODUCT_DIRECTION.md) for the original proposals.

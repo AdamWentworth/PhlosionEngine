@@ -176,6 +176,22 @@ cache sampler codec/version gate and the public rig's palette space. Synthetic i
 checks validate the native capture guards without a graphics context. The
 [animation verification record](ANIMATION_VERIFICATION.md) describes the native runs.
 
+## Checking both games
+
+The public engine checks run without a game checkout. When advancing the
+engine shared by the games, use the same engine and model adapter commits
+in both builds. Keep project data and private test inputs in each game.
+
+| Project | Check with source dependencies | Check with prepared content |
+| --- | --- | --- |
+| [Pokémon Autochess](https://github.com/AdamWentworth/PokemonAutochess) | Match the CMake and CI pins, run the source suite and data validation, then build the editor plugin. | [Game test plan](https://github.com/AdamWentworth/PokemonAutochess/blob/master/docs/TEST_PLAN.md) for arena, combat and editor checks. |
+| Pokémon Cyberpunk (private) | Configure the game with its dependency lock enforced and private tests disabled. Build the runtime and editor plugin, then run the portable suite. | Use the game's test plan for the main station, editor, field and battle checks. |
+
+Publish the engine revision before consumers pin it on GitHub. Verify each
+workflow at its actual commit. A game can compile against a local sibling
+checkout even when its remote pin is stale. Source tests do not qualify
+visual parity or the contents of a private depot.
+
 ## Native rendering and editor changes
 
 [Project enrollment](RENDERER_POLICY.md) defines supported targets. OpenGL is
