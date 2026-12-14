@@ -27,14 +27,41 @@ def leaf(P):
     albedo=.5
     a=2.0404*albedo-.3324;b=.6417-4.7951*albedo;c=2.7552*albedo+.6903
     bounce=np.clip(np.maximum(ao,((a*ao+b)*ao+c)*ao),0,1)
-    light=unit(np.array([-.4,.8,.4]));nl=(n*light).sum(-1)
-    diffuse=albedo*(np.maximum(nl,0)/np.pi+np.maximum(-nl,0)*.16)
+    # The white leaf maps give roughness and transmission of one. The
+    # reflected view lies outside the sun disk. The light falls on the
+    # front of the entire card. Evaluate the nearest rim point.
+    sun=unit(np.array([-.4,.8,.4]))
+    reflected=2*n*np.sum(view*n,axis=-1,keepdims=True)-view
+    along=np.sum(reflected*sun,axis=-1,keepdims=True)
+    leafPixels=ids==3
+    assert np.all(along[leafPixels]<np.cos(.00465))
+    light=sun*np.cos(.00465)+unit(reflected-along*sun)*np.sin(.00465)
+    vl=np.sum(view*light,axis=-1)
+    nv=np.sum(n*view,axis=-1)
+    nl=np.sum(n*light,axis=-1)
+    center=np.sum(n*sun,axis=-1)
+    assert np.all((vl[leafPixels]>0)&(nl[leafPixels]>0)&(center[leafPixels]>0))
+    # For unit roughness the edge coefficient is .5 + V.L. On this
+    # side the transmission denominator is pi. Contact dims both terms
+    # and leaves the directional specular lobe unchanged in this case.
+    edge=.5+vl
+    scatter=(1-.337748344)*(1+edge*(1-nl)**5)*(1+edge*(1-nv)**5)
+    transmitted=.7**2*(1+center)/2
+    diffuse=albedo*(center*scatter+transmitted)/np.pi
     expected=diffuse*(1-bounce)
-    actual=(off[...,:3]-on[...,:3]).mean(-1)
-    err=abs(expected-actual)[ids==3]
-    row={'pixels':int((ids==3).sum()),'max':float(err.max()),'mean':float(err.mean()),'mean_actual':float(actual[ids==3].mean()),'mean_expected':float(expected[ids==3].mean())}
+    # Check the unoccluded control independently. For roughness one
+    # the GGX distribution is 1/pi and V.H = sqrt((1 + V.L) / 2).
+    vh=np.sqrt((1+vl[leafPixels])/2)
+    specular=(.04+.96*(1-vh)**5)*nl[leafPixels]/(2*np.pi*(nl[leafPixels]+nv[leafPixels]))
+    control=diffuse[leafPixels]+specular
+    controlError=abs(off[leafPixels,:3]-control[:,None])
+    actual=off[leafPixels,:3]-on[leafPixels,:3]
+    err=abs(expected[leafPixels,None]-actual)
+    row={'pixels':int(leafPixels.sum()),'max':float(err.max()),'mean':float(err.mean()),
+         'controlMax':float(controlError.max()),'mean_actual':float(actual.mean()),
+         'mean_expected':float(expected[leafPixels].mean())}
     row['tolerance']=0.000244140625
-    assert row['max']<=row['tolerance'],row
+    assert row['controlMax']<=row['tolerance'] and row['max']<=row['tolerance'],row
     return row
 
 def specular(P):

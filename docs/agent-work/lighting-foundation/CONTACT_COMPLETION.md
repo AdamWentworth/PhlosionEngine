@@ -133,6 +133,26 @@ NumPy. The native fixture uses synthetic geometry/textures and the built
 game-owned leaf material; it does not require raw research captures. Run GPU
 qualification in the worker's interactive desktop session, not SSH Session 0.
 
+### Recheck on 14 December 2026
+
+The leaf calculation in `tests/ContactConsumerOracle.py` still assumed
+the earlier diffuse term. The rendered material uses the later
+[foliage response](FOLIAGE_COMPLETION.md). The discrepancy was present
+with the previous D3D12 renderer and device blobs disabled. The updated
+build produced identical bytes for all 528 binary planes across 44 frames.
+The test now uses the fixture's white maps, finite sun and transmission,
+checks each color channel and independently checks the unoccluded control.
+The original limits remain in force. Disabling contact, changing one
+channel by 0.0004 or reducing both light levels by a quarter each failed
+the revised test on copies of the Vulkan data.
+
+Both native exports passed all 44 frames and both Python checks. Maximum
+absolute leaf error was 0.000114406 on each API. The unoccluded control
+was within 0.000061030. Direct specular error peaked at 0.000028663 on
+D3D12 and 0.000034422 on Vulkan. This recheck covers the synthetic contact
+fixture. The broader scene and other regression counts above remain
+the original results.
+
 ## Cost and retained scope
 
 | API / scene | Baseline GPU median (ms) | Candidate GPU median (ms) |
