@@ -142,6 +142,28 @@ bool test_world_material_profile_contract(std::string &outFail) {
         standard.environment.sunRadiance[0]+=1;
         if(worldSurfaceCompositionMaterial(&standard,view))
             throw std::runtime_error("Neutral material accepted different sunlight");
+        auto lights=neutralView.environment;
+        lights.pointLights[0].radius=3;
+        auto& rect=lights.rectLights.back();
+        rect.halfU={1,0,0};rect.halfV={0,1,0};rect.range=3;
+        rect.radiance={1,2,3};rect.response=WorldRectLightResponse::FiniteSource;
+        auto other=lights;
+        other.rectLights.back().source.intensityScale=2;
+        if(worldSurfaceCompositionEnvironmentMatches(lights,other))
+            throw std::runtime_error("Composition reused changed finite light");
+        other=lights;other.pointLights[0].position[2]=1;
+        if(worldSurfaceCompositionEnvironmentMatches(lights,other))
+            throw std::runtime_error("Composition reused moved point light");
+        other=lights;other.lightChannels^=1u;
+        if(worldSurfaceCompositionEnvironmentMatches(lights,other))
+            throw std::runtime_error("Composition reused different receiver channels");
+        other=lights;other.rectLights.back().identity=56;
+        other.pointLights[2].position[2]=42;
+        if(!worldSurfaceCompositionEnvironmentMatches(lights,other))
+            throw std::runtime_error("Inactive light or identity difference rejected equal packed lighting");
+        lights.pointLights[0].channels=256;
+        if(!rejects([&]{worldSurfaceCompositionEnvironmentMatches(lights,lights);}))
+            throw std::runtime_error("Composition bypassed validation of identical invalid channels");
         standard.environment=neutralView.environment;
         standard.alphaMode=2;
         if(worldSurfaceCompositionMaterial(&standard,view))

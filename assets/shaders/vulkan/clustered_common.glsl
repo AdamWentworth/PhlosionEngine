@@ -86,8 +86,9 @@ bool clusterRectFront(int index,vec3 position,vec3 error) {
     float planeError=dot(abs(n),error+4.76837158203125e-7*(abs(source)+abs(position)));
     return dot(n,source-position)<-max(1e-6,planeError);
 }
-CLUSTER_STATIC vec3 clusterX0,clusterX1,clusterY0,clusterY1;
-CLUSTER_STATIC vec3 clusterNX0,clusterNX1,clusterNY0,clusterNY1;
+CLUSTER_STATIC vec3 clusterCentre,clusterPeerX,clusterPeerY;
+CLUSTER_STATIC vec3 clusterNormal,clusterNormalX,clusterNormalY;
+CLUSTER_STATIC ivec2 clusterParity;
 vec3 clusterShadowCoordinate(int index,vec3 position,vec3 normal) {
     vec4 parameters=WORLD_LOCAL_SHADOW(index*6+4);
     float signToLight=dot(normal,(index<16?ENV_RECT(index*4).xyz:ENV_POINT((index-16)*2).xyz)-position)<0.0?-1.0:1.0;
@@ -98,8 +99,11 @@ vec3 clusterShadowCoordinate(int index,vec3 position,vec3 normal) {
     return vec3(clip.xy*vec2(.5,-.5)+vec2(.5,.5),clip.z*.5+.5-parameters.y);
 }
 void worldLocalShadowDerivatives(int index,vec3 position,vec3 normal,vec2 uv,float depth,out vec3 dx,out vec3 dy) {
-    dx=clusterShadowCoordinate(index,clusterX1,clusterNX1)-clusterShadowCoordinate(index,clusterX0,clusterNX0);
-    dy=clusterShadowCoordinate(index,clusterY1,clusterNY1)-clusterShadowCoordinate(index,clusterY0,clusterNY0);
+    vec3 centre=clusterShadowCoordinate(index,clusterCentre,clusterNormal);
+    vec3 x=clusterShadowCoordinate(index,clusterPeerX,clusterNormalX);
+    vec3 y=clusterShadowCoordinate(index,clusterPeerY,clusterNormalY);
+    dx=clusterParity.x==0?x-centre:centre-x;
+    dy=clusterParity.y==0?y-centre:centre-y;
 }
 #include "world_finite_light.glsl"
 #define PHLOSION_LOCAL_SHADOW_ONLY
@@ -108,20 +112,19 @@ void worldLocalShadowDerivatives(int index,vec3 position,vec3 normal,vec2 uv,flo
 #define PHLOSION_LOCAL_LIGHT_LOOP CLUSTER_LOOP
 #define PHLOSION_EARLY_LOCAL_SHADOW 1
 #include "world_local_direct.glsl"
-vec3 clusterNeighbour(ivec2 p,ivec2 q,vec3 origin,vec3 normal) {
+vec3 clusterNeighbour(ivec2 p,ivec2 q,vec3 origin,vec3 normal,out vec3 neighbourNormal) {
     vec2 uv=(vec2(q)+vec2(.5,.5))/CP(8).xy;
-    if(clusterEligible(q)&&IDENTITY_LOAD(p)==IDENTITY_LOAD(q))
+    if(clusterEligible(q)&&IDENTITY_LOAD(p)==IDENTITY_LOAD(q)) {
+        vec3 n=normalize(NORMAL_LOAD(q).xyz*2.0-1.0);
+        neighbourNormal=dot(n,normal)<0.0?-n:n;
         return clusterUnproject(uv,DEPTH_LOAD(q));
+    }
+    neighbourNormal=normal;
     // Silhouette helper lanes are unavailable. Extend the receiver plane, never
     // use another object's depth to bias the receiver's PCF footprint.
     vec3 a=clusterUnproject(uv,.25),b=clusterUnproject(uv,.75);
     float denominator=dot(b-a,normal);
     return abs(denominator)>1e-8?a+(b-a)*(dot(origin-a,normal)/denominator):origin;
-}
-vec3 clusterNeighbourNormal(ivec2 p,ivec2 q,vec3 normal) {
-    if(!clusterEligible(q)||IDENTITY_LOAD(p)!=IDENTITY_LOAD(q))return normal;
-    vec3 n=normalize(NORMAL_LOAD(q).xyz*2.0-1.0);
-    return dot(n,normal)<0.0?-n:n;
 }
 void clusterShade(ivec2 pixel) {
     if(!clusterEligible(pixel)||clusterClass(pixel)!=uint(CLUSTER_PASS-4))return;
@@ -146,11 +149,12 @@ void clusterShade(ivec2 pixel) {
     float roughness=max(material.w,.16),metallic=material.x;
     vec3 f0=mix(vec3(material.y,material.y,material.y),albedo,metallic);
     if(CP(9).w>.5) {
-        ivec2 left=ivec2(pixel.x&~1,pixel.y),top=ivec2(pixel.x,pixel.y&~1);
-        clusterX0=clusterNeighbour(pixel,left,position,normal);clusterX1=clusterNeighbour(pixel,left+ivec2(1,0),position,normal);
-        clusterY0=clusterNeighbour(pixel,top,position,normal);clusterY1=clusterNeighbour(pixel,top+ivec2(0,1),position,normal);
-        clusterNX0=clusterNeighbourNormal(pixel,left,normal);clusterNX1=clusterNeighbourNormal(pixel,left+ivec2(1,0),normal);
-        clusterNY0=clusterNeighbourNormal(pixel,top,normal);clusterNY1=clusterNeighbourNormal(pixel,top+ivec2(0,1),normal);
+        // Each derivative pair already includes this receiver. Only fetch
+        // the other two quad members and share the centre projection.
+        clusterCentre=position;clusterNormal=normal;
+        clusterParity=pixel&ivec2(1,1);
+        clusterPeerX=clusterNeighbour(pixel,pixel^ivec2(1,0),position,normal,clusterNormalX);
+        clusterPeerY=clusterNeighbour(pixel,pixel^ivec2(0,1),position,normal,clusterNormalY);
     }
     vec3 diffuse=vec3(0.0,0.0,0.0),specular=diffuse;
     WorldRectPbrContext context=prepareWorldRectPbr(normal,view,roughness);

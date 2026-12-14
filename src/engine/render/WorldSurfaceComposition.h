@@ -1,6 +1,8 @@
 #pragma once
 #include "engine/render/IWorldSurfaceBuffer.h"
 #include "engine/render/IWorldDepthControl.h"
+#include <algorithm>
+#include <cstring>
 namespace engine::render {
 // Standard PBR and enrolled leaf materials share primary opaque composition.
 // Shader exports independently confirm participation for this exact view.
@@ -15,9 +17,18 @@ inline bool worldSurfaceCompositionMaterial(const IRenderBackend::WorldTextureDa
 inline bool worldSurfaceCompositionEnvironmentMatches(const WorldEnvironmentLighting& a,
                                                      const WorldEnvironmentLighting& b,bool reflection=true) {
     const auto x=packWorldEnvironment(a),y=packWorldEnvironment(b);
-    return std::equal(x.begin(),x.begin()+12,y.begin()) && x[18][2]==y[18][2] && x[18][3]==y[18][3] &&
-        (!reflection || packWorldReflectionResponse(a)==packWorldReflectionResponse(b)) &&
-        packWorldPointLights(a)==packWorldPointLights(b) && packWorldRectLights(a)==packWorldRectLights(b);
+    if (!std::equal(x.begin(),x.begin()+12,y.begin()) || x[18][2]!=y[18][2] || x[18][3]!=y[18][3] ||
+        (reflection && packWorldReflectionResponse(a)!=packWorldReflectionResponse(b))) return false;
+
+    // Most materials copy the view lights verbatim. A byte match proves
+    // identical packing. Padding, inactive sources or equal clamped values
+    // can differ in memory, so only the packed comparison can reject them.
+    const bool samePoints=a.lightChannels==b.lightChannels && a.lightChannels<=255 &&
+        std::memcmp(&a.pointLights,&b.pointLights,sizeof(a.pointLights))==0 &&
+        std::ranges::all_of(a.pointLights,[](const auto& p){return p.channels<=255 && p.participation<=255;});
+    if (!samePoints && packWorldPointLights(a,x)!=packWorldPointLights(b,y)) return false;
+    return std::memcmp(&a.rectLights,&b.rectLights,sizeof(a.rectLights))==0 ||
+        packWorldRectLights(a,x)==packWorldRectLights(b,y);
 }
 inline bool worldSurfaceCompositionLightingMatches(const WorldClusteredLightingView& a,
                                                    const WorldClusteredLightingView& b) {

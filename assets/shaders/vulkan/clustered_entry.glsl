@@ -30,13 +30,16 @@ void clusteredMain(uvec3 group,uvec3 lane) {
     }
 #elif CLUSTER_PASS == 3
     for(uint c=0u;c<2u;++c) {
-        ARGS(c*3u)=(WORK(c)+63u)/64u;ARGS(c*3u+1u)=64u;ARGS(c*3u+2u)=1u;
+        ARGS(c*3u)=(WORK(c)+63u)/64u;ARGS(c*3u+1u)=256u;ARGS(c*3u+2u)=1u;
     }
 #else
-    uint listIndex=group.x*64u+group.y,c=uint(CLUSTER_PASS-4);
+    uint listIndex=group.x*64u+(group.y>>2u),c=uint(CLUSTER_PASS-4);
     if(listIndex>=WORK(c))return;
     uint tile=WORK(clusterListOffset()+c*clusterTilesX()*clusterTilesY()+listIndex);
     uvec2 tilePosition=uvec2(tile%clusterTilesX(),tile/clusterTilesX())*16u;
-    for(uint j=0u;j<4u;++j)clusterShade(ivec2(tilePosition+lane.xy+uvec2(j&1u,j>>1u)*8u));
+    // Keep 16x16 list granularity, letting four independent 8x8
+    // workgroups finish without waiting for the slowest quadrant.
+    uvec2 quadrant=uvec2(group.y&1u,(group.y>>1u)&1u);
+    clusterShade(ivec2(tilePosition+lane.xy+quadrant*8u));
 #endif
 }
