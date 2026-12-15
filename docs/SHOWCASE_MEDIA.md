@@ -1,5 +1,27 @@
 # Showcase media
 
+## Qt editor gallery
+
+The [README gallery](../README.md#editor-preview) shows seven unmodified captures of
+the Phlosion Qt editor on Windows with Direct3D 12, taken on 14 December 2026.
+Each image links to the original window capture at full resolution. The scenes
+and their assets come from the game projects. The [public sample](SAMPLE_WALKTHROUGH.md)
+uses its own content.
+
+| Capture | Project and setup |
+| --- | --- |
+| [Scene editing](assets/readme/qt-outskirt-stand.png) | Pokémon Cyberpunk at dusk. The Outliner selects Stand Front Door and the Content Browser shows the door mesh. |
+| [Play in the editor](assets/readme/qt-autochess-board.png) | Pokémon Autochess, Route 1, Flat Dirt Experiment. A six-on-six Crowded Battle is paused. The game camera was raised for this view in an isolated copy. The default camera is unchanged. |
+| [Foliage tools](assets/readme/qt-foliage.png) | Pokémon Cyberpunk, Outskirt Stand. The brush is ready to paint Desert Scrub and Desert Stone. The existing scene vegetation is separate from the brush counts. |
+| [Battle effects](assets/readme/qt-bite-vfx.png) | Pokémon Cyberpunk, Battle VFX library. The Bite damage preview is set to 0.53 seconds. |
+| [Character animation](assets/readme/qt-character-preview.png) | Pokémon Cyberpunk previews a Charizard character from the shared Autochess library. |
+| [Interior lighting](assets/readme/qt-interior-lighting.png) | Pokémon Cyberpunk, Outskirt Stand bar. The Inspector shows editable spotlight properties for Bar pendant light 3. |
+| [Outdoor lighting](assets/readme/qt-fuel-station-lighting.png) | Pokémon Cyberpunk, fuel station in light rain. The Inspector reads the Canopy Blue Front area light from the station profile. |
+
+The screenshots document editor workflows. Recreating these views requires
+the corresponding game projects, plugins and content. For timing comparisons,
+use the [performance guide](EDITOR_PERFORMANCE.md) and [verification procedure](VERIFICATION.md).
+
 ## Current illustrations and captures
 
 The [placement diagram](assets/readme/placement-review.svg) is an original
@@ -25,8 +47,8 @@ are unchanged copies of the website's light/dark horizontal lockups:
 - [Cream lockup](https://phlosion.com/brand/phlosion-lockup-horizontal-cream.png)
 
 Keep their colors, transparency and aspect ratio. The README `<picture>` selects
-the cream wordmark for dark mode and blue for light mode. The engine name is
-typeset separately; these files are the shared brand, not a new engine logo.
+the cream wordmark for dark mode and blue for light mode. The README
+typesets the engine name separately from the shared brand.
 
 The Windows project picker uses an unchanged copy of the site's
 `public/brand/phlosion-lockup-horizontal-cream.png` under `tools/branding/`.
@@ -35,12 +57,12 @@ of the site's `public/brand/phlosion-mark.png`. The picker follows the site's
 dark palette (`#050b13`, `#0b1826`, cream `#f7efd9`, orange `#ff5a00`). These
 brand assets have the same ownership exception as the README lockups.
 
-The native editor uses resized copies of the same website assets in
+The legacy Dear ImGui editor uses resized copies of the same website assets in
 `src/engine/editor/branding/`: the cream horizontal lockup is 300 x 115 for the
 project browser and menu-bar mark, and the mark is 64 x 64 for the SDL window
 icon. The Windows executable embeds `tools/branding/phlosion-mark.ico` for
 Explorer and taskbar display. CMake copies the PNGs beside the editor executable
-at build time. Its shared ImGui skin uses the site's navy, cream, and orange
+at build time. Its shared skin uses the site's navy, cream, and orange
 palette; the project browser's Open Project action uses `#ff5a00`.
 
 ## Historical editor captures
@@ -85,7 +107,7 @@ $env:PAC_VIDEO_CHARACTER_INKING = '0'
 
 Review the output before promoting the selected native capture. Do not paint
 over UI, invent engine features in a mockup or include private asset payloads.
-Pokémon Autochess supplied the artwork, gameplay and project adapters. The screenshot is documentation media, not a bundled playable scene.
+Pokémon Autochess supplied the artwork, gameplay and project adapters for this historical capture.
 
 ## Scope
 
@@ -95,5 +117,5 @@ hosted GPU qualification.
 
 The code licence excludes brand images, diagrams and editor captures. See
 [NOTICE.md](../NOTICE.md). Phlosion branding and third-party artwork/trademarks retain their
-respective owners' rights; the screenshot does not grant rights to the depicted
-Pokemon assets. See [the licence scope](../README.md#licence).
+respective owners’ rights. The captures grant no rights to the depicted Pokémon
+assets. See [the licence scope](../README.md#licence).

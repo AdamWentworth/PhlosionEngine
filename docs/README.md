@@ -5,15 +5,24 @@ to change it, [future plans](#future-plans) to see what is proposed, and
 [historical evidence](#historical-evidence) to check what a particular run proved.
 The [project overview](../README.md) covers scope, licensing and the public showcase.
 
-## Start with an example
+## Engineering case studies
+
+- [One Engine, Two Graphics APIs](engineering/graphics-apis.md) compares the cost and consistency of drawing the same scene on Vulkan and Direct3D 12.
+- [Real-Time Lighting on Consumer Hardware](engineering/real-time-lighting.md) follows the light from a fixture to a surface and measures the cost of shadows and indoor lighting.
+- [From Game to Game Engine](engineering/game-engine.md) traces the move from one game to a shared runtime and Qt editor.
+
+## Walkthrough and technical investigations
 
 - [Move a marker and cook the result](SAMPLE_WALKTHROUGH.md) using the public editor, CLI and standalone sample.
+- [Profile a character close-up](engineering/character-rendering.md) and compare the cost of simplifying a mesh with shading it once.
+- [Trace the Play button](engineering/game-preview.md) from a paused Autochess battle to a change of world in Cyberpunk.
 - [Inspect a placement query](engineering/placement.md) from the first bounds check through a door obstruction in Play.
 - [Diagnose a D3D12 cache defect](engineering/pipeline-cache.md) that survived a same-renderer comparison.
 
-The two investigations use measurements from a separate game. Both link to
-public source and CPU tests. The [exploration guide](EXPLORATION_FIXTURE.md)
-explains which checks need a game project.
+The case studies link to engine source and tests you can run without either game.
+Reproducing the recorded game measurements requires the corresponding scenes
+and assets. The [exploration guide](EXPLORATION_FIXTURE.md) explains which
+checks need a game project.
 
 ## Current guidance
 
