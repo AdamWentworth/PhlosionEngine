@@ -499,6 +499,30 @@ packaging, shader build, and renderer contracts. The relocated Scene bridge
 also verified that shader and Game preparation timings survive performance
 recording on both renderers.
 
+### Repository organization and project creation
+
+**Design discussion, 14 December 2026.** Unreal’s [directory structure](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-directory-structure)
+helps developers see which code ships with a game. Its [module layout](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-modules)
+also shows which interfaces other modules can use. Phlosion groups code by
+feature under `src/engine/` and already separates several responsibilities
+through [CMake targets](DEVELOPMENT.md#consume-the-engine).
+
+Keep the feature folders easy to find. Where ownership is unclear, try
+grouping runtime, editor and standalone tool code by who needs it. Pilot
+public and private headers in one module so a game can use its interface
+without depending on implementation details. Expand the pattern only if
+it makes dependencies easier to understand and enforce.
+
+For someone starting a game, the goal is to choose **New Project** in Qt,
+pick a blank or playable template and reach Play without copying another
+game’s configuration. Templates could build on the [public sample](SAMPLE_WALKTHROUGH.md).
+Give [game plugins](EDITOR_PROJECT_EXTENSIONS.md) and [optional editor packages](EDITOR_PACKAGES.md)
+consistent setup and compatibility checks while keeping game rules in the
+project and reusable tools separately selectable.
+
+The [working roadmap](ROADMAP.md#module-boundaries-and-project-creation)
+lists when to try each proposal and how to judge the result.
+
 ## 10. Feasibility and portfolio value
 
 A capable independent engine, polished editor for Phlosion games, cross-platform indie workflow and AI-native authoring are realistic directions with existing technology integrations. AA/AAA-scale production is substantially more ambitious: visual fidelity in a single scene is not equivalent to world scale, asset volume, animation complexity, reliability, memory budgets, team collaboration, platform certification and years of production validation.

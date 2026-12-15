@@ -153,6 +153,19 @@ Use [optional packages](EDITOR_PACKAGES.md) for specialized shared tools.
 The existing package UI uses the legacy host. A Qt integration needs its
 own consumer and compatibility check.
 
+#### Module boundaries and project creation
+
+Revisit these [design ideas](PRODUCT_DIRECTION.md#repository-organization-and-project-creation)
+when a shared module changes or a new game starts. The Qt editing trial
+and performance work remain first in the [order of work](#order-of-work).
+
+| When | Proposal | How to check it |
+| --- | --- | --- |
+| Next module review | Distinguish runtime code, editor code and standalone development tools in the source tree and CMake targets. | Build and launch a packaged sample without Qt or development tools installed. |
+| Same review | Separate the headers a module exposes from its private implementation. Try one module first. | Build a small consumer using only its public headers and check [both games](VERIFICATION.md#checking-both-games). |
+| Next shared editor tool | Standardize how projects declare, locate and load plugins and optional packages. | Open projects with and without the tool. Check that Qt explains a missing or incompatible version. |
+| Next new project | Prototype **New Project** in Qt with a blank template and a playable example. | Create a project in an empty folder, edit a scene, reopen it, play and package it without hand-editing build files. |
+
 ### Editor and authoring
 
 [Qt and EditorCore](EDITOR_ARCHITECTURE.md) already support project browsing,
