@@ -410,42 +410,7 @@ $exitResult = Invoke-FixtureProcess `
     -TimeoutSeconds 30
 Check-Fixture ($exitResult.ExitCode -eq 7) 'nonzero child exit code was not preserved'
 
-$grandchildPath = Join-Path $workRoot 'grandchild.ps1'
-$childPath = Join-Path $workRoot 'child.ps1'
-$markerPath = Join-Path $workRoot 'marker.txt'
-$grandchildScript = @'
-param([string]$Marker)
-Start-Sleep -Seconds 4
-Set-Content -LiteralPath $Marker -Value alive
-'@
-$childScript = @'
-param([string]$Marker,[string]$Grandchild)
-$quotedGrandchild = '"' + $Grandchild + '"'
-$quotedMarker = '"' + $Marker + '"'
-Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$quotedGrandchild,'-Marker',$quotedMarker) -WindowStyle Hidden | Out-Null
-Start-Sleep -Seconds 60
-'@
-[System.IO.File]::WriteAllText($grandchildPath, $grandchildScript)
-[System.IO.File]::WriteAllText($childPath, $childScript)
-$timeoutResult = Invoke-FixtureProcess `
-    -FilePath 'powershell.exe' `
-    -Arguments @(
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        $childPath,
-        '-Marker',
-        $markerPath,
-        '-Grandchild',
-        $grandchildPath) `
-    -TimeoutSeconds 2
-Check-Fixture ($timeoutResult.TimedOut) 'timeout test did not report a timeout'
-Start-Sleep -Seconds 7
-Check-Fixture (-not (Test-Path -LiteralPath $markerPath)) 'timed-out process tree was not cleaned up'
-$lingering = @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
-    Where-Object { $_.CommandLine -like "*$grandchildPath*" })
-Check-Fixture ($lingering.Count -eq 0) 'grandchild process survived the timeout cleanup'
+& (Join-Path $PSScriptRoot '../CheckFixtureTimeout.ps1') -WorkRoot $workRoot
 
 # The launcher must not mutate the caller's environment.
 $sentinelName = 'PHLOSION_FIXTURE_HARNESS_SENTINEL'
